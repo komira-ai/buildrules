@@ -1,0 +1,12 @@
+# The tests of Buck2's tests/core/incremental_api (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
+# each (one row per assertion for a test split across the two tables), written by hand from the Rust test. The columns are those of
+# ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_incremental_remote_action::test_incremental_file_materialized	test_incremental_remote_action.rs:32	later:build	the test runs the target twice with buck2 run and -c seeds and reads stdout; it runs only inside Meta: the engine has no run command or action execution over a tree
+test_incremental_remote_action::test_incremental_dir_materialized	test_incremental_remote_action.rs:39	later:build	the test runs the target twice with buck2 run and -c seeds and reads stdout; it runs only inside Meta: the engine has no run command or action execution over a tree
+test_incremental_remote_action::test_incremental_file_not_materialized	test_incremental_remote_action.rs:46	later:build	the test runs the target twice with buck2 run and -c seeds and reads stdout; it runs only inside Meta: the engine has no run command or action execution over a tree
+test_incremental_remote_action::test_incremental_dir_not_materialized	test_incremental_remote_action.rs:53	later:build	the test runs the target twice with buck2 run and -c seeds and reads stdout; it runs only inside Meta: the engine has no run command or action execution over a tree
+test_incremental_remote_action::test_incremental_file_materialized_after_daemon_restart	test_incremental_remote_action.rs:76	daemon-only	the test runs, kills the daemon and runs again, and the second run depends on state kept across the restart: the engine has no daemon to restart
+test_incremental_remote_action::test_incremental_dir_materialized_after_daemon_restart	test_incremental_remote_action.rs:85	daemon-only	the test runs, kills the daemon and runs again, and the second run depends on state kept across the restart: the engine has no daemon to restart
+test_incremental_remote_action::test_incremental_file_not_materialized_after_daemon_restart	test_incremental_remote_action.rs:94	daemon-only	the test runs, kills the daemon and runs again, and the second run depends on state kept across the restart: the engine has no daemon to restart
+test_incremental_remote_action::test_remote_cache_is_used	test_incremental_remote_action.rs:101	later:build	the test runs only inside Meta and needs remote executors and a remote cache, then reads what ran: the engine has no remote executors over a tree

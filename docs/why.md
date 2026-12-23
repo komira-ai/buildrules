@@ -379,7 +379,8 @@ x86-64-v1 to v4 and armv8.0-a to armv8.4-a, each with the flags of rustc, `zig c
 cached under a lower level's key.
 
 - `platforms/` has one platform per level (`linux_x86_64_v3`, `linux_armv8_2`, ...) and a plain
-  `linux_x86_64` with no level and no flag.
+  `linux_x86_64` with no level and no rustc flag. Mojo is given a fixed CPU there (`x86-64-v3`),
+  because `mojo build` with no CPU compiles for the worker's own.
 - The level is in the Buck2 configuration, so a v1 and a v3 build differ in output path and key.
 - Compiles run on an ISA-agnostic execution platform (a compiler emits v3 code on any worker). A
   *test* at level vN runs on an execution platform that carries `ISA=x86-64-vN`, so the farm

@@ -170,12 +170,30 @@ mojo_cov_pgo_rule(
 # analysis, naming the fix (rules/native/link.bzl, `check_cxx_link`): the unit of a test, the instrumented link of its branch coverage, and the `:conda` of a package that ships the archive.
 mojo_unit_rule(
     name = "mojo_unit_linking_a_cxx_archive_without_cxx_in_its_link",
+    build_args = ["--target-cpu", "x86-64-v3"],
     graph = "{\"toolchain\": {\"closure_sha256\": \"" + "0" * 64 + "\"}}",
     kind = "test",
     mojo = "1.0.0",
     mopm = "toolchains//:mopm_0_0_101",
     native_sonames = ["libcxxlib.a"],
     natives = {"libcxxlib.a": "//examples/native/cxx:cxxlib"},
+    package = "p",
+    product = "t",
+    toolchain = "toolchains//:mojo_1_0_0",
+    unit_id = "p@0.1.0#mojo1.0.0/test:t",
+    exec_compatible_with = LINUX_X86_64,
+    target_compatible_with = ["buildrules//platforms:isa_x86_64_v3"],
+)
+
+# A program or a test compile must name the CPU it is built for: `mojo build` without `--target-cpu` compiles for the CPU of the worker that runs it, so one
+# action key would hold different bytes on different workers. The unit of a test given no CPU is refused in analysis, naming where the CPU comes from
+# (rules/mojo/unit.bzl, `check_target_cpu`); the rules give every program and test the CPU of the target platform (rules/mojo/target_cpu.bzl, `mojo_cpu_args`).
+mojo_unit_rule(
+    name = "mojo_unit_of_a_test_without_a_target_cpu",
+    graph = "{\"toolchain\": {\"closure_sha256\": \"" + "0" * 64 + "\"}}",
+    kind = "test",
+    mojo = "1.0.0",
+    mopm = "toolchains//:mopm_0_0_101",
     package = "p",
     product = "t",
     toolchain = "toolchains//:mojo_1_0_0",

@@ -268,6 +268,11 @@ zig = "root//toolchains:zig"
 `[config.<key>]` declares one configuration key. A build can read only a key that this file declares. The engine refuses a read of a key
 that is not declared. The error gives the file and the line of the read.
 
+A file of an external cell is not the repository's to change, so its reads are the one exception. When a file of an external cell (Buck2's
+prelude, for example) reads a key that this file does not declare, the read gives the default the file passes (`None` when it passes
+none), as Buck2 gives the default of a key that the configuration does not set. A key that this file declares gives its value in every
+cell. `read_root_config` reads the same keys as `read_config`.
+
 Each key has these three fields. All three are necessary:
 
 - `type`: one of `string`, `int`, `bool` and `list`. A `list` is an array of strings. An `int` is a 64-bit signed integer.

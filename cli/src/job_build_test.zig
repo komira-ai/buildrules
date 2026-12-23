@@ -1,9 +1,10 @@
 //! job-build: `buildrules job-build` runs the target job (engine/job/target_job.zig, whose own tests hold what the job does) over a tree
 //! and a store directory: the usage lists it; a target of writes is built (exit 0, `built`), then found (`hit`), with the cutoff against a
-//! trunk's digest; a target with a dynamic step is built, the step run in the job; each flag's refusal is exit 2, as is a key that is not
-//! the target's; a refused build, dynamic steps past --dynamic-max-rounds, a dynamic step that cannot run (each step and action not run
-//! printed), a failed command (its log's digests printed) and an action with no sandbox are exit 1; a call of the store that failed is exit 3, and an
-//! object the store gave that is not one is exit 4.
+//! trunk's digest; with --request its events are written to the request's log; a target with a dynamic step is built, the step run in
+//! the job; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, dynamic steps past
+//! --dynamic-max-rounds, a dynamic step that cannot run (each step and action not run printed), a failed command (its log's digests
+//! printed) and an action with no sandbox are exit 1; a call of the store that failed is exit 3, and an object the store gave that is
+//! not one is exit 4.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -11,6 +12,7 @@ const main = @import("main.zig");
 const job_build = @import("job_build.zig");
 const Ctx = @import("ctx.zig").Ctx;
 const job = @import("job");
+const events = @import("events");
 const tree = @import("query").tree;
 const t = std.testing;
 
@@ -172,6 +174,8 @@ test "job-build: builds a target of writes, then finds it, and says whether it i
     try t.expect(std.mem.startsWith(u8, built.out, "built "));
     // Its one action is a write, run in-process: one action ran.
     try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 1\n"));
+    // With no --request, no event is written.
+    try t.expect(!h.has("store/requests"));
     // A copy: the output is overwritten by the next run.
     const digest = try h.a().dupe(u8, built.out["built ".len..][0..64]);
 
@@ -180,6 +184,21 @@ test "job-build: builds a target of writes, then finds it, and says whether it i
     try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "hit {s} shared\ncutoff yes\n", .{digest}), hit.out);
     const other = h.run(try flags(h.a(), "//p:n", &k.hex, &.{ "--trunk", zeros }));
     try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "hit {s} shared\ncutoff no\n", .{digest}), other.out);
+}
+
+test "job-build: with --request the job writes its events under its key in the request's log, and takes the request's first slot (defect: events written nowhere a reader finds them)" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    const r = h.run(try flags(h.a(), "//p:n", &k.hex, &.{ "--request", "r1" }));
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    // The slot names the stream: the job id is the key's hexadecimal.
+    try t.expectEqualStrings(&k.hex, h.read("store/requests/r1/jobs/0"));
+    try t.expect(!h.has("store/requests/r1/jobs/1"));
+    // The job's start, its one write (in-process: an end and no start) and its finish.
+    for (0..3) |i| try t.expect(h.has(try std.fmt.allocPrint(h.a(), "store/requests/r1/{s}/{d}", .{ &k.hex, i })));
+    try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/requests/r1/{s}/3", .{&k.hex})));
 }
 
 test "job-build: an untrusted job writes its principal's namespace, and says so" {
@@ -207,6 +226,7 @@ test "job-build: each flag's refusal is a usage error" {
         .{ .argv = try flags(h.a(), "//p:n", "12", &.{}), .says = "--key 12: not 64 hexadecimal digits" },
         .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--dynamic-max-rounds", "0" }), .says = "--dynamic-max-rounds 0: not a number of at least 1" },
         .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--dynamic-max-rounds", "many" }), .says = "--dynamic-max-rounds many: not a number of at least 1" },
+        .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--request", "Bad" }), .says = "--request Bad: lowercase letters" },
         .{ .argv = &.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "friend", "--key", zeros }, .says = "--class friend: trusted or untrusted" },
         .{ .argv = &.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "Ci", "--class", "trusted", "--key", zeros }, .says = "--principal Ci: lowercase letters" },
     };
@@ -295,7 +315,8 @@ fn runLost(h: *kit.Harness, c: *Ctx) !u8 {
     var store_dir = try h.tmp.dir.openDir("store", .{});
     defer store_dir.close();
     var forgets: Forgets = .{ .dir = store_dir, .bytes = "lost" };
-    return job_build.runWith(c, (try flags(h.a(), "//p:l", &l.hex, &.{}))[1..], main.version, forgets.sandbox());
+    var counter: Counter = .{};
+    return job_build.runWith(c, (try flags(h.a(), "//p:l", &l.hex, &.{}))[1..], main.version, forgets.sandbox(), counter.clock());
 }
 
 test "job-build: a dynamic step whose file the store lost is exit 1: each step not run and what it waits for, and each action not run; with streams that fail, still exit 1" {
@@ -344,11 +365,12 @@ test "job-build: a command that fails is exit 1, and its log's digests are print
         .{ .status = .{ .signaled = 9 }, .says = "action `cc` was killed by signal 9; its log: stdout " },
         .{ .status = .timed_out, .says = "action `cc` ran out of time; its log: stdout " },
     };
+    var counter: Counter = .{};
     for (cases) |x| {
         var ends: Ends = .{ .status = x.status };
         h.out.clearRetainingCapacity();
         h.err.clearRetainingCapacity();
-        const code = job_build.runWith(&h.ctx, argv, main.version, ends.sandbox());
+        const code = job_build.runWith(&h.ctx, argv, main.version, ends.sandbox(), counter.clock());
         try t.expectEqual(@as(u8, 1), code);
         const err = h.err.written();
         try t.expect(kit.contains(err, x.says));
@@ -356,6 +378,21 @@ test "job-build: a command that fails is exit 1, and its log's digests are print
     }
     try t.expect(!h.has("store/ns/shared/tr"));
 }
+
+/// A clock that is a counter: each read is one microsecond after the last.
+const Counter = struct {
+    us: u64 = 1_000_000,
+
+    fn clock(c: *Counter) events.writer.Clock {
+        return .{ .ctx = c, .now_us = now };
+    }
+
+    fn now(ctx: *anyopaque) u64 {
+        const c: *Counter = @ptrCast(@alignCast(ctx));
+        c.us += 1;
+        return c.us;
+    }
+};
 
 fn sha(bytes: []const u8) [64]u8 {
     var d: [32]u8 = undefined;

@@ -12,13 +12,17 @@
 //!   `Artifact` (artifact.zig); an `attrs.arg` a `ResolvedStringWithMacros`, each of its macros resolved from the providers of the
 //!   target it names (macros.zig); an `attrs.query` value a list of `Dependency`, one per target of the query's result in result order, each with the
 //!   providers `DepProviders` gives for it, the result `Inputs.queries` gives (without it the attribute is refused, and so is a result
-//!   `DepProviders` has no providers for). A value of a kind the analysis does not resolve yet (a source naming a target, a
-//!   `transition_dep`, a plugin dependency) is refused naming the attribute, the target and the kind.
+//!   `DepProviders` has no providers for); an `attrs.plugin_dep` value the `TargetLabel` of its target (Buck2's). A value of a kind
+//!   the analysis does not resolve yet (a source naming a target, a `transition_dep`) is refused naming the attribute, the target and
+//!   the kind.
 //! - `ctx.label`: the target's `Label`.
 //! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
 //!   whose one attribute is `declare_output` (outputs.zig).
-//! - `ctx.plugins`: `AnalysisPlugins`, empty: the engine has no plugin kind yet, so indexing it is refused (``The rule did not
-//!   declare that it uses plugins of kind <index>``) and `in` is false.
+//! - `ctx.plugins`: `AnalysisPlugins`, written `<ctx.plugins>` (Buck2's): for each plugin kind the rule uses (`uses_plugins`), the list
+//!   of a `Dependency` for each plugin of that kind engine/config configured for the target (`Node.uses`), its providers read from
+//!   `DepProviders`. `ctx.plugins[K]` is that list, refused for a kind the rule does not use (``The rule did not declare that it uses
+//!   plugins of kind <name>``); `K in ctx.plugins` whether the rule uses it. A value that is not a plugin kind is refused by both
+//!   (``Expected a plugin kind, got a <repr>``), and so is a kind no global names yet (engine/rule's plugins.zig).
 //!
 //! What the implementation returned is first given to `Inputs.promises` when the caller gives one (engine/anon runs the anon targets the
 //! analysis asked for there, and resolves its promises), and the value that gives is read as its providers.
@@ -39,6 +43,7 @@ const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
 const attrs = @import("attrs");
 const config = @import("config");
+const rule = @import("rule");
 const labels = @import("labels");
 const collection = @import("collection.zig");
 const label = @import("label.zig");
@@ -161,7 +166,7 @@ const job_kind: eval.value.HostKind = .{ .name = "Analysis", .repr = writeShown,
 /// The text a host value with no other state points at, its repr.
 const Shown = struct { text: []const u8 };
 
-/// The repr of a host value that points at a `Shown`: the analysis and `ctx.plugins`.
+/// The repr of a host value that points at a `Shown`: the analysis.
 fn writeShown(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const shown: *const Shown = @ptrCast(@alignCast(ptr));
     return w.writeAll(shown.text);
@@ -227,18 +232,67 @@ fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
     return &.{ "actions", "attrs", "label", "plugins" };
 }
 
-const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writeShown, .index = pluginsIndex, .contains = pluginsContains };
-const no_plugins: Shown = .{ .text = "<ctx.plugins>" };
+/// `ctx.plugins`: for each kind the rule uses, the list of its plugins' dependencies.
+pub const Plugins = struct {
+    kinds: []const Used = &.{},
 
-/// `ctx.plugins` with no plugin: what an analysis has, and an anon target's (engine/anon), as Buck2 gives one none.
+    pub const Used = struct { kind: attrs.types.PluginKind, deps: Value };
+
+    /// The list of `kind`, or null when the rule does not use it.
+    fn get(p: *const Plugins, kind: attrs.types.PluginKind) ?Value {
+        for (p.kinds) |u| if (u.kind.eql(kind)) return u.deps;
+        return null;
+    }
+};
+
+const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writePlugins, .index = pluginsIndex, .contains = pluginsContains, .freeze = freezePlugins };
+const no_plugins: Plugins = .{};
+
+/// `ctx.plugins` with no plugin kind: an anon target's (engine/anon), as Buck2 gives one none.
 pub const plugins: Value = .{ .host = .{ .kind = &plugins_kind, .ptr = &no_plugins } };
 
-fn pluginsIndex(ev: *Eval, _: *const anyopaque, index: Value) Error!Value {
-    return ev.fail("The rule did not declare that it uses plugins of kind {}", &.{.{ .v = index }});
+fn pluginsOf(ptr: *const anyopaque) *const Plugins {
+    return @ptrCast(@alignCast(ptr));
 }
 
-fn pluginsContains(_: *Eval, _: *const anyopaque, _: Value) Error!bool {
-    return false;
+fn writePlugins(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll("<ctx.plugins>");
+}
+
+fn freezePlugins(ptr: *const anyopaque) void {
+    for (pluginsOf(ptr).kinds) |u| eval.value.freeze(u.deps);
+}
+
+/// The plugin kind `v` is, refused when it is not one (Buck2's `plugin_kind_from_value`).
+fn pluginKind(ev: *Eval, v: Value) Error!attrs.types.PluginKind {
+    return try rule.plugins.kindOf(ev, v) orelse ev.fail("Expected a plugin kind, got a {}", &.{.{ .v = v }});
+}
+
+fn pluginsIndex(ev: *Eval, ptr: *const anyopaque, index: Value) Error!Value {
+    const kind = try pluginKind(ev, index);
+    return pluginsOf(ptr).get(kind) orelse ev.fail("The rule did not declare that it uses plugins of kind {}", &.{.{ .s = kind.name }});
+}
+
+fn pluginsContains(ev: *Eval, ptr: *const anyopaque, v: Value) Error!bool {
+    return pluginsOf(ptr).get(try pluginKind(ev, v)) != null;
+}
+
+/// The `ctx.plugins` of `in.node`: for each kind its rule uses, a `Dependency` of each of its plugins.
+fn pluginsValue(ev: *Eval, in: Inputs) Error!Value {
+    const uses = in.node.uses;
+    if (uses.len == 0) return plugins;
+    const kinds = try ev.arena.alloc(Plugins.Used, uses.len);
+    for (uses, kinds) |u, *k| {
+        const l = try eval.ops.newList(ev, u.deps.len);
+        for (u.deps) |d| {
+            const c = try in.deps.get(in.deps.ctx, d.label) orelse return missing(ev, d.label);
+            l.items.appendAssumeCapacity(try collection.dependency(ev.arena, d.label, c));
+        }
+        k.* = .{ .kind = u.kind, .deps = .{ .list = l } };
+    }
+    const p = try ev.arena.create(Plugins);
+    p.* = .{ .kinds = kinds };
+    return .{ .host = .{ .kind = &plugins_kind, .ptr = p } };
 }
 
 /// The `ctx` of the analysis of `in.node`, which declares its outputs into `outs`.
@@ -258,7 +312,7 @@ fn context(ev: *Eval, in: Inputs, outs: *outputs.Outputs) Error!Value {
         .label = try label.make(ev.arena, .providers, n.label),
         .attrs = .{ .structure = s },
         .actions = in.actions orelse try outputs.handle(ev.arena, outs),
-        .plugins = plugins,
+        .plugins = try pluginsValue(ev, in),
     };
     return .{ .host = .{ .kind = &context_kind, .ptr = c } };
 }
@@ -304,6 +358,7 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, compatible: bool, v: NodeVal
         .one_of => |o| return resolve(ev, in, name, compatible, o.value.*),
         .dep => |d| return dependency(ev, in, d),
         .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
+        .plugin_dep => |l| return label.make(ev.arena, .target, .{ .label = l.label, .cfg = in.node.label.cfg }),
         .source_file => |s| return artifact.source(ev.arena, s.*),
         .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps, .query = macroQuery, .anon_target_compatible = compatible }),
         .query => |q| return queryAttr(ev, in, name, q),

@@ -4,7 +4,8 @@
 //!
 //! A caller makes one `Actions` for an analysis, over the outputs the analysis declares (analysis/outputs.zig), and gives the analysis
 //! its value (`value`, as `Inputs.actions`), its outputs (`Inputs.outputs`) and its hook (`finishHook`, as `Inputs.finish`). Its methods
-//! are `declare_output` (outputs.zig) and the actions of write.zig, copy.zig, download.zig and run.zig.
+//! are `declare_output` (outputs.zig), `artifact_tag` (a new artifact tag, analysis/tag.zig, numbered from 0 in the analysis or the
+//! dynamic step that makes it), and the actions of write.zig, copy.zig, download.zig and run.zig.
 //!
 //! **An action's output** (`output`, Buck2's `get_or_declare_output`) is given as a string, which declares a new output of that name
 //! (with the type the action makes, and `has_content_based_path` as given, true when not), or as the `Artifact` or the `OutputArtifact`
@@ -67,6 +68,8 @@ pub const Actions = struct {
     records: []const record.Record = &.{},
     /// The methods a later module adds (see the file comment), or null.
     extension: ?Extension = null,
+    /// The number of artifact tags made through it (`artifact_tag`).
+    tags: u32 = 0,
 
     /// The actions of the analysis that declares into `outputs`, made in `a`.
     pub fn make(a: Allocator, outputs: *analysis.Outputs, options: Options) Allocator.Error!*Actions {
@@ -282,6 +285,7 @@ fn writeActions(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
 }
 
 const methods = [_]eval.value.Builtin{
+    .{ .name = "artifact_tag", .call = artifactTag },
     .{ .name = "cas_artifact", .call = download.casArtifact },
     .{ .name = "copied_dir", .call = copy.copiedDir },
     .{ .name = "copy_dir", .call = copy.copyDir },
@@ -329,4 +333,13 @@ pub fn self(v: ?Value) *Actions {
 
 fn declareOutput(ev: *Eval, this: ?Value, args: Args) Error!Value {
     return analysis.outputs.declareOutput(ev, self(this).outputs, args);
+}
+
+/// `ctx.actions.artifact_tag()`: a new tag, its owner the analysis's (and its dynamic step's, when it is one).
+fn artifactTag(ev: *Eval, this: ?Value, args: Args) Error!Value {
+    try args.count(ev, "artifact_tag", 0, 0);
+    const x = self(this);
+    const owner = if (x.outputs.under.len == 0) x.outputs.owner.text else try std.mem.concat(ev.arena, u8, &.{ x.outputs.owner.text, "/", x.outputs.under });
+    defer x.tags += 1;
+    return analysis.tag.make(ev.arena, owner, x.tags);
 }

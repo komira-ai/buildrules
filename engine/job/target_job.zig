@@ -19,8 +19,8 @@
 //!    deferred until the step ran.
 //! 7. **Dynamic steps.** The job then runs the target's dynamic steps (engine/dynamic), a second analysis inside the same job, in rounds:
 //!    each round runs every action that can run, then, in the order of their numbers, each step not yet run, given the bytes of what it
-//!    reads (action_inputs.zig's `content`). A step whose inputs are not made yet waits for a later round; a round counts when a step ran. The actions a step registers join
-//!    the target's, and the steps it registers wait for the next round. A step runs its own function, the one the record of the step
+//!    reads (action_inputs.zig's `content`). A step whose inputs are not made yet waits for a later round; a round counts when a step
+//!    ran. The actions a step registers join the target's, and the steps it registers wait for the next round. A step runs its own function, the one the record of the step
 //!    (`dynamic.Pending`) holds, from the module this job loaded and analysed the target in, with the values the record captured.
 //!    - A step whose analysis fails refuses the job (`Refusal.analysis`), naming the step.
 //!    - More than `Inputs.max_rounds` rounds (`--dynamic-max-rounds`) refuses the job (`Refusal.dynamic_rounds`), naming the steps not
@@ -38,6 +38,12 @@
 //!
 //! **Early cutoff.** Given the digest of the record of the same target at the trunk's base (`Inputs.trunk`), the job says whether its result
 //! is the same bytes (`cutoff`): when it is, the keys of the targets that depend on it are the same as at the trunk.
+//!
+//! **Events.** Given a stream (`Inputs.events`, engine/events), the job writes what happens to it: its start, a hit of its result record,
+//! each action found in the cache, started (a process asked of the sandbox), ended (with how long it ran and how it ended) or failed (with
+//! the digests of its log), the round of dynamic steps in which none could run (a pending job: its number, the steps not run and the
+//! actions that wait for them), and how the job finished, with the record's digest and outputs or the reason it was refused. A job that
+//! ends in an error writes no finish. An error of the store while an event is written is the store's, as any other.
 //!
 //! **Errors.** What the job refuses is an outcome (`Outcome.refused`, its kind and a message naming the target and what was refused). An
 //! error of a sandbox is `error.SandboxFailed`; any other error but `error.OutOfMemory` is the store's, unchanged. `Failure.step` names
@@ -64,6 +70,8 @@ const dynamic = @import("dynamic");
 const executor = @import("executor.zig");
 const action_inputs = @import("action_inputs.zig");
 const store_watch = @import("store_watch.zig");
+const events = @import("events");
+const evt = events.record;
 
 pub const Digest = key.Digest;
 pub const Principal = records.Principal;
@@ -126,6 +134,8 @@ pub const Inputs = struct {
     /// The most rounds of dynamic steps the job runs (step 7 of the file comment): what `--dynamic-max-rounds` sets, which takes 1 or
     /// more. With 0 a target with a step is refused.
     max_rounds: u32 = default_max_rounds,
+    /// The stream the job writes its events to (the file comment); with none, it writes no event.
+    events: ?*events.Writer = null,
 };
 
 /// The rounds of dynamic steps a job runs at most when its caller sets none. A round runs each step whose inputs are made, so a target
@@ -239,17 +249,50 @@ pub const Failure = struct {
 pub fn run(a: Allocator, in: Inputs, failure: *Failure) anyerror!Outcome {
     const ns = in.who.namespace();
     failure.* = .{ .step = "probe" };
-    if (try records.get_target_result(a, in.store, ns, .{ .digest = in.expected, .final = true })) |h| return .{ .hit = .{
-        .digest = h.digest,
-        .namespace = h.namespace,
-        .record = h.record,
-        .cutoff = cutoffOf(in.trunk, h.digest),
-    } };
+    try emit(a, in.events, .{ .job_start = .{
+        .target = in.target,
+        .platform = in.platform,
+        .key = in.expected,
+        .principal = in.who.principal.name,
+        .trusted = in.who.class == .trusted,
+    } });
+    if (try records.get_target_result(a, in.store, ns, .{ .digest = in.expected, .final = true })) |h| {
+        try emit(a, in.events, .{ .target_hit = .{ .result = h.digest, .namespace = try namespaceText(a, h.namespace) } });
+        try emit(a, in.events, .{ .finish = .{ .outcome = .hit, .label = in.target, .result = h.digest, .outputs = h.record.outputs } });
+        return .{ .hit = .{
+            .digest = h.digest,
+            .namespace = h.namespace,
+            .record = h.record,
+            .cutoff = cutoffOf(in.trunk, h.digest),
+        } };
+    }
     var j: Job = .{ .a = a, .in = in, .ns = ns, .failure = failure };
     return j.build() catch |e| switch (e) {
-        error.JobRefused => .{ .refused = j.refused },
+        error.JobRefused => {
+            try emit(a, in.events, .{ .finish = .{ .outcome = .refused, .label = j.target, .message = j.refused.message } });
+            return .{ .refused = j.refused };
+        },
         else => return e,
     };
+}
+
+/// Writes `b` to `w`, when the job has a stream.
+fn emit(a: Allocator, w: ?*events.Writer, b: evt.Body) anyerror!void {
+    const x = w orelse return;
+    try x.emit(a, b);
+}
+
+/// `shared`, or `private/<principal>`.
+fn namespaceText(a: Allocator, ns: Namespace) Allocator.Error![]const u8 {
+    return switch (ns) {
+        .shared => "shared",
+        .private => |p| std.fmt.allocPrint(a, "private/{s}", .{p.name}),
+    };
+}
+
+/// The action of `r`, as an event names it.
+fn eventAction(r: record.Record) evt.Action {
+    return .{ .category = r.category, .identifier = r.identifier orelse "" };
 }
 
 /// The target's final key at the tree, as the job makes it (steps 2 to 5 of the file comment): what a caller hands the job as
@@ -298,6 +341,8 @@ const Job = struct {
     rules: *rules_toml.Rules = undefined,
     resolver: *labels.Resolver = undefined,
     deps: []const Dep = &.{},
+    /// How long the last action that ran a process ran, as its sandbox measured it.
+    duration_us: u64 = 0,
 
     fn refuse(j: *Job, kind: Refusal, comptime fmt: []const u8, args: anytype) (Allocator.Error || error{JobRefused}) {
         j.refused = .{ .kind = kind, .message = try std.fmt.allocPrint(j.a, fmt, args) };
@@ -381,7 +426,17 @@ const Job = struct {
                 rounds += @intFromBool(stepped);
             }
             // Nothing ran: no later round runs anything either.
-            if (!stepped and w.executed == before) return .{ .pending = try j.pendingOf(&w, p) };
+            if (!stepped and w.executed == before) {
+                const pend = try j.pendingOf(&w, p);
+                try emit(a, j.in.events, .{ .dynamic_round = .{ .round = rounds + 1, .steps = pend.steps.len, .deferred = pend.deferred.len } });
+                try emit(a, j.in.events, .{ .finish = .{
+                    .outcome = .pending,
+                    .label = j.target,
+                    .ran = w.ran,
+                    .message = try std.fmt.allocPrint(a, "{d} dynamic steps have not run; {d} actions wait for them", .{ pend.steps.len, pend.deferred.len }),
+                } });
+                return .{ .pending = pend };
+            }
         }
 
         j.failure.step = "result";
@@ -421,6 +476,7 @@ const Job = struct {
             }
         }
         built.cutoff = cutoffOf(j.in.trunk, built.digest);
+        try emit(a, j.in.events, .{ .finish = .{ .outcome = .built, .label = built.label, .result = built.digest, .ran = w.ran, .outputs = built.record.outputs } });
         return .{ .built = built };
     }
 
@@ -448,17 +504,26 @@ const Job = struct {
                 else => return e,
             };
             w.executed += 1;
+            const act = eventAction(r);
             switch (try j.execute(.{ .record = r, .inputs = ins, .platform = j.in.platform_properties })) {
                 .hit => |h| {
                     w.done[i] = h.outputs;
                     try w.keys.append(a, h.key.digest);
+                    try emit(a, j.in.events, .{ .action_hit = .{ .action = act, .key = h.key.digest } });
                 },
                 .ran => |x| {
                     w.done[i] = x.outputs;
                     try w.keys.append(a, x.key.digest);
                     w.ran += 1;
+                    try emit(a, j.in.events, .{ .action_end = .{ .action = act, .key = x.key.digest, .duration_us = j.duration_us, .status = .{ .exited = 0 } } });
                 },
-                .failed => |f| return .{ .failed = .{ .action = try nameOf(a, r), .status = f.status, .stdout = f.stdout, .stderr = f.stderr } },
+                .failed => |f| {
+                    const st = statusOf(f.status);
+                    try emit(a, j.in.events, .{ .action_end = .{ .action = act, .key = f.key.digest, .duration_us = j.duration_us, .status = st } });
+                    try emit(a, j.in.events, .{ .failure = .{ .action = act, .status = st, .stdout = f.stdout, .stderr = f.stderr } });
+                    try emit(a, j.in.events, .{ .finish = .{ .outcome = .failed, .label = j.target, .ran = w.ran } });
+                    return .{ .failed = .{ .action = try nameOf(a, r), .status = f.status, .stdout = f.stdout, .stderr = f.stderr } };
+                },
             }
         }
         return .{ .plan = p };
@@ -615,11 +680,14 @@ const Job = struct {
     /// Runs `act` through the executor in the job's sandbox and namespace. An error of the sandbox is `error.SandboxFailed`; an error of
     /// the store is given unchanged; any other error is the executor's refusal of the action, which refuses the job.
     fn execute(j: *Job, act: executor.Action) anyerror!executor.Outcome {
-        var sandbox: Watch = .{ .inner = j.in.sandbox };
+        var sandbox: Watch = .{ .inner = j.in.sandbox, .a = j.a, .events = j.in.events, .action = eventAction(act.record) };
         var s: store_watch.StoreWatch = .{ .inner = j.in.store };
         var ef: executor.Failure = .{};
+        defer j.duration_us = sandbox.duration_us;
         return executor.execute(j.a, act, s.store(), j.ns, sandbox.sandbox(), j.in.executor, &ef) catch |e| {
             if (e == error.OutOfMemory) return e;
+            // The event of the action's start was not written: the store's error, unchanged.
+            if (sandbox.event_failed) return e;
             if (sandbox.err != null) {
                 j.failure.action = ef.action;
                 return error.SandboxFailed;
@@ -694,10 +762,18 @@ fn waitsOf(a: Allocator, x: dynamic.steps.Waiting) Allocator.Error![]const u8 {
     };
 }
 
-/// A sandbox that remembers the error its inner sandbox gave.
+/// A sandbox that remembers the error its inner sandbox gave and how long its first run took, and writes the event of the action's start
+/// before its first run.
 const Watch = struct {
     inner: executor.Sandbox,
+    a: Allocator,
+    events: ?*events.Writer,
+    action: evt.Action,
     err: ?anyerror = null,
+    /// Whether writing the event of the start failed: that error is the store's, not the sandbox's.
+    event_failed: bool = false,
+    runs: usize = 0,
+    duration_us: u64 = 0,
 
     fn sandbox(w: *Watch) executor.Sandbox {
         return .{ .ctx = w, .vtable = &vtable };
@@ -707,12 +783,29 @@ const Watch = struct {
 
     fn runIn(ctx: *anyopaque, a: Allocator, req: executor.Request) anyerror!executor.Finished {
         const w: *Watch = @ptrCast(@alignCast(ctx));
-        return w.inner.run(a, req) catch |e| {
+        const first = w.runs == 0;
+        w.runs += 1;
+        if (first) emit(w.a, w.events, .{ .action_start = w.action }) catch |e| {
+            w.event_failed = true;
+            return e;
+        };
+        const done = w.inner.run(a, req) catch |e| {
             w.err = e;
             return e;
         };
+        if (first) w.duration_us = done.duration_us;
+        return done;
     }
 };
+
+/// The executor's status as an event has it.
+fn statusOf(s: executor.Status) evt.Status {
+    return switch (s) {
+        .exited => |c| .{ .exited = c },
+        .signaled => |c| .{ .signaled = c },
+        .timed_out => .timed_out,
+    };
+}
 
 /// The category of `r`, and its identifier after a space when it has one.
 fn nameOf(a: Allocator, r: record.Record) Allocator.Error![]const u8 {

@@ -363,12 +363,17 @@ pub const Eval = struct {
             .index2 => |x| {
                 // `dict[K, V]` and `tuple[A, B]` are types as values (`field(dict[str, int])`); any other `a[b, c]` is refused.
                 const object = try ev.eval(x.object);
-                if (object == .builtin) if (object.builtin.as_type) |t| {
+                const base: ?*const types.Type = switch (object) {
+                    .builtin => |b| b.as_type,
+                    .type => |t| t,
+                    else => null,
+                };
+                if (base) |t| {
                     const pair = try ev.arena.alloc(Value, 2);
                     pair[0] = try ev.eval(x.first);
                     pair[1] = try ev.eval(x.second);
                     if (try types.appliedValue(ev, t, .{ .tuple = pair })) |a| return .{ .type = a };
-                };
+                }
                 return ev.fail("an index of two expressions is only a type", &.{});
             },
             .slice => |x| {

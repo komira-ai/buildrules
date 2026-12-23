@@ -258,7 +258,11 @@ pub const Fixture = struct {
 /// `id`, made where it is called, asserting those (artifact.zig, `promiseValue`); `test_fulfil(p, artifact)`, the promise of `p`
 /// fulfilled with `artifact` (`fulfil`), then None; `test_check(p, short_path = None, content_based = False, source = False)`, the
 /// artifact the promise of `p` was fulfilled with checked (`check`), then None; and `test_anon(output, digits)`, the analysis that owns
-/// `output` made an anon target's, whose digits are `digits` (`Owner.anon`), then None.
+/// `output` made an anon target's, whose digits are `digits` (`Owner.anon`), then None; `test_tag(n)`, the artifact tag number `n` of
+/// `root//pkg:t` (tag.zig, `make`); and `test_tags(x)`, the tags render.zig gives each input and output of `x`, a list of strings
+/// `in <path>: <n> ...` for the inputs, then `out <path>: <n> ...` for the outputs, each tag written by its number; and
+/// `test_clash(x, watch)`, a walk of `x` that watches the tags of the list `watch` as a run's dep files do (cmd_args.zig, `clashOf`):
+/// None, or `[<the input>, "<n>", "<n>"]` for the first input met with two of them at once, with the numbers of those two.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -279,6 +283,9 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_fulfil", .value = .{ .builtin = &b_test_fulfil } },
         .{ .name = "test_check", .value = .{ .builtin = &b_test_check } },
         .{ .name = "test_anon", .value = .{ .builtin = &b_test_anon } },
+        .{ .name = "test_tag", .value = .{ .builtin = &b_test_tag } },
+        .{ .name = "test_tags", .value = .{ .builtin = &b_test_tags } },
+        .{ .name = "test_clash", .value = .{ .builtin = &b_test_clash } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -616,6 +623,46 @@ fn renderArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args
         .values = try ev.arena.dupe(eval.value.Value, &.{ try stringList(ev, r.argv), .{ .list = vars }, try paths.of(ev, r.inputs), .{ .list = needs }, try paths.of(ev, r.outputs), try paths.of(ev, r.hidden) }),
     };
     return .{ .structure = s };
+}
+
+const b_test_tag: eval.value.Builtin = .{ .name = "test_tag", .call = testTag };
+const b_test_tags: eval.value.Builtin = .{ .name = "test_tags", .call = testTags };
+const b_test_clash: eval.value.Builtin = .{ .name = "test_clash", .call = testClash };
+
+fn testClash(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_clash", 2, 2);
+    const items = args.positional[1].list.items.items;
+    const watch = try ev.arena.alloc(*const analysis.tag.Tag, items.len);
+    for (items, watch) |v, *w| w.* = analysis.tag.Tag.fromValue(v) orelse return ev.fail("test_clash: {} is no tag", &.{.{ .v = v }});
+    var c: analysis.cmd_args.Collected = .{ .watch = watch };
+    try analysis.cmd_args.walk(ev, args.positional[0], &c);
+    const clash = c.clash orelse return .none;
+    const l = try eval.ops.newList(ev, 3);
+    l.items.appendAssumeCapacity(clash.artifact.toValue());
+    for (clash.tags) |g| l.items.appendAssumeCapacity(.{ .string = try std.fmt.allocPrint(ev.arena, "{d}", .{g.index}) });
+    return .{ .list = l };
+}
+
+fn testTag(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_tag", 1, 1);
+    return analysis.tag.make(ev.arena, "root//pkg:t", @intCast(args.positional[0].int.small));
+}
+
+fn testTags(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_tags", 1, 1);
+    const r = try analysis.render.render(ev, args.positional[0], &.{}, resolver);
+    const l = try eval.ops.newList(ev, r.inputs.len + r.outputs.len);
+    const line = struct {
+        fn of(e: *eval.interp.Eval, lead: []const u8, path: []const u8, tags: []const *const analysis.tag.Tag) eval.interp.Error!eval.value.Value {
+            var out: std.Io.Writer.Allocating = .init(e.arena);
+            out.writer.print("{s} {s}:", .{ lead, path }) catch return error.OutOfMemory;
+            for (tags) |g| out.writer.print(" {d}", .{g.index}) catch return error.OutOfMemory;
+            return .{ .string = out.written() };
+        }
+    };
+    for (r.inputs) |x| l.items.appendAssumeCapacity(try line.of(ev, "in", x.path, x.tags));
+    for (r.outputs) |x| l.items.appendAssumeCapacity(try line.of(ev, "out", x.path, x.tags));
+    return .{ .list = l };
 }
 
 fn makeInputs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {

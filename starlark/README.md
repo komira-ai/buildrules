@@ -180,6 +180,7 @@ comprehensions, freezing, `load` and type annotations checked at run time. `star
 | `loader.zig` | The host's interface: the `Loader` that reads a file by its path, the dialect and injected globals of each type of file, and the module string of a `load` resolved to a path |
 | `module.zig` | The session: modules, `load`, freezing at the end of a module, and errors rendered as starlark-rust renders them |
 | `builtins.zig` | The universe: the constants, the types and starlark-rust's global functions |
+| `extra.zig` | The library extensions of starlark-rust that Buck2 turns on beyond those above: `filter`, `map` and `namespace` |
 | `methods.zig` | The methods of a value's type, found by name (`x.name`) and listed (`dir(x)`) |
 | `record.zig` | `record()`, `field()`, a record type called, and the fields of a record; the naming of a record or enum type by the global it is first assigned to |
 | `enums.zig` | `enum()`, an enum type called, indexed and iterated, `values()`, and the `index` and `value` of an enum value |
@@ -269,7 +270,9 @@ In a dialect whose types are enabled (`bzl`), annotations are checked when the p
 - an annotated assignment's annotation when the value is assigned.
 
 The types are `int`, `str`, `bool`, `float`, `None`, `list[T]`, `dict[K, V]`, `tuple` (also `tuple[A, B]` and `tuple[T, ...]`),
-`struct`, `A | B` (so `T | None` is an optional), `typing.Any` and `typing.Callable`. A host type, such as a record, an enum or a
+`set[T]`, `range`, `struct`, `A | B` (so `T | None` is an optional), `typing.Any`, `typing.Never`, `typing.Iterable[T]` and
+`typing.Callable` (written `typing.Callable[[A, B], R]` too; the parameters and the result are not checked). `list[(A, B)]` is a list of
+the tuple type `tuple[A, B]`, and a type indexed when the program runs (`S = set[str]`) is the type the annotation would be. A host type, such as a record, an enum or a
 value whose host kind names a type (`HostKind.as_type`), is a `Custom` type: a name and a test of a value. The failure names the value, its type, the annotation and the parameter, in starlark-rust's words:
 ``Value `1` of type `int` does not match the type annotation `str` for argument `x` ``.
 
@@ -354,6 +357,7 @@ table are in `tests/README.md`. One test program per scenario, each asserting ex
 | `//starlark/eval:defaults_unit` | a default evaluated once, when the `def` runs, and shared by every call |
 | `//starlark/eval:enums_unit` | enum types and values: calls, indexes, iteration, `values()`, attributes, naming and identity, annotations and `isinstance`, hashing and `repr`, and each refusal |
 | `//starlark/eval:equality_unit` | the hash and equality of `1`, `1.0` and `True`, NaN, cycles, duplicate dict-literal keys, and the equality and ordering of every kind of value |
+| `//starlark/eval:extensions_unit` | `filter`, `map` and `namespace`, and the types `set[T]`, `range`, `typing.Never`, `typing.Iterable[T]`, `typing.Callable[[A], R]` and `list[(A, B)]`, in annotations and indexed when the program runs, with each refusal |
 | `//starlark/eval:float_unit` | floats written by `str`, `%e`, `%f` and `%g`, and read by `float(x)`, with each refused text |
 | `//starlark/eval:frozen_unit` | a loaded module's values refuse mutation; a list or dict refuses it while iterated |
 | `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |

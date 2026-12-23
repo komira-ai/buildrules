@@ -19,6 +19,7 @@ _SRCS = [
 ]
 
 _DEPS = [
+    "//engine/analyze:analyze",
     "//engine/config:config",
     "//engine/cquery:cquery",
     "//engine/rule:rule",
@@ -29,18 +30,21 @@ _DEPS = [
 _GROUPS = [
     "analysis",
     "audit",
+    "build",
     "cells",
     "cfg_constructor",
     "configurations",
     "cquery",
     "ctargets_command",
     "external_cells",
+    "incremental_api",
     "interpreter",
     "query",
     "target_graph",
     "targets_command",
     "transition",
     "transitive_sets",
+    "validation",
 ]
 
 # One test target per part. Each is given the files of Buck2 and every group's tables at their paths below BUILDRULES_TEST_WORK.

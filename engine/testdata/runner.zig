@@ -286,6 +286,8 @@ fn judged(a: Allocator, o: Options, p: Prepared, repo: tree.Tree, command: engin
     var out: Writer.Allocating = .init(a);
     var err: Writer.Allocating = .init(a);
     const code = o.engine.run(o.gpa, repo, command, &out.writer, &err.writer);
+    // A build the engine would have to run an action for is not run: what it would have given is not known, whatever the case expects.
+    if (command.verb == .build and code == engine.exit_actions) return try std.fmt.allocPrint(a, "the build runs an action, which the engine does not run over a tree: {s}", .{std.mem.trimRight(u8, err.written(), "\n")});
     return verdict.judge(a, p.case, .{ .exit = code, .stdout = out.written(), .stderr = err.written() }, p.golden);
 }
 

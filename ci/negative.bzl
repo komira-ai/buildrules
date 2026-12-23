@@ -16,6 +16,7 @@ load(":native_macos.bzl", "native_macos_problems")
 load(":system_libs.bzl", "system_libs_problems")
 load(":build_setting.bzl", "setting_problems")
 load(":docs_site.bzl", "docs_site_problems")
+load(":mojo_target_cpu.bzl", "target_cpu_problems")
 load(":mojo_versions.bzl", "versions_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
 load("//examples/mojo/member_native:buildrules.mojo.lock.bzl", MEMBER_NATIVE_GRAPH = "GRAPH")
@@ -48,6 +49,8 @@ CASES = [
     ("//ci/negative:mojo_unit_linking_a_cxx_archive_without_cxx_in_its_link", PLATFORM, "links a native library with C++ sources, and the link of the unit is []: `c++` must be in it"),
     ("//ci/negative:mojo_instrumented_link_of_a_cxx_archive_without_cxx_in_its_link", PLATFORM, "links a native library with C++ sources, and the link of the unit is []: `c++` must be in it"),
     ("//ci/negative:mojo_conda_of_a_cxx_archive_without_cxx_in_its_link", PLATFORM, "links a native library with C++ sources, and the link of the unit is []: `c++` must be in it"),
+    # The unit of a test given no CPU is refused: `mojo build` without `--target-cpu` compiles for the CPU of the worker (rules/mojo/unit.bzl, `check_target_cpu`).
+    ("//ci/negative:mojo_unit_of_a_test_without_a_target_cpu", PLATFORM, "a test compile must name its CPU once, as `--target-cpu <cpu>`, and is given []"),
     # A program of `[targets] bins` whose path leaves the package's directory is refused by the `:conda` that would stage it (rules/mojo/pack.bzl, `workspace_tree`).
     ("//ci/negative:mojo_conda_of_a_program_leaving_the_package", PLATFORM, "mojo_conda: the program ../elsewhere/hello.mojo of the package at examples/mojo/registry/conda_bins leaves the package directory"),
     ("//ci/negative:mojo_test_run_with_a_zero_hang_limit", PLATFORM, "test_hang_limit_s 0 is not a positive whole number of seconds"),
@@ -125,6 +128,7 @@ def negative_problems(ctx):
         elif reason not in str(got.unwrap_err()):
             problems.append("{} is red on {}, but not for the reason it carries (expected \"{}\"): {}".format(label, platform, reason, str(got.unwrap_err())))
     problems += setting_problems(ctx)
+    problems += target_cpu_problems(ctx)
     return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx) + docs_site_problems(ctx)
 
 # Coverage fixtures that fail when their actions run, not at analysis (so CASES cannot hold them): built here, each must FAIL and say why. The partner

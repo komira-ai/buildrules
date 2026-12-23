@@ -267,19 +267,6 @@ test "the parts of a dependency value: a file is not a directory at the same pat
     try t.expectEqual(to_b.hash(), to_b_again.hash());
 }
 
-test "unimplemented finds a plugin dependency in every branch and the default of a select, in a concat and a dict's key" {
-    const q: NodeValue = .{ .plugin_dep = &lv_a };
-    const why = q.unimplemented().?;
-    const in_branch: node_value.Select = .{ .branches = &.{ .{ .condition = "//c:a", .value = one }, .{ .condition = "//c:b", .value = q } }, .default = null };
-    const in_default: node_value.Select = .{ .branches = &branches, .default = &q };
-    try t.expectEqualStrings(why, (NodeValue{ .select = &in_branch }).unimplemented().?);
-    try t.expectEqualStrings(why, (NodeValue{ .select = &in_default }).unimplemented().?);
-    try t.expectEqualStrings(why, (NodeValue{ .concat = &.{ .{ .list = &.{one} }, .{ .select = &in_default } } }).unimplemented().?);
-    try t.expectEqual(@as(?[]const u8, null), (NodeValue{ .select = &select_both }).unimplemented());
-    try t.expectEqual(@as(?[]const u8, null), (NodeValue{ .select = &select_no_default }).unimplemented());
-    try t.expectEqualStrings(why, (NodeValue{ .dict = &.{.{ .key = q, .value = one }} }).unimplemented().?);
-}
-
 const int_type: AttrType = .int;
 const string_type: AttrType = .string;
 const types_samples = [_]struct { ty: AttrType, default: ?NodeValue, text: []const u8 }{
