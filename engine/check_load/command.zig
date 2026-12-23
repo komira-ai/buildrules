@@ -80,24 +80,27 @@ fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
         error.TreeFailed => return fail(io, &.{ "cannot read RULES.toml: ", tf.message }),
     };
     var refusal: rules_toml.Refusal = .{};
-    const rules = try a.create(rules_toml.Rules);
-    rules.* = rules_toml.load(a, "RULES.toml", text, &refusal) catch |e| switch (e) {
+    // RULES.toml, the external tree and its mount live as long as the check, which ends in this function.
+    const rules_value = rules_toml.load(a, "RULES.toml", text, &refusal) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidRules => return fail(io, &.{refusal.message}),
     };
+    const rules = &rules_value;
     var lf: labels.Failure = .{};
     const resolver = labels.Resolver.init(a, rules, &lf) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidLabel => return fail(io, &.{lf.message}),
     };
-    var mounts: std.ArrayList(tree.loader.Mount) = .empty;
+    var external: tree.ExternalTree = undefined;
+    var mounts: [1]tree.loader.Mount = undefined;
+    var mounted: usize = 0;
     if (io.cell_tree) |t| {
         const pin = for (rules.external_cells) |*c| {
             if (std.mem.eql(u8, c.name, name)) break c;
         } else return fail(io, &.{ "--cell-dir is given, but `", name, "` is not an external cell of RULES.toml" });
-        const external = try a.create(tree.ExternalTree);
-        external.* = tree.ExternalTree.init(a, t, rules, pin);
-        try mounts.append(a, .{ .cell = name, .tree = external.tree() });
+        external = tree.ExternalTree.init(a, t, rules, pin);
+        mounts[0] = .{ .cell = name, .tree = external.tree() };
+        mounted = 1;
     }
     var r: corpus.Refusal = .{};
     var report = corpus.check(a, .{
@@ -105,7 +108,7 @@ fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
         .rules = rules,
         .resolver = &resolver,
         .repository = io.tree,
-        .external = mounts.items,
+        .external = mounts[0..mounted],
         .cell = name,
         .natives = try corpus.natives(a),
         .machine = io.machine,

@@ -122,9 +122,9 @@ fn cellTree(a: Allocator, o: Options, refusal: *Refusal) Error!Root {
         if (!std.mem.eql(u8, c.name, o.cell)) continue;
         if (!c.external) return .{ .tree = o.repository, .dir = c.path };
         for (o.external) |m| if (std.mem.eql(u8, m.cell, c.name)) return .{ .tree = m.tree, .dir = "" };
-        return refuse(a, refusal, "the external cell `{s}` has no tree mounted", .{c.name});
+        return refuse(a, refusal, &.{ "the external cell `", c.name, "` has no tree mounted" });
     }
-    return refuse(a, refusal, "no cell `{s}` in RULES.toml", .{o.cell});
+    return refuse(a, refusal, &.{ "no cell `", o.cell, "` in RULES.toml" });
 }
 
 /// Appends the `.bzl` files below `dir` of `t`, as paths below `prefix` (the path of `dir` in the cell).
@@ -132,7 +132,7 @@ fn walk(a: Allocator, t: tree.Tree, dir: []const u8, prefix: []const u8, out: *s
     var tf: tree.Failure = .{};
     const entries = t.list(a, dir, &tf) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.TreeFailed => return refuse(a, refusal, "cannot list `{s}`: {s}", .{ dir, tf.message }),
+        error.TreeFailed => return refuse(a, refusal, &.{ "cannot list `", dir, "`: ", tf.message }),
     };
     for (entries) |e| {
         const path = try rule.package.join(a, prefix, e.name);
@@ -185,7 +185,8 @@ fn oneLine(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
     return out;
 }
 
-fn refuse(a: Allocator, refusal: *Refusal, comptime fmt: []const u8, args: anytype) Error {
-    refusal.message = try std.fmt.allocPrint(a, fmt, args);
+/// Refuses with the message `parts`, one after the other.
+fn refuse(a: Allocator, refusal: *Refusal, parts: []const []const u8) Error {
+    refusal.message = try std.mem.concat(a, u8, parts);
     return error.Refused;
 }
