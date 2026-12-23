@@ -83,7 +83,7 @@ pub const cfg_build =
 /// `ExternalRunnerTestInfo` of the shape its `case` names.
 pub const defs_bzl =
     \\def _tool(ctx):
-    \\    exe = ctx.actions.write("tool.sh", "#!/bin/sh\n", is_executable = True)
+    \\    exe = ctx.actions.write("run_tool", "tool\n", is_executable = True)
     \\    return [DefaultInfo(default_output = exe), RunInfo(args = cmd_args(exe))]
     \\tool = rule(impl = _tool, attrs = {})
     \\

@@ -65,7 +65,7 @@ fn run(s: Setup, sc: Scenario, a: Allocator, fail_at: ?usize) anyerror!runner.Ou
         },
         .fails => k.fake.behave = kit.fails,
         .refused_selection => shorts = &.{ "//t:t1", "//t:gone" },
-        .missing => k.m.remove(&ac.blobKey(kit.sha("#!/bin/sh\n"))),
+        .missing => k.m.remove(&ac.blobKey(kit.sha("tool\n"))),
         .refusals => {
             shorts = &.{ "//t:blind", "//t:t2" };
             in.platform_properties = &.{ .{ .key = "os", .value = "a" }, .{ .key = "os", .value = "b" } };

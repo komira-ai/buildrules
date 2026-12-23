@@ -56,7 +56,7 @@ test "runner: the sandbox is handed the rendered command, its environment and in
     _ = try k.report(kit.trusted, &.{"//t:t2"});
     const req = k.fake.last.?;
     try t.expectEqual(@as(usize, 4), req.argv.len);
-    try kit.expectContains(req.argv[0], "tool.sh");
+    try kit.expectContains(req.argv[0], "run_tool");
     try t.expectEqualStrings("t/t2.txt", req.argv[3]);
     try t.expectEqualStrings("MODE", req.env[0].key);
     try t.expectEqual(@as(usize, 3), req.inputs.len);

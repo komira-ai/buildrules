@@ -73,11 +73,11 @@ test "runner failures: an input whose bytes the store lacks refuses the test bef
     var ar = arena();
     defer ar.deinit();
     const k = try kit.Kit.init(ar.allocator(), &kit.files, null);
-    k.m.remove(&ac.blobKey(kit.sha("#!/bin/sh\n")));
+    k.m.remove(&ac.blobKey(kit.sha("tool\n")));
     const rep = try k.report(kit.trusted, &.{"//t:t1"});
     const msg = rep.results[0].outcome.refused;
     try kit.expectContains(msg, "the store lacks the input `");
-    try kit.expectContains(msg, "tool.sh` of its command");
+    try kit.expectContains(msg, "run_tool` of its command");
     try t.expectEqual(@as(usize, 0), k.fake.runs);
 }
 

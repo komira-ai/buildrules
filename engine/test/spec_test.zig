@@ -46,7 +46,7 @@ test "spec: a custom test's command and environment are rendered, and its artifa
     const run = r.payload.run;
     try t.expectEqual(@as(usize, 0), run.exe.len);
     try t.expectEqual(@as(usize, 4), run.arguments.len);
-    try kit.expectContains(run.arguments[0], "tool.sh");
+    try kit.expectContains(run.arguments[0], "run_tool");
     try t.expectEqualStrings("--case", run.arguments[1]);
     try kit.expectContains(run.arguments[2], "t1.case");
     try t.expectEqualStrings("t/t1.txt", run.arguments[3]);
