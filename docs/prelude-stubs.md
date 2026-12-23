@@ -4,7 +4,7 @@ The build engine loads every `.bzl` file of Buck2's prelude (`buildrules check-l
 native of Buck2 the engine does not implement yet. The engine gives each such native to every file as a stub, so the file loads. A call of
 the stub fails with this error:
 
-```
+```text
 `<name>()` is not implemented by the build engine yet (docs/prelude-stubs.md)
 ```
 

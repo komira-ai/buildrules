@@ -8,6 +8,7 @@ const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const corpus = @import("corpus.zig");
+const eval = @import("starlark_eval");
 const t = std.testing;
 
 /// The repository: RULES.toml (the cells `root` and `lib`, `lib` ignored below `lib/skip`, and the external cell `ext` pinned to the tree
@@ -202,5 +203,38 @@ test "check_load: each allocation refused in turn ends the check with OutOfMemor
             try t.expectEqual(@as(usize, 2), report.loaded());
             break;
         }
+    }
+}
+
+test "check_load: joined globals keep the first of a name, add the others, and are sorted by name" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const first = [_]eval.value.Named{ .{ .name = "b", .value = .none }, .{ .name = "a", .value = .{ .bool = true } } };
+    const more = [_]eval.value.Named{ .{ .name = "a", .value = .{ .bool = false } }, .{ .name = "c", .value = .none } };
+    const got = try corpus.joined(arena.allocator(), &first, &more);
+    try t.expectEqual(@as(usize, 3), got.len);
+    for ([_][]const u8{ "a", "b", "c" }, got) |want, g| try t.expectEqualStrings(want, g.name);
+    try t.expectEqual(true, got[0].value.bool);
+}
+
+test "check_load: a refusal whose message cannot be allocated ends the check with OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: Fixture = undefined;
+    try f.init(arena.allocator(), &lib_files, &.{}, "");
+    const o = try f.options(t.allocator, "nope");
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var backing = std.heap.ArenaAllocator.init(t.allocator);
+        defer backing.deinit();
+        var failing = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = i });
+        var r: corpus.Refusal = .{};
+        const e = corpus.check(failing.allocator(), o, null, &r);
+        if (!failing.has_induced_failure) {
+            try t.expectError(error.Refused, e);
+            try t.expectEqualStrings("no cell `nope` in RULES.toml", r.message);
+            break;
+        }
+        try t.expectError(error.OutOfMemory, e);
     }
 }

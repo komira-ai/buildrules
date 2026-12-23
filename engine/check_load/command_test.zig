@@ -6,6 +6,7 @@ const tree = @import("tree");
 const command = @import("command.zig");
 const rule = @import("rule");
 const fx = @import("corpus_test.zig");
+const corpus = @import("corpus.zig");
 const t = std.testing;
 
 const Run = struct { code: u8, out: []const u8, err: []const u8 };
@@ -138,6 +139,49 @@ test "check_load command: each allocation refused in turn ends with `out of memo
             break;
         }
         try t.expectEqual(command.exit_fail, code);
+        if (out.written().len == 0) try t.expectEqualStrings("buildrules: check-load: out of memory\n", err.written());
+    }
+}
+
+test "check_load command: a failure with no place is named by its file, and a writer that runs out fails the report at every length" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = [_]corpus.File{
+        .{ .file = "c//ok.bzl" },
+        .{ .file = "c//x.bzl", .failure = .{ .message = "boom", .place = "c//x.bzl:3:1" } },
+        .{ .file = "c//y.bzl", .failure = .{ .message = "gone", .place = "" } },
+    };
+    // `write` reads the files and the rules of a report, not its session.
+    const report: corpus.Report = .{ .files = &files, .rules = &.{ "a_rule", "b_rule" }, .modules = undefined };
+    const want = try std.fmt.allocPrint(a, "c//ok.bzl: ok\nc//x.bzl:3:1: boom\nc//y.bzl: gone\nloaded 1/3\n{s}\nrules 2: a_rule b_rule\n", .{try stubsLine(a)});
+    var all: std.Io.Writer.Allocating = .init(a);
+    try command.write(&all.writer, &report);
+    try t.expectEqualStrings(want, all.written());
+    for (0..want.len) |n| {
+        const buf = try a.alloc(u8, n);
+        var w: std.Io.Writer = .fixed(buf);
+        try t.expectError(error.WriteFailed, command.write(&w, &report));
+    }
+}
+
+test "check_load command: each allocation refused in turn, with --cell-dir, ends with `out of memory` and exit 1, or the report" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: fx.Fixture = undefined;
+    try f.init(a, &.{}, &ext_files, "");
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = i });
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        const code = command.run(.{ .gpa = failing.allocator(), .out = &out.writer, .err = &err.writer, .tree = f.repo.tree(), .cell_tree = f.ext.tree() }, &.{ "--cell", "ext" });
+        try t.expectEqual(command.exit_fail, code);
+        if (!failing.has_induced_failure) {
+            try t.expect(std.mem.startsWith(u8, out.written(), "ext//a.bzl: ok\next//b.bzl:2:1: "));
+            break;
+        }
         if (out.written().len == 0) try t.expectEqualStrings("buildrules: check-load: out of memory\n", err.written());
     }
 }

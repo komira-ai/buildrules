@@ -82,13 +82,17 @@ pub const Error = error{ OutOfMemory, Refused, PackageFailed };
 /// once. (engine/rule gives every file its own natives and the stubs of those no module implements yet.)
 pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     var n = try analyze.natives(a);
-    const more = (try anon.natives(a)).globals;
-    var globals: std.ArrayList(eval.value.Named) = try .initCapacity(a, n.globals.len + more.len);
-    globals.appendSliceAssumeCapacity(n.globals);
+    n.globals = try joined(a, n.globals, (try anon.natives(a)).globals);
+    return n;
+}
+
+/// The globals of `first`, then each of `more` whose name `first` does not have, sorted by name.
+pub fn joined(a: Allocator, first: []const eval.value.Named, more: []const eval.value.Named) Allocator.Error![]const eval.value.Named {
+    var globals: std.ArrayList(eval.value.Named) = try .initCapacity(a, first.len + more.len);
+    globals.appendSliceAssumeCapacity(first);
     for (more) |g| add(&globals, g);
     std.mem.sort(eval.value.Named, globals.items, {}, byName);
-    n.globals = globals.items;
-    return n;
+    return globals.items;
 }
 
 /// Appends `g` unless a global of its name is there; `globals` has room for it.
