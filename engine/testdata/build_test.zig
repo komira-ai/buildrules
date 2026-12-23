@@ -12,6 +12,7 @@ const job = @import("job");
 const executor = job.executor;
 const graph = @import("buck2_graph").graph;
 const query = @import("query");
+const sandboxes = @import("sandboxes.zig");
 const store = @import("store");
 const ac = store.ac_record;
 
@@ -383,9 +384,6 @@ test "build: every allocation's failure is exit 4, out of memory, or a refusal; 
         try t.expect(code != build.exit_ok);
     } else return error.TestUnexpectedResult;
 }
-
-const sandboxes = @import("sandboxes.zig");
-const store = @import("store");
 
 /// The fake sandbox with one more input than the command declares: `leak` (its path, its bytes), as an executor that gave a command an
 /// undeclared file would.
