@@ -81,8 +81,13 @@ const lib_files = [_][2][]const u8{
 
 /// `check` of `cell`, files listed with their outcome, one line each, then the rules.
 fn outcome(a: Allocator, f: *Fixture, cell: []const u8, order: ?[]const usize) ![]const u8 {
+    return outcomeOf(a, try f.options(t.allocator, cell), order);
+}
+
+/// `check` with the options `o`, written as `outcome` writes it.
+fn outcomeOf(a: Allocator, o: corpus.Options, order: ?[]const usize) ![]const u8 {
     var r: corpus.Refusal = .{};
-    var report = try corpus.check(a, try f.options(t.allocator, cell), order, &r);
+    var report = try corpus.check(a, o, order, &r);
     defer report.deinit();
     var out: std.Io.Writer.Allocating = .init(a);
     for (report.files) |x| {
@@ -222,7 +227,14 @@ test "check_load: a refusal whose message cannot be allocated ends the check wit
     defer arena.deinit();
     var f: Fixture = undefined;
     try f.init(arena.allocator(), &lib_files, &.{}, "");
-    const o = try f.options(t.allocator, "nope");
+    try sweptTo(try f.options(t.allocator, "nope"), error.Refused);
+    var r: corpus.Refusal = .{};
+    try t.expectError(error.Refused, corpus.check(arena.allocator(), try f.options(t.allocator, "nope"), null, &r));
+    try t.expectEqualStrings("no cell `nope` in RULES.toml", r.message);
+}
+
+/// `check` of `o` with each allocation refused in turn: OutOfMemory, until a run with none refused ends with `want`.
+fn sweptTo(o: corpus.Options, want: corpus.Error) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
         var backing = std.heap.ArenaAllocator.init(t.allocator);
@@ -230,11 +242,55 @@ test "check_load: a refusal whose message cannot be allocated ends the check wit
         var failing = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = i });
         var r: corpus.Refusal = .{};
         const e = corpus.check(failing.allocator(), o, null, &r);
-        if (!failing.has_induced_failure) {
-            try t.expectError(error.Refused, e);
-            try t.expectEqualStrings("no cell `nope` in RULES.toml", r.message);
-            break;
-        }
+        if (!failing.has_induced_failure) return t.expectError(want, e);
         try t.expectError(error.OutOfMemory, e);
     }
 }
+
+test "check_load: an external cell with no tree mounted, and one whose tree is not the pinned one, are refused also when the refusal runs out of memory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: Fixture = undefined;
+    try f.init(a, &.{}, &.{.{ "e.bzl", "E = 1\n" }}, "");
+    var o = try f.options(t.allocator, "ext");
+    o.external = &.{};
+    try sweptTo(o, error.Refused);
+    try f.ext.addFile("extra.bzl", "X = 1\n");
+    try sweptTo(try f.options(t.allocator, "ext"), error.Refused);
+}
+
+test "check_load: the tree of an external cell is found among the mounts of other cells, and its files load with each allocation refused in turn" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: Fixture = undefined;
+    try f.init(a, &.{}, &.{ .{ "e.bzl", "E = 1\n" }, .{ "d/f.bzl", "F = 2\n" } }, "");
+    var other = try tree.MemTree.init(a);
+    const mounts = [_]tree.loader.Mount{ .{ .cell = "other", .tree = other.tree() }, f.mounts[0] };
+    var o = try f.options(t.allocator, "ext");
+    o.external = &mounts;
+    try t.expectEqualStrings(
+        \\ext//d/f.bzl: ok
+        \\ext//e.bzl: ok
+        \\loaded 2/2 rules
+    , try outcomeOf(a, o, null));
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var backing = std.heap.ArenaAllocator.init(t.allocator);
+        defer backing.deinit();
+        var failing = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = i });
+        var r: corpus.Refusal = .{};
+        o.gpa = failing.allocator();
+        var report = corpus.check(failing.allocator(), o, null, &r) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        defer report.deinit();
+        if (!failing.has_induced_failure) {
+            try t.expectEqual(@as(usize, 2), report.loaded());
+            break;
+        }
+    }
+}
+

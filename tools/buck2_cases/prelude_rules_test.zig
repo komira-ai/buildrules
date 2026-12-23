@@ -113,6 +113,7 @@ test "Buck2 exiting with an error fails the program with everything it printed, 
         \\
     , .{ buck2, try x.path(a, "work/home"), try x.path(a, "work/roots.pem") }), err);
     try t.expectError(error.FileNotFound, x.tmp.dir.access("out.txt", .{}));
+    try failsAtEveryAllocation(null, "RULE alpha\nexit 3\n", nothing, null);
 }
 
 test "Buck2 printing no RULE line fails the program with everything it printed" {
@@ -132,6 +133,7 @@ test "Buck2 printing no RULE line fails the program with everything it printed" 
         \\
         \\
     , .{ try x.path(a, "work/home"), try x.path(a, "work/roots.pem") }), err);
+    try failsAtEveryAllocation(null, "print('RULE x') # not at the start of the line\n", nothing, null);
 }
 
 test "each argument is required and needs a value, and an unknown argument is refused" {
@@ -148,19 +150,23 @@ test "each argument is required and needs a value, and an unknown argument is re
         const s1, const e1 = try outcome(a, without);
         try t.expectEqual(@as(u8, 1), s1);
         try t.expectEqualStrings(try std.fmt.allocPrint(a, "prelude_rules: `{s}` is required\n", .{full[i]}), e1);
+        try argvFailsAtEveryAllocation(without);
         // The flag last, with no value: it needs one.
         const bare = try std.mem.concat(a, []const u8, &.{ without, &.{full[i]} });
         const s2, const e2 = try outcome(a, bare);
         try t.expectEqual(@as(u8, 1), s2);
         try t.expectEqualStrings(try std.fmt.allocPrint(a, "prelude_rules: `{s}` needs a value\n", .{full[i]}), e2);
+        try argvFailsAtEveryAllocation(bare);
     }
     const s3, const e3 = try outcome(a, &.{ "--buck", "x" });
     try t.expectEqual(@as(u8, 1), s3);
     try t.expectEqualStrings("prelude_rules: unknown argument `--buck`\n", e3);
+    try argvFailsAtEveryAllocation(&.{ "--buck", "x" });
 }
 
 /// The status and error line of the program on a fixture whose release is `release` (the stand-in when null), after `prepare` ran on
-/// the fixture's directory, with `--out` replaced by `out` when given, is 1 and `want` naming the path `sub` of the fixture.
+/// the fixture's directory, with `--out` replaced by `out` when given, is 1 and `want` naming the path `sub` of the fixture; and with each
+/// allocation refused in turn, the status is 1 (`failsAtEveryAllocation`).
 fn refused(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8, comptime want: []const u8, sub: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -173,9 +179,46 @@ fn refused(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, 
     const status, const err = try outcome(a, argv);
     try t.expectEqual(@as(u8, 1), status);
     try t.expectEqualStrings(try std.fmt.allocPrint(a, want, .{try x.path(a, sub)}), err);
+    try failsAtEveryAllocation(release, "RULE alpha\n", prepare, out);
+}
+
+/// The program on a fresh fixture (as `refused` makes it, with the build file `probe`), with each allocation refused in turn: every run
+/// fails with status 1, the one with none refused too. Each message of a refusal is allocated, so this runs the refusal out of memory.
+fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8) !void {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var x = try Fixture.init(a, release, probe);
+        defer x.tmp.cleanup();
+        try prepare(x.tmp.dir);
+        const argv = try x.args(a, "work");
+        if (out) |o| argv[11] = try x.path(a, o);
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        var err: std.Io.Writer.Allocating = .init(a);
+        try t.expectEqual(@as(u8, 1), prelude_rules.entry(failing.allocator(), argv, &err.writer));
+        if (!failing.has_induced_failure) return;
+    }
+}
+
+/// The program on `argv`, refused before it reads a file, with each allocation refused in turn: every run fails with status 1.
+fn argvFailsAtEveryAllocation(argv: []const []const u8) !void {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        var err: std.Io.Writer.Allocating = .init(arena.allocator());
+        try t.expectEqual(@as(u8, 1), prelude_rules.entry(failing.allocator(), argv, &err.writer));
+        if (!failing.has_induced_failure) return;
+    }
 }
 
 fn nothing(_: std.fs.Dir) !void {}
+fn notZstd(d: std.fs.Dir) !void {
+    try d.writeFile(.{ .sub_path = "release.zst", .data = "not zstd" });
+}
 fn noRelease(d: std.fs.Dir) !void {
     try d.deleteFile("release.zst");
 }
@@ -194,15 +237,7 @@ fn preludeIsThere(d: std.fs.Dir) !void {
 
 test "a missing release, a release that is not zstd and a release that is not a program are each refused, naming it" {
     try refused(null, noRelease, null, "prelude_rules: cannot read {s}: FileNotFound\n", "release.zst");
-    // `frame` wraps what it is given in a zstd frame: the bytes of a file that is not one are read as a frame and refused.
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    var x = try Fixture.init(arena.allocator(), "", "");
-    defer x.tmp.cleanup();
-    try x.tmp.dir.writeFile(.{ .sub_path = "release.zst", .data = "not zstd" });
-    const status, const err = try outcome(arena.allocator(), try x.args(arena.allocator(), "work"));
-    try t.expectEqual(@as(u8, 1), status);
-    try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "prelude_rules: cannot decompress {s}: BadMagic\n", .{try x.path(arena.allocator(), "release.zst")}), err);
+    try refused(null, notZstd, null, "prelude_rules: cannot decompress {s}: BadMagic\n", "release.zst");
     try refused("not a program\n", nothing, null, "prelude_rules: cannot run `{s} --version`: InvalidExe\n", "work/buck2");
 }
 
