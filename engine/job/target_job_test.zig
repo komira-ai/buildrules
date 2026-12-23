@@ -246,3 +246,36 @@ test "target job: with no platform the target is configured as cquery configures
     // The compilations and the link ran.
     try t.expectEqual(@as(usize, 3), r.fake.runs);
 }
+
+test "target job: with no platform, a default platform that is no platform refuses the job, and every allocation's failure is out of memory, never another answer" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var fs: [rk.files.len][2][]const u8 = rk.files;
+    for (&fs) |*f| {
+        if (std.mem.eql(u8, f[0], "p/RULES")) f[1] = rk.p_build ++ "lib(name = \"x\", src = \"a.c\", default_target_platform = \"//cfg:nope\")\n";
+    }
+    var r: rk.Repo = undefined;
+    try r.init(a, &fs);
+    var failure: target_job.Failure = .{};
+    var in = r.inputs("//p:x", rk.trusted, undefined);
+    in.platform = null;
+    const refused = try target_job.finalKey(a, in, &failure);
+    try t.expectEqual(target_job.Refusal.graph, refused.refused.kind);
+    try t.expectStringStartsWith(refused.refused.message, "//p:x: ");
+    // The same job for a target with no default platform, each allocation failing in turn until one run has memory enough.
+    var i: usize = 0;
+    while (i < 100_000) : (i += 1) {
+        var each = arena();
+        defer each.deinit();
+        var failing = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = i });
+        var plain = in;
+        plain.target = "//p:a";
+        const k = target_job.finalKey(failing.allocator(), plain, &failure) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expect(k == .key);
+        break;
+    } else return error.TestNeverHadMemoryEnough;
+}
