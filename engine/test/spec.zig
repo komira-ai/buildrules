@@ -107,20 +107,20 @@ fn cellPath(ctx: *anyopaque, cell: []const u8) []const u8 {
 /// for a test whose labels name none. Made in `a`; a refusal fills `refusal`.
 pub fn read(a: Allocator, ev: *Eval, label: []const u8, info: *const analysis.Instance, r: analysis.Resolver, timeout: ?u32, refusal: *Refusal) (Allocator.Error || error{Refused})!Spec {
     const ty = info.get("test_type").?.string;
-    if (!std.mem.eql(u8, ty, custom)) return refuse(a, refusal, "`{s}`: its test type is `{s}`, and the runner runs only tests of type `{s}`", .{ label, ty, custom });
+    if (!std.mem.eql(u8, ty, custom)) return refuse(refusal, std.fmt.allocPrint(a, "`{s}`: its test type is `{s}`, and the runner runs only tests of type `{s}`", .{ label, ty, custom }));
     for ([_][]const u8{ "run_from_project_root", "use_project_relative_paths" }) |field| {
         const v = info.get(field).?;
-        if (v == .bool and !v.bool) return refuse(a, refusal, "`{s}`: `{s} = False`, and the runner runs a test from the project's root with paths relative to it", .{ label, field });
+        if (v == .bool and !v.bool) return refuse(refusal, std.fmt.allocPrint(a, "`{s}`: `{s} = False`, and the runner runs a test from the project's root with paths relative to it", .{ label, field }));
     }
     const resources = info.get("local_resources").?;
     if (resources == .dict) {
         for (resources.dict.map.keys(), resources.dict.map.values()) |k, v| {
-            if (v != .none) return refuse(a, refusal, "`{s}` needs the local resource `{s}`, which the runner does not set up", .{ label, k.value.string });
+            if (v != .none) return refuse(refusal, std.fmt.allocPrint(a, "`{s}` needs the local resource `{s}`, which the runner does not set up", .{ label, k.value.string }));
         }
     }
     const seconds = try timeoutOf(a, label, try labelsOf(a, info), refusal);
     const command = info.get("command").?;
-    if (command == .none) return refuse(a, refusal, "`{s}`: its {s} gives no command", .{ label, provider_name });
+    if (command == .none) return refuse(refusal, std.fmt.allocPrint(a, "`{s}`: its {s} gives no command", .{ label, provider_name }));
     const env = info.get("env").?;
     const vars: []const analysis.render.EnvArg = if (env == .dict) blk: {
         const out = try a.alloc(analysis.render.EnvArg, env.dict.map.count());
@@ -129,9 +129,9 @@ pub fn read(a: Allocator, ev: *Eval, label: []const u8, info: *const analysis.In
     } else &.{};
     const rendered = renderCommand(ev, sequence(command), vars, r) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
-        return refuse(a, refusal, "`{s}`: its command cannot be rendered: {s}", .{ label, ev.failure.message });
+        return refuse(refusal, std.fmt.allocPrint(a, "`{s}`: its command cannot be rendered: {s}", .{ label, ev.failure.message }));
     };
-    if (rendered.argv.len == 0) return refuse(a, refusal, "`{s}`: its {s} gives no command", .{ label, provider_name });
+    if (rendered.argv.len == 0) return refuse(refusal, std.fmt.allocPrint(a, "`{s}`: its {s} gives no command", .{ label, provider_name }));
     const pairs = try a.alloc(record.Pair, rendered.env.len);
     for (rendered.env, pairs) |v, *p| p.* = .{ .key = v.name, .value = v.value };
     const inputs = try a.alloc(record.Input, rendered.inputs.len);
@@ -164,21 +164,17 @@ fn timeoutOf(a: Allocator, label: []const u8, ls: []const []const u8, refusal: *
     var found: ?u32 = null;
     for (ls) |l| {
         if (!std.mem.startsWith(u8, l, timeout_label)) continue;
-        if (found != null) return refuse(a, refusal, "`{s}`: two labels give its timeout", .{label});
+        if (found != null) return refuse(refusal, std.fmt.allocPrint(a, "`{s}`: two labels give its timeout", .{label}));
         const n = std.fmt.parseInt(u32, l[timeout_label.len..], 10) catch 0;
-        if (n == 0 or !allDigits(l[timeout_label.len..])) return refuse(a, refusal, "`{s}`: the label `{s}` is not `timeout=` and a number of seconds from 1 to 4294967295", .{ label, l });
+        // `parseInt` takes a sign and underscores too: the value is decimal digits alone.
+        if (n == 0 or std.mem.indexOfNone(u8, l[timeout_label.len..], "0123456789") != null) return refuse(refusal, std.fmt.allocPrint(a, "`{s}`: the label `{s}` is not `timeout=` and a number of seconds from 1 to 4294967295", .{ label, l }));
         found = n;
     }
     return found;
 }
 
-/// Whether `s` is decimal digits alone (`parseInt` takes a sign and underscores too).
-fn allDigits(s: []const u8) bool {
-    for (s) |c| if (!std.ascii.isDigit(c)) return false;
-    return true;
-}
-
-fn refuse(a: Allocator, refusal: *Refusal, comptime fmt: []const u8, args: anytype) (Allocator.Error || error{Refused}) {
-    refusal.message = try std.fmt.allocPrint(a, fmt, args);
+/// Refuses with `message`, formatted by the caller: one function for every message, so its allocation failure is one branch.
+fn refuse(refusal: *Refusal, message: Allocator.Error![]const u8) (Allocator.Error || error{Refused}) {
+    refusal.message = try message;
     return error.Refused;
 }

@@ -53,7 +53,8 @@ test "selection: a test_suite gives each member once, a nested suite's too, in t
     try expectPicked(&.{ "//t:t1", "//t:t2" }, try picked(k, &.{"//t:all"}, .{}));
     // outer = [all, t1, t3]; all = [t1, t2]: t1 is reached twice.
     try expectPicked(&.{ "//t:t1", "//t:t2", "//t:t3" }, try picked(k, &.{"//t:outer"}, .{}));
-    try expectPicked(&.{ "//t:t2", "//t:t1" }, try picked(k, &.{ "//t:t2", "//t:outer", "//t:all" }, .{}));
+    // t2 named first keeps its place; outer then adds t1 and t3; all adds nothing new.
+    try expectPicked(&.{ "//t:t2", "//t:t1", "//t:t3" }, try picked(k, &.{ "//t:t2", "//t:outer", "//t:all" }, .{}));
 }
 
 test "selection: a target's tests are followed only with include_tests, a suite among them expanded" {

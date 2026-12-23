@@ -183,6 +183,7 @@ pub const o_build =
     \\odd(name = "zero", src = "x.txt", tags = ["timeout=0"])
     \\odd(name = "word", src = "x.txt", tags = ["timeout=abc"])
     \\odd(name = "plus", src = "x.txt", tags = ["timeout=+5"])
+    \\odd(name = "under", src = "x.txt", tags = ["timeout=1_0"])
     \\odd(name = "big", src = "x.txt", tags = ["timeout=4294967296"])
     \\odd(name = "max", src = "x.txt", tags = ["timeout=4294967295"])
     \\

@@ -79,7 +79,7 @@ test "spec: a label timeout= that is not a number of seconds from 1 to 2^32-1, o
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const k = try kit.Kit.init(ar.allocator(), &kit.files, null);
-    for ([_][]const u8{ "zero", "word", "plus", "big" }) |name| {
+    for ([_][]const u8{ "zero", "word", "plus", "under", "big" }) |name| {
         const n = try k.odd(name);
         const msg = try refusalOf(k, n);
         try kit.expectContains(msg, n.label);
