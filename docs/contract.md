@@ -454,6 +454,7 @@ limit (section 12.8). It is not `124`, which is a killed compiler deadlock that 
 | `cargo units --graphs D... --shape D --pins F [--overrides F] [--member P...] [--sources D --work D [--third-party D]] [--host T] [--target T] --out F` | `units.json` of one host and target (each `x86_64-unknown-linux-gnu` by default) from the unit graphs in each `D` (one `<member>.<verb>.json` each), exit 1 naming the unit when a graph has a unit for another target: every unit by id (a unit compiled for another triple than `x86_64-unknown-linux-gnu` names it in its body, so its id is another), and under `refused` each unit the rules cannot build, with the reason (`docs/design/cargo-units.md`, sections 3.4 and 3.5); exit 1, naming both lists, when the `--member` entries are not those of Cargo.toml's `members`; with `--sources`, the graphs of `cargo graph`, read in a copy laid out as it lays it out; read by rules only, never committed | nothing |
 | `sync [--check] [--cargo C --rustc R --pins F] [--buck2 B] [--sources D \| --list-sources F]` | section 3 rows marked `sync`; with no tool flags builds `toolchains//:cargo_<v>`, `:sysroot_<v>` (the version of `rust-toolchain.toml`) and `buildrules//rules/rust:pins.bzl` through `buck2`; the generator is part of the program; `--sources` and `--list-sources`: "Sync without the network", section 4 | cargo (nothing with `--list-sources`) |
 | `check [--dir D]` | read-only comparison, below | nothing |
+| `check-load --cell C [--cell-dir D]` | loads every `.bzl` file of the cell `C` of RULES.toml through the build engine and prints one line per file (`ok`, or the error after the place it was raised), then `loaded N/M`, the natives the engine does not implement yet (`docs/prelude-stubs.md`) and the rules the files define; for an external cell, `D` holds its tree, checked against the pin; exit 1 when a file fails to load | nothing |
 | `rust-project develop [--dir D] [--buck2 B] [--inputs I] [--project F]` | builds `//:rust_analyzer_inputs` into an emptied `buck-out/buildrules/ra` (`buck2 build --out`; with `--inputs I`, reads `I` and builds nothing) and writes `rust-project.json` (or `F`), below | `buck2` |
 | `rust-project check [--dir D] [--buck2 B] TARGET` | builds `TARGET` (a member's `:flycheck`) into an emptied `buck-out/buildrules/flycheck` and prints its diagnostics | `buck2` |
 
@@ -553,7 +554,12 @@ data only (no Arm worker, no Arm exec platform: a test at an Arm level finds no 
 
 **Target platforms** (`platforms/BUCK`): the `isa_level` constraint setting (values `isa_<id>`, ids like `x86_64_v3`, `armv8_2`) and one platform per
 level, `linux_<id>` (`linux_x86_64_v3`, `linux_armv8_2`): `[linux, <family cpu>, isa_<id>]`, so an x86 level never meets an
-aarch64 cpu. A platform without a level (`linux_x86_64`) passes no flag, and its action keys are what they were before.
+aarch64 cpu. A platform without a level (`linux_x86_64`) passes no rustc flag and zig's baseline `x86-64`, and its rustc and C action keys are what they were before.
+Mojo is the exception: `mojo build` without `--target-cpu` compiles for the CPU of the worker that runs it, so a Mojo program or test on a platform without a level is
+given a fixed CPU of the platform's OS and CPU (`rules/mojo/target_cpu.bzl` `mojo_cpu_args()`, from `rules/isa.bzl` `MOJO_DEFAULT_CPU`): `x86-64-v3` on linux x86_64 (every x86-64 worker runs it), `apple-m1` on
+macOS arm64, `generic` on linux aarch64, and linux x86_64's on a platform that states neither. It is never empty: one action key never holds code built for
+two different workers' CPUs, and a binary built on a worker with AVX-512 does not stop with SIGILL on one without. `ci/mojo_target_cpu.bzl` holds the CPU of every
+program, test, coverage and bitcode compile on each platform, and the unit rule refuses a program or test compile that names no CPU (`check_target_cpu`).
 The level reaches the compilers in argv (`rustc_isa_flags()` on units that run on the target; `cxx_toolchains(target_cpu = zig_cpu())`
 for C), and is in the configuration, so a v1 and a v3 build differ in output path and in key.
 A build script and a proc-macro run on the build host: they never get the flags.
@@ -579,7 +585,8 @@ reaches, and `ISA=x86-64-v3` is served by v3 and v4 workers.
 instructions when the level is v3 or v4, and none below. A flag that never reached rustc leaves a green, cached, wrong build; this is the
 gate for it. `examples/isa` is the example: `sum` is vectorized with `vpaddd ymm` at v3, and one of its tests executes an AVX2 instruction.
 
-Limits: C compiled by a crate's build script uses the zig default CPU (no ISA flag); only x86-64 runs. Mojo: the x86-64 flags are accepted and change the test binary (section 12); the Arm spellings are data only.
+Limits: C compiled by a crate's build script uses the zig default CPU (no ISA flag); only x86-64 runs. Mojo: the x86-64 flags are accepted and change the test binary (section 12); the Arm spellings are data only. macOS arm64's default, `apple-m1`, is the first Apple silicon generation; it is not run by this repository's CI (no macOS worker runs a pull request).
+A Mojo test on a platform without a level is built for x86-64-v3 and runs on any x86-64 worker (no `ISA` property): a farm whose x86-64 workers do not all run x86-64-v3 builds its Mojo tests on a platform with a level instead.
 
 ## 12. Mojo **[chosen]**
 
@@ -841,7 +848,7 @@ is refused, with no output written. What is pinned: the `.conda` as a whole (its
 `.buckconfig.local` is its own) changes where a download is fetched from and nothing else: the sha256 is still checked.
 
 **Tests and ISA.** `<stem>__bin` is `mopm unit build` of the test unit on the agnostic platform (the ISA flags `--target-cpu x86-64-vN` are in `toolchain.cfg`, so a v3 and a v1
-build are two keys); `<stem>` runs the binary with the compiler's `lib/` on `LD_LIBRARY_PATH` (the binary needs `libKGENCompilerRTShared.so`) and the platform's
+build are two keys; a platform without a level gives the fixed CPU of its OS and CPU, section 11, so no test binary is built for the worker's own CPU); `<stem>` runs the binary with the compiler's `lib/` on `LD_LIBRARY_PATH` (the binary needs `libKGENCompilerRTShared.so`) and the platform's
 `exec_compatible_with`, and checks at analysis that its platform has the level (as section 11). A `.mojoc` carries no ISA flag: libraries are shared by every level.
 It is also a `buck2 test` target (`ExternalRunnerTestInfo`).
 

@@ -237,7 +237,7 @@ pub const validation_spec_kind: eval.value.HostKind = .{
     .attr_names = validationSpecAttrNames,
 };
 
-pub const validation_spec: eval.value.Builtin = .{ .name = "ValidationSpec", .call = makeValidationSpec };
+pub const validation_spec: eval.value.Builtin = .{ .name = "ValidationSpec", .call = makeValidationSpec, .as_type = &@import("typing.zig").validation_spec };
 
 fn makeValidationSpec(ev: *Eval, _: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;

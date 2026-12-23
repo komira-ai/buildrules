@@ -1,0 +1,27 @@
+# The project upstream_test.zig loads the prelude in: the cells and aliases of the project `buck2 init` makes (a root cell, the prelude,
+# a `toolchains` cell and the empty cell `none`; `config` and `ovr_config` name the prelude, and the other cells the prelude names, which
+# only its authors' own repository has, name `none`), so that the labels the prelude's files write at load time
+# (`config//os/constraints:os`, `toolchains//:cxx`) name cells, as they do in Buck2. Build files are named BUCK, as Buck2 names them
+# (the test's build file is testdata/rules_probe.star). The external cell is the one this repository's RULES.toml pins; the test fails
+# when the two pins differ.
+
+build_file_name = "BUCK"
+
+[cells]
+root = "."
+none = "none"
+toolchains = "toolchains"
+
+[cell_aliases]
+buck = "none"
+config = "prelude"
+fbcode = "none"
+fbcode_macros = "none"
+fbsource = "none"
+ovr_config = "prelude"
+
+[external_cells.prelude]
+git = "https://github.com/facebook/buck2.git"
+commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
+sha256 = "43f050d388ea0dd33ab162c974bba72a94d49f1e19fa0b4ec3cc4f455f99d0f7"
+subdir = "prelude"

@@ -47,6 +47,16 @@ _SRCS = [
 # What driver.zig embeds (`@embedFile`): not a source, so not in `expect`.
 _EMBEDDED = ["roots.pem"]
 
+# The same trust store for the Buck2 that tools/buck2_cases/prelude_rules.zig runs, which starts only with one.
+export_file(
+    name = "roots.pem",
+    src = "roots.pem",
+    visibility = [
+        "//engine/check_load:",
+        "//tools/buck2_cases:",
+    ],
+)
+
 # The mains only forward to driver.zig and are compiled into no unit test; the support file of the cases that use sockets is not a source of the package.
 _SUPPORT = ["testkit.zig"]
 

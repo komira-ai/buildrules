@@ -175,7 +175,8 @@ fn add(ev: *Eval, to: *std.ArrayList(Value), v: Value, depth: usize) Error!void 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The constructor.
 
-pub const constructor: eval.value.Builtin = .{ .name = "cmd_args", .call = construct };
+/// `cmd_args`: called, it makes one; in a type annotation, the type of its values (Buck2's `cmd_args` is both).
+pub const constructor: eval.value.Builtin = .{ .name = "cmd_args", .call = construct, .as_type = &@import("typing.zig").cmd_args };
 
 const params = [_]Param{
     .{ .name = "hidden", .named_only = true },

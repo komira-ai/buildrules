@@ -36,6 +36,7 @@ zig_module(
 # The engine's `job` module is the target job that `buildrules job-build` runs.
 _DEPS = [
     ":buildrules_version",
+    "//engine/check_load:check_load",
     "//engine/job:job",
     "//engine/query:query",
     "//engine/rule:rule",
@@ -90,6 +91,7 @@ _TESTS = [
     "cargo_units",
     "cargo_walk",
     "buckgen",
+    "check_load_cmd",
     "contract",
     "ctx",
     "fetch",
