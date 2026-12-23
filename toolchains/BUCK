@@ -14,7 +14,7 @@ load(":rust_pins.bzl", "EXTRA_RUST_VERSIONS")
 rust_toolchains(extra = EXTRA_RUST_VERSIONS)
 
 # The C/C++ toolchain of the prelude's cxx_library and cxx_binary: pinned zig, no host compiler.
-# `zig cc -mcpu` follows the target platform's ISA level (rules/isa.bzl); no level = the x86-64 baseline.
+# `zig cc`'s CPU follows the target platform's ISA level (rules/isa.bzl); no level = DEFAULT_X86_64_LEVEL, the level of every language there.
 cxx_toolchains(target_cpu = zig_cpu())
 
 # The pinned mopm (rules/mopm/pins.bzl plus buildrules-pins.toml's [mopm."V"] tables in mopm_pins.bzl), and the Mojo
