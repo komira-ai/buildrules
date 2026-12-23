@@ -99,9 +99,12 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
     }
     if (collection.Dependency.fromValue(v)) |d| return d.collection.storable;
     if (label.Label.fromValue(v) != null or h.kind == &label.cell_path_kind or h.kind == &test_info.resource_kind) return true;
-    // A store keeps a promise artifact as the artifact it resolved to: the analysis that made it resolves it before it is done.
-    if (h.kind == &artifact.promise_kind) return artifact.Artifact.fromValue(v).?.base.promise.promise.resolved != null;
-    if (artifact.Artifact.fromValue(v)) |x| return within(x, depth);
+    // A store keeps a promise artifact as the artifact it resolved to: the analysis that made it resolves it before it is done. A promise
+    // artifact is told by its base, not its kind: `kind` and `promise_kind` are alike, and an optimised build may give them one address.
+    if (artifact.Artifact.fromValue(v)) |x| return switch (x.base) {
+        .promise => |p| p.promise.resolved != null,
+        else => within(x, depth),
+    };
     if (artifact.OutputArtifact.fromValue(v)) |x| return within(x.artifact, depth);
     if (cmd_args.Inputs.fromValue(v)) |x| {
         // Kept as a list of its artifacts and a list of its groups: each artifact two levels below it.

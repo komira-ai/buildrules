@@ -8,8 +8,12 @@
 //!   before its build file into its super package, and `package()` and the package values;
 //! - visibility.zig: `visibility` and `within_view`, a dependency edge refused when its target is not visible to the depender, and a
 //!   target's dependencies held to its `within_view`;
+//! - plugins.zig: `plugins`, the namespace of `plugins.kind()` and `plugins.All`, and the plugin kind a value is;
 //! - npm.zig: `npm_lock(path)`, the entries of a package's package-lock.json, read through the package's recording of the tree with
 //!   engine/npm_lock;
+//! - modules.zig: `evalModules`, `.bzl` files loaded one after another in one session, each file's result and the rules they defined;
+//! - load_natives.zig: the natives Buck2 registers for every file (`sha256`, `regex`, `warning`, `bxl`, ..., and `host_info`, which describes the machine `Options.machine` names);
+//! - stubs.zig: the natives of Buck2 the engine does not implement yet, each a global that fails when called (docs/prelude-stubs.md);
 //! - json.zig: target nodes as `buck2 targets --json --output-all-attributes` prints them;
 //! - targets.zig: `buildrules targets --json PATTERN...`, the packages of the patterns evaluated and printed over a tree;
 //! - here: `holds`, whether a package's validity set holds at another tree.
@@ -25,6 +29,10 @@ pub const targets = @import("targets.zig");
 pub const package_file = @import("package_file.zig");
 pub const visibility = @import("visibility.zig");
 pub const transition = @import("transition.zig");
+pub const plugins = @import("plugins.zig");
+pub const modules = @import("modules.zig");
+pub const stubs = @import("stubs.zig");
+pub const load_natives = @import("load_natives.zig");
 
 pub const Rule = spec.Rule;
 pub const Node = package.Node;

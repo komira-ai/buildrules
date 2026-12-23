@@ -16,7 +16,9 @@
 //!
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
-//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `transition` (transition.zig), the natives below and those of package_file.zig, and
+//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `plugins` (plugins.zig), `transition`
+//!   (transition.zig), the natives below and those of package_file.zig and load_natives.zig, the stubs of the natives the engine does not
+//!   implement yet (stubs.zig), `__buck2_builtins__` (the namespace of every global that is not one of starlark-rust's standard ones), and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
 //!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
@@ -36,8 +38,9 @@
 //! | `get_base_path()` | `package_name()`, by Buck2's other name for it |
 //! | `get_cell_name()` | the package's cell |
 //! | `rule_exists(name)` | whether the package has a target of that name so far; build file only |
-//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none). Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules |
-//! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds |
+//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none), but read by a file of an external cell (Buck2's prelude) it is `default`, as Buck2 gives the default of a key nothing sets. Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules |
+//! | `read_root_config(section, key, default=None)` | `read_config`: Buck2 reads the root cell's configuration, and RULES.toml is the one configuration |
+//! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds, and names the value as an assignment of a global does (a rule takes its key as its name) |
 //! | `npm_lock(path)` | the entries of the package-lock.json at `path` in the package, read through the recording (npm.zig); build file only |
 //! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
 //!
@@ -66,6 +69,7 @@ const rules_toml = @import("rules_toml");
 const spec = @import("spec.zig");
 const package_file = @import("package_file.zig");
 const vis = @import("visibility.zig");
+const plugins = @import("plugins.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -147,6 +151,8 @@ pub const Options = struct {
     fail_after: ?usize = null,
     /// What the modules after this one give every file (`Natives`); none by default.
     natives: Natives = .{},
+    /// The machine `host_info()` describes; unknown by default.
+    machine: @import("load_natives.zig").Machine = .{},
     /// Whether to evaluate the package files of the package's directory and those above it only, and not its build file (engine/config
     /// reads the configuration constructor of the root package file so): the package has no target, and needs no build file.
     package_files_only: bool = false,
@@ -178,6 +184,41 @@ pub const EvalError = error{ OutOfMemory, PackageFailed };
 
 /// The package `o.package`, its results allocated from `a` (an arena that outlives it; the session is on `o.gpa`).
 pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Package {
+    const h = try begin(a, o, failure);
+    errdefer h.session.deinit();
+    const file_name = @tagName(o.rules.build_file_name);
+    var tf: tree.Failure = .{};
+    const text = if (o.package_files_only) "" else h.recording.tree().read(a, try join(a, h.repo_dir, file_name), &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return refuse(a, failure, try std.fmt.allocPrint(a, "cannot read the build file `{s}`: {s}", .{ h.build_file, tf.message })),
+    };
+    h.super = try package_file.chain(h, failure);
+    if (o.package_files_only) return result(h);
+    var predeclared = h.base;
+    if (o.rules.globals) |g| {
+        const cp = o.resolver.locate(g);
+        const at: eval.loader.Path = .{ .cell = cp.cell, .path = cp.path };
+        const file = try Host.read(h, a, at) orelse return refuse(a, failure, try std.fmt.allocPrint(a, "cannot load the globals file `{s}`: {s}", .{ g, h.load_failure.? }));
+        const m = h.session.run(.{ .path = try cp.text(a), .text = file.text, .file_type = .bzl, .at = at }) catch |e| return h.failed(failure, e);
+        h.globals = m;
+        predeclared = try overlay(a, h.base, m);
+    }
+    h.file = .build;
+    const path = try join(a, o.package.path, file_name);
+    _ = h.session.run(.{ .path = h.build_file, .text = text, .file_type = .buck, .at = .{ .cell = o.package.cell, .path = path }, .predeclared = predeclared }) catch |e| return h.failed(failure, e);
+    h.file = .none;
+    for (h.made.items) |r| {
+        if (r.name == null) {
+            return refuse(a, failure, try std.fmt.allocPrint(a, "Rule defined in `{s}` must be assigned to a variable, e.g. `my_rule = rule(...)`", .{r.path}));
+        }
+    }
+    for (h.transitions.items) |tr| if (tr.name == null) return refuse(a, failure, attrs.transition.unassigned);
+    return result(h);
+}
+
+/// The host of an evaluation of the package `o.package` and its session, started with every file's globals (`Host.base`) and nothing
+/// evaluated yet; `Host.session.deinit` frees the session. modules.zig loads `.bzl` files in it.
+pub fn begin(a: Allocator, o: Options, failure: *Failure) EvalError!*Host {
     const h = try a.create(Host);
     const session = try a.create(Session);
     const recording = try a.create(tree.Recording);
@@ -199,49 +240,23 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         .repo_dir = repo_dir,
         .build_file = try (labels.CellPath{ .cell = o.package.cell, .path = try join(a, o.package.path, file_name) }).text(a),
         .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name },
-        .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = noPluginKind, .selector = o.natives.selector },
+        .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = plugins.kindOf, .all_plugins = plugins.isAll, .selector = o.natives.selector },
         .natives = o.natives,
+        .machine = o.machine,
     };
-    var tf: tree.Failure = .{};
-    const text = if (o.package_files_only) "" else recording.tree().read(a, try join(a, repo_dir, file_name), &tf) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.TreeFailed => return refuse(a, failure, try std.fmt.allocPrint(a, "cannot read the build file `{s}`: {s}", .{ h.build_file, tf.message })),
-    };
-    const base = try h.predeclared();
+    h.base = try h.predeclared();
     session.init(o.gpa, .{
         .kinds = .{
-            .bzl = .{ .dialect = syntax.dialect.Dialect.bzl, .predeclared = base },
-            .buck = .{ .dialect = syntax.dialect.Dialect.buck, .predeclared = base },
-            .package = .{ .dialect = syntax.dialect.Dialect.buck, .predeclared = base },
+            .bzl = .{ .dialect = syntax.dialect.Dialect.bzl, .predeclared = h.base },
+            .buck = .{ .dialect = syntax.dialect.Dialect.buck, .predeclared = h.base },
+            .package = .{ .dialect = syntax.dialect.Dialect.buck, .predeclared = h.base },
         },
         .limits = o.limits,
         .loader = .{ .ctx = h, .read = Host.read },
         .out = o.print,
     });
-    errdefer session.deinit();
     session.budget.fail_after = o.fail_after;
-    h.super = try package_file.chain(h, failure);
-    if (o.package_files_only) return result(h);
-    var predeclared = base;
-    if (o.rules.globals) |g| {
-        const cp = o.resolver.locate(g);
-        const at: eval.loader.Path = .{ .cell = cp.cell, .path = cp.path };
-        const file = try Host.read(h, a, at) orelse return refuse(a, failure, try std.fmt.allocPrint(a, "cannot load the globals file `{s}`: {s}", .{ g, h.load_failure.? }));
-        const m = session.run(.{ .path = try cp.text(a), .text = file.text, .file_type = .bzl, .at = at }) catch |e| return h.failed(failure, e);
-        h.globals = m;
-        predeclared = try overlay(a, base, m);
-    }
-    h.file = .build;
-    const path = try join(a, o.package.path, file_name);
-    _ = session.run(.{ .path = h.build_file, .text = text, .file_type = .buck, .at = .{ .cell = o.package.cell, .path = path }, .predeclared = predeclared }) catch |e| return h.failed(failure, e);
-    h.file = .none;
-    for (h.made.items) |r| {
-        if (r.name == null) {
-            return refuse(a, failure, try std.fmt.allocPrint(a, "Rule defined in `{s}` must be assigned to a variable, e.g. `my_rule = rule(...)`", .{r.path}));
-        }
-    }
-    for (h.transitions.items) |tr| if (tr.name == null) return refuse(a, failure, attrs.transition.unassigned);
-    return result(h);
+    return h;
 }
 
 /// The package `h` evaluated.
@@ -265,10 +280,6 @@ pub fn refuse(a: Allocator, failure: *Failure, message: []const u8) EvalError {
 }
 
 fn noProvider(_: Value) ?attrs.types.ProviderId {
-    return null;
-}
-
-fn noPluginKind(_: Value) ?attrs.types.PluginKind {
     return null;
 }
 
@@ -296,6 +307,9 @@ pub const Host = struct {
     attrs_package: attrs.Package,
     env: attrs.Env,
     natives: Natives,
+    machine: @import("load_natives.zig").Machine,
+    /// What every file sees (`predeclared`), made once by `begin`.
+    base: eval.resolve.Predeclared = .{ .names = &.{}, .values = &.{} },
     nodes: std.ArrayList(Node) = .empty,
     /// Every rule `rule()` made in this evaluation.
     made: std.ArrayList(*Rule) = .empty,
@@ -336,6 +350,12 @@ pub const Host = struct {
         return .{ .host = .{ .kind = &receiver_kind, .ptr = h } };
     }
 
+    /// Whether `cell` is an external cell of RULES.toml (`[external_cells]`).
+    pub fn isExternal(h: *const Host, cell: []const u8) bool {
+        for (h.resolver.cells) |c| if (c.external and std.mem.eql(u8, c.name, cell)) return true;
+        return false;
+    }
+
     /// Buck2's context of the code running: the build file's or a package file's while that file runs and no `.bzl` file is being
     /// loaded (a function of a `.bzl` file that file calls runs in its context), else `Bzl`.
     pub fn context(h: *const Host, ev: *const Eval) Context {
@@ -361,7 +381,7 @@ pub const Host = struct {
 
     /// The loader of the session: the file at `path` (a cell as written and a path in it), read through engine/tree's `Loader`, at its
     /// place in its cell.
-    fn read(ctx: *anyopaque, arena: Allocator, path: eval.loader.Path) Allocator.Error!?eval.loader.File {
+    pub fn read(ctx: *anyopaque, arena: Allocator, path: eval.loader.Path) Allocator.Error!?eval.loader.File {
         const h: *Host = @ptrCast(@alignCast(ctx));
         const slash = std.mem.lastIndexOfScalar(u8, path.path, '/');
         const dir = if (slash) |i| path.path[0..i] else "";
@@ -382,7 +402,7 @@ pub const Host = struct {
         return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path } };
     }
 
-    /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `native`, `rule`, `transition` and the natives, sorted.
+    /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `host_info`, `native`, `rule`, `transition` and the natives, sorted.
     fn predeclared(h: *Host) Allocator.Error!eval.resolve.Predeclared {
         const a = h.a;
         const self = h.receiver();
@@ -399,16 +419,84 @@ pub const Host = struct {
         const anon_rule_v = try bound(a, self, &b_anon_rule);
         const rule_v = try bound(a, self, &b_rule);
         const transition_v = try bound(a, self, &b_transition);
-        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 5 + members.items.len - 1);
+        const host_info_v = try bound(a, self, &@import("load_natives.zig").b_host_info);
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 7 + members.items.len - 1);
         named.appendAssumeCapacity(.{ .name = "anon_rule", .value = anon_rule_v });
         named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
+        named.appendAssumeCapacity(.{ .name = "host_info", .value = host_info_v });
         named.appendAssumeCapacity(.{ .name = "native", .value = .{ .structure = ns } });
+        named.appendAssumeCapacity(.{ .name = "plugins", .value = plugins.namespace });
         named.appendAssumeCapacity(.{ .name = "rule", .value = rule_v });
         named.appendAssumeCapacity(.{ .name = "transition", .value = transition_v });
         named.appendSliceAssumeCapacity(members.items[1..]);
-        return layer(a, try layer(a, eval.builtins.universe, named.items), h.natives.globals);
+        // The stubs first, so that a module that implements one replaces it.
+        return globalsOf(a, eval.builtins.universe, &.{ &@import("stubs.zig").globals, named.items, &@import("load_natives.zig").globals, h.natives.globals });
     }
 };
+
+/// The globals of every file, sorted by name: `base` (the language's universe) with each of `overs` laid over it in turn, a name of a later
+/// one replacing the same name of an earlier one, and `__buck2_builtins__`, Buck2's namespace of its natives (globals.rs, `base_globals`):
+/// every one of them but starlark-rust's standard globals, which Buck2 does not repeat there. Every package evaluation makes them, so each
+/// array is allocated once, at its size.
+fn globalsOf(a: Allocator, base: eval.resolve.Predeclared, overs: []const []const eval.value.Named) Allocator.Error!eval.resolve.Predeclared {
+    var total: usize = base.names.len + 1;
+    for (overs) |o| total += o.len;
+    const all = try a.alloc(eval.value.Named, total);
+    var n: usize = 0;
+    for (base.names, base.values) |name, v| {
+        if (namedIn(overs, name)) continue;
+        all[n] = .{ .name = name, .value = v };
+        n += 1;
+    }
+    for (overs, 1..) |o, later| {
+        for (o) |x| {
+            if (namedIn(overs[later..], x.name)) continue;
+            all[n] = x;
+            n += 1;
+        }
+    }
+    std.mem.sort(eval.value.Named, all[0..n], {}, byName);
+    var kept: usize = 0;
+    for (all[0..n]) |x| kept += @intFromBool(!isStandard(x.name));
+    const ns_names = try a.alloc([]const u8, kept);
+    const ns_values = try a.alloc(Value, kept);
+    var j: usize = 0;
+    for (all[0..n]) |x| {
+        if (isStandard(x.name)) continue;
+        ns_names[j] = x.name;
+        ns_values[j] = x.value;
+        j += 1;
+    }
+    const ns = try a.create(eval.value.Struct);
+    ns.* = .{ .names = ns_names, .values = ns_values, .kind = .namespace };
+    // `__buck2_builtins__` into its place, the sorted ones after it moved up one.
+    const builtins: eval.value.Named = .{ .name = "__buck2_builtins__", .value = .{ .structure = ns } };
+    var at = n;
+    while (at > 0 and byName({}, builtins, all[at - 1])) : (at -= 1) all[at] = all[at - 1];
+    all[at] = builtins;
+    n += 1;
+    const names = try a.alloc([]const u8, n);
+    const values = try a.alloc(Value, n);
+    for (all[0..n], names, values) |x, *name, *v| {
+        name.* = x.name;
+        v.* = x.value;
+    }
+    return .{ .names = names, .values = values };
+}
+
+/// Whether one of `overs` has a global named `name`.
+fn namedIn(overs: []const []const eval.value.Named, name: []const u8) bool {
+    for (overs) |o| for (o) |x| if (std.mem.eql(u8, x.name, name)) return true;
+    return false;
+}
+
+/// starlark-rust's standard globals (`GlobalsBuilder::standard`): the language's, not Buck2's library extensions or natives.
+const standard_names = [_][]const u8{ "False", "None", "True", "abs", "all", "any", "bool", "chr", "dict", "dir", "enumerate", "fail", "float", "getattr", "hasattr", "hash", "int", "isinstance", "len", "list", "max", "min", "ord", "range", "repr", "reversed", "sorted", "str", "tuple", "type", "zip" };
+
+fn isStandard(name: []const u8) bool {
+    for (standard_names) |n| if (std.mem.eql(u8, n, name)) return true;
+    return false;
+}
 
 /// The kind of file whose evaluation the code running is part of, as Buck2's messages name it (`StarlarkFileType`).
 pub const Context = enum {
@@ -485,6 +573,7 @@ const native_builtins = [_]eval.value.Builtin{
     .{ .name = "read_config", .call = readConfigFn },
     .{ .name = "read_package_value", .call = package_file.readPackageValueFn },
     .{ .name = "read_parent_package_value", .call = package_file.readParentPackageValueFn },
+    .{ .name = "read_root_config", .call = readRootConfigFn },
     .{ .name = "repository_name", .call = repositoryNameFn },
     .{ .name = "rule_exists", .call = ruleExistsFn },
     .{ .name = "set_cfg_constructor", .call = package_file.setCfgConstructorFn },
@@ -584,13 +673,26 @@ fn ruleExistsFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
 }
 
 fn readConfigFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return readConfigAs(ev, self, args, "read_config");
+}
+
+/// `read_root_config(section, key, default=None)`: Buck2 reads the root cell's configuration; RULES.toml has one, so it is
+/// `read_config`.
+fn readRootConfigFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return readConfigAs(ev, self, args, "read_root_config");
+}
+
+fn readConfigAs(ev: *Eval, self: ?Value, args: Args, func: []const u8) Error!Value {
     const h = Host.of(self);
     var out: [3]?Value = undefined;
-    try eval.args.bind(ev, "read_config", args, &.{ .{ .name = "section", .required = true }, .{ .name = "key", .required = true }, .{ .name = "default" } }, &out);
+    try eval.args.bind(ev, func, args, &.{ .{ .name = "section", .required = true }, .{ .name = "key", .required = true }, .{ .name = "default" } }, &out);
     if (out[0].? != .string) return spec.paramType(ev, "section", "str", out[0].?);
     const key = out[1].?;
     if (key != .string) return spec.paramType(ev, "key", "str", key);
     var refusal: rules_toml.Refusal = .{};
+    // A file of an external cell (Buck2's prelude) reading a key RULES.toml does not declare gets its default, as Buck2 gives the default
+    // of a key the configuration does not set: the cell is not the repository's to change. No key is read, so none is kept.
+    if (h.isExternal(ev.module.at.cell) and !h.rules.declares(key.string)) return out[2] orelse .none;
     const site: rules_toml.Site = .{ .file = ev.module.path, .line = lineOf(ev.module.src, ev.call_span.begin) };
     const v = h.rules.readConfig(ev.arena, key.string, site, &refusal) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -618,7 +720,12 @@ fn loadSymbolsFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     if (d != .dict) return spec.paramType(ev, "symbols", want, d);
     for (d.dict.map.keys()) |k| if (k.value != .string) return spec.paramType(ev, "symbols", want, d);
     const m = running(ev);
-    for (d.dict.map.keys(), d.dict.map.values()) |k, v| try m.setSymbol(k.value.string, v);
+    // Buck2 sets each as a module variable (`set_module_variable_at_some_point`), which names the value as an assignment does
+    // (`export_as`): a rule `load_symbols` sets is named by its key.
+    for (d.dict.map.keys(), d.dict.map.values()) |k, v| {
+        eval.record.exportAs(v, k.value.string);
+        try m.setSymbol(k.value.string, v);
+    }
     return .none;
 }
 

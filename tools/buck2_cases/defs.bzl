@@ -1,4 +1,5 @@
-"""`buck2_cases_run`: one group of Buck2's test data run against the engine by the harness (engine/testdata/README.md)."""
+"""`buck2_cases_run`: one group of Buck2's test data run against the engine by the harness (engine/testdata/README.md). `prelude_rules`: the rules
+Buck2 itself gives a build file from its prelude (prelude_rules.zig)."""
 
 def _buck2_cases_run_impl(ctx):
     report = ctx.actions.declare_output(ctx.label.name + ".txt")
@@ -31,5 +32,47 @@ buck2_cases_run = rule(
         # The files of Buck2 and their PINS.tsv (engine/testdata/buck2).
         "vendored": attrs.source(allow_directory = True),
         "_runner": attrs.exec_dep(default = "buildrules//tools/buck2_cases:buck2_cases", providers = [RunInfo]),
+    },
+)
+
+def _prelude_rules_impl(ctx):
+    out = ctx.actions.declare_output(ctx.label.name + ".txt")
+
+    # The project Buck2 runs in, its home and the unpacked release: the program makes them under this directory.
+    work = ctx.actions.declare_output(ctx.label.name + ".work", dir = True)
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._runner[RunInfo],
+            "--buck2",
+            ctx.attrs._release[DefaultInfo].default_outputs[0],
+            "--prelude",
+            ctx.attrs.source[DefaultInfo].default_outputs[0].project(ctx.attrs.prelude),
+            "--probe",
+            ctx.attrs.probe,
+            "--roots",
+            ctx.attrs._roots,
+            "--work",
+            work.as_output(),
+            "--out",
+            out.as_output(),
+        ),
+        category = "prelude_rules",
+    )
+    return [DefaultInfo(default_output = out)]
+
+prelude_rules = rule(
+    impl = _prelude_rules_impl,
+    doc = "The `RULE` lines the pinned Buck2 release prints for the build file `probe` over the prelude `prelude` of `source`, as names, one a line; the output is the program's (prelude_rules.zig).",
+    attrs = {
+        # The directory of the prelude in `source`.
+        "prelude": attrs.string(),
+        # The build file Buck2 loads, as the project's root BUCK.
+        "probe": attrs.source(),
+        # The unpacked source of Buck2 that holds the prelude.
+        "source": attrs.dep(),
+        "_release": attrs.dep(default = "buildrules//tools/buck2_cases:buck2_release.zst"),
+        # One public root certificate: Buck2 does not start without a trust store (tools/buck2_contract/README.md).
+        "_roots": attrs.source(default = "buildrules//tools/buck2_contract:roots.pem"),
+        "_runner": attrs.exec_dep(default = "buildrules//tools/buck2_cases:prelude_rules", providers = [RunInfo]),
     },
 )

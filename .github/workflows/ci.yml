@@ -97,10 +97,10 @@ jobs:
       - name: A change to a shared rule file in a pull request selects the whole set
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
       # The same script with --shard, as each shard job runs it: the engine shard of the whole set holds the engine's targets and no other shard's
-      # and no group, and the engine shard of a pull request's engine change holds its engine targets and not the scrub, which is the rest shard's.
+      # and no group, and the engine shard of a pull request's engine change holds its engine targets and not the scrub, which is the tools shard's.
       - name: The engine shard of the whole set builds the engine's targets and no other shard's
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect
-      - name: The engine shard of an engine change builds its engine targets and not the rest shard's
+      - name: The engine shard of an engine change builds its engine targets and not the tools shard's
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect
 
       # A Mojo package built for linux aarch64 or macOS arm64 needs workers of that kind; with no worker property set for them (a runner has none) every target of
@@ -201,7 +201,7 @@ jobs:
     # The rows of ci/shards.bzl, in their order (ci/workflow_check.zig holds the two equal).
     strategy:
       matrix:
-        shard: [starlark, engine, graphstore, cli, rules, rest]
+        shard: [starlark, engine, graphstore, cli, rules, tools, rest]
     env:
       SHARD: ${{ matrix.shard }}
     steps:
@@ -286,6 +286,9 @@ jobs:
       - name: The engine on Buck2's audit test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_audit
+      - name: The engine on Buck2's build test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_build
       - name: The engine on Buck2's cells test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cells
@@ -304,6 +307,9 @@ jobs:
       - name: The engine on Buck2's external_cells test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_external_cells
+      - name: The engine on Buck2's incremental_api test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_incremental_api
       - name: The engine on Buck2's interpreter test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_interpreter
@@ -319,6 +325,12 @@ jobs:
       - name: The engine on Buck2's transition test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transition
+      - name: The engine on Buck2's transitive_sets test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transitive_sets
+      - name: The engine on Buck2's validation test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_validation
 
       # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
       # request proves this here, in the shard that builds the command line (`cli`); the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl

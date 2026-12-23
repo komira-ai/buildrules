@@ -37,6 +37,7 @@ zig_module(
 # `buildrules log` reads.
 _DEPS = [
     ":buildrules_version",
+    "//engine/check_load:check_load",
     "//engine/events:events",
     "//engine/job:job",
     "//engine/query:query",
@@ -92,6 +93,7 @@ _TESTS = [
     "cargo_units",
     "cargo_walk",
     "buckgen",
+    "check_load_cmd",
     "contract",
     "ctx",
     "fetch",

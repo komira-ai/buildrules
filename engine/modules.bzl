@@ -19,6 +19,7 @@ ENGINE_MODULES = [
     "dynamic",
     "anon",
     "analyze",
+    "check_load",
     "key",
     "store",
     "events",

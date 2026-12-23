@@ -8,8 +8,11 @@ group builds its members' default outputs and nothing of its own, so the shards 
 
 The rows follow the longest actions of the whole set, as the logs of its runs show them: the evaluator's tests and their coverage
 (starlark/), the engine's tests and the runs of Buck2's test data on the engine (engine/, tools/buck2_cases), the graph store's tests and
-coverage (graphstore/), the command line's coverage and its builds for each host (cli/), and the rules' examples and tests (rules/). The
-command line is built on the graph store and the engine, so the last row (the crates syncs and the docs run it) builds it too. ci/workflow_check.zig
+coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
+tools' tests and coverage (the directories of tools/ that do not run the command line). The command line is built on the graph store and the
+engine, and each module's importers wait for its tests, so a row that builds the command line (the last row: the crates syncs and the docs run
+it) runs the engine's tests one after another, and its other work delays the start of that chain: the tools have a row of their own so that
+the last row starts it early, and the tools' row holds nothing that runs the command line, so it does not run that chain at all. ci/workflow_check.zig
 holds the matrix of the `shard` job to these names, in this order; the cases in ci/pr_targets_cases.bzl hold that every label of the set
 is in exactly one shard.
 """
@@ -20,6 +23,34 @@ SHARDS = [
     ("graphstore", ["graphstore"]),
     ("cli", ["cli"]),
     ("rules", ["rules"]),
+    # Every directory of tools/ with a package but tools/docs itself, whose test reads the command line of every release target
+    # (//cli:release_binaries): a shard that builds the command line runs the engine's tests one after another, and the last row does.
+    # (tools/buck2_cases is the engine's.) A directory added to tools/ is in the last row until it is named here.
+    ("tools", [
+        "tools/bootstrap",
+        "tools/buck2_contract",
+        "tools/channels",
+        "tools/deploy",
+        "tools/docs/browser",
+        "tools/docs/cli_reference",
+        "tools/docs/docblocks",
+        "tools/docs/docsite",
+        "tools/docs/fixture_gate",
+        "tools/docs/protodoc",
+        "tools/docs/protomcp",
+        "tools/docs/skillbundle",
+        "tools/farm_probe",
+        "tools/graph_index",
+        "tools/guards",
+        "tools/harness",
+        "tools/held",
+        "tools/install",
+        "tools/query_checks",
+        "tools/release",
+        "tools/scrub",
+        "tools/stage",
+        "tools/testkit",
+    ]),
     ("rest", []),
 ]
 
@@ -94,3 +125,34 @@ def shard_labels(labels, shard, members, shards = SHARDS):
     if shard not in names:
         return struct(labels = [], refusal = "ci/pr_targets: --shard is one of {}, not `{}`".format(", ".join(names), shard))
     return struct(labels = [l for l in flatten(labels, members) if shard_of(l, shards) == shard], refusal = "")
+
+# The test of the docs consumer fixture (tests/docs_consumer), a cell with a target platform of its own, and what it reaches of the root cell that
+# the release builds: the command line of every release target with the docs tools beside it, and docblocks for linux-x86_64.
+DOCS_CONSUMER_TEST = "docs_consumer//:consumer_fixture_pins_docblocks_and_builds_docs_check"
+DOCS_CONSUMER_STAND_INS = ["buildrules//cli:release_binaries", "buildrules//tools/docs/docblocks:docblocks_linux_x86_64"]
+
+# The platform the root cell's targets are configured in (.buckconfig, target_platform_detector_spec), and the directories of the root cell whose
+# targets the command line waits for: the engine's modules, the graph store and the command line's own, each with tests that take minutes.
+ROOT_PLATFORM = "buildrules//platforms:linux_x86_64"
+ONE_CONFIGURATION_DIRS = ["cli", "engine", "graphstore"]
+
+def configuration_problems(configured, stand_ins = DOCS_CONSUMER_STAND_INS, dirs = ONE_CONFIGURATION_DIRS, platform = ROOT_PLATFORM, cell = ROOT_CELL):
+    """One line per defect of `configured`, the (label, platform) of each configured target of a closure: a stand-in of `stand_ins` it does not
+    reach, and a stand-in or a target of the root cell under one of `dirs` configured in a platform other than `platform`. Such a target is built a
+    second time, beside the one the root cell builds, with every test its modules wait for: the docs consumer reaches the command line and the docs
+    tools as the release builds them (tests/docs_consumer/released.bzl), so its own platform configures none of them."""
+    problems = []
+    reached = {}
+    for label, configured_in in configured:
+        reached[label] = True
+        if configured_in == platform:
+            continue
+        c, sep, rest = label.partition("//")
+        package = rest.split(":", 1)[0] if sep else ""
+        held = label in stand_ins or (c == cell and [d for d in dirs if package == d or package.startswith(d + "/")])
+        if held:
+            problems.append("{} is configured in {}, not {}: it is built again, with the tests its modules wait for".format(label, configured_in, platform))
+    for s in stand_ins:
+        if s not in reached:
+            problems.append("{} is not in the closure".format(s))
+    return problems

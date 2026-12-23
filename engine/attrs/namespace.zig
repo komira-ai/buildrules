@@ -7,6 +7,7 @@
 //! | `any` | `*, doc="", default` | `attrs.any()` |
 //! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` is checked and not used, `anon_target_compatible` kept in the type for engine/anon) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
+//! | `configuration_label` | `*, doc=""` | `attrs.dep()` with no providers, and no default (as Buck2 makes it) |
 //! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.tuple(attrs.dep(), attrs.label())`: a pair `(dep, platform)`, the dependency built for the platform (Buck2 coerces the same pair of strings) |
 //! | `default_only` | `inner, /, *, doc=""` | `inner` with its default, which a target may not set |
 //! | `dep` | `*, providers=[], pulls_plugins=[], pulls_and_pushes_plugins=[], default, doc=""` | `attrs.dep()`: a label, built in the target's configuration |
@@ -41,14 +42,14 @@
 //!
 //! Every constructor is bound to the host's environment (`Env`), its receiver: a default, a dependency inside a container's default
 //! too, is read in the cell of the `.bzl` file that makes the attribute (deps.zig), and `providers`, `pulls_plugins`,
-//! `pulls_and_pushes_plugins` and `kind` name what the host says are providers and plugin kinds. A value in `providers` that is not a provider is refused with
+//! `pulls_and_pushes_plugins` and `kind` name what the host says are providers and plugin kinds (a plugin kind the host has not bound to
+//! a name yet is refused with the host's words). A value in `providers` that is not a provider is refused with
 //! ``Type of parameter `providers` doesn't match``. `transition_dep`'s `cfg` is a transition object (transition.zig) or the label of a
 //! target giving `TransitionInfo` (read as a default is); `split_transition_dep`'s is a transition object. A transition object no global
 //! names is refused (Buck2's `transition_id()`), and a `cfg` of another type with ``cfg parameter is not a transition object: <repr>``.
 //! `transition_dep`'s default is read in the file's cell too, but its refusal has no `Error coercing attribute default` context, as in
-//! Buck2. `plugins.All` is not read yet: `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds.
-//!
-//! Buck2's `configuration_label` is not here.
+//! Buck2. `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds, or the value the host says is `plugins.All` (every kind
+//! pulled and pushed: `pulls_plugins` is then checked and not kept, as in Buck2).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -77,12 +78,18 @@ pub const Env = struct {
     resolver: *const labels.Resolver,
     /// The provider `v` is, or null when it is not one.
     provider: *const fn (v: Value) ?types.ProviderId,
-    /// The plugin kind `v` is, or null when it is not one.
-    plugin_kind: *const fn (v: Value) ?types.PluginKind,
+    /// The plugin kind `v` is, or null when it is not one; a kind the host cannot name yet is refused there.
+    plugin_kind: *const fn (ev: *Eval, v: Value) Error!?types.PluginKind,
+    /// Whether `v` is `plugins.All`.
+    all_plugins: *const fn (v: Value) bool = noAll,
     /// What reads a `select()` in a default (engine/select's coercion); null: a default holds none, and a `select()` in one is refused as
     /// a value of the wrong type.
     selector: ?*const coerce.Selector = null,
 };
+
+fn noAll(_: Value) bool {
+    return false;
+}
 
 /// The type of the environment as a value: the receiver of the constructors, so `repr(attrs.dep)` is
 /// `<built-in method dep of attrs value>`.
@@ -98,6 +105,7 @@ const constructors = [_]Builtin{
     .{ .name = "any", .call = anyFn },
     .{ .name = "arg", .call = argFn },
     .{ .name = "bool", .call = boolFn },
+    .{ .name = "configuration_label", .call = configurationLabelFn },
     .{ .name = "configured_dep", .call = configuredDepFn },
     .{ .name = "default_only", .call = defaultOnlyFn },
     .{ .name = "dep", .call = depFn },
@@ -331,10 +339,24 @@ fn depFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const env = envOf(self);
     const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
     const pulls = try pluginKinds(ev, env, "pulls_plugins", "list[PluginKind] | tuple[PluginKind, ...]", out[1]);
-    const pushes = try pluginKinds(ev, env, "pulls_and_pushes_plugins", "list[PluginKind] | tuple[PluginKind, ...] | AllPlugins", out[2]);
+    const all = if (out[2]) |v| env.all_plugins(v) else false;
+    var d: AttrType.Dep = .{ .kind = .dep, .pushes_all = all };
+    if (!all) {
+        d.pulls_plugins = pulls;
+        d.pulls_and_pushes_plugins = try pluginKinds(ev, env, "pulls_and_pushes_plugins", "list[PluginKind] | tuple[PluginKind, ...] | AllPlugins", out[2]);
+    }
     const doc = try docOf(ev, out[4]);
-    const ids = try providerIds(ev, env, providers);
-    return make(ev, env, .{ .dep = .{ .kind = .dep, .providers = ids, .pulls_plugins = pulls, .pulls_and_pushes_plugins = pushes } }, out[3], doc);
+    d.providers = try providerIds(ev, env, providers);
+    return make(ev, env, .{ .dep = d }, out[3], doc);
+}
+
+/// `attrs.configuration_label(*, doc="")`: Buck2 makes it `AttrType::dep` with no providers, no plugins and no default.
+fn configurationLabelFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "attrs.configuration_label", args, &.{doc_param}, &out);
+    const env = envOf(self);
+    const doc = try docOf(ev, out[0]);
+    return make(ev, env, .{ .dep = .{ .kind = .dep } }, null, doc);
 }
 
 fn execDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -411,7 +433,7 @@ fn pluginDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;
     try eval.args.bind(ev, "attrs.plugin_dep", args, &.{ .{ .name = "kind", .required = true, .named_only = true }, default_param, doc_param }, &out);
     const env = envOf(self);
-    const kind = env.plugin_kind(out[0].?) orelse return paramType(ev, "kind", "PluginKind", out[0].?);
+    const kind = try env.plugin_kind(ev, out[0].?) orelse return paramType(ev, "kind", "PluginKind", out[0].?);
     const doc = try docOf(ev, out[2]);
     return make(ev, env, .{ .plugin_dep = kind }, out[1], doc);
 }
@@ -467,7 +489,7 @@ fn providerIds(ev: *Eval, env: *const Env, vs: []const Value) Error![]const type
 fn pluginKinds(ev: *Eval, env: *const Env, param: []const u8, want: []const u8, v: ?Value) Error![]const types.PluginKind {
     const items = try sequenceOf(ev, param, want, v);
     const kinds = try ev.arena.alloc(types.PluginKind, items.len);
-    for (kinds, items) |*k, x| k.* = env.plugin_kind(x) orelse return paramType(ev, param, want, v.?);
+    for (kinds, items) |*k, x| k.* = try env.plugin_kind(ev, x) orelse return paramType(ev, param, want, v.?);
     return kinds;
 }
 

@@ -1,0 +1,9 @@
+# The .bzl files of Buck2's prelude at the pinned commit that fail to load, in Buck2 as in the engine, each with the reason. Two files
+# end their load of a file of the directory meta_only/ (not published) with the line `# @oss-disable[end= ]: )`, a comment in the
+# published tree, so the load is never closed and the file does not parse; the other three load one of those two. upstream_test.zig
+# fails when a file listed here loads, or when a file not listed here fails.
+prelude//apple/apple_native.bzl: loads prelude//platforms/apple/platforms.bzl, which loads the two files that do not parse
+prelude//platforms/apple/base.bzl: loads prelude//platforms/apple/build_mode.bzl, which does not parse
+prelude//platforms/apple/build_mode.bzl: does not parse: the `)` that closes its load of meta_only/build_mode.bzl is behind `# @oss-disable`
+prelude//platforms/apple/platforms.bzl: loads prelude//platforms/apple/base.bzl and platforms_map.bzl, which do not load
+prelude//platforms/apple/platforms_map.bzl: does not parse: the `)` that closes its load of meta_only/platforms_map.bzl is behind `# @oss-disable`

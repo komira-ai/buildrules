@@ -1,0 +1,52 @@
+# The `check_load` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its
+# coverage and floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//tools/buck2_cases:defs.bzl", "prelude_rules")
+
+# The rules Buck2 gives the build file testdata/rules_probe.star from the prelude of the commit RULES.toml pins, as the pinned Buck2 release
+# printed them in this build (tools/buck2_cases/prelude_rules.zig): upstream_test.zig compares the engine's with them. The directory is the
+# prelude in the archive of that commit, unpacked (`buck2-<commit>/<subdir>`, the commit and subdir of testdata/RULES.toml). The release
+# is linux x86_64's, so the action runs there.
+prelude_rules(
+    name = "buck2_rules",
+    source = "//engine/rules_toml:buck2",
+    prelude = "buck2-6507dd157a6f81a810c48583edf1758dd0c337c5/prelude",
+    probe = "testdata/rules_probe.star",
+    exec_compatible_with = LINUX_X86_64,
+)
+
+engine_module(
+    deps = [
+        "//engine/analyze:analyze",
+        "//engine/anon:anon",
+        "//engine/labels:labels",
+        "//engine/rule:rule",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+        "//starlark/eval:starlark_eval",
+    ],
+    srcs = [
+        "command.zig",
+        "corpus.zig",
+    ],
+    test_srcs = [
+        "command_test.zig",
+        "corpus_test.zig",
+        "stubs_test.zig",
+        "upstream_test.zig",
+    ],
+    data = {
+        # This repository's RULES.toml; the project upstream_test.zig loads the prelude in (its RULES.toml and its build file), the files
+        # it excludes and the rules Buck2 gives the build file (`:buck2_rules`, made in this build); the archive of the commit the
+        # external cell `prelude` pins, unpacked (engine/rules_toml/BUCK); and the table of the stubs stubs_test.zig holds to the code.
+        "RULES.toml": "//:RULES.toml",
+        "buck2": "//engine/rules_toml:buck2",
+        "buck2_rules.txt": ":buck2_rules",
+        "excluded.txt": "testdata/excluded.txt",
+        "prelude-stubs.md": "//:prelude-stubs.md",
+        "project/RULES.toml": "testdata/RULES.toml",
+        "project/rules_probe.star": "testdata/rules_probe.star",
+    },
+    visibility = ["//cli:"],
+)

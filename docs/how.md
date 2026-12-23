@@ -409,8 +409,9 @@ verified byte-identical, and which pins have none.
 
 ### 2.10 Target platforms and instruction-set levels
 
-`buildrules//platforms:linux_x86_64` is the default target platform and passes no CPU flag. For a CPU
-level, build with a platform of that level:
+`buildrules//platforms:linux_x86_64` is the default target platform and passes rustc no CPU flag. A
+Mojo program or test is still given a fixed CPU there, `x86-64-v3`, because `mojo build` with no CPU
+compiles for the worker's own. For a CPU level, build with a platform of that level:
 
 ```sh no_run
 buck2 build --target-platforms buildrules//platforms:linux_x86_64_v3 //examples/isa:audit //examples/isa:isa_lib_test

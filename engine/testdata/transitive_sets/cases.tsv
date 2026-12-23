@@ -1,6 +1,7 @@
-# The cases of Buck2's tests/core/transitive_sets (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion,
-# written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those of
-# ../interpreter/cases.tsv; the data directories are under ../buck2/transitive_sets/. Every test of the group builds with actions run, so
-# none is a case yet; engine/tset's tests hold what each asserts of the analysis (engine/tset/order_test.zig, set_test.zig and
-# projection_test.zig).
+# The cases of Buck2's tests/core/transitive_sets (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/transitive_sets/. Buck2's `build` and `audit providers` are
+# engine/analyze's `analyze` (../engine.zig): every target analysed and no action run, so a build is a case only when its analysis decides
+# what the test asserts.
 # id	dir	argv	setup	exit	stream	match	text	source
+test_transitive_sets::test_project_as_args_with_optional_args	test_transitive_sets_data	build //:combined_optional_args	-	nonzero	stderr	contains	but got `NoneType (repr: None)`	test_transitive_sets.rs:34
