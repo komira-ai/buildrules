@@ -33,10 +33,12 @@ zig_module(
 # (graphstore/README.md), the query commands over those tables (the engine's `query` module: deps, rdeps, owners, targets, uquery, affected), `targets --json`
 # over the build files of the working directory (the engine's `rule` module), and the
 # committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes and the `:table` check of the rules compares.
-# The engine's `job` module is the target job that `buildrules job-build` runs.
+# The engine's `job` module is the target job that `buildrules job-build` runs; its `events` module the events a job writes and
+# `buildrules log` reads.
 _DEPS = [
     ":buildrules_version",
     "//engine/check_load:check_load",
+    "//engine/events:events",
     "//engine/job:job",
     "//engine/query:query",
     "//engine/rule:rule",
@@ -101,6 +103,7 @@ _TESTS = [
     "init",
     "job_build",
     "lockreaders",
+    "log_cmd",
     "failclosed",
     "mojo_cmd",
     "mojo_format6",

@@ -22,6 +22,7 @@ ENGINE_MODULES = [
     "check_load",
     "key",
     "store",
+    "events",
     "job",
     "sandbox",
     "fetch",

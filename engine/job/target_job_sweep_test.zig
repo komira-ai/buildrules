@@ -163,7 +163,7 @@ fn acceptable(c: Case, g: Gave) bool {
 
 /// An allocator over `under` that counts its allocations and refuses each from the `refuse_from`th on, and every resize and remap. With
 /// `stacks`, it appends there (in `stacks_a`) a hash of the call stack of each allocation it makes.
-const Refuser = struct {
+pub const Refuser = struct {
     under: Allocator,
     refuse_from: ?usize = null,
     stacks: ?*std.ArrayList(u64) = null,
@@ -172,7 +172,7 @@ const Refuser = struct {
     refused: bool = false,
     failed: bool = false,
 
-    fn allocator(r: *Refuser) Allocator {
+    pub fn allocator(r: *Refuser) Allocator {
         return .{ .ptr = r, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
     }
 
