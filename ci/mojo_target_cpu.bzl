@@ -1,4 +1,4 @@
-"""The CPU every Mojo compile that emits machine code is given (rules/isa.bzl, `mojo_cpu_args`), read off configured targets, not off the macro.
+"""The CPU every Mojo compile that emits machine code is given (rules/mojo/target_cpu.bzl, `mojo_cpu_args`), read off configured targets, not off the macro.
 
 `mojo build` without `--target-cpu` compiles for the CPU of the worker that runs it, so one action key would hold different bytes on a farm with two x86-64 CPU
 generations, and a binary built on the newer one could stop with SIGILL on the older. Every unit target of a program or a test (`bin_<n>`, `<test>__bin`,

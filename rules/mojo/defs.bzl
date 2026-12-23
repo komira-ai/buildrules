@@ -81,7 +81,8 @@ The Mojo version of the target platform (`buildrules//platforms:mojo_<v>`; none:
 of a package whose table holds graphs for several versions (`MOJOS`), and its dependencies are configured with it: rules/mojo/versions.bzl.
 """
 
-load("//rules:isa.bzl", "mojo_cpu_args", "required_isa", "test_exec_compatible_with")
+load("//rules:isa.bzl", "required_isa", "test_exec_compatible_with")
+load(":target_cpu.bzl", "mojo_cpu_args")
 load(":exec.bzl", "gated", "test_exec", "unit_exec", "unsupported_exec")
 load("//rules/core:pinned_file.bzl", "pinned_file")
 load("//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
@@ -501,7 +502,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     toolchain = by_cell(toolchain_of)
     mopm = "toolchains//:mopm_" + vname(table["MOPM"]["version"])
     # The CPU every program and test compile is given (machine code, or the bitcode the instrumented link compiles): the ISA level's, or the fixed one of the
-    # platform's OS and CPU when it has none. Never the worker's (rules/isa.bzl, `mojo_cpu_args`).
+    # platform's OS and CPU when it has none. Never the worker's (rules/mojo/target_cpu.bzl).
     build_args = mojo_cpu_args()
     taken = {}
 

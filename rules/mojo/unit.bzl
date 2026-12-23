@@ -84,7 +84,7 @@ def check_closure_known(who, toolchain, held, closure, refuse = fail):
 def check_target_cpu(who, kind, build_args, refuse = fail):
     """A program or a test (its machine code, or the bitcode its instrumented link compiles) names the CPU it is built for, once: `mojo build` without
     `--target-cpu`, or with `native`, compiles for the CPU of the worker that runs it, so one action key would hold different bytes on different workers.
-    A library (`mopm precompile`, a `.mojoc`) holds no machine code and names none. `build_args` are what mojo_launch puts after `build` (rules/isa.bzl,
+    A library (`mopm precompile`, a `.mojoc`) holds no machine code and names none. `build_args` are what mojo_launch puts after `build` (rules/mojo/target_cpu.bzl,
     `mojo_cpu_args`, and the defines of a test). `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
     at = [i for i in range(len(build_args)) if build_args[i] == "--target-cpu"]
     if kind == "lib":
@@ -93,7 +93,7 @@ def check_target_cpu(who, kind, build_args, refuse = fail):
         return
     if len(at) != 1 or at[0] + 1 >= len(build_args) or build_args[at[0] + 1].startswith("-") or build_args[at[0] + 1] == "native":
         refuse(("{}: a {} compile must name its CPU once, as `--target-cpu <cpu>`, and is given {}: without it `mojo build` compiles for the CPU of the " +
-                "worker that runs it. The CPU comes from the target platform (rules/isa.bzl, `mojo_cpu_args`)").format(who, kind, build_args))
+                "worker that runs it. The CPU comes from the target platform (rules/mojo/target_cpu.bzl, `mojo_cpu_args`)").format(who, kind, build_args))
 
 def link_extra_archives(natives):
     """The archives a program links after the ones its graph lists (`extra_link_archives`): those the listed `native_library` targets bring with them through their deps. An

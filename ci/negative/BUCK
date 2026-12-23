@@ -187,7 +187,7 @@ mojo_unit_rule(
 
 # A program or a test compile must name the CPU it is built for: `mojo build` without `--target-cpu` compiles for the CPU of the worker that runs it, so one
 # action key would hold different bytes on different workers. The unit of a test given no CPU is refused in analysis, naming where the CPU comes from
-# (rules/mojo/unit.bzl, `check_target_cpu`); the rules give every program and test the CPU of the target platform (rules/isa.bzl, `mojo_cpu_args`).
+# (rules/mojo/unit.bzl, `check_target_cpu`); the rules give every program and test the CPU of the target platform (rules/mojo/target_cpu.bzl, `mojo_cpu_args`).
 mojo_unit_rule(
     name = "mojo_unit_of_a_test_without_a_target_cpu",
     graph = "{\"toolchain\": {\"closure_sha256\": \"" + "0" * 64 + "\"}}",

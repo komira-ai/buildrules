@@ -555,7 +555,7 @@ data only (no Arm worker, no Arm exec platform: a test at an Arm level finds no 
 level, `linux_<id>` (`linux_x86_64_v3`, `linux_armv8_2`): `[linux, <family cpu>, isa_<id>]`, so an x86 level never meets an
 aarch64 cpu. A platform without a level (`linux_x86_64`) passes no rustc flag and zig's baseline `x86-64`, and its rustc and C action keys are what they were before.
 Mojo is the exception: `mojo build` without `--target-cpu` compiles for the CPU of the worker that runs it, so a Mojo program or test on a platform without a level is
-given a fixed CPU of the platform's OS and CPU (`mojo_cpu_args()`, `MOJO_DEFAULT_CPU`): `x86-64-v3` on linux x86_64 (every x86-64 worker runs it), `apple-m1` on
+given a fixed CPU of the platform's OS and CPU (`rules/mojo/target_cpu.bzl` `mojo_cpu_args()`, from `rules/isa.bzl` `MOJO_DEFAULT_CPU`): `x86-64-v3` on linux x86_64 (every x86-64 worker runs it), `apple-m1` on
 macOS arm64, `generic` on linux aarch64, and linux x86_64's on a platform that states neither. It is never empty: one action key never holds code built for
 two different workers' CPUs, and a binary built on a worker with AVX-512 does not stop with SIGILL on one without. `ci/mojo_target_cpu.bzl` holds the CPU of every
 program, test, coverage and bitcode compile on each platform, and the unit rule refuses a program or test compile that names no CPU (`check_target_cpu`).

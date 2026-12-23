@@ -957,7 +957,7 @@ accepts(name = "program_compile_naming_an_arm_cpu_and_its_features_is_accepted",
 
 accepts(name = "library_compile_naming_no_cpu_is_accepted", check = check_target_cpu, args = ["t", "lib", []])
 
-refuses(name = "test_compile_naming_no_cpu_is_refused", check = check_target_cpu, args = ["t", "test", []], contains = ["t: a test compile " + _CPU_REFUSED, "is given []", "the CPU of the worker", "rules/isa.bzl, `mojo_cpu_args`"])
+refuses(name = "test_compile_naming_no_cpu_is_refused", check = check_target_cpu, args = ["t", "test", []], contains = ["t: a test compile " + _CPU_REFUSED, "is given []", "the CPU of the worker", "rules/mojo/target_cpu.bzl, `mojo_cpu_args`"])
 
 refuses(name = "program_compile_given_only_defines_is_refused", check = check_target_cpu, args = ["t", "bin", ["-D", "X=1"]], contains = ["t: a bin compile " + _CPU_REFUSED, "[\"-D\", \"X=1\"]"])
 
