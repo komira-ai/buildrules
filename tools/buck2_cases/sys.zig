@@ -1,15 +1,17 @@
-//! The machine the program (main.zig) gives the harness: a directory opened as a tree (`tree.DirTree`), and the report written to a file.
-//! Paths are relative to the working directory or absolute.
+//! The machine the program (main.zig) gives the harness: a directory opened as a tree (`tree.DirTree`), the report written to a file, and
+//! the Linux sandbox of its builds (linux_sandbox.zig) over the toolbox program and a scratch directory. Paths are relative to the
+//! working directory or absolute.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const testdata = @import("testdata");
 const tree = testdata.tree;
+const linux_sandbox = @import("linux_sandbox.zig");
 
 var no_state: u8 = 0;
 
 pub fn real() testdata.Sys {
-    return .{ .ctx = &no_state, .openTree = openTree, .writeFile = writeFile };
+    return .{ .ctx = &no_state, .openTree = openTree, .writeFile = writeFile, .linux = linux };
 }
 
 /// The directory `path` as a tree. The directory stays open for the life of the program.
@@ -24,4 +26,20 @@ pub fn openTree(_: *anyopaque, a: Allocator, path: []const u8) anyerror!tree.Tre
 /// Writes `bytes` to the file `path`, whose directory exists (Buck2 makes the directory of an action's output).
 pub fn writeFile(_: *anyopaque, path: []const u8, bytes: []const u8) anyerror!void {
     try std.fs.cwd().writeFile(.{ .sub_path = path, .data = bytes });
+}
+
+/// The Linux sandbox whose program is the toolbox `toolbox` (a file) and whose runs each work in a directory below `scratch` (made when
+/// it is not there), both made absolute: the sandbox's runner changes its working directory. `error.NoUserNamespaces` when this machine
+/// does not let an unprivileged process make a user namespace (linux_sandbox.zig's `userNamespaces`).
+pub fn linux(_: *anyopaque, a: Allocator, toolbox: []const u8, scratch: []const u8) anyerror!testdata.build.Opener {
+    return linuxWith(a, toolbox, scratch, linux_sandbox.userNamespaces);
+}
+
+/// `linux` with `namespaces` saying whether the machine lets an unprivileged process make a user namespace.
+pub fn linuxWith(a: Allocator, toolbox: []const u8, scratch: []const u8, namespaces: *const fn () bool) anyerror!testdata.build.Opener {
+    if (!namespaces()) return error.NoUserNamespaces;
+    try std.fs.cwd().makePath(scratch);
+    const l = try a.create(linux_sandbox.Linux);
+    l.* = .{ .toolbox = try std.fs.cwd().realpathAlloc(a, toolbox), .scratch = try std.fs.cwd().realpathAlloc(a, scratch) };
+    return l.opener();
 }

@@ -535,6 +535,8 @@ test "target job failures: a rule whose implementation fails refuses as analysis
     try expectStartsWith(message, "root//p:a (");
     try rk.expectContains(message, ": rule `lib`, implementation `_lib` at ");
     try rk.expectContains(message, "boom");
+    // The diagnostic as Buck2 prints it comes with the refusal.
+    try expectStartsWith(x.outcome.refused.rendered, "error: fail: boom");
     try t.expectEqualStrings("analysis", x.failure.step);
     try t.expectEqual(@as(usize, 0), r.count("ns/"));
 }
@@ -683,7 +685,7 @@ test "target job failures: a directory output with an entry that is no name refu
     try t.expectEqual(@as(usize, 0), r.count("/tr/"));
 }
 
-test "target job failures: an error of the sandbox is error.SandboxFailed with the action named, and nothing is written (defect: a broken sandbox read as a failed command)" {
+test "target job failures: an error of the sandbox is error.SandboxFailed with the action and the sandbox's own error named, and nothing is written (defect: a broken sandbox read as a failed command, or its cause lost)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
@@ -694,6 +696,7 @@ test "target job failures: an error of the sandbox is error.SandboxFailed with t
     try t.expectError(error.SandboxFailed, target_job.run(a, r.inputs("//p:a", rk.trusted, try r.keyOf("//p:a", rk.trusted)), &failure));
     try t.expectEqualStrings("cc a", failure.action);
     try t.expectEqualStrings("actions", failure.step);
+    try t.expectEqual(@as(?anyerror, error.SandboxBroke), failure.sandbox);
     try t.expectEqual(@as(usize, 1), r.fake.runs);
     try t.expectEqual(@as(usize, 0), r.count("/tr/"));
     try t.expectEqual(@as(usize, 0), r.count("/ac/"));

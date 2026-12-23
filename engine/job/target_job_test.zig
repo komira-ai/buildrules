@@ -223,3 +223,26 @@ test "target job: two jobs for one key leave one result, the first written (defe
     try t.expectEqual(@as(usize, 1), r.fake.runs);
     try t.expectEqual(@as(usize, 1), first.fake.runs);
 }
+
+test "target job: with no platform the target is configured as cquery configures one, and its dependents name it so (defect: a job with no platform refused)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try r.init(a, &rk.files);
+    var failure: target_job.Failure = .{};
+    for ([_][]const u8{ "//p:a", "//p:b", "//p:app" }) |target| {
+        var in = r.inputs(target, rk.trusted, undefined);
+        in.platform = null;
+        const k = try target_job.finalKey(a, in, &failure);
+        try t.expect(k == .key);
+        // RULES.toml names no default platform and the target none: `<unspecified>`, as `buck2 cquery` gives it.
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "root{s} (<unspecified>)", .{target}), k.key.label);
+        in.expected = k.key.digest;
+        const o = try target_job.run(a, in, &failure);
+        try t.expect(o == .built);
+        try r.keep(o.built);
+    }
+    // The compilations and the link ran.
+    try t.expectEqual(@as(usize, 3), r.fake.runs);
+}

@@ -40,8 +40,30 @@ pub const Pin = struct {
     size: u64,
 };
 
-/// The stream a case reads.
-pub const Stream = enum { stdout, stderr };
+/// What a case reads: the command's stdout or stderr; or, of a `build`, the bytes of the one default output of a target (`output:LABEL`,
+/// what Buck2's `output_for_target` gives a test to read) or its permission bits as three octal digits (`mode:LABEL`, `644` or `755`:
+/// the executor writes no other). LABEL is `cell//package:name`, or `//package:name` in the root cell.
+pub const Stream = union(enum) {
+    stdout,
+    stderr,
+    output: []const u8,
+    mode: []const u8,
+
+    /// The stream as cases.tsv writes it, or null when `s` is none.
+    pub fn parse(s: []const u8) ?Stream {
+        if (std.mem.eql(u8, s, "stdout")) return .stdout;
+        if (std.mem.eql(u8, s, "stderr")) return .stderr;
+        inline for (.{ "output", "mode" }) |kind| {
+            const prefix = kind ++ ":";
+            if (std.mem.startsWith(u8, s, prefix)) {
+                const label = s[prefix.len..];
+                if (std.mem.indexOf(u8, label, "//") == null or std.mem.indexOfScalar(u8, label, ':') == null) return null;
+                return @unionInit(Stream, kind, label);
+            }
+        }
+        return null;
+    }
+};
 
 /// How a case reads its stream: holds the text, lacks it, is exactly it, is exactly it once each configuration hash is `<HASH>` (`hashed`,
 /// Buck2's `replace_hash()`), matches a golden file of the data directory as Buck2's `golden()` compares one, is the JSON value of the
@@ -89,15 +111,22 @@ pub const Later = enum {
     audit,
     /// A `.buckconfig` the translation refuses: a section, a key or an include RULES.toml has no form for, a cell's own `.buckconfig`.
     buckconfig,
-    /// An action run (a `buck2 build` of an output or of a validation, `run`, `test`, `install`, what a built output or a build report
-    /// is checked for), `clean`, `bxl`, `expand-external-cell`, `aquery`, and a flag or a pattern of `buck2 build` the engine's
-    /// `analyze --build` does not take (`-c`, `--show-output`, `--out`, a recursive pattern, a sub-target, ...).
+    /// What the harness's build (build.zig: the engine's target jobs, executor and sandbox) does not do: a flag or a pattern of `buck2
+    /// build` it does not take (`-c`, `--show-output`, `--out`, `--build-report`, a recursive pattern, a sub-target, ...), the build
+    /// report, an action kind or a field the executor does not run (a remote-only or local-only executor, a download, a cache probe),
+    /// a configuration the target job cannot build a target in, a provider value its store cannot keep, a global or a check of analysis
+    /// the target job lacks for anon targets (`PromiseArtifact`, the checks of an anon rule's attributes, a promise resolved in a
+    /// dependency's analysis), `run`, `test`, `install`, `clean`, `bxl`, `expand-external-cell` and `aquery`.
     build,
     /// What the engine's `ctargets`, the text form of `buck2 ctargets`, does not do (`--json`, `--json-report`, `--output-attribute`,
     /// `--keep-going`, `--skip-missing-targets`, `--show-target-hash` and the target hash), configuration modifiers given on the command
     /// line (`?modifier` on a pattern, `--modifier`) and `.bucksettings.toml`; the configuration dependencies a configured dependency or a
-    /// transition adds, and the checks Buck2 makes of what a transition gives.
+    /// transition adds, and the checks Buck2 makes of what a transition gives; a transition function read with the analysis natives, whose
+    /// `PlatformInfo` is not the one engine/config gives it.
     configurations,
+    /// A program of the host an action runs (`fbpython`, `python3`, `sh`, `bash`, `echo`, ...): Buck2 runs an action's command on the
+    /// host, the engine's sandbox has only its declared inputs and the harness's toolbox (toolbox.zig: `cp`, `true`, `false`).
+    @"host-programs",
     /// `load()` of a `.json` or `.toml` file, bound as its value.
     @"load-data",
     /// The arguments of `package()` beyond `visibility` and `within_view`: `visibility_exempt_targets` and its checks; what a PACKAGE
@@ -341,7 +370,7 @@ pub fn cases(a: Allocator, bytes: []const u8, d: *Diag) Error![]Case {
             .code = std.fmt.parseUnsigned(u8, f[4], 10) catch return d.fail("cases.tsv:{d}: the exit `{s}` is not 0 to 255 or `nonzero`", .{ r.line, f[4] }),
         };
         const match = std.meta.stringToEnum(Match, f[6]) orelse return d.fail("cases.tsv:{d}: the match `{s}` is not contains, lacks, exact, hashed, golden, json, labels or exit", .{ r.line, f[6] });
-        const stream: ?Stream = if (match == .exit) null else std.meta.stringToEnum(Stream, f[5]) orelse return d.fail("cases.tsv:{d}: the stream `{s}` is not stdout or stderr", .{ r.line, f[5] });
+        const stream: ?Stream = if (match == .exit) null else Stream.parse(f[5]) orelse return d.fail("cases.tsv:{d}: the stream `{s}` is not stdout, stderr, output:LABEL or mode:LABEL", .{ r.line, f[5] });
         if (match == .exit and !std.mem.eql(u8, f[5], "-")) return d.fail("cases.tsv:{d}: the match exit reads no stream, and the stream is `{s}`, not -", .{ r.line, f[5] });
         const text = try caseText(a, r.line, match, f[7], d);
         try source("cases.tsv", r.line, f[8], d);

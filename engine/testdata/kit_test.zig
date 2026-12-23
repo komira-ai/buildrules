@@ -61,6 +61,10 @@ pub const Scripted = struct {
     out: []const u8 = "",
     stored_out: ?[]const u8 = null,
     overs: [4]engine.Over = undefined,
+    /// The sandbox of each of its first runs.
+    sandboxes: [4]engine.Sandbox = undefined,
+    /// When set, each build writes this as the one default output of `//:t`.
+    output: ?runner.build.Output = null,
     err: []const u8 = "",
     probe: []const u8 = "RULES.toml",
     runs: usize = 0,
@@ -76,7 +80,14 @@ pub const Scripted = struct {
 
     fn run(ctx: *anyopaque, _: Allocator, repo: tree.Tree, command: engine.Command, out: *Writer, err: *Writer) u8 {
         const s: *Scripted = @ptrCast(@alignCast(ctx));
-        if (s.runs < s.overs.len) s.overs[s.runs] = command.over;
+        if (s.runs < s.overs.len) {
+            s.overs[s.runs] = command.over;
+            s.sandboxes[s.runs] = command.sandbox;
+        }
+        if (s.output) |o| if (command.built) |b| {
+            b.root = "root";
+            b.made.append(b.a, .{ .label = "root//:t", .outputs = b.a.dupe(runner.build.Output, &.{o}) catch &.{} }) catch {};
+        };
         s.runs += 1;
         s.args = command.args;
         var tf: tree.Failure = .{};
@@ -98,11 +109,25 @@ pub const FakeSys = struct {
     paths: []const []const u8,
     trees: []const tree.Tree,
     fail_write: bool = false,
+    /// What `linux` answers instead of an opener.
+    linux_error: ?anyerror = null,
     written_path: []const u8 = "",
     written: []const u8 = "",
+    /// What `linux` was given.
+    toolbox: []const u8 = "",
+    scratch: []const u8 = "",
 
     pub fn sys(f: *FakeSys) runner.Sys {
-        return .{ .ctx = f, .openTree = openTree, .writeFile = writeFile };
+        return .{ .ctx = f, .openTree = openTree, .writeFile = writeFile, .linux = linux };
+    }
+
+    /// The fake sandbox stands in for the Linux one: a test of the runner judges a build twice without a kernel.
+    fn linux(ctx: *anyopaque, _: Allocator, toolbox: []const u8, scratch: []const u8) anyerror!runner.build.Opener {
+        const f: *FakeSys = @ptrCast(@alignCast(ctx));
+        if (f.linux_error) |e| return e;
+        f.toolbox = try f.a.dupe(u8, toolbox);
+        f.scratch = try f.a.dupe(u8, scratch);
+        return engine.fake_opener;
     }
 
     fn openTree(ctx: *anyopaque, _: Allocator, path: []const u8) anyerror!tree.Tree {
@@ -126,9 +151,14 @@ pub const Ran = struct { summary: ?runner.Summary, report: []const u8, refusal: 
 
 /// Runs the group `g` of `vendored_tree` with the tables of `tables_tree` on `eng`.
 pub fn runGroup(a: Allocator, vendored_tree: tree.Tree, tables_tree: tree.Tree, eng: engine.Engine) !Ran {
+    return runGroupWith(a, vendored_tree, tables_tree, eng, engine.fake_opener);
+}
+
+/// `runGroup` with `linux` opening the Linux sandbox of a build.
+pub fn runGroupWith(a: Allocator, vendored_tree: tree.Tree, tables_tree: tree.Tree, eng: engine.Engine, linux: ?runner.build.Opener) !Ran {
     var report: Writer.Allocating = .init(a);
     var d: runner.tables.Diag = .{ .a = a };
-    const o: runner.Options = .{ .gpa = t.allocator, .vendored = vendored_tree, .tables = tables_tree, .group = "g", .engine = eng };
+    const o: runner.Options = .{ .gpa = t.allocator, .vendored = vendored_tree, .tables = tables_tree, .group = "g", .engine = eng, .linux = linux };
     const s = runner.run(a, o, &report.writer, &d) catch |e| switch (e) {
         error.Refused => return .{ .summary = null, .report = report.written(), .refusal = d.message },
         else => return e,

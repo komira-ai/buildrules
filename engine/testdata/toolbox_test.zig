@@ -1,0 +1,220 @@
+//! The toolbox (toolbox.zig) over a file system in memory (sandboxes.zig's `MemFs`): the launcher's links, directories and refusals, each
+//! program, and each failure of the file system.
+
+const std = @import("std");
+const t = std.testing;
+const Allocator = std.mem.Allocator;
+const toolbox = @import("toolbox.zig");
+const sandboxes = @import("sandboxes.zig");
+const MemFs = sandboxes.MemFs;
+
+/// A file system that answers as `inner` but fails the call `fail` with `error.AccessDenied`, or `error.OutOfMemory` with `oom`.
+const Failing = struct {
+    inner: toolbox.Fs,
+    fail: enum { none, read, write, makePath, symlink, unlink } = .none,
+    oom: bool = false,
+
+    fn fs(f: *Failing) toolbox.Fs {
+        return .{ .ctx = f, .vtable = &.{ .read = read, .write = write, .makePath = makePath, .symlink = symlink, .unlink = unlink } };
+    }
+
+    fn of(ctx: *anyopaque) *Failing {
+        return @ptrCast(@alignCast(ctx));
+    }
+
+    fn err(f: *Failing) anyerror {
+        return if (f.oom) error.OutOfMemory else error.AccessDenied;
+    }
+
+    fn read(ctx: *anyopaque, a: Allocator, p: []const u8) anyerror!toolbox.File {
+        const f = of(ctx);
+        if (f.fail == .read) return f.err();
+        return f.inner.vtable.read(f.inner.ctx, a, p);
+    }
+
+    fn write(ctx: *anyopaque, p: []const u8, x: toolbox.File) anyerror!void {
+        const f = of(ctx);
+        if (f.fail == .write) return f.err();
+        return f.inner.vtable.write(f.inner.ctx, p, x);
+    }
+
+    fn makePath(ctx: *anyopaque, p: []const u8) anyerror!void {
+        const f = of(ctx);
+        if (f.fail == .makePath) return f.err();
+        return f.inner.vtable.makePath(f.inner.ctx, p);
+    }
+
+    fn symlink(ctx: *anyopaque, p: []const u8, text: []const u8) anyerror!void {
+        const f = of(ctx);
+        if (f.fail == .symlink) return f.err();
+        return f.inner.vtable.symlink(f.inner.ctx, p, text);
+    }
+
+    fn unlink(ctx: *anyopaque, p: []const u8) anyerror!void {
+        const f = of(ctx);
+        if (f.fail == .unlink) return f.err();
+        return f.inner.vtable.unlink(f.inner.ctx, p);
+    }
+};
+
+/// A file system with the working directory `/project` and the inputs `/i/src/a.txt` (644) and `/i/tool` (755).
+fn fixture(a: Allocator) !*MemFs {
+    const m = try a.create(MemFs);
+    m.* = .{ .a = a };
+    try m.makePath("/project");
+    try m.makePath("/i/src");
+    try m.put("/i/src/a.txt", .{ .file = .{ .bytes = "hello\n", .mode = 0o644 } });
+    try m.put("/i/tool", .{ .file = .{ .bytes = "#!\n", .mode = 0o755 } });
+    return m;
+}
+
+test "toolbox: cp copies a declared input through its link, keeping its mode, into the output's directory; the links are removed after" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try fixture(a);
+    const r = try toolbox.entry(a, m.fs(), &.{ "--input", "src/a.txt", "--input", "tool", "--dir", "buck-out/p", "--", "cp", "src/a.txt", "buck-out/p/b.txt" });
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expectEqualStrings("", r.stderr);
+    const b = (try m.get(a, "/project/buck-out/p/b.txt")).?;
+    try t.expectEqualStrings("hello\n", b.file.bytes);
+    try t.expectEqual(@as(u12, 0o644), b.file.mode);
+    const tool = try toolbox.entry(a, m.fs(), &.{ "--input", "tool", "--", "cp", "tool", "/project/tool2" });
+    try t.expectEqual(@as(u8, 0), tool.code);
+    try t.expectEqual(@as(u12, 0o755), (try m.get(a, "/project/tool2")).?.file.mode);
+    // The links are gone; the directory made for them stays.
+    try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/project/src/a.txt"));
+    try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/project/tool"));
+    try t.expect((try m.get(a, "/project/src")).? == .directory);
+}
+
+test "toolbox: a file no flag names is not there, as an undeclared input is not (defect: the whole of /i visible)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try fixture(a);
+    const r = try toolbox.entry(a, m.fs(), &.{ "--input", "tool", "--", "cp", "src/a.txt", "b.txt" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("cp: cannot stat 'src/a.txt': No such file or directory\n", r.stderr);
+    try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/project/b.txt"));
+}
+
+test "toolbox: --link makes a link with its text, a copy through it reads what it leads to" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try fixture(a);
+    try m.makePath("/project/real");
+    try m.put("/project/real/x", .{ .file = .{ .bytes = "x", .mode = 0o644 } });
+    const r = try toolbox.entry(a, m.fs(), &.{ "--link", "d/l", "../real/x", "--", "cp", "d/l", "y" });
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expectEqualStrings("x", (try m.get(a, "/project/y")).?.file.bytes);
+    try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/project/d/l"));
+}
+
+test "toolbox: true exits 0 and false 1; any other program is not the sandbox's, exit 127" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try fixture(a);
+    const yes = try toolbox.entry(a, m.fs(), &.{ "--", "true", "ignored" });
+    try t.expectEqual(@as(u8, 0), yes.code);
+    try t.expectEqualStrings("", yes.stderr);
+    try t.expectEqual(@as(u8, 1), (try toolbox.entry(a, m.fs(), &.{ "--", "false" })).code);
+    const r = try toolbox.entry(a, m.fs(), &.{ "--", "fbpython", "-c", "print(1)" });
+    try t.expectEqual(toolbox.exit_unknown, r.code);
+    try t.expectEqualStrings("fbpython: not a program of the sandbox (it has cp, false and true)\n", r.stderr);
+    try t.expectEqualStrings("", r.stdout);
+}
+
+test "toolbox: cp refuses an option and another number of operands than two" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try fixture(a);
+    const opt = try toolbox.entry(a, m.fs(), &.{ "--", "cp", "-r", "a", "b" });
+    try t.expectEqual(@as(u8, 1), opt.code);
+    try t.expectEqualStrings("cp: the option `-r` is not taken: cp here copies one file, `cp SRC DST`\n", opt.stderr);
+    for ([_][]const []const u8{ &.{"cp"}, &.{ "cp", "a" }, &.{ "cp", "a", "b", "c" } }) |argv| {
+        const r = try toolbox.entry(a, m.fs(), try std.mem.concat(a, []const u8, &.{ &.{"--"}, argv }));
+        try t.expectEqual(@as(u8, 1), r.code);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "cp: {d} operands, not 2: cp here copies one file, `cp SRC DST`\n", .{argv.len - 1}), r.stderr);
+    }
+}
+
+test "toolbox: the launcher refuses no `--`, no program, an unknown flag and a flag without its value: exit 125 with its usage" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try fixture(a);
+    const usage = "\nusage: toolbox [--input PATH]... [--link PATH TEXT]... [--dir PATH]... -- PROGRAM ARGS...\n";
+    const cases = [_]struct { argv: []const []const u8, why: []const u8 }{
+        .{ .argv = &.{ "--input", "a" }, .why = "no `--` before the program" },
+        .{ .argv = &.{}, .why = "no `--` before the program" },
+        .{ .argv = &.{"--"}, .why = "no program after `--`" },
+        .{ .argv = &.{ "--env", "x", "--", "true" }, .why = "unknown flag `--env`" },
+        .{ .argv = &.{"--input"}, .why = "no value for `--input`" },
+        .{ .argv = &.{"--dir"}, .why = "no value for `--dir`" },
+        .{ .argv = &.{ "--link", "a" }, .why = "no value for `--link`" },
+    };
+    for (cases) |c| {
+        const r = try toolbox.entry(a, m.fs(), c.argv);
+        try t.expectEqual(toolbox.exit_usage, r.code);
+        try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ "toolbox: ", c.why, usage }), r.stderr);
+    }
+}
+
+test "toolbox: a failure of the file system at each step is its name and exit 126, the links made so far removed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const argv: []const []const u8 = &.{ "--input", "src/a.txt", "--input", "tool", "--dir", "o", "--", "cp", "src/a.txt", "o/b" };
+    inline for (.{ .read, .write, .makePath, .symlink, .unlink }) |which| {
+        const m = try fixture(a);
+        var f: Failing = .{ .inner = m.fs(), .fail = which };
+        const r = try toolbox.entry(a, f.fs(), argv);
+        try t.expectEqual(toolbox.exit_fs, r.code);
+        try t.expectEqualStrings("toolbox: AccessDenied\n", r.stderr);
+        // Whatever failed, no link is left in the working directory but those the failing unlink could not remove.
+        if (which != .unlink) {
+            try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/project/src/a.txt"));
+            try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/project/tool"));
+        }
+    }
+    // A link that fails after the first was made: the first is removed.
+    const m = try fixture(a);
+    try m.makePath("/project/tool");
+    const r = try toolbox.entry(a, m.fs(), argv);
+    try t.expectEqual(toolbox.exit_fs, r.code);
+    try t.expectEqualStrings("toolbox: PathAlreadyExists\n", r.stderr);
+    try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/project/src/a.txt"));
+}
+
+test "toolbox: out of memory in the file system is the caller's error, not a status" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{ .read, .makePath }) |which| {
+        const m = try fixture(a);
+        var f: Failing = .{ .inner = m.fs(), .fail = which, .oom = true };
+        try t.expectError(error.OutOfMemory, toolbox.entry(a, f.fs(), &.{ "--dir", "o", "--", "cp", "x", "o/y" }));
+    }
+}
+
+test "toolbox: every allocation's failure is the caller's error" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const argv: []const []const u8 = &.{ "--input", "src/a.txt", "--link", "l", "x", "--dir", "o", "--", "cp", "src/a.txt", "o/b" };
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        _ = arena.reset(.free_all);
+        const m = try fixture(arena.allocator());
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        const r = toolbox.entry(failing.allocator(), m.fs(), argv) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expectEqual(@as(u8, 0), r.code);
+        break;
+    }
+}

@@ -1,0 +1,26 @@
+# The tests of Buck2's tests/core/run (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row each (one
+# row per assertion for a test split across the two tables), written by hand from the Rust test. The columns are those of
+# ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_build_id_env::test_build_id	test_build_id_env.rs:12	later:build	the test runs `buck2 run root//:check_run_uuid` and the engine has no run command (the target would also need fbpython, but run is the first thing the test does)
+test_run_modifiers::test_run_single_modifier	test_run_modifiers.rs:22	later:build	the test runs `buck2 run root//:run?root//:macos` and reads the program's stdout: the engine has no run command and the sandbox has no host programs
+test_run_modifiers::test_run_multiple_modifiers	test_run_modifiers.rs:33	later:build	the test runs `buck2 run` with two ?modifier pattern modifiers and reads the program's stdout: the engine has no run command
+test_run_modifiers::test_run_order_of_modifiers	test_run_modifiers.rs:44	later:build	the test runs `buck2 run` with ?modifier modifiers whose order decides the result and reads the program's stdout: the engine has no run command
+test_run_modifiers::test_run_target_universe_single_modifier	test_run_modifiers.rs:55	later:build	the test runs `buck2 run --target-universe` with a ?modifier universe and reads the program's stdout: the engine has no run command
+test_run_modifiers::test_run_target_universe_multiple_modifiers	test_run_modifiers.rs:68	later:build	the test runs `buck2 run --target-universe` with a universe of two ?modifier modifiers and reads the program's stdout: the engine has no run command
+test_run_modifiers::test_run_fails_with_global_modifiers	test_run_modifiers.rs:85	later:build	the test runs `buck2 run --modifier root//:macos ...` and matches the error text: the engine has no run command and its build takes no --modifier flag
+test_run_modifiers::test_run_fails_with_pattern_modifier_and_target_universe_modifier	test_run_modifiers.rs:108	later:build	the test runs `buck2 run` with a ?modifier pattern and --target-universe and matches the error text: the engine has no run command
+test_run::test_run_executable	test_run.rs:16	later:build	it runs `buck2 run root//:print_hello`: the engine's build harness has no `run` command
+test_run::test_emit_shell	test_run.rs:23	later:build	it runs `buck2 run --emit-shell`: the engine's build harness has no `run` command
+test_run::test_run_non_executable_fails	test_run.rs:37	later:build	it runs `buck2 run root//:no_run_info` and expects the not-a-binary-rule error: the engine's build harness has no `run` command
+test_run::test_run_exit_result	test_run.rs:52	later:build	it runs `buck2 run` and reads the invocation record: the engine's build harness has no `run` command
+test_run::test_passing_arguments	test_run.rs:67	later:build	it runs `buck2 run root//:echo_args -- ARGS`: the engine's build harness has no `run` command
+test_run::test_executable_fail_to_build	test_run.rs:88	later:build	it runs `buck2 run root//:build_fail`: the engine's build harness has no `run` command
+test_run::test_run_args_without_separator_is_recorded	test_run.rs:96	later:build	it runs `buck2 run root//:echo_args my_arg`: the engine's build harness has no `run` command
+test_run::test_input	test_run.rs:108	later:build	it runs `buck2 run` with standard input: the engine's build harness has no `run` command
+test_run::test_change_cwd	test_run.rs:114	later:build	it runs `buck2 run --chdir=DIR`: the engine's build harness has no `run` command
+test_run::test_dont_change_cwd	test_run.rs:129	later:build	it runs `buck2 run root//:print_cwd`: the engine's build harness has no `run` command
+test_universe::test_run_executable	test_universe.rs:14	later:build	the test starts with `buck2 run root//:print_animal_hello` and reads the program's stdout: the engine's harness has no run command
+test_universe::test_run_with_transition_without_target_universe	test_universe.rs:30	later:build	the test starts with `buck2 run root//:buck --target-platforms=root//:p_cat` and reads the program's stdout: the engine's harness has no run command
+test_universe::test_run_with_transition_with_target_universe	test_universe.rs:42	later:build	the test starts with `buck2 run root//:buck --target-platforms=root//:p_cat --target-universe root//:buck` and reads the program's stdout: the engine's harness has no run command
+test_universe::test_run_target_not_in_universe	test_universe.rs:59	later:build	the test starts with `buck2 run root//:print_animal_hello --target-universe root//:print_animal_goodbye` and expects its failure text: the engine's harness has no run command

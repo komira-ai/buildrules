@@ -81,9 +81,11 @@ test "cases.tsv rows: the command split into words, the setup, exit, stream and 
         "d\tdir\taudit x\t-\t0\tstdout\tgolden\tgolden/a\\n.json\ty.rs:2\n" ++
         "e\tdir\ttargets //a/... --json-lines\t-\t0\tstdout\tlabels\tprelude//a:a root//b:b\ty.rs:3\n" ++
         "f\tdir\ttargets --json x/...\t-\t0\tstdout\tjson\t[{\"a\": \"b\\n\"}]\ty.rs:4\n" ++
-        "g\tdir\ttargets --json y/...\tf=\tnonzero\t-\texit\t-\ty.rs:5\n";
+        "g\tdir\ttargets --json y/...\tf=\tnonzero\t-\texit\t-\ty.rs:5\n" ++
+        "h\tdir\tbuild //p:t\t-\t0\toutput://p:t\texact\tx\ty.rs:6\n" ++
+        "i\tdir\tbuild //p:t\t-\t0\tmode:root//p:t\texact\t755\ty.rs:7\n";
     const cs = try tables.cases(arena.allocator(), text, &d);
-    try t.expectEqual(@as(usize, 7), cs.len);
+    try t.expectEqual(@as(usize, 9), cs.len);
     try t.expectEqual(@as(usize, 2), cs[0].line);
     try t.expectEqualStrings("a", cs[0].id);
     try t.expectEqualStrings("dir/sub", cs[0].dir);
@@ -91,7 +93,7 @@ test "cases.tsv rows: the command split into words, the setup, exit, stream and 
     try t.expectEqualStrings("--json", cs[0].argv[2]);
     try t.expectEqual(@as(?tables.Setup, null), cs[0].setup);
     try t.expectEqual(tables.Exit{ .code = 0 }, cs[0].exit);
-    try t.expectEqual(tables.Stream.stdout, cs[0].stream.?);
+    try t.expectEqual(@as(tables.Stream, .stdout), cs[0].stream.?);
     try t.expectEqual(tables.Match.lacks, cs[0].match);
     try t.expectEqualStrings("print me", cs[0].text);
     try t.expectEqualStrings("x.rs:17", cs[0].source);
@@ -100,7 +102,7 @@ test "cases.tsv rows: the command split into words, the setup, exit, stream and 
     try t.expectEqualStrings("[project]\nignore = a}\n", cs[1].setup.?.text);
     try t.expect(cs[1].setup.?.append);
     try t.expectEqual(tables.Exit.nonzero, cs[1].exit);
-    try t.expectEqual(tables.Stream.stderr, cs[1].stream.?);
+    try t.expectEqual(@as(tables.Stream, .stderr), cs[1].stream.?);
     try t.expectEqualStrings("one\ntwo\tthree\\", cs[1].text);
     try t.expectEqualStrings("sub/PACKAGE", cs[2].setup.?.path);
     try t.expectEqualStrings("x = 1", cs[2].setup.?.text);
@@ -120,6 +122,9 @@ test "cases.tsv rows: the command split into words, the setup, exit, stream and 
     try t.expectEqual(@as(?tables.Stream, null), cs[6].stream);
     try t.expectEqualStrings("", cs[6].text);
     try t.expectEqualStrings("", cs[6].setup.?.text);
+    // A build's default output, by its label, as its bytes or its mode.
+    try t.expectEqualStrings("//p:t", cs[7].stream.?.output);
+    try t.expectEqualStrings("root//p:t", cs[8].stream.?.mode);
 }
 
 test "cases.tsv: `\\s` is a space inside one word of the command, one word of a setup text and one word of an escaped text" {
@@ -151,8 +156,10 @@ test "cases.tsv refuses each malformed row with its line" {
         .{ "a\td\tcquery a\\q\t-\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: `a\\q` holds a backslash that is not \\n, \\t, \\s or \\\\" },
         .{ "a\td\tcquery a\\\t-\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: `a\\` holds a backslash that is not \\n, \\t, \\s or \\\\" },
         .{ "a\td\tbuild\t-\t256\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the exit `256` is not 0 to 255 or `nonzero`" },
-        .{ "a\td\tbuild\t-\t0\tstdin\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `stdin` is not stdout or stderr" },
-        .{ "a\td\tbuild\t-\t0\t-\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `-` is not stdout or stderr" },
+        .{ "a\td\tbuild\t-\t0\tstdin\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `stdin` is not stdout, stderr, output:LABEL or mode:LABEL" },
+        .{ "a\td\tbuild\t-\t0\t-\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `-` is not stdout, stderr, output:LABEL or mode:LABEL" },
+        .{ "a\td\tbuild\t-\t0\toutput:t\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `output:t` is not stdout, stderr, output:LABEL or mode:LABEL" },
+        .{ "a\td\tbuild\t-\t0\tmode://t\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `mode://t` is not stdout, stderr, output:LABEL or mode:LABEL" },
         .{ "a\td\tbuild\t-\t0\tstdout\tmatches\tx\tf.rs:1\n", "cases.tsv:1: the match `matches` is not contains, lacks, exact, hashed, golden, json, labels or exit" },
         .{ "a\td\tbuild\t-\t0\tstdout\texit\t-\tf.rs:1\n", "cases.tsv:1: the match exit reads no stream, and the stream is `stdout`, not -" },
         .{ "a\td\tbuild\t-\t0\t-\texit\tx\tf.rs:1\n", "cases.tsv:1: the match exit reads no text, and the text is `x`, not -" },

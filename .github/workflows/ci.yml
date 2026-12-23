@@ -295,6 +295,9 @@ jobs:
       - name: The engine on Buck2's cfg_constructor test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cfg_constructor
+      - name: The engine on Buck2's clean test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_clean
       - name: The engine on Buck2's configurations test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_configurations
@@ -313,9 +316,15 @@ jobs:
       - name: The engine on Buck2's interpreter test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_interpreter
+      - name: The engine on Buck2's invalidation test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_invalidation
       - name: The engine on Buck2's query test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_query
+      - name: The engine on Buck2's run test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_run
       - name: The engine on Buck2's target_graph test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_target_graph

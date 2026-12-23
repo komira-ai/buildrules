@@ -5,6 +5,7 @@
 const std = @import("std");
 const t = std.testing;
 const runner = @import("runner.zig");
+const harness_build = @import("build.zig");
 const engine = runner.engine;
 const tree = runner.tree;
 const kit = @import("kit_test.zig");
@@ -87,14 +88,14 @@ test "build is the engine's build (analyze --build), and audit providers its ana
     try t.expectEqualStrings("//:t", audit.command.args[0]);
 }
 
-test "the real engine's analyze is engine/analyze's: providers printed, a build with an output refused with exit_actions, a failing rule its exit 1" {
+test "the real engine's analyze is engine/analyze's: providers printed, a failing rule its exit 1" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const m = try kit.memTree(a, &.{
         .{ "RULES.toml", "build_file_name = \"BUCK\"\nglobals = \"defs.bzl\"\n\n[cells]\n\"root\" = \".\"\n" },
-        .{ "defs.bzl", "def _i(ctx):\n    return [DefaultInfo()]\n\ns = rule(impl = _i, attrs = {})\n\ndef _o(ctx):\n    return [DefaultInfo(default_output = ctx.actions.write(\"o\", \"\"))]\n\no = rule(impl = _o, attrs = {})\n\ndef _f(ctx):\n    fail(\"no\")\n\nf = rule(impl = _f, attrs = {})\n" },
-        .{ "BUCK", "s(name = \"s\")\no(name = \"o\")\nf(name = \"f\")\n" },
+        .{ "defs.bzl", "def _i(ctx):\n    return [DefaultInfo()]\n\ns = rule(impl = _i, attrs = {})\n\ndef _f(ctx):\n    fail(\"no\")\n\nf = rule(impl = _f, attrs = {})\n" },
+        .{ "BUCK", "s(name = \"s\")\nf(name = \"f\")\n" },
     });
     const e = engine.real();
     var out: std.Io.Writer.Allocating = .init(a);
@@ -102,14 +103,31 @@ test "the real engine's analyze is engine/analyze's: providers printed, a build 
     try t.expectEqual(@as(u8, 0), e.run(t.allocator, m.tree(), .{ .verb = .analyze, .args = &.{"root//:s"} }, &out.writer, &err.writer));
     try t.expectStringStartsWith(out.written(), "root//:s (<unspecified>): ");
     try t.expectEqualStrings("", err.written());
-    var out2: std.Io.Writer.Allocating = .init(a);
-    var err2: std.Io.Writer.Allocating = .init(a);
-    try t.expectEqual(engine.exit_actions, e.run(t.allocator, m.tree(), .{ .verb = .build, .args = &.{"root//:o"} }, &out2.writer, &err2.writer));
-    try t.expectEqualStrings("root//:o (<unspecified>): its build runs an action (a default output that is not a source file), and this command runs none\n", err2.written());
     var out3: std.Io.Writer.Allocating = .init(a);
     var err3: std.Io.Writer.Allocating = .init(a);
-    try t.expectEqual(@as(u8, 1), e.run(t.allocator, m.tree(), .{ .verb = .build, .args = &.{"root//:f"} }, &out3.writer, &err3.writer));
+    try t.expectEqual(@as(u8, 1), e.run(t.allocator, m.tree(), .{ .verb = .analyze, .args = &.{"root//:f"} }, &out3.writer, &err3.writer));
     try t.expect(std.mem.indexOf(u8, err3.written(), "error: fail: no") != null);
+}
+
+test "the real engine's build runs its actions in the fake sandbox and keeps the outputs; in the Linux one with no opener it cannot run, exit 4" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try kit.memTree(a, &.{
+        .{ "RULES.toml", "build_file_name = \"BUCK\"\nglobals = \"defs.bzl\"\n\n[cells]\n\"root\" = \".\"\n" },
+        .{ "defs.bzl", "def _o(ctx):\n    return [DefaultInfo(default_output = ctx.actions.write(\"o\", \"made\"))]\n\no = rule(impl = _o, attrs = {})\n" },
+        .{ "BUCK", "o(name = \"o\")\n" },
+    });
+    const e = engine.real();
+    var built: harness_build.Built = .{ .a = a };
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), e.run(t.allocator, m.tree(), .{ .verb = .build, .args = &.{"root//:o"}, .built = &built }, &out.writer, &err.writer));
+    try t.expectEqualStrings("", err.written());
+    try t.expectEqualStrings("made", (try built.find(a, "//:o")).?.outputs[0].what.file.bytes);
+    var err2: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(engine.exit_error, e.run(t.allocator, m.tree(), .{ .verb = .build, .args = &.{"root//:o"}, .sandbox = .linux }, &out.writer, &err2.writer));
+    try t.expectEqualStrings("cannot open the sandbox: NoLinuxSandbox\n", err2.written());
 }
 
 test "the real engine evaluates the tree's build files, prints the JSON of its targets and what print() prints to stderr; an unknown flag is its exit 2" {
