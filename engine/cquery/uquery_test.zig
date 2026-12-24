@@ -422,6 +422,7 @@ test "uquery: each byte of the output can be the one the writer refuses, and the
         const whole = try run(a, &files, argv, .memory);
         const out_len = std.mem.indexOf(u8, whole, "err:\n").? - "exit 0\nout:\n".len;
         for (0..out_len + 1) |n| {
+            kit.betweenRuns();
             var refusing = kit.failingWriter(buffer[0..n]);
             var err: std.Io.Writer.Allocating = .init(a);
             try t.expectEqual(@as(u8, 1), uquery.run(.{ .gpa = t.allocator, .out = &refusing, .err = &err.writer, .tree = repo.mem.tree() }, argv, .memory));
@@ -438,6 +439,7 @@ test "uquery: an error stream that refuses at any byte changes nothing of a usag
     var out: std.Io.Writer.Allocating = .init(a);
     var buffer: [256]u8 = undefined;
     for (0..("give a query\n" ++ uquery.usage_text).len + 1) |n| {
+        kit.betweenRuns();
         var refusing = kit.failingWriter(buffer[0..n]);
         try t.expectEqual(@as(u8, 2), uquery.run(.{ .gpa = t.allocator, .out = &out.writer, .err = &refusing, .tree = repo.mem.tree() }, &.{}, .memory));
     }

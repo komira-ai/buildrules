@@ -209,6 +209,7 @@ test "each argument is required and needs a value, a --fails without a value is 
 fn argvFailsAtEveryAllocation(argv: []const []const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
@@ -276,6 +277,7 @@ test "each allocation refused in turn fails the program, and with none refused i
     defer x.tmp.cleanup();
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var run_arena = std.heap.ArenaAllocator.init(t.allocator);
         defer run_arena.deinit();
         const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "work{d}", .{i}), &.{"root//missing:"});
@@ -318,6 +320,7 @@ fn scriptIsADirectory(d: std.fs.Dir) !void {
 fn refusedEverywhere(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8, fails: []const []const u8, bad_platform: bool, want: []const u8, sub: []const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -429,6 +432,7 @@ test "a Missing line on the output and one on the error stream are written, each
     defer x.tmp.cleanup();
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var run_arena = std.heap.ArenaAllocator.init(t.allocator);
         defer run_arena.deinit();
         const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "both{d}", .{i}), &.{ "stdout:", "root//missing:" });
@@ -442,4 +446,11 @@ test "a Missing line on the output and one on the error stream are written, each
         try t.expectEqual(@as(u8, 1), status);
     }
     try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "fails \"stdout:\" \"Missing in the output\"\nfails \"root//missing:\" \"Missing parameter `name`\"\n");
+}
+
+/// The coverage runner's step between the runs of a sweep (rules/coverage/README.md, `saturateCounters`): its counters are one byte each,
+/// and a block that runs once in each of the many runs must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }
