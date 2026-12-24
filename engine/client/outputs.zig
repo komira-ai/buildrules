@@ -61,9 +61,14 @@ pub fn collect(env: Env, root: *const analysis.Collection, sub: []const []const 
     const c = if (sub.len == 0) root else analysis.collection.subTarget(ev, root, sub, label_text) catch |e| return refusedBy(ev, e);
     const rv = test_spec.resolverOf(env.resolver);
     var out: std.ArrayList(runner.Output) = .empty;
-    // Every analysis gives a `DefaultInfo` (engine/analysis's collection.zig refuses one that does not), and a sub-target too.
-    const info = c.get(analysis.builtin.named("DefaultInfo")).?;
-    for (info.get("default_outputs").?.list.items.items) |v| {
+    // Every analysis gives a `DefaultInfo` with a list of default outputs (engine/analysis's collection.zig refuses one that does not), and
+    // a sub-target too; a collection that does not is refused here, not trusted.
+    const info = c.get(analysis.builtin.named("DefaultInfo")) orelse return .{ .refused = "the target gives no DefaultInfo" };
+    const defaults = switch (info.get("default_outputs") orelse .none) {
+        .list => |l| l.items.items,
+        else => return .{ .refused = "its DefaultInfo has no list of default outputs" },
+    };
+    for (defaults) |v| {
         const x = analysis.Artifact.fromValue(v) orelse continue;
         if (try placeArtifact(env, x, rv)) |why| return .{ .refused = why };
         try out.append(a, .{ .path = try rv.artifact(rv.ctx, a, x) });

@@ -63,6 +63,16 @@ pub const rules_rerun_src = rules_src ++
     \\
 ;
 
+/// RULES.toml with the config key `rerun` declared as an integer: the key a test reads must be a string.
+pub const rules_rerun_int_src = rules_src ++
+    \\
+    \\[config.rerun]
+    \\type = "int"
+    \\default = 1
+    \\doc = "Not a string."
+    \\
+;
+
 pub const prelude_bzl =
     \\def _impl(ctx):
     \\    return [DefaultInfo()]
@@ -247,8 +257,9 @@ pub const MemStore = struct {
         const m = of(ctx);
         try m.call();
         const bytes = m.objects.get(key) orelse return error.NotFound;
-        if (offset > bytes.len or buf.len > bytes.len - offset) return error.ShortRead;
-        @memcpy(buf, bytes[@intCast(offset)..][0..buf.len]);
+        const from = std.math.cast(usize, offset) orelse return error.ShortRead;
+        if (from > bytes.len or buf.len > bytes.len - from) return error.ShortRead;
+        @memcpy(buf, bytes[from..][0..buf.len]);
     }
 
     fn putCreateOnly(ctx: *anyopaque, key: []const u8, bytes: []const u8) anyerror!void {
@@ -496,34 +507,26 @@ pub const Host = struct {
     fn child(h: *Host, a: Allocator, argv: []const []const u8) anyerror!local.Ended {
         if (h.forced) |f| return .{ .id = 0, .code = f.code, .stdout = f.stdout, .stderr = f.stderr };
         const w = h.a;
-        var deps: std.ArrayList(target_job.DepKey) = .empty;
-        var i: usize = 0;
-        while (i + 1 < argv.len) : (i += 1) {
-            if (!std.mem.eql(u8, argv[i], "--dep")) continue;
-            const eq = std.mem.lastIndexOfScalar(u8, argv[i + 1], '=').?;
-            var k: [32]u8 = undefined;
-            _ = try std.fmt.hexToBytes(&k, argv[i + 1][eq + 1 ..]);
-            try deps.append(w, .{ .label = argv[i + 1][0..eq], .key = k });
-        }
+        const deps = try depsOf(w, argv);
         var expected: [32]u8 = undefined;
-        _ = try std.fmt.hexToBytes(&expected, flag(argv, "--key").?);
+        _ = try std.fmt.hexToBytes(&expected, flag(argv, "--key") orelse return error.MissingFlag);
         const key_hex = hex(expected);
         var stream: events.Writer = .{
             .store = h.store,
-            .request = .{ .name = flag(argv, "--request").? },
+            .request = .{ .name = flag(argv, "--request") orelse return error.MissingFlag },
             .job = .{ .name = &key_hex },
             .clock = h.clock,
         };
         const in: target_job.Inputs = .{
             .tree = h.co.tree,
             .store = h.store,
-            .target = flag(argv, "--target").?,
-            .platform = flag(argv, "--platform").?,
+            .target = flag(argv, "--target") orelse return error.MissingFlag,
+            .platform = flag(argv, "--platform") orelse return error.MissingFlag,
             .who = local.who,
             .expected = expected,
-            .deps = deps.items,
-            .engine = flag(argv, "--engine").?,
-            .project_root = flag(argv, "--tree").?,
+            .deps = deps,
+            .engine = flag(argv, "--engine") orelse return error.MissingFlag,
+            .project_root = flag(argv, "--tree") orelse return error.MissingFlag,
             .sandbox = h.sandbox,
             .providers = undefined,
             .executor = .{ .fetcher = h.fetcher },
@@ -585,14 +588,13 @@ pub const Setup = struct {
         sb.* = .{ .a = a };
         const clock = try a.create(Clock);
         clock.* = .{};
-        var st = opts.store;
-        if (st == null) {
+        const st: graph.ObjectStore = opts.store orelse blk: {
             const m = try a.create(MemStore);
             m.* = .{ .a = a };
-            st = m.store();
-        }
+            break :blk m.store();
+        };
         const h = try a.create(Host);
-        h.* = .{ .a = a, .store = st.?, .sandbox = sb.sandbox(), .co = co, .clock = clock.clock(), .fetcher = opts.fetcher };
+        h.* = .{ .a = a, .store = st, .sandbox = sb.sandbox(), .co = co, .clock = clock.clock(), .fetcher = opts.fetcher };
         s.* = .{
             .a = a,
             .sandbox = sb,
@@ -714,4 +716,158 @@ pub fn logOf(a: Allocator, store: graph.ObjectStore, id: []const u8) ![]const u8
     try out.appendSlice(a, try f.summary().line(a));
     if (f.done()) try out.appendSlice(a, " (ended)");
     return out.items;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Checks that fail a test with what the runner did, where indexing or unwrapping would end the whole test binary.
+
+/// The key of each `--dep LABEL=HEX` of the argv of a child, in order.
+pub fn depsOf(a: Allocator, argv: []const []const u8) ![]target_job.DepKey {
+    var deps: std.ArrayList(target_job.DepKey) = .empty;
+    var i: usize = 0;
+    while (i + 1 < argv.len) : (i += 1) {
+        if (!std.mem.eql(u8, argv[i], "--dep")) continue;
+        const eq = std.mem.lastIndexOfScalar(u8, argv[i + 1], '=') orelse {
+            std.debug.print("--dep {s}: no `=`\n", .{argv[i + 1]});
+            return error.TestUnexpectedResult;
+        };
+        var k: [32]u8 = undefined;
+        _ = try std.fmt.hexToBytes(&k, argv[i + 1][eq + 1 ..]);
+        try deps.append(a, .{ .label = argv[i + 1][0..eq], .key = k });
+    }
+    return deps.items;
+}
+
+/// Prints each target of `b`: its label, its status and its message, and the summary of its jobs.
+pub fn printBatch(b: runner.Batch) void {
+    std.debug.print("  {d} target(s); jobs {d}, cached {d}, ran {d}, failed {d}\n", .{ b.targets.len, b.jobs.jobs, b.jobs.cached, b.jobs.ran, b.jobs.failed });
+    for (b.targets) |x| std.debug.print("  {s}: {s} ({s})\n", .{ x.label, @tagName(x.status), x.message });
+}
+
+/// The batch `i` of `bs`; a test failure that prints how many there are when there is none.
+pub fn batchAt(bs: []const runner.Batch, i: usize) !runner.Batch {
+    if (i < bs.len) return bs[i];
+    std.debug.print("no batch {d}: the request answered {d}\n", .{ i, bs.len });
+    return error.TestUnexpectedResult;
+}
+
+/// The target `i` of the batch `b`; a test failure that prints the batch when it holds fewer.
+pub fn builtAt(b: runner.Batch, i: usize) !runner.Built {
+    if (i < b.targets.len) return b.targets[i];
+    std.debug.print("no target {d} in the batch:\n", .{i});
+    printBatch(b);
+    return error.TestUnexpectedResult;
+}
+
+/// The target `i` of the batch `i_batch` of `bs`.
+pub fn builtOf(bs: []const runner.Batch, i_batch: usize, i: usize) !runner.Built {
+    return builtAt(try batchAt(bs, i_batch), i);
+}
+
+/// Fails, printing the batch, unless the batch holds `n` targets.
+pub fn expectTargets(b: runner.Batch, n: usize) !void {
+    if (b.targets.len == n) return;
+    std.debug.print("the batch holds {d} target(s), not {d}:\n", .{ b.targets.len, n });
+    printBatch(b);
+    return error.TestUnexpectedResult;
+}
+
+/// Fails, printing the batch, unless the target `i` of `b` ended with `status`.
+pub fn expectStatusAt(b: runner.Batch, i: usize, status: runner.Status) !void {
+    const x = try builtAt(b, i);
+    if (x.status == status) return;
+    std.debug.print("target {d} ended {s}, expected {s}:\n", .{ i, @tagName(x.status), @tagName(status) });
+    printBatch(b);
+    return error.TestUnexpectedResult;
+}
+
+/// Fails, printing the batch, unless the target `i` of `b` ended with `message` exactly.
+pub fn expectMessageAt(b: runner.Batch, i: usize, message: []const u8) !void {
+    const x = try builtAt(b, i);
+    if (std.mem.eql(u8, x.message, message)) return;
+    std.debug.print("target {d} says `{s}`, expected `{s}`:\n", .{ i, x.message, message });
+    printBatch(b);
+    return error.TestUnexpectedResult;
+}
+
+/// Fails, printing the batch, unless every target of `b` ended with `status` (and `b` holds at least one).
+pub fn expectAll(b: runner.Batch, status: runner.Status) !void {
+    if (b.targets.len == 0) {
+        std.debug.print("the batch holds no target\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    for (b.targets) |x| if (x.status != status) {
+        std.debug.print("expected every target {s}:\n", .{@tagName(status)});
+        printBatch(b);
+        return error.TestUnexpectedResult;
+    };
+}
+
+/// Fails, printing the batch, unless the summary of the jobs of `b` is `want`.
+pub fn expectSummary(b: runner.Batch, want: runner.Summary) !void {
+    if (std.meta.eql(b.jobs, want)) return;
+    std.debug.print("the jobs are {any}, expected {any}:\n", .{ b.jobs, want });
+    printBatch(b);
+    return error.TestUnexpectedResult;
+}
+
+/// Fails, printing what the host was asked and each batch, unless the host started `n` children.
+pub fn expectStarts(h: *const Host, n: usize, bs: []const runner.Batch) !void {
+    if (h.starts() == n) return;
+    std.debug.print("the host started {d} child(ren), expected {d}; it was asked:\n", .{ h.starts(), n });
+    for (h.ops.items) |o| std.debug.print("  {s}\n", .{o});
+    for (bs, 0..) |b, i| {
+        std.debug.print("batch {d}:\n", .{i});
+        printBatch(b);
+    }
+    return error.TestUnexpectedResult;
+}
+
+/// The argv of the child `i` the host started; a test failure that prints what the host was asked when there is none.
+pub fn argvOf(h: *const Host, i: usize) ![]const []const u8 {
+    if (i < h.argvs.items.len) return h.argvs.items[i];
+    std.debug.print("no child {d}: the host started {d}; it was asked:\n", .{ i, h.argvs.items.len });
+    for (h.ops.items) |o| std.debug.print("  {s}\n", .{o});
+    return error.TestUnexpectedResult;
+}
+
+/// The value of the flag `name` of `argv`; a test failure that prints the argv when it has none.
+pub fn flagOf(argv: []const []const u8, name: []const u8) ![]const u8 {
+    if (Host.flag(argv, name)) |v| return v;
+    std.debug.print("no {s} in the argv:", .{name});
+    for (argv) |x| std.debug.print(" {s}", .{x});
+    std.debug.print("\n", .{});
+    return error.TestUnexpectedResult;
+}
+
+/// Fails, printing every operation the host was asked, unless the operation `i` was `want`.
+pub fn expectOp(h: *const Host, i: usize, want: []const u8) !void {
+    if (i < h.ops.items.len and std.mem.eql(u8, h.ops.items[i], want)) return;
+    std.debug.print("operation {d} of the host should be `{s}`; it was asked:\n", .{ i, want });
+    for (h.ops.items) |o| std.debug.print("  {s}\n", .{o});
+    return error.TestUnexpectedResult;
+}
+
+/// The word `i` the sandbox ran; a test failure that prints them all when it ran fewer.
+pub fn wordAt(s: *const Sandbox, i: usize) ![]const u8 {
+    if (i < s.words.items.len) return s.words.items[i];
+    std.debug.print("no run {d}: the sandbox ran {d}:", .{ i, s.words.items.len });
+    for (s.words.items) |w| std.debug.print(" {s}", .{w});
+    std.debug.print("\n", .{});
+    return error.TestUnexpectedResult;
+}
+
+/// The URL `i` the network was asked for; a test failure that prints them all when it was asked fewer.
+pub fn urlAt(n: *const Net, i: usize) ![]const u8 {
+    if (i < n.urls.items.len) return n.urls.items[i];
+    std.debug.print("no request {d}: the network was asked for {d} URL(s)\n", .{ i, n.urls.items.len });
+    return error.TestUnexpectedResult;
+}
+
+/// `v`, or a test failure saying `what` was null.
+pub fn some(comptime T: type, v: ?T, what: []const u8) !T {
+    return v orelse {
+        std.debug.print("{s} is null\n", .{what});
+        return error.TestUnexpectedResult;
+    };
 }

@@ -203,7 +203,7 @@ const Planner = struct {
 
     /// The packages below `cp`, in the order of their directories.
     fn packagesUnder(p: *Planner, cp: labels.CellPath) Error![]const labels.CellPath {
-        if (p.dirs == null) {
+        const dirs = p.dirs orelse found: {
             var walked: std.ArrayList([]const u8) = .empty;
             var wf: tree.Failure = .{};
             cquery.command.walk(p.a, p.t, p.resolver, @tagName(p.g.o.rules.build_file_name), "", &walked, &wf) catch |e| switch (e) {
@@ -211,8 +211,9 @@ const Planner = struct {
                 error.TreeFailed => return p.refuse("cannot list `{s}`: {s}", .{ wf.input, wf.message }),
             };
             p.dirs = walked.items;
-        }
-        return p.resolver.packagesUnder(p.a, cp, p.dirs.?);
+            break :found walked.items;
+        };
+        return p.resolver.packagesUnder(p.a, cp, dirs);
     }
 
     /// The target `n`, a target a pattern names: configured for its platform, planned with what it depends on, and added to `named`.

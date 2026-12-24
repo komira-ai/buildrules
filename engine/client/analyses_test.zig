@@ -16,17 +16,23 @@ fn arena() std.heap.ArenaAllocator {
 }
 
 /// The configured label `cell//package:name (platform#hash)` as the label of a dependency.
-fn configured(text: []const u8) labels.ConfiguredLabel {
-    const open = std.mem.indexOf(u8, text, " (").?;
+fn configured(text: []const u8) !labels.ConfiguredLabel {
+    const open = std.mem.indexOf(u8, text, " (") orelse return notConfigured(text);
+    const slashes = std.mem.indexOf(u8, text, "//") orelse return notConfigured(text);
+    const colon = std.mem.indexOfScalar(u8, text, ':') orelse return notConfigured(text);
+    if (text[text.len - 1] != ')' or slashes + 2 > colon or colon > open) return notConfigured(text);
     const target = text[0..open];
     const cfg = text[open + 2 .. text.len - 1];
-    const slashes = std.mem.indexOf(u8, target, "//").?;
-    const colon = std.mem.indexOfScalar(u8, target, ':').?;
     const hash = std.mem.indexOfScalar(u8, cfg, '#');
     return .{
         .label = .{ .cell = target[0..slashes], .package = target[slashes + 2 .. colon], .name = target[colon + 1 ..] },
         .cfg = .{ .name = if (hash) |h| cfg[0..h] else cfg, .hash = if (hash) |h| cfg[h + 1 ..] else null },
     };
+}
+
+fn notConfigured(text: []const u8) error{TestUnexpectedResult} {
+    std.debug.print("`{s}` is not `cell//package:name (platform#hash)`\n", .{text});
+    return error.TestUnexpectedResult;
 }
 
 /// A fixture built with children, and the table a child of `app` makes: the keys the runner gave it, and the labels they are for.
@@ -38,24 +44,22 @@ const Fixture = struct {
 
     fn init(f: *Fixture, a: Allocator) !void {
         try f.s.init(a, try kit.Checkout.memory(a, &kit.files), .{});
+        errdefer f.s.deinit();
         const patterns = [_]labels.Pattern{kit.target("p", "app")};
         var rq = kit.requestOf(.build, &patterns);
         rq.jobs = 2;
-        _ = try kit.buildAll(a, f.s.rn(), &rq);
-        const argv = f.s.host.argvs.items[2];
-        var deps: std.ArrayList(target_job.DepKey) = .empty;
-        var texts: std.ArrayList([]const u8) = .empty;
-        var i: usize = 0;
-        while (i + 1 < argv.len) : (i += 1) {
-            if (!std.mem.eql(u8, argv[i], "--dep")) continue;
-            const eq = std.mem.lastIndexOfScalar(u8, argv[i + 1], '=').?;
-            var k: [32]u8 = undefined;
-            _ = try std.fmt.hexToBytes(&k, argv[i + 1][eq + 1 ..]);
-            try deps.append(a, .{ .label = argv[i + 1][0..eq], .key = k });
-            try texts.append(a, argv[i + 1][0..eq]);
+        const bs = try kit.buildAll(a, f.s.rn(), &rq);
+        // The children are `a`, `b` and then `app`, which is given the keys of both: the third child's argv is the table's input.
+        try kit.expectStarts(f.s.host, 3, bs);
+        const argv = try kit.argvOf(f.s.host, 2);
+        f.deps = try kit.depsOf(a, argv);
+        const texts = try a.alloc([]const u8, f.deps.len);
+        for (f.deps, texts) |d, *o| o.* = d.label;
+        f.texts = texts;
+        if (f.deps.len != 2) {
+            std.debug.print("the third child was given {d} dependency key(s), expected 2\n", .{f.deps.len});
+            return error.TestUnexpectedResult;
         }
-        f.deps = deps.items;
-        f.texts = texts.items;
         f.base = .{
             .tree = f.s.host.co.tree,
             .store = f.s.host.store,
@@ -86,16 +90,17 @@ test "analyses: a dependency the table does not hold is analysed from its key, o
     try t.expectEqual(@as(usize, 2), f.texts.len);
     var table = analyses.Analyses.init(a, f.base);
     const p = table.providers();
-    const dep = configured(f.texts[0]);
-    const one = (try p.read(p.ctx, a, dep, "")).?;
-    const again = (try p.read(p.ctx, a, dep, "")).?;
+    const dep = try configured(f.texts[0]);
+    const one = try kit.some(*const target_job.Collection, try p.read(p.ctx, a, dep, ""), "the providers of the first dependency");
+    const again = try kit.some(*const target_job.Collection, try p.read(p.ctx, a, dep, ""), "the providers of the first dependency, asked again");
     try t.expectEqual(one, again);
     try t.expect(one.get(analysis.builtin.named("DefaultInfo")) != null);
     // Kept by the runner, a target's providers need no analysis: the table answers with what it was given.
     var kept = analyses.Analyses.init(a, f.base);
     try kept.keep(f.texts[1], one);
     const q = kept.providers();
-    try t.expectEqual(one, (try q.read(q.ctx, a, configured(f.texts[1]), "")).?);
+    const kept_back = try kit.some(*const target_job.Collection, try q.read(q.ctx, a, try configured(f.texts[1]), ""), "the providers the table was given");
+    try t.expectEqual(one, kept_back);
 }
 
 test "analyses: a dependency that is not one of the given, with another key, with no platform hash or an execution configuration, is null (defect: providers handed over for a dependency the job was not given)" {
@@ -107,7 +112,7 @@ test "analyses: a dependency that is not one of the given, with another key, wit
     defer f.deinit();
     var table = analyses.Analyses.init(a, f.base);
     const p = table.providers();
-    const dep = configured(f.texts[0]);
+    const dep = try configured(f.texts[0]);
 
     // Not one of the keys the job was given.
     var other = dep;
@@ -138,7 +143,7 @@ test "analyses: a dependency whose target the tree does not hold is null, not an
     var f: Fixture = undefined;
     try f.init(a);
     defer f.deinit();
-    var dep = configured(f.texts[0]);
+    var dep = try configured(f.texts[0]);
     dep.label.name = "gone";
     const text = try dep.text(a);
     const keys = try a.dupe(target_job.DepKey, &.{.{ .label = text, .key = f.deps[0].key }});
@@ -148,7 +153,7 @@ test "analyses: a dependency whose target the tree does not hold is null, not an
     const p = table.providers();
     try t.expect((try p.read(p.ctx, a, dep, "")) == null);
     // A dependency of another label than the one it was asked for: also null. The tree holds `b`; the key is `a`'s.
-    const b = configured(f.texts[1]);
+    const b = try configured(f.texts[1]);
     const as_b = try b.text(a);
     const mismatch = try a.dupe(target_job.DepKey, &.{.{ .label = as_b, .key = f.deps[0].key }});
     base.deps = mismatch;
@@ -170,7 +175,7 @@ test "analyses: every allocation that fails is out of memory (defect: an allocat
         var failing = t.FailingAllocator.init(a, .{ .fail_index = index });
         var table = analyses.Analyses.init(failing.allocator(), f.base);
         const p = table.providers();
-        const got = p.read(p.ctx, a, configured(f.texts[0]), "") catch |e| {
+        const got = p.read(p.ctx, a, try configured(f.texts[0]), "") catch |e| {
             try t.expectEqual(error.OutOfMemory, e);
             continue;
         };

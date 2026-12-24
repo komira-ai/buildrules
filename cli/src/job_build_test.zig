@@ -191,6 +191,10 @@ test "job-build: builds a target of writes, then finds it, and says whether it i
     // With no --request, no event is written.
     try t.expect(!h.has("store/requests"));
     // A copy: the output is overwritten by the next run.
+    if (built.out.len < "built ".len + 64) {
+        std.debug.print("expected `built <64 hex digits> ...`, got:\n{s}\n", .{built.out});
+        return error.TestUnexpectedResult;
+    }
     const digest = try h.a().dupe(u8, built.out["built ".len..][0..64]);
 
     const hit = h.run(try flags(h.a(), "//p:n", &k.hex, &.{ "--trunk", digest }));
@@ -496,4 +500,15 @@ test "job-build: an error of the store is exit 3, so a caller retries it alone" 
     const no_tree = h.run(&.{ "job-build", "--tree", "none", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "trusted", "--key", &k.hex });
     try t.expectEqual(@as(u8, 1), no_tree.code);
     try t.expect(std.mem.startsWith(u8, no_tree.err, "buildrules: job-build: cannot open the tree none: "));
+}
+
+test "job-build: a store directory that does not exist is exit 3 naming it, as one that is a file is (defect: a store that cannot be resolved ending in another code, or in a crash)" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    const argv = [_][]const u8{ "job-build", "--tree", "repo", "--store", "nowhere", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "trusted", "--key", &k.hex };
+    const r = h.run(&argv);
+    try t.expectEqual(@as(u8, 3), r.code);
+    try t.expectEqualStrings("", r.out);
+    try t.expectEqualStrings("buildrules: job-build: cannot open the store nowhere: FileNotFound\n", r.err);
 }

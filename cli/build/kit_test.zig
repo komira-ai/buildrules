@@ -82,6 +82,25 @@ pub const Fake = struct {
 
     const vtable = runner.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .end = end, .report = report };
 
+    /// The request the runner was opened with; when it was not opened, says so and what was called, and fails the test.
+    pub fn expectBegun(f: *const Fake) !Begun {
+        return f.begun orelse {
+            std.debug.print("the runner was never opened; its calls: {d}\n", .{f.calls.items.len});
+            for (f.calls.items) |c| std.debug.print("  {s}\n", .{c});
+            return error.TestUnexpectedResult;
+        };
+    }
+
+    /// The patterns the runner was handed, when there are `n` of them; otherwise prints each and fails the test.
+    pub fn expectHanded(f: *const Fake, n: usize) ![]const Handed {
+        if (f.handed.items.len != n) {
+            std.debug.print("the runner was handed {d} patterns, expected {d}:\n", .{ f.handed.items.len, n });
+            for (f.handed.items) |x| std.debug.print("  {s}\n", .{x.text});
+            return error.TestUnexpectedResult;
+        }
+        return f.handed.items;
+    }
+
     fn of(ctx: *anyopaque) *Fake {
         return @ptrCast(@alignCast(ctx));
     }
@@ -185,6 +204,14 @@ pub const Spawner = struct {
     argv: ?[]const []const u8 = null,
     code: u8 = 0,
     fail: ?anyerror = null,
+
+    /// The command line that was run; when none was, says so and fails the test.
+    pub fn expectArgv(s: *const Spawner) ![]const []const u8 {
+        return s.argv orelse {
+            std.debug.print("no program was run (exit code it would give: {d})\n", .{s.code});
+            return error.TestUnexpectedResult;
+        };
+    }
 
     pub fn spawnOf(s: *Spawner) build_cmd.Spawn {
         return .{ .ctx = s, .call = call };
@@ -294,6 +321,14 @@ pub const Harness = struct {
 pub fn betweenRuns() void {
     const root = @import("root");
     if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
+}
+
+/// The value of an optional `what`; when it is null, says so and fails the test (never panics).
+pub fn present(what: []const u8, value: anytype) !@typeInfo(@TypeOf(value)).optional.child {
+    return value orelse {
+        std.debug.print("expected {s} to be set, and it is null\n", .{what});
+        return error.TestUnexpectedResult;
+    };
 }
 
 /// Whether `hay` holds `needle`; on a miss, prints both.

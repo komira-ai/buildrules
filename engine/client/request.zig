@@ -91,6 +91,8 @@ pub const Req = struct {
     /// The key of each target keyed, which a job is given for its dependencies.
     keys: std.ArrayList(target_job.DepKey) = .empty,
     slots: []Slot = &.{},
+    /// The key of each target of the plan, set when it is keyed, which is before anything that depends on it starts.
+    digests: []Digest = &.{},
     children: std.ArrayList(Child) = .empty,
     /// Whether a failure stopped the request (`keep_going` false).
     stopped: bool = false,
@@ -132,6 +134,8 @@ pub const Req = struct {
                 r.plan = p;
                 r.slots = try ra.alloc(Slot, p.entries.len);
                 @memset(r.slots, .pending);
+                r.digests = try ra.alloc(Digest, p.entries.len);
+                @memset(r.digests, @as(Digest, @splat(0)));
                 if (request.verb == .@"test") r.rerun = try rerunOf(ra, p, request, &r.refusal);
             },
         }
@@ -240,7 +244,9 @@ pub const Req = struct {
             .done => |d| d,
             .skipped => |why| return .{ .label = label, .status = .skipped, .message = try a.dupe(u8, why) },
             .failed => |why| return .{ .label = label, .status = .failed, .message = try a.dupe(u8, why) },
-            else => return .{ .label = label, .status = .failed, .message = "it was not built" },
+            // `schedule` ends only when no target of the closure is undecided (a pass changes nothing, and no child runs), so these three
+            // are not reached; they are named, not left to `else`, so that a new state is decided here.
+            .pending, .keyed, .running => return .{ .label = label, .status = .failed, .message = "it was not built" },
         };
         const status: runner.Status = if (d.ran) .ran else .hit;
         if (!with_outputs) return .{ .label = label, .status = status };
@@ -398,6 +404,7 @@ pub const Req = struct {
         };
         if (!std.mem.eql(u8, k.label, e.label)) return .{ .failed = try std.fmt.allocPrint(ra, "the plan names this target `{s}`, and its job `{s}`", .{ e.label, k.label }) };
         try r.keys.append(ra, .{ .label = k.label, .key = k.digest });
+        r.digests[i] = k.digest;
         r.analyses.base.deps = r.keys.items;
         try r.analyses.keep(k.label, k.providers);
         return .{ .keyed = .{ .key = k.digest, .providers = k.providers } };
@@ -472,7 +479,7 @@ pub const Req = struct {
         });
         // The key of each target it may read: the closure of its dependencies, all built. The child matches them by label.
         for (try r.plan.dependencies(ra, i)) |d| {
-            const dep_hex = std.fmt.bytesToHex(r.slots[d].done.key, .lower);
+            const dep_hex = std.fmt.bytesToHex(r.digests[d], .lower);
             try argv.appendSlice(ra, &.{ "--dep", try std.fmt.allocPrint(ra, "{s}={s}", .{ r.plan.entries[d].label, &dep_hex }) });
         }
         const id = try c.host.start(ra, argv.items);

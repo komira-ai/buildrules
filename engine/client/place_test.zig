@@ -33,6 +33,64 @@ fn putFolder(a: Allocator, m: *kit.MemStore, r: tstr.Record) !tstr.Digest {
     return d;
 }
 
+fn showPlaces(h: *const kit.Host) void {
+    std.debug.print("the host was asked to write {d} paths:\n", .{h.places.items.len});
+    for (h.places.items) |p| std.debug.print("  {s} ({s})\n", .{ p.path, @tagName(p.what) });
+}
+
+/// Fails, printing what the host was asked to write, unless that is `n` paths.
+fn expectPlaces(h: *const kit.Host, n: usize) !void {
+    if (h.places.items.len == n) return;
+    std.debug.print("expected {d} paths written\n", .{n});
+    showPlaces(h);
+    return error.TestUnexpectedResult;
+}
+
+/// What the host was asked to write `at`th; when it was asked for fewer, prints what it was asked and fails.
+fn placeAt(h: *const kit.Host, at: usize) !kit.Place {
+    if (at < h.places.items.len) return h.places.items[at];
+    std.debug.print("expected a path written {d}th\n", .{at});
+    showPlaces(h);
+    return error.TestUnexpectedResult;
+}
+
+const File = struct { bytes: []const u8, executable: bool };
+
+/// The `at`th write, which must be a file.
+fn fileAt(h: *const kit.Host, at: usize) !File {
+    const p = try placeAt(h, at);
+    switch (p.what) {
+        .file => |f| return .{ .bytes = f.bytes, .executable = f.executable },
+        else => {
+            std.debug.print("`{s}` was written as {s}, not as a file\n", .{ p.path, @tagName(p.what) });
+            showPlaces(h);
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+/// The text of the `at`th write, which must be a symbolic link.
+fn linkAt(h: *const kit.Host, at: usize) ![]const u8 {
+    const p = try placeAt(h, at);
+    switch (p.what) {
+        .symlink => |text| return text,
+        else => {
+            std.debug.print("`{s}` was written as {s}, not as a link\n", .{ p.path, @tagName(p.what) });
+            showPlaces(h);
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+/// Fails unless the `at`th write is a directory.
+fn expectDirectoryAt(h: *const kit.Host, at: usize) !void {
+    const p = try placeAt(h, at);
+    if (p.what == .directory) return;
+    std.debug.print("`{s}` was written as {s}, not as a directory\n", .{ p.path, @tagName(p.what) });
+    showPlaces(h);
+    return error.TestUnexpectedResult;
+}
+
 test "place: a file is written with its bytes, executable when any execute bit is set (defect: the mode of a file lost)" {
     var ar = arena();
     defer ar.deinit();
@@ -47,13 +105,14 @@ test "place: a file is written with its bytes, executable when any execute bit i
     for (modes, expect, 0..) |mode, want, i| {
         const path = try std.fmt.allocPrint(a, "out/f{d}", .{i});
         try place.output(a, m.store(), s.host.host(), .{ .path = path, .what = .{ .file = .{ .mode = mode, .blob = try blobOf(&m, "bytes") } } }, &f);
-        try t.expectEqual(want, s.host.places.items[i].what.file.executable);
-        try t.expectEqualStrings(path, s.host.places.items[i].path);
-        try t.expectEqualStrings("bytes", s.host.places.items[i].what.file.bytes);
+        const got = try fileAt(s.host, i);
+        try t.expectEqual(want, got.executable);
+        try t.expectEqualStrings(path, (try placeAt(s.host, i)).path);
+        try t.expectEqualStrings("bytes", got.bytes);
     }
     // An empty file has no blob in the store, and is written all the same.
     try place.output(a, m.store(), s.host.host(), .{ .path = "out/empty", .what = .{ .file = .{ .mode = 0o644, .blob = ac.Blob.empty } } }, &f);
-    try t.expectEqualStrings("", s.host.places.items[5].what.file.bytes);
+    try t.expectEqualStrings("", (try fileAt(s.host, 5)).bytes);
 }
 
 test "place: a symbolic link is written with its text, and is not followed (defect: a link written as a file)" {
@@ -66,9 +125,9 @@ test "place: a symbolic link is written with its text, and is not followed (defe
     defer s.deinit();
     var f: place.Failure = .{};
     try place.output(a, m.store(), s.host.host(), .{ .path = "out/l", .what = .{ .symlink = "../elsewhere" } }, &f);
-    try t.expectEqual(@as(usize, 1), s.host.places.items.len);
-    try t.expectEqualStrings("out/l", s.host.places.items[0].path);
-    try t.expectEqualStrings("../elsewhere", s.host.places.items[0].what.symlink);
+    try expectPlaces(s.host, 1);
+    try t.expectEqualStrings("out/l", (try placeAt(s.host, 0)).path);
+    try t.expectEqualStrings("../elsewhere", try linkAt(s.host, 0));
 }
 
 test "place: a directory is written, then each child at its own path, a child directory in turn (defect: a nested directory left empty)" {
@@ -89,19 +148,20 @@ test "place: a directory is written, then each child at its own path, a child di
     } });
     var f: place.Failure = .{};
     try place.output(a, m.store(), s.host.host(), .{ .path = "out/d", .what = .{ .directory = root } }, &f);
-    const got = s.host.places.items;
-    try t.expectEqual(@as(usize, 5), got.len);
-    try t.expectEqualStrings("out/d", got[0].path);
-    try t.expect(got[0].what == .directory);
-    try t.expectEqualStrings("out/d/a_link", got[1].path);
-    try t.expectEqualStrings("top", got[1].what.symlink);
-    try t.expectEqualStrings("out/d/b_dir", got[2].path);
-    try t.expect(got[2].what == .directory);
-    try t.expectEqualStrings("out/d/b_dir/inner", got[3].path);
-    try t.expect(got[3].what.file.executable);
-    try t.expectEqualStrings("inner bytes", got[3].what.file.bytes);
-    try t.expectEqualStrings("out/d/c_top", got[4].path);
-    try t.expect(!got[4].what.file.executable);
+    const h = s.host;
+    try expectPlaces(h, 5);
+    try t.expectEqualStrings("out/d", (try placeAt(h, 0)).path);
+    try expectDirectoryAt(h, 0);
+    try t.expectEqualStrings("out/d/a_link", (try placeAt(h, 1)).path);
+    try t.expectEqualStrings("top", try linkAt(h, 1));
+    try t.expectEqualStrings("out/d/b_dir", (try placeAt(h, 2)).path);
+    try expectDirectoryAt(h, 2);
+    try t.expectEqualStrings("out/d/b_dir/inner", (try placeAt(h, 3)).path);
+    const inner_file = try fileAt(h, 3);
+    try t.expect(inner_file.executable);
+    try t.expectEqualStrings("inner bytes", inner_file.bytes);
+    try t.expectEqualStrings("out/d/c_top", (try placeAt(h, 4)).path);
+    try t.expect(!(try fileAt(h, 4)).executable);
 }
 
 test "place: a blob or a folder record the store lacks is MissingObject at the path it was met at, and what was written before stays (defect: a half-written output taken for whole)" {
@@ -116,7 +176,7 @@ test "place: a blob or a folder record the store lacks is MissingObject at the p
     const lost = ac.Blob{ .size = 4, .sha256 = kit.sha("lost") };
     try t.expectError(error.MissingObject, place.output(a, m.store(), s.host.host(), .{ .path = "out/f", .what = .{ .file = .{ .mode = 0o644, .blob = lost } } }, &f));
     try t.expectEqualStrings("out/f", f.path);
-    try t.expectEqual(@as(usize, 0), s.host.places.items.len);
+    try expectPlaces(s.host, 0);
 
     try t.expectError(error.MissingObject, place.output(a, m.store(), s.host.host(), .{ .path = "out/d", .what = .{ .directory = kit.sha("no record") } }, &f));
     try t.expectEqualStrings("out/d", f.path);
@@ -129,8 +189,8 @@ test "place: a blob or a folder record the store lacks is MissingObject at the p
     } });
     try t.expectError(error.MissingObject, place.output(a, m.store(), s.host.host(), .{ .path = "out/e", .what = .{ .directory = root } }, &f));
     try t.expectEqualStrings("out/e/b", f.path);
-    try t.expectEqual(@as(usize, 2), s.host.places.items.len);
-    try t.expectEqualStrings("out/e/a", s.host.places.items[1].path);
+    try expectPlaces(s.host, 2);
+    try t.expectEqualStrings("out/e/a", (try placeAt(s.host, 1)).path);
 }
 
 test "place: a folder record that is not the one its digest names, or not a record, is BadFolderRecord (defect: a damaged directory written)" {
@@ -152,7 +212,7 @@ test "place: a folder record that is not the one its digest names, or not a reco
     const d = tstr.digestOf(junk);
     try m.store().put_create_only(&tstr.keyOf(d), junk);
     try t.expectError(error.BadFolderRecord, place.output(a, m.store(), s.host.host(), .{ .path = "out/j", .what = .{ .directory = d } }, &f));
-    try t.expectEqual(@as(usize, 0), s.host.places.items.len);
+    try expectPlaces(s.host, 0);
 }
 
 test "place: a blob whose bytes are not its digest's, a failing store and a failing host are theirs, unchanged (defect: an error of the store or the host turned into a missing object)" {

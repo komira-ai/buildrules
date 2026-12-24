@@ -73,6 +73,13 @@ fn sortedLines(a: Allocator, text: []const u8) ![]const u8 {
     return std.mem.join(a, "\n", lines.items);
 }
 
+/// Fails, printing `text`, unless it starts with `prefix`.
+fn expectStartsWith(text: []const u8, prefix: []const u8) !void {
+    if (std.mem.startsWith(u8, text, prefix)) return;
+    std.debug.print("`{s}` does not start with `{s}`\n", .{ text, prefix });
+    return error.TestUnexpectedResult;
+}
+
 fn loadRepo(a: Allocator, files: []const [2][]const u8) !struct { loaded: local_graph.Loaded, mem: *tree.MemTree } {
     const mem = try memTree(a, files);
     var why: []const u8 = "";
@@ -136,8 +143,11 @@ test "local_graph: a package that fails to evaluate refuses the load with the ev
     const mem = try memTree(a, &(repo ++ [_][2][]const u8{.{ "bad/RULES", "fail(\"boom\")\n" }}));
     var why: []const u8 = "";
     try t.expectError(error.Refused, local_graph.load(a, t.allocator, mem.tree(), &why));
-    try t.expect(std.mem.startsWith(u8, why, "Error evaluating build file: "));
-    try t.expect(std.mem.indexOf(u8, why, "boom") != null);
+    try expectStartsWith(why, "Error evaluating build file: ");
+    if (std.mem.indexOf(u8, why, "boom") == null) {
+        std.debug.print("`{s}` does not name the failure `boom`\n", .{why});
+        return error.TestUnexpectedResult;
+    }
 }
 
 test "local_graph: a directory RULES.toml ignores is not evaluated, so a package that would fail in it does not refuse the load (defect: an ignored directory's build file is evaluated)" {
@@ -169,8 +179,11 @@ test "local_graph: a tree with no RULES.toml, an invalid one, and one with no ro
         const mem = try memTree(a, c.files);
         var why: []const u8 = "";
         try t.expectError(error.Refused, local_graph.load(a, t.allocator, mem.tree(), &why));
-        try t.expect(why.len > 0);
-        try t.expect(std.mem.startsWith(u8, why, c.why));
+        if (why.len == 0) {
+            std.debug.print("the load was refused with no reason\n", .{});
+            return error.TestUnexpectedResult;
+        }
+        try expectStartsWith(why, c.why);
     }
 }
 
@@ -272,12 +285,19 @@ test "local_graph: an allocation that fails ends the load in out of memory or in
         defer arena.deinit();
         var r: Refuser = .{ .under = arena.allocator(), .refuse_from = i };
         if (loadOnce(mem.tree(), r.allocator())) |_| {
+            std.debug.print("the load gave a graph though the allocation from {d} on was refused\n", .{i});
             return error.TestUnexpectedResult;
         } else |e| switch (e) {
             error.OutOfMemory, error.Refused => refusals += 1,
-            else => return e,
+            else => {
+                std.debug.print("the allocation from {d} on was refused and the load ended in {s}\n", .{ i, @errorName(e) });
+                return e;
+            },
         }
-        try t.expect(r.refused);
+        if (!r.refused) {
+            std.debug.print("the load failed with no allocation refused (from {d} on)\n", .{i});
+            return error.TestUnexpectedResult;
+        }
     }
     try t.expect(refusals > 0);
 }

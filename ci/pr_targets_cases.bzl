@@ -120,8 +120,7 @@ def _table_problems():
 # imported by the command line or by a module it imports, so a change to one also builds the command line, as the engine/query case below
 # holds; a case names real files, so a rename of one renames it here too). It builds the targets of engine/graph_use, the tree of engine,
 # and checks of the whole tree that read engine's files (in ci/ and tools/scrub/): nothing of the command line, of the other modules, no
-# group and not //ci:all. A new check of the tree that reads engine's files joins the
-# answer without a change here.
+# group and not //ci:all. A new check of the tree that reads engine's files joins the answer without a change here.
 _ENGINE_CHANGE = ["engine/graph_use/graph_use.zig", "engine/graph_use/graph_use_test.zig"]
 _ENGINE_PACKAGES = ["ci", "engine", "engine/graph_use", "tools/scrub"]
 _ENGINE_MUST = [

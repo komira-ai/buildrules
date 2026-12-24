@@ -89,9 +89,20 @@ fn fixture(h: *kit.Harness) !void {
 }
 
 /// The id after `Request: ` on the first line of `out`.
-fn requestOf(out: []const u8) []const u8 {
+fn requestOf(out: []const u8) ![]const u8 {
     const line = std.mem.sliceTo(out, '\n');
+    if (!std.mem.startsWith(u8, line, "Request: ")) {
+        std.debug.print("the first line of the output is not `Request: ID`; the output:\n{s}\n", .{out});
+        return error.TestUnexpectedResult;
+    }
     return line["Request: ".len..];
+}
+
+/// A command that ended 0 with nothing on standard error; otherwise prints what it said and fails the test.
+fn expectCleanRun(r: kit.Run) !void {
+    if (r.code == 0 and r.err.len == 0) return;
+    std.debug.print("exit {d}\nstandard output:\n{s}\nstandard error:\n{s}\n", .{ r.code, r.out, r.err });
+    return error.TestUnexpectedResult;
 }
 
 test "build_cmd: the binary with no runner given builds with the local runner into the store directory, and a second build finds the result and runs nothing (defect: a build that claims to have run, or a store that keeps nothing)" {
@@ -100,21 +111,23 @@ test "build_cmd: the binary with no runner given builds with the local runner in
     try fixture(h);
     const argv = [_][]const u8{ "build", "//p:n", "--platform", "//cfg:linux", "--store", "store" };
     const first = h.run(&argv);
+    try expectCleanRun(first);
     try t.expectEqualStrings("", first.err);
     try t.expectEqual(@as(u8, 0), first.code);
     try t.expect(std.mem.startsWith(u8, first.out, "Request: local-"));
     try t.expect(kit.contains(first.out, "\nran root//p:n\n"));
     try t.expect(std.mem.endsWith(u8, first.out, "\nJobs: 1 (cached: 0, ran: 1, failed: 0)\n"));
     try t.expect(h.has("store/ns/shared"));
-    const id = try h.a().dupe(u8, requestOf(first.out));
+    const id = try h.a().dupe(u8, try requestOf(first.out));
 
     const second = h.run(&argv);
+    try expectCleanRun(second);
     try t.expectEqualStrings("", second.err);
     try t.expectEqual(@as(u8, 0), second.code);
     try t.expect(kit.contains(second.out, "\nhit root//p:n\n"));
     try t.expect(std.mem.endsWith(u8, second.out, "\nJobs: 1 (cached: 1, ran: 0, failed: 0)\n"));
     // Each request has an id of its own.
-    try t.expect(!std.mem.eql(u8, id, requestOf(second.out)));
+    try t.expect(!std.mem.eql(u8, id, try requestOf(second.out)));
 
     // The first request's events are in the store, where `buildrules log` reads them.
     const log = h.run(&.{ "log", id, "--store", "store" });
@@ -147,6 +160,10 @@ fn fakeSpawn(ctx: *ctxm.Ctx, argv: []const []const u8) anyerror!u8 {
     if (!kit.replaying) {
         spawned_len = 0;
         for (argv) |x| {
+            if (spawned_len == spawned.len) {
+                std.debug.print("the program was started with more than {d} arguments\n", .{spawned.len});
+                return error.TestUnexpectedResult;
+            }
             spawned[spawned_len] = try ctx.a.dupe(u8, x);
             spawned_len += 1;
         }

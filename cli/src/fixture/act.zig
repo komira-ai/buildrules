@@ -21,6 +21,7 @@
 //!        hang                  waits for ever, on a pipe nothing writes to
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub fn main() u8 {
     const argv = std.os.argv;
@@ -107,7 +108,7 @@ fn run(args: []const [*:0]u8) !void {
             left -= n;
         }
     } else if (std.mem.eql(u8, cmd, "kill")) {
-        try std.posix.kill(std.os.linux.getpid(), std.posix.SIG.KILL);
+        try std.posix.kill(if (builtin.os.tag == .linux) std.os.linux.getpid() else std.c.getpid(), std.posix.SIG.KILL);
     } else if (std.mem.eql(u8, cmd, "hang")) {
         const fds = try std.posix.pipe();
         var byte: [1]u8 = undefined;

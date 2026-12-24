@@ -97,7 +97,7 @@ test "local_host: the environment variable reader gives a variable that is set, 
     var fa = t.FailingAllocator.init(h.a(), .{ .fail_index = 0 });
     try t.expectError(error.OutOfMemory, local_host.envVar(fa.allocator(), "BUILDRULES_TEST_WORK"));
     // HOME is the platform's: a test action gives it a directory of its own.
-    _ = try local_host.homeFromEnv(h.a());
+    try t.expectEqualDeep(try local_host.envVar(h.a(), "HOME"), try local_host.homeFromEnv(h.a()));
 }
 
 const OpenCall = struct {

@@ -132,15 +132,14 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     var tree_dir = ctx.dir.openDir(f.tree.?, .{}) catch |e| return ctx.fail("job-build: cannot open the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
     defer tree_dir.close();
     const root = tree_dir.realpathAlloc(a, ".") catch |e| return ctx.fail("job-build: cannot resolve the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
-    var store_dir = ctx.dir.openDir(f.store.?, .{}) catch |e| {
+    // The store is resolved to an absolute path first and opened by it, so one failure path covers a store that is missing and one that is not a directory.
+    const opened = openStore(a, ctx.dir, f.store.?) catch |e| {
         ctx.err.print("buildrules: job-build: cannot open the store {s}: {s}\n", .{ f.store.?, @errorName(e) }) catch {};
         return exit_store;
     };
+    var store_dir = opened.dir;
     defer store_dir.close();
-    const store_root = store_dir.realpathAlloc(a, ".") catch |e| {
-        ctx.err.print("buildrules: job-build: cannot resolve the store {s}: {s}\n", .{ f.store.?, @errorName(e) }) catch {};
-        return exit_store;
-    };
+    const store_root = opened.root;
     var files = tree.DirTree.init(tree_dir);
     var ds = graph.DirStore.init(a, store_dir);
     // The job's store errors are told apart from its other errors by whether a call of the store failed.
@@ -233,6 +232,13 @@ fn roundsOf(text: []const u8) ?u32 {
 
 /// A flag that takes one value: its name, and where the value goes.
 const Slot = struct { []const u8, *?[]const u8 };
+
+const OpenedStore = struct { dir: std.fs.Dir, root: []const u8 };
+
+fn openStore(a: std.mem.Allocator, base: std.fs.Dir, path: []const u8) !OpenedStore {
+    const root = try base.realpathAlloc(a, path);
+    return .{ .dir = try base.openDir(root, .{}), .root = root };
+}
 
 fn known(slots: []const Slot, arg: []const u8) bool {
     for (slots) |s| if (std.mem.eql(u8, arg, s[0])) return true;

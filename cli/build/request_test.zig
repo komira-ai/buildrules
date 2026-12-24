@@ -9,7 +9,10 @@ const t = std.testing;
 
 fn resolve(a: std.mem.Allocator, verb: args.Verb, argv: []const []const u8, rules: []const u8, fault: *request.Fault) request.Error!request.Resolved {
     var refusal: args.Refusal = .{};
-    const parsed = args.parse(a, verb, argv, &refusal) catch unreachable;
+    const parsed = args.parse(a, verb, argv, &refusal) catch |e| {
+        std.debug.print("the command line was not read: {s}: {s}\n", .{ @errorName(e), refusal.message });
+        return error.Refused;
+    };
     return request.resolve(a, &parsed, rules, fault);
 }
 
@@ -30,6 +33,7 @@ test "request: each --config value is read as the type RULES.toml declares for i
     try t.expectEqualStrings("", c[3].value.list[1]);
     try t.expectEqualStrings("y", c[3].value.list[2]);
     const empty = try resolve(a, .build, &.{ "//a:b", "--config", "features=", "--config", "strip=true" }, kit.rules_toml, &fault);
+    try t.expectEqual(@as(usize, 2), empty.request.config.len);
     try t.expectEqual(@as(usize, 0), empty.request.config[0].value.list.len);
     try t.expectEqual(true, empty.request.config[1].value.bool);
 }
@@ -67,6 +71,11 @@ test "request: a sub-target reaches the request as the target and its sub-target
     const a = ar.allocator();
     var fault: request.Fault = .{};
     const r = try resolve(a, .@"test", &.{ "pkg:bin[shared][lib]", "other//x:", "//dir/...", "--platform", "//cfg:linux", "--tree", "ab" ** 32, "--no-keep-going" }, kit.rules_toml, &fault);
+    if (r.patterns.len != 3 or r.patterns[0] != .target or r.patterns[1] != .package or r.patterns[2] != .recursive) {
+        std.debug.print("expected a target, a package and a recursive pattern, got {d} patterns\n", .{r.patterns.len});
+        for (r.patterns) |p| std.debug.print("  {s}\n", .{@tagName(p)});
+        return error.TestUnexpectedResult;
+    }
     const target = r.patterns[0].target;
     try t.expectEqualStrings("root", target.cell);
     try t.expectEqualStrings("pkg", target.package);
@@ -77,8 +86,8 @@ test "request: a sub-target reaches the request as the target and its sub-target
     try t.expectEqualStrings("other", r.patterns[1].package.cell);
     try t.expectEqualStrings("x", r.patterns[1].package.path);
     try t.expectEqualStrings("dir", r.patterns[2].recursive.path);
-    try t.expectEqualStrings("root//cfg:linux", try r.request.platform.?.text(a));
-    try t.expectEqual(@as(u8, 0xab), r.request.tree.?[5]);
+    try t.expectEqualStrings("root//cfg:linux", try (try kit.present("r.request.platform", r.request.platform)).text(a));
+    try t.expectEqual(@as(u8, 0xab), (try kit.present("r.request.tree", r.request.tree))[5]);
     try t.expectEqual(false, r.request.keep_going);
     try t.expectEqual(args.Verb.@"test", r.request.verb);
 }
@@ -170,7 +179,7 @@ test "request: the patterns, --jobs and --store are in the request, and a reques
     var fault: request.Fault = .{};
     const r = try resolve(a, .build, &.{ "//a:b", "other//c:d[s]", "//p/...", "--jobs", "7", "--store", "st" }, kit.rules_toml, &fault);
     try t.expectEqual(@as(u32, 7), r.request.jobs);
-    try t.expectEqualStrings("st", r.request.store.?);
+    try t.expectEqualStrings("st", (try kit.present("r.request.store", r.request.store)));
     try t.expectEqual(r.patterns.len, r.request.patterns.len);
     try t.expectEqual(@as(usize, 3), r.request.patterns.len);
     try t.expectEqualStrings("root//a:b", try r.request.patterns[0].text(a));

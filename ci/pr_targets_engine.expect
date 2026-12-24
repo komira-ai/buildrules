@@ -1,0 +1,7 @@
+--expect
+has:buildrules//engine/graph_use:tests
+has:buildrules//engine/graph_use:unit
+has:buildrules//tools/scrub:scrub
+not:buildrules//ci:all
+not:buildrules//cli:all_unit
+not:buildrules//engine:tests

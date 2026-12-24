@@ -5,6 +5,7 @@
 //! command would and says how it ended, so each state the sandbox reports, each refusal and each failure of the store is driven here.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 const sandbox_bridge = @import("sandbox_bridge.zig");
@@ -54,7 +55,8 @@ const Node = union(enum) {
 };
 
 /// Whether this host lets an unprivileged process make a user namespace and write its maps, which the sandbox needs (a farm job does).
-/// Asked in a forked child that makes the namespace and exits.
+/// Asked in a forked child that makes the namespace and exits. Only a Linux build calls this (`Case.real` skips the test elsewhere), so the
+/// Linux calls are not analysed for another system.
 fn userNamespaces() bool {
     const linux = std.os.linux;
     const pid = linux.fork();
@@ -62,13 +64,24 @@ fn userNamespaces() bool {
         if (linux.E.init(linux.unshare(linux.CLONE.NEWUSER)) != .SUCCESS) linux.exit_group(1);
         const fd = linux.open("/proc/self/setgroups", .{ .ACCMODE = .WRONLY }, 0);
         if (linux.E.init(fd) != .SUCCESS) linux.exit_group(2);
-        if (linux.write(@intCast(fd), "deny", 4) != 4) linux.exit_group(3);
+        const wfd = std.math.cast(i32, fd) orelse linux.exit_group(4);
+        if (linux.write(wfd, "deny", 4) != 4) linux.exit_group(3);
         linux.exit_group(0);
     }
     if (linux.E.init(pid) != .SUCCESS) return false;
+    const child = std.math.cast(i32, pid) orelse return false;
     var status: u32 = 0;
-    _ = linux.waitpid(@intCast(pid), &status, 0);
+    _ = linux.waitpid(child, &status, 0);
     return linux.W.IFEXITED(status) and linux.W.EXITSTATUS(status) == 0;
+}
+
+/// Skips the test, saying why, when this system is not Linux: the tests that make a fifo or a user namespace use Linux's calls, which the
+/// beta stage's macOS build of these tests must not analyse.
+fn linuxOnly(what: []const u8) !void {
+    if (comptime builtin.os.tag != .linux) {
+        std.debug.print("skipped: {s} needs Linux (this system's sandbox and calls differ) ", .{what});
+        return error.SkipZigTest;
+    }
 }
 
 /// A bridge over a store in a scratch directory of its own, and the runner a test replaces.
@@ -107,10 +120,13 @@ const Case = struct {
 
     /// A case whose bridge runs the real sandbox, or the test is skipped.
     fn real() !*Case {
-        if (!userNamespaces()) {
-            std.debug.print("skipped: this host does not let an unprivileged process write the maps of a user namespace it makes, which " ++
-                "the sandbox needs (a farm job may) ", .{});
-            return error.SkipZigTest;
+        try linuxOnly("running the real sandbox, whose test program is a static Linux binary");
+        if (comptime builtin.os.tag == .linux) {
+            if (!userNamespaces()) {
+                std.debug.print("skipped: this host does not let an unprivileged process write the maps of a user namespace it makes, which " ++
+                    "the sandbox needs (a farm job may) ", .{});
+                return error.SkipZigTest;
+            }
         }
         const c = try create();
         c.bridge.runner = sandbox_bridge.kernel;
@@ -210,6 +226,24 @@ const Case = struct {
         }
     }
 
+    /// The spec the fake runner was last given; the test fails, saying the runner was not called, when it never was.
+    fn specOf(c: *Case) !sb.Spec {
+        return c.spec orelse return fail("the sandbox runner was never called (calls: {d}, the bridge says `{s}`)", .{ c.calls, c.bridge.why() });
+    }
+
+    /// The only entry of the scratch directory, the run's directory a run left behind; the test fails when there is not exactly one.
+    fn onlyRun(c: *Case) ![]const u8 {
+        var d = std.fs.cwd().openDir(c.scratch, .{ .iterate = true }) catch |e| return fail("the scratch directory cannot be read: {s}", .{@errorName(e)});
+        defer d.close();
+        var it = d.iterate();
+        var found: ?[]const u8 = null;
+        while (try it.next()) |e| {
+            if (found) |prev| return fail("the scratch directory holds more than one entry: {s} and {s}", .{ prev, e.name });
+            found = try std.fs.path.join(c.a(), &.{ c.scratch, e.name });
+        }
+        return found orelse return fail("the scratch directory holds no run directory", .{});
+    }
+
     /// Runs `req` through the bridge as the target job does: its sandbox.
     fn run(c: *Case, req: executor.Request) anyerror!executor.Finished {
         return c.bridge.sandbox().run(c.a(), req);
@@ -226,19 +260,55 @@ const Case = struct {
     }
 };
 
-fn entry(d: executor.Produced, name: []const u8) !executor.Produced {
-    for (d.directory.entries) |e| if (std.mem.eql(u8, e.name, name)) return e.node;
-    std.debug.print("no entry {s}\n", .{name});
+/// Prints what a test found and fails it: a wrong result is a failed test, never a panic that ends the others.
+fn fail(comptime fmt: []const u8, args: anytype) error{TestUnexpectedResult} {
+    std.debug.print(fmt ++ "\n", args);
     return error.TestUnexpectedResult;
 }
 
+/// The entries of a produced directory; the test fails, saying what it was instead, when it is not one.
+fn dirOf(got: executor.Produced) ![]const executor.Entry {
+    return switch (got) {
+        .directory => |d| d.entries,
+        else => return fail("expected a produced directory, found {s}", .{@tagName(got)}),
+    };
+}
+
+/// The text of a produced link; the test fails when it is not one.
+fn linkOf(got: executor.Produced) ![]const u8 {
+    return switch (got) {
+        .symlink => |text| text,
+        else => return fail("expected a produced link, found {s}", .{@tagName(got)}),
+    };
+}
+
+fn entry(d: executor.Produced, name: []const u8) !executor.Produced {
+    for (try dirOf(d)) |e| if (std.mem.eql(u8, e.name, name)) return e.node;
+    return fail("no entry {s}", .{name});
+}
+
 fn expectMissing(got: executor.Produced) !void {
-    try t.expect(got == .missing);
+    if (got != .missing) return fail("expected a missing output, found {s}", .{@tagName(got)});
 }
 
 fn expectFile(want: []const u8, mode: tstr.Mode, got: executor.Produced) !void {
-    try t.expectEqualStrings(want, got.file.bytes);
-    try t.expectEqual(mode, got.file.mode);
+    switch (got) {
+        .file => |f| {
+            try t.expectEqualStrings(want, f.bytes);
+            try t.expectEqual(mode, f.mode);
+        },
+        else => return fail("expected a produced file holding `{s}`, found {s}", .{ want, @tagName(got) }),
+    }
+}
+
+/// The run gave `n` outputs, which a test indexes next; the test fails otherwise, with the status and the logs that say why.
+fn expectOutputs(done: executor.Finished, n: usize) !void {
+    if (done.outputs.len != n) return fail("expected {d} outputs, found {d} (status {any}, stdout `{s}`, stderr `{s}`)", .{ n, done.outputs.len, done.status, done.stdout, done.stderr });
+}
+
+/// The run ended as `want`; the test fails otherwise, printing the status and the logs of the command.
+fn expectStatus(want: executor.Status, done: executor.Finished) !void {
+    if (!std.meta.eql(want, done.status)) return fail("expected status {any}, found {any} (stdout `{s}`, stderr `{s}`)", .{ want, done.status, done.stdout, done.stderr });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -269,16 +339,16 @@ test "sandbox bridge: a command reads a file, a directory and a link of its inpu
         &.{ "cat", "/project/data/dir/sub/c.txt" },
     });
     const done = try c.run(c.request(argv, &inputs, &outputs));
+    try expectStatus(.{ .exited = 0 }, done);
     try t.expectEqualStrings("", done.stderr);
-    try t.expectEqual(executor.Status{ .exited = 0 }, done.status);
     try t.expectEqualStrings("b.txt\nl\nsub\nsea", done.stdout);
-    try t.expectEqual(@as(usize, 3), done.outputs.len);
+    try expectOutputs(done, 3);
     // The mode is the executable bit: a command's umask is not in the digest of what it wrote.
     try expectFile("hello\n", 0o644, done.outputs[0]);
     const tree = done.outputs[1];
-    try t.expectEqual(@as(usize, 3), tree.directory.entries.len);
+    try t.expectEqual(@as(usize, 3), (try dirOf(tree)).len);
     try expectFile("A", 0o755, try entry(tree, "a.txt"));
-    try t.expectEqualStrings("a.txt", (try entry(tree, "l")).symlink);
+    try t.expectEqualStrings("a.txt", try linkOf(try entry(tree, "l")));
     try expectFile("B", 0o644, try entry(try entry(tree, "sub"), "b.txt"));
     try expectFile("bee", 0o644, done.outputs[2]);
     try c.expectScratchEmpty();
@@ -290,10 +360,10 @@ test "sandbox bridge: a command that exits nonzero gives its status and logs and
     const inputs = [_]executor.Input{try c.actIn()};
     const argv = try c.commands(&.{ &.{ "write", "/project/out/x", "X" }, &.{ "echo", "OUT", "ERR", "3" } });
     const done = try c.run(c.request(argv, &inputs, &.{file("out/x")}));
-    try t.expectEqual(executor.Status{ .exited = 3 }, done.status);
+    try expectStatus(.{ .exited = 3 }, done);
     try t.expectEqualStrings("OUT", done.stdout);
     try t.expectEqualStrings("ERR", done.stderr);
-    try t.expectEqual(@as(usize, 1), done.outputs.len);
+    try expectOutputs(done, 1);
     try expectMissing(done.outputs[0]);
     try c.expectScratchEmpty();
 }
@@ -303,19 +373,30 @@ test "sandbox bridge: a command ended by a signal gives the signal (defect: a si
     defer c.destroy();
     const inputs = [_]executor.Input{try c.actIn()};
     const done = try c.run(c.request(try c.commands(&.{&.{"kill"}}), &inputs, &.{file("out/x")}));
-    try t.expectEqual(executor.Status{ .signaled = 9 }, done.status);
+    try expectStatus(.{ .signaled = 9 }, done);
     try c.expectScratchEmpty();
 }
 
-test "sandbox bridge: a command that outlives its timeout is killed and the status says so (defect: a hung command waited for for ever)" {
-    const c = try Case.real();
+test "sandbox bridge: a run the sandbox ends as timed out gives that status, no output and the request's timeout as the spec's, in nanoseconds (defect: a timeout passed in seconds as nanoseconds, a timed out run read as an exit)" {
+    const c = try Case.create();
     defer c.destroy();
-    const inputs = [_]executor.Input{try c.actIn()};
-    var req = c.request(try c.commands(&.{&.{"hang"}}), &inputs, &.{file("out/x")});
-    req.timeout_seconds = 1;
+    c.status = .timed_out;
+    c.states = &.{.present};
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    var req = c.request(&.{"tools/act"}, &.{tool}, &.{file("out/x")});
+    const seconds: u32 = 7;
+    req.timeout_seconds = seconds;
     const done = try c.run(req);
-    try t.expectEqual(executor.Status.timed_out, done.status);
+    try expectStatus(.timed_out, done);
+    try expectOutputs(done, 1);
+    try expectMissing(done.outputs[0]);
+    const spec = try c.specOf();
+    try t.expectEqual(@as(?u64, @as(u64, seconds) * std.time.ns_per_s), spec.timeout_ns);
     try c.expectScratchEmpty();
+    // A timeout that is the largest the request can say does not overflow into a shorter one.
+    req.timeout_seconds = std.math.maxInt(u32);
+    _ = try c.run(req);
+    try t.expectEqual(@as(?u64, @as(u64, std.math.maxInt(u32)) * std.time.ns_per_s), (try c.specOf()).timeout_ns);
 }
 
 test "sandbox bridge: HOME and TMPDIR of the request are dropped, the sandbox sets them, and the command starts in the project's root (defect: a request's HOME reaching the command)" {
@@ -325,6 +406,7 @@ test "sandbox bridge: HOME and TMPDIR of the request are dropped, the sandbox se
     var req = c.request(try c.commands(&.{ &.{"env"}, &.{"cwd"} }), &inputs, &.{file("out/dir/x")});
     req.env = &[_]Pair{ .{ .key = "HOME", .value = "/evil" }, .{ .key = "A", .value = "1" }, .{ .key = "TMPDIR", .value = "/evil" } };
     const done = try c.run(req);
+    try expectStatus(.{ .exited = 0 }, done);
     try t.expectEqualStrings("A=1\nHOME=/project/out/dir/.home\nTMPDIR=/project/out/dir/.tmp\n/project\n", done.stdout);
 }
 
@@ -341,12 +423,13 @@ test "sandbox bridge: an output declared either way that is a directory is read 
     });
     const outputs = [_]Out{ either("out/d"), file("out/e"), dir("out/g"), either("out/h") };
     const done = try c.run(c.request(argv, &inputs, &outputs));
-    try t.expectEqual(executor.Status{ .exited = 0 }, done.status);
+    try expectStatus(.{ .exited = 0 }, done);
+    try expectOutputs(done, 4);
     try expectFile("F", 0o644, try entry(done.outputs[0], "f"));
     try expectMissing(done.outputs[1]);
     try expectMissing(done.outputs[2]);
     // A link that stays in the outputs directory is the output of a declaration that allows one, its text.
-    try t.expectEqualStrings("f", done.outputs[3].symlink);
+    try t.expectEqualStrings("f", try linkOf(done.outputs[3]));
     try c.expectScratchEmpty();
 }
 
@@ -355,6 +438,7 @@ test "sandbox bridge: an output declared either way that is a directory is read 
 
 fn inspectLayout(c: *Case, spec: sb.Spec, _: std.fs.Dir) anyerror!void {
     const cwd = std.fs.cwd();
+    if (spec.inputs.len != 3) return fail("expected 3 inputs in the spec, found {d}", .{spec.inputs.len});
     // The executable bit, and the owner's read bit even of a file recorded unreadable.
     const exe = try cwd.statFile(spec.inputs[0].source);
     try t.expect(exe.mode & 0o100 != 0);
@@ -391,12 +475,12 @@ test "sandbox bridge: each input is laid out at its source with its bytes, links
         Case.dirIn("data/dir", top),
     };
     const done = try c.run(c.request(&.{ "tools/act", "x" }, &inputs, &.{file("out/x")}));
-    try t.expectEqual(executor.Status{ .exited = 0 }, done.status);
+    try expectStatus(.{ .exited = 0 }, done);
     try c.expectScratchEmpty();
-    const spec = c.spec.?;
+    const spec = try c.specOf();
     try t.expectEqual(@as(usize, 3), spec.inputs.len);
-    const run_dir = std.fs.path.dirname(spec.dir).?;
-    try t.expectEqualStrings(c.scratch, std.fs.path.dirname(run_dir).?);
+    const run_dir = std.fs.path.dirname(spec.dir) orelse return fail("the sandbox directory `{s}` has no parent", .{spec.dir});
+    try t.expectEqualStrings(c.scratch, std.fs.path.dirname(run_dir) orelse return fail("the run directory `{s}` has no parent", .{run_dir}));
     try t.expect(std.mem.startsWith(u8, std.fs.path.basename(run_dir), "run-"));
     try t.expectEqualStrings("sb", std.fs.path.basename(spec.dir));
     const want = [_]struct { []const u8, []const u8, sb.spec.InputKind }{
@@ -420,7 +504,7 @@ test "sandbox bridge: the spec holds the command at an absolute path, the reques
     req.env = &[_]Pair{ .{ .key = "A", .value = "1" }, .{ .key = "HOME", .value = "/h" }, .{ .key = "TMPDIR", .value = "/t" }, .{ .key = "B", .value = "" } };
     req.timeout_seconds = 5;
     _ = try c.run(req);
-    const spec = c.spec.?;
+    const spec = try c.specOf();
     try t.expectEqual(@as(usize, 3), spec.argv.len);
     try t.expectEqualStrings("/project/tools/dir/bin/cc", spec.argv[0]);
     try t.expectEqualStrings("-c", spec.argv[1]);
@@ -442,8 +526,10 @@ test "sandbox bridge: the spec holds the command at an absolute path, the reques
     req.timeout_seconds = null;
     req.argv = &.{"/project/tools/act"};
     _ = try c.run(req);
-    try t.expectEqual(@as(?u64, null), c.spec.?.timeout_ns);
-    try t.expectEqualStrings("/project/tools/act", c.spec.?.argv[0]);
+    const again = try c.specOf();
+    try t.expectEqual(@as(?u64, null), again.timeout_ns);
+    try t.expectEqual(@as(usize, 1), again.argv.len);
+    try t.expectEqualStrings("/project/tools/act", again.argv[0]);
 }
 
 test "sandbox bridge: the output directory is the parent of one output and what the parents of several share (defect: an output directory above or below the outputs, which an input could then be in)" {
@@ -589,15 +675,17 @@ test "sandbox bridge: the outputs of a run are read for a state the sandbox call
     const done = try c.run(c.request(&.{"tools/act"}, &.{tool}, &outputs));
     try t.expectEqualStrings("out", done.stdout);
     try t.expectEqualStrings("err", done.stderr);
+    try expectOutputs(done, 6);
     try expectFile("F", 0o644, done.outputs[0]);
     for (done.outputs[1..]) |o| try expectMissing(o);
     // A run that did not exit 0 reads none, whatever the states say, and its status is mapped as the sandbox's.
     c.states = &.{};
     c.status = .{ .signaled = 11 };
-    try t.expectEqual(executor.Status{ .signaled = 11 }, (try c.run(c.request(&.{"tools/act"}, &.{tool}, &outputs))).status);
+    try expectStatus(.{ .signaled = 11 }, try c.run(c.request(&.{"tools/act"}, &.{tool}, &outputs)));
     c.status = .timed_out;
     const late = try c.run(c.request(&.{"tools/act"}, &.{tool}, &outputs));
-    try t.expectEqual(executor.Status.timed_out, late.status);
+    try expectStatus(.timed_out, late);
+    try expectOutputs(late, 6);
     for (late.outputs) |o| try expectMissing(o);
 }
 
@@ -614,13 +702,17 @@ fn writeKinds(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {
     try d.makeDir("sub");
     try d.symLink("../ok", "sub/up", .{});
     try d.symLink("../../x", "sub/out", .{});
-    _ = std.os.linux.mknodat(d.fd, "fifo", std.os.linux.S.IFIFO | 0o600, 0);
+    if (comptime builtin.os.tag == .linux) {
+        const made = std.os.linux.mknodat(d.fd, "fifo", std.os.linux.S.IFIFO | 0o600, 0);
+        if (std.os.linux.E.init(made) != .SUCCESS) return fail("the fifo could not be made: {any}", .{std.os.linux.E.init(made)});
+    }
     try out.symLink("d/ok", "lnk", .{});
     try out.symLink("../x", "esc", .{});
     try out.writeFile(.{ .sub_path = "plain", .data = "p" });
 }
 
 test "sandbox bridge: an output the sandbox judged for another kind is read by what it is, a link that leaves it, a fifo or a name too deep an entry that is missing (defect: a link out of an output followed or stored, a fifo opened and waited on)" {
+    try linuxOnly("making a fifo for the output to hold");
     const c = try Case.create();
     defer c.destroy();
     c.make = writeKinds;
@@ -628,18 +720,19 @@ test "sandbox bridge: an output the sandbox judged for another kind is read by w
     const outputs = [_]Out{ either("out/d"), either("out/lnk"), either("out/esc"), either("out/plain") };
     c.states = &.{ .wrong_kind, .wrong_kind, .wrong_kind, .wrong_kind };
     const done = try c.run(c.request(&.{"tools/act"}, &.{tool}, &outputs));
+    try expectOutputs(done, 4);
     const d = done.outputs[0];
-    try t.expectEqual(@as(usize, 6), d.directory.entries.len);
+    try t.expectEqual(@as(usize, 6), (try dirOf(d)).len);
     try expectFile("ok", 0o644, try entry(d, "ok"));
-    try t.expectEqualStrings("ok", (try entry(d, "stays")).symlink);
+    try t.expectEqualStrings("ok", try linkOf(try entry(d, "stays")));
     try expectMissing(try entry(d, "leaves"));
     try expectMissing(try entry(d, "absolute"));
     try expectMissing(try entry(d, "fifo"));
     const sub = try entry(d, "sub");
-    try t.expectEqualStrings("../ok", (try entry(sub, "up")).symlink);
+    try t.expectEqualStrings("../ok", try linkOf(try entry(sub, "up")));
     try expectMissing(try entry(sub, "out"));
     // A link at the output's own path is its text when it stays in the outputs directory, and missing when it leaves.
-    try t.expectEqualStrings("d/ok", done.outputs[1].symlink);
+    try t.expectEqualStrings("d/ok", try linkOf(done.outputs[1]));
     try expectMissing(done.outputs[2]);
     // A file the sandbox found wrong for a kind it was not told is read as it is.
     try expectFile("p", 0o644, done.outputs[3]);
@@ -647,6 +740,7 @@ test "sandbox bridge: an output the sandbox judged for another kind is read by w
     const exact = [_]Out{ file("out/d"), dir("out/plain") };
     c.states = &.{ .wrong_kind, .wrong_kind };
     const wrong = try c.run(c.request(&.{"tools/act"}, &.{tool}, &exact));
+    try expectOutputs(wrong, 2);
     for (wrong.outputs) |o| try expectMissing(o);
 }
 
@@ -666,6 +760,7 @@ test "sandbox bridge: a directory output nested deeper than the sandbox walks is
     const tool = try c.fileIn("tools/act", 0o755, "bin");
     c.states = &.{.wrong_kind};
     const done = try c.run(c.request(&.{"tools/act"}, &.{tool}, &.{either("out/d")}));
+    try expectOutputs(done, 1);
     var levels: usize = 0;
     var at = done.outputs[0];
     while (at == .directory and at.directory.entries.len == 1) : (levels += 1) at = at.directory.entries[0].node;
@@ -697,6 +792,80 @@ test "sandbox bridge: a run directory is removed although the command left direc
     c.make = writeLocked;
     const tool = try c.fileIn("tools/act", 0o755, "bin");
     _ = try c.run(c.request(&.{"tools/act"}, &.{tool}, &.{file("out/f")}));
+    try c.expectScratchEmpty();
+}
+
+/// Skips the test, saying why, when the user is the superuser: the permission bits the test sets do not bind it.
+fn notSuperuser() !void {
+    if (std.posix.geteuid() == 0) {
+        std.debug.print("skipped: the superuser is not held back by the permissions this test leaves on a directory ", .{});
+        return error.SkipZigTest;
+    }
+}
+
+fn chmodPath(path: []const u8, mode: std.posix.mode_t) !void {
+    try std.posix.fchmodat(std.posix.AT.FDCWD, path, mode, 0);
+}
+
+test "sandbox bridge: removing a run whose sandbox directory has no out directory, or a path too long to name its out directory, still removes the run directory (defect: a run directory left behind when the unlock step cannot start)" {
+    const c = try Case.create();
+    defer c.destroy();
+    try c.tmp.dir.makePath("scratch/run-a/sb");
+    try c.tmp.dir.writeFile(.{ .sub_path = "scratch/run-a/f", .data = "f" });
+    sandbox_bridge.removeRun(try std.fs.path.join(c.a(), &.{ c.scratch, "run-a" }), try std.fs.path.join(c.a(), &.{ c.scratch, "run-a", "sb" }), 4096);
+    try c.expectScratchEmpty();
+    try c.tmp.dir.makePath("scratch/run-b/sb/out");
+    try c.tmp.dir.writeFile(.{ .sub_path = "scratch/run-b/sb/out/f", .data = "f" });
+    const long = try c.a().alloc(u8, std.fs.max_path_bytes + 16);
+    @memset(long, 'x');
+    sandbox_bridge.removeRun(try std.fs.path.join(c.a(), &.{ c.scratch, "run-b" }), long, 4096);
+    try c.expectScratchEmpty();
+}
+
+test "sandbox bridge: a directory the owner cannot make usable is left, and the run directory goes once it can be (defect: a failed permission change ending the removal of the other directories, or removing what it could not enter)" {
+    try notSuperuser();
+    const c = try Case.create();
+    defer c.destroy();
+    try c.tmp.dir.makePath("scratch/run-c/sb/out/c");
+    try c.tmp.dir.writeFile(.{ .sub_path = "scratch/run-c/sb/out/c/f", .data = "f" });
+    const run_dir = try std.fs.path.join(c.a(), &.{ c.scratch, "run-c" });
+    const sandbox_dir = try std.fs.path.join(c.a(), &.{ run_dir, "sb" });
+    const out_dir = try std.fs.path.join(c.a(), &.{ sandbox_dir, "out" });
+    // The outputs directory can be read but not searched, so the permissions of the directory in it cannot be changed.
+    try chmodPath(out_dir, 0o400);
+    sandbox_bridge.removeRun(run_dir, sandbox_dir, 4096);
+    try t.expectEqualStrings(run_dir, try c.onlyRun());
+    try chmodPath(out_dir, 0o700);
+    sandbox_bridge.removeRun(run_dir, sandbox_dir, 4096);
+    try c.expectScratchEmpty();
+}
+
+fn writeNested(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {
+    _ = c;
+    try out.makePath("a/b/c/locked");
+    try out.writeFile(.{ .sub_path = "a/b/c/locked/f", .data = "f" });
+    var locked = try out.openDir("a/b/c/locked", .{ .iterate = true });
+    defer locked.close();
+    try locked.chmod(0o500);
+}
+
+test "sandbox bridge: the removal of a run makes usable the directories down to its depth bound and no further (defect: a bound off by one level, a walk with no bound)" {
+    try notSuperuser();
+    const c = try Case.create();
+    defer c.destroy();
+    c.make = writeNested;
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    const req = c.request(&.{"tools/act"}, &.{tool}, &.{file("out/f")});
+    // The locked directory is an entry of the directory the walk reaches at depth 3 (out is 0, then a, b, c): bound 2 stops before it.
+    c.bridge.max_unlock_depth = 2;
+    _ = try c.run(req);
+    const left = try c.onlyRun();
+    try chmodPath(try std.fs.path.join(c.a(), &.{ left, "sb/out/a/b/c/locked" }), 0o700);
+    try std.fs.cwd().deleteTree(left);
+    try c.expectScratchEmpty();
+    // Bound 3 reaches it.
+    c.bridge.max_unlock_depth = 3;
+    _ = try c.run(req);
     try c.expectScratchEmpty();
 }
 

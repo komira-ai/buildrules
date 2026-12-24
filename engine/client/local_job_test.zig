@@ -36,27 +36,28 @@ test "local runner: with --jobs 2 two independent targets start before either is
     var rq = kit.requestOf(.build, &patterns);
     rq.jobs = 2;
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    try t.expectEqual(runner.Status.ran, bs[0].targets[0].status);
-    try t.expectEqual(runner.Summary{ .jobs = 3, .ran = 3 }, bs[0].jobs);
-    const ops = s.host.ops.items;
-    try t.expectEqual(@as(usize, 6), ops.len);
-    try t.expectEqualStrings("start root//p:a", ops[0]);
-    try t.expectEqualStrings("start root//p:b", ops[1]);
-    try t.expectEqualStrings("wait", ops[2]);
-    try t.expectEqualStrings("wait", ops[3]);
-    try t.expectEqualStrings("start root//p:app", ops[4]);
-    try t.expectEqualStrings("wait", ops[5]);
+    try kit.expectStatusAt(bs[0], 0, .ran);
+    try kit.expectSummary(bs[0], runner.Summary{ .jobs = 3, .ran = 3 });
+    try kit.expectStarts(s.host, 3, bs);
+    try t.expectEqual(@as(usize, 6), s.host.ops.items.len);
+    try kit.expectOp(s.host, 0, "start root//p:a");
+    try kit.expectOp(s.host, 1, "start root//p:b");
+    try kit.expectOp(s.host, 2, "wait");
+    try kit.expectOp(s.host, 3, "wait");
+    try kit.expectOp(s.host, 4, "start root//p:app");
+    try kit.expectOp(s.host, 5, "wait");
     // What each child is told: no dependency for a leaf, both for the dependent; the program, the principal and the request.
-    const first = s.host.argvs.items[0];
+    const first = try kit.argvOf(s.host, 0);
+    try t.expect(first.len >= 2);
     try t.expectEqualStrings("buildrules", first[0]);
     try t.expectEqualStrings("job-build", first[1]);
     try t.expectEqual(@as(usize, 0), countOf(first, "--dep"));
-    try t.expectEqualStrings("local", kit.Host.flag(first, "--principal").?);
-    try t.expectEqualStrings("trusted", kit.Host.flag(first, "--class").?);
-    try t.expectEqualStrings("req1", kit.Host.flag(first, "--request").?);
-    try t.expectEqualStrings("STORE", kit.Host.flag(first, "--store").?);
-    try t.expectEqualStrings("engine 1", kit.Host.flag(first, "--engine").?);
-    try t.expectEqual(@as(usize, 2), countOf(s.host.argvs.items[2], "--dep"));
+    try t.expectEqualStrings("local", try kit.flagOf(first, "--principal"));
+    try t.expectEqualStrings("trusted", try kit.flagOf(first, "--class"));
+    try t.expectEqualStrings("req1", try kit.flagOf(first, "--request"));
+    try t.expectEqualStrings("STORE", try kit.flagOf(first, "--store"));
+    try t.expectEqualStrings("engine 1", try kit.flagOf(first, "--engine"));
+    try t.expectEqual(@as(usize, 2), countOf(try kit.argvOf(s.host, 2), "--dep"));
     // The child's providers of its dependencies were made on demand, and the build is the same as one in this process: a second runner
     // over the same store, with one job, finds all three.
     try t.expectEqual(@as(usize, 3), s.sandbox.runs);
@@ -65,7 +66,7 @@ test "local runner: with --jobs 2 two independent targets start before either is
     defer again.deinit();
     rq.jobs = 1;
     const two = try kit.buildAll(a, again.rn(), &rq);
-    try t.expectEqual(runner.Summary{ .jobs = 3, .cached = 3 }, two[0].jobs);
+    try kit.expectSummary(two[0], runner.Summary{ .jobs = 3, .cached = 3 });
 }
 
 test "local runner: a target whose result the store holds is not given to a child (defect: a child started for a result found)" {
@@ -84,8 +85,8 @@ test "local runner: a target whose result the store holds is not given to a chil
     defer again.deinit();
     rq.jobs = 4;
     const bs = try kit.buildAll(a, again.rn(), &rq);
-    try t.expectEqual(runner.Summary{ .jobs = 3, .cached = 3 }, bs[0].jobs);
-    try t.expectEqual(@as(usize, 0), again.host.starts());
+    try kit.expectSummary(bs[0], runner.Summary{ .jobs = 3, .cached = 3 });
+    try kit.expectStarts(again.host, 0, bs);
     try t.expectEqual(@as(usize, 0), again.sandbox.runs);
 }
 
@@ -100,12 +101,12 @@ test "local runner: with --jobs 2, targets named as patterns of their own are ea
     const patterns = [_]labels.Pattern{ kit.target("p", "a"), kit.target("p", "b"), kit.target("q", "c") };
     var rq = kit.requestOf(.build, &patterns);
     rq.jobs = 2;
-    _ = try kit.buildAll(a, s.rn(), &rq);
+    const bs = try kit.buildAll(a, s.rn(), &rq);
     // Each pattern is answered before the next is asked for: its targets start and end within it.
-    try t.expectEqual(@as(usize, 3), s.host.starts());
+    try kit.expectStarts(s.host, 3, bs);
     try t.expectEqual(@as(usize, 3), s.host.waits());
-    try t.expectEqualStrings("start root//p:a", s.host.ops.items[0]);
-    try t.expectEqualStrings("wait", s.host.ops.items[1]);
+    try kit.expectOp(s.host, 0, "start root//p:a");
+    try kit.expectOp(s.host, 1, "wait");
 }
 
 test "local runner: a package pattern builds its targets with up to --jobs children at once (defect: a package pattern built one target at a time)" {
@@ -120,13 +121,13 @@ test "local runner: a package pattern builds its targets with up to --jobs child
     var rq = kit.requestOf(.build, &patterns);
     rq.jobs = 2;
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    try t.expectEqual(@as(usize, 3), bs[0].targets.len);
-    try t.expectEqual(runner.Summary{ .jobs = 3, .ran = 3 }, bs[0].jobs);
-    const ops = s.host.ops.items;
-    try t.expectEqualStrings("start root//q:c1", ops[0]);
-    try t.expectEqualStrings("start root//q:c2", ops[1]);
-    try t.expectEqualStrings("wait", ops[2]);
-    try t.expectEqualStrings("start root//q:c3", ops[3]);
+    try kit.expectTargets(bs[0], 3);
+    try kit.expectSummary(bs[0], runner.Summary{ .jobs = 3, .ran = 3 });
+    try kit.expectStarts(s.host, 3, bs);
+    try kit.expectOp(s.host, 0, "start root//q:c1");
+    try kit.expectOp(s.host, 1, "start root//q:c2");
+    try kit.expectOp(s.host, 2, "wait");
+    try kit.expectOp(s.host, 3, "start root//q:c3");
 }
 
 test "local runner: a failed action fails its target with the exit and the digests of its log, and its dependent is not built (defect: a failure reported as success, or a dependent built over it)" {
@@ -139,19 +140,18 @@ test "local runner: a failed action fails its target with the exit and the diges
     const patterns = [_]labels.Pattern{ kit.target("p", "over_bad"), kit.target("p", "bad"), kit.target("p", "a") };
     const rq = kit.requestOf(.build, &patterns);
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    const over = bs[0].targets[0];
-    try t.expectEqual(runner.Status.failed, over.status);
-    try t.expectEqualStrings("its dependency root//p:bad failed", over.message);
-    try t.expectEqual(runner.Summary{ .jobs = 1, .failed = 1 }, bs[0].jobs);
-    const bad = bs[1].targets[0];
-    try t.expectEqual(runner.Status.failed, bad.status);
+    try kit.expectStatusAt(bs[0], 0, .failed);
+    try kit.expectMessageAt(bs[0], 0, "its dependency root//p:bad failed");
+    try kit.expectSummary(bs[0], runner.Summary{ .jobs = 1, .failed = 1 });
+    const bad = try kit.builtOf(bs, 1, 0);
+    try kit.expectStatusAt(bs[1], 0, .failed);
     try kit.expectContains(bad.message, "exited 3");
     try kit.expectContains(bad.message, "stdout ");
     try kit.expectContains(bad.message, "(8 bytes)");
     try kit.expectContains(bad.message, "(5 bytes)");
     try t.expect(!bs[1].ok());
     // A failure does not stop what is asked for next.
-    try t.expectEqual(runner.Status.ran, bs[2].targets[0].status);
+    try kit.expectStatusAt(bs[2], 0, .ran);
     try t.expectEqual(@as(usize, 2), s.sandbox.runs);
 }
 
@@ -166,13 +166,13 @@ test "local runner: a request that does not keep going skips every target after 
     var rq = kit.requestOf(.build, &patterns);
     rq.keep_going = false;
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    try t.expectEqual(runner.Status.failed, bs[0].targets[0].status);
-    try t.expectEqual(runner.Status.skipped, bs[1].targets[0].status);
-    try t.expectEqualStrings("an earlier target failed, and the request does not keep going", bs[1].targets[0].message);
+    try kit.expectStatusAt(bs[0], 0, .failed);
+    try kit.expectStatusAt(bs[1], 0, .skipped);
+    try kit.expectMessageAt(bs[1], 0, "an earlier target failed, and the request does not keep going");
     // `app` depends on targets skipped: it is skipped too, for that.
-    try t.expectEqual(runner.Status.skipped, bs[2].targets[0].status);
+    try kit.expectStatusAt(bs[2], 0, .skipped);
     try t.expectEqual(@as(usize, 1), s.sandbox.runs);
-    try t.expectEqual(runner.Summary{}, bs[1].jobs);
+    try kit.expectSummary(bs[1], runner.Summary{});
     // The report counts the skipped targets as such.
     const report = try s.rn().report(a);
     try kit.expectContains(report, "skipped");
@@ -189,10 +189,10 @@ test "local runner: a target whose dependency was skipped is skipped, not failed
     var rq = kit.requestOf(.build, &patterns);
     rq.keep_going = false;
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    try t.expectEqual(runner.Status.skipped, bs[1].targets[0].status);
+    try kit.expectStatusAt(bs[1], 0, .skipped);
     // `fwd` depends on `a`, which is skipped.
-    try t.expectEqual(runner.Status.skipped, bs[2].targets[0].status);
-    try t.expectEqualStrings("an earlier target failed, and the request does not keep going", bs[1].targets[0].message);
+    try kit.expectStatusAt(bs[2], 0, .skipped);
+    try kit.expectMessageAt(bs[1], 0, "an earlier target failed, and the request does not keep going");
 }
 
 test "local runner: a child that exits 1 fails its target with what it wrote to its standard error (defect: a child's failure lost)" {
@@ -206,10 +206,10 @@ test "local runner: a child that exits 1 fails its target with what it wrote to 
     var rq = kit.requestOf(.build, &patterns);
     rq.jobs = 2;
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    try t.expectEqual(runner.Status.failed, bs[0].targets[0].status);
-    try kit.expectContains(bs[0].targets[0].message, "job-build: action");
-    try t.expectEqual(runner.Summary{ .jobs = 1, .failed = 1 }, bs[0].jobs);
-    try t.expectEqualStrings("its dependency root//p:bad failed", bs[1].targets[0].message);
+    try kit.expectStatusAt(bs[0], 0, .failed);
+    try kit.expectContains((try kit.builtOf(bs, 0, 0)).message, "job-build: action");
+    try kit.expectSummary(bs[0], runner.Summary{ .jobs = 1, .failed = 1 });
+    try kit.expectMessageAt(bs[1], 0, "its dependency root//p:bad failed");
 }
 
 test "local runner: a child's exit code, its signal and its answer are told apart (defect: a failed child counted as built)" {
@@ -233,9 +233,9 @@ test "local runner: a child's exit code, its signal and its answer are told apar
         var rq = kit.requestOf(.build, &patterns);
         rq.jobs = 2;
         const bs = try kit.buildAll(a, s.rn(), &rq);
-        try t.expectEqual(c.status, bs[0].targets[0].status);
-        try t.expectEqualStrings(c.message, bs[0].targets[0].message);
-        try t.expectEqual(runner.Summary{ .jobs = 1, .failed = 1 }, bs[0].jobs);
+        try kit.expectStatusAt(bs[0], 0, c.status);
+        try kit.expectMessageAt(bs[0], 0, c.message);
+        try kit.expectSummary(bs[0], runner.Summary{ .jobs = 1, .failed = 1 });
     }
 }
 
@@ -259,7 +259,7 @@ test "local runner: a child that ends as a hit or as a build is read from its re
     rq.jobs = 2;
     const bs = try kit.buildAll(a, again.rn(), &rq);
     // The store holds it: the runner finds it itself and starts nothing.
-    try t.expectEqual(runner.Status.hit, bs[0].targets[0].status);
+    try kit.expectStatusAt(bs[0], 0, .hit);
     try t.expectEqual(@as(usize, 0), again.host.starts());
 }
 
@@ -338,7 +338,7 @@ test "local runner: a call before begin, and a request begun twice (defect: a re
     _ = try r.begin(a, &rq);
     _ = try r.begin(a, &rq);
     try t.expectEqual(@as(usize, 2), s.host.opens);
-    try t.expectEqual(runner.Status.ran, (try r.build(a, patterns[0])).targets[0].status);
+    try kit.expectStatusAt(try r.build(a, patterns[0]), 0, .ran);
 }
 
 test "local runner: --store goes to the host to open, and a request with none gets the host's own (defect: --store ignored)" {
@@ -354,7 +354,7 @@ test "local runner: --store goes to the host to open, and a request with none ge
     try t.expect(s.host.opened_dir == null);
     rq.store = "somewhere";
     _ = try s.rn().begin(a, &rq);
-    try t.expectEqualStrings("somewhere", s.host.opened_dir.?);
+    try t.expectEqualStrings("somewhere", try kit.some([]const u8, s.host.opened_dir, "the directory the host was asked to open"));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -367,12 +367,12 @@ fn refusal(a: Allocator, fs: []const [2][]const u8, rq: *const runner.Request, p
     const r = s.rn();
     _ = try r.begin(a, rq);
     const b = try r.build(a, p);
-    try t.expectEqual(@as(usize, 1), b.targets.len);
-    try t.expectEqual(runner.Status.failed, b.targets[0].status);
+    try kit.expectTargets(b, 1);
+    try kit.expectStatusAt(b, 0, .failed);
     try t.expectEqual(@as(usize, 0), s.sandbox.runs);
     // A refused request still has its events, and ends.
     try r.end(a);
-    return b.targets[0];
+    return kit.builtAt(b, 0);
 }
 
 test "local runner: --tree is refused, naming the flag (defect: a captured tree built as the working directory)" {
@@ -412,6 +412,18 @@ test "local runner: a config key but rerun is refused, and rerun's value is chec
     try t.expectEqualStrings("--config rerun: RULES.toml declares no such key", undeclared.message);
 }
 
+test "local runner: a test request over a RULES.toml whose rerun key is not a string is refused, naming the key (defect: tests run under a rerun value that is no string)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const patterns = [_]labels.Pattern{kit.target("p", "good_test")};
+    const rq = kit.requestOf(.@"test", &patterns);
+    const rules = try kit.filesWith(a, "RULES.toml", kit.rules_rerun_int_src);
+    const got = try refusal(a, rules, &rq, patterns[0]);
+    try t.expectEqualStrings("root//p:good_test", got.label);
+    try t.expectEqualStrings("--config rerun: RULES.toml declares it, and it is not a string", got.message);
+}
+
 test "local runner: a target with no platform is refused, naming it and the ways to give one (defect: a target built for no platform)" {
     var ar = arena();
     defer ar.deinit();
@@ -434,12 +446,12 @@ test "local runner: a pattern that names no target is refused alone, and the oth
     const patterns = [_]labels.Pattern{ kit.target("p", "nothing"), kit.target("p", "a"), kit.pkg("nowhere") };
     const rq = kit.requestOf(.build, &patterns);
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    try t.expectEqualStrings("root//p:nothing", bs[0].targets[0].label);
-    try t.expectEqual(runner.Status.failed, bs[0].targets[0].status);
-    try t.expect(bs[0].targets[0].message.len != 0);
-    try t.expectEqual(runner.Status.ran, bs[1].targets[0].status);
-    try t.expectEqualStrings("root//nowhere:", bs[2].targets[0].label);
-    try t.expectEqual(runner.Status.failed, bs[2].targets[0].status);
+    try t.expectEqualStrings("root//p:nothing", (try kit.builtOf(bs, 0, 0)).label);
+    try kit.expectStatusAt(bs[0], 0, .failed);
+    try t.expect((try kit.builtOf(bs, 0, 0)).message.len != 0);
+    try kit.expectStatusAt(bs[1], 0, .ran);
+    try t.expectEqualStrings("root//nowhere:", (try kit.builtOf(bs, 2, 0)).label);
+    try kit.expectStatusAt(bs[2], 0, .failed);
 }
 
 test "local runner: a pattern the request did not begin with is refused (defect: a pattern built that no plan holds)" {
@@ -454,11 +466,11 @@ test "local runner: a pattern the request did not begin with is refused (defect:
     const r = s.rn();
     _ = try r.begin(a, &rq);
     const b = try r.build(a, kit.target("p", "b"));
-    try t.expectEqual(runner.Status.failed, b.targets[0].status);
-    try t.expectEqualStrings("the pattern is not one of the request's", b.targets[0].message);
+    try kit.expectStatusAt(b, 0, .failed);
+    try kit.expectMessageAt(b, 0, "the pattern is not one of the request's");
     // A pattern asked for twice, and one asked for before an earlier one, are found.
-    try t.expectEqual(runner.Status.ran, (try r.build(a, patterns[0])).targets[0].status);
-    try t.expectEqual(runner.Status.hit, (try r.build(a, patterns[0])).targets[0].status);
+    try kit.expectStatusAt(try r.build(a, patterns[0]), 0, .ran);
+    try kit.expectStatusAt(try r.build(a, patterns[0]), 0, .hit);
 }
 
 test "local runner: a package or a directory pattern builds the targets it holds and leaves out a configuration rule (defect: platform targets built as outputs)" {
@@ -471,11 +483,11 @@ test "local runner: a package or a directory pattern builds the targets it holds
     const patterns = [_]labels.Pattern{ kit.pkg("cfg"), kit.below("q"), kit.pkg("q") };
     const rq = kit.requestOf(.build, &patterns);
     const bs = try kit.buildAll(a, s.rn(), &rq);
-    try t.expectEqual(@as(usize, 0), bs[0].targets.len);
-    try t.expectEqual(@as(usize, 1), bs[1].targets.len);
-    try t.expectEqualStrings("root//q:c", bs[1].targets[0].label);
-    try t.expectEqual(runner.Status.ran, bs[1].targets[0].status);
-    try t.expectEqual(runner.Status.hit, bs[2].targets[0].status);
+    try kit.expectTargets(bs[0], 0);
+    try kit.expectTargets(bs[1], 1);
+    try t.expectEqualStrings("root//q:c", (try kit.builtOf(bs, 1, 0)).label);
+    try kit.expectStatusAt(bs[1], 0, .ran);
+    try kit.expectStatusAt(bs[2], 0, .hit);
 }
 
 test "local runner: a RULES.toml that cannot be read or loaded refuses every pattern with its text (defect: a build over rules that did not load)" {

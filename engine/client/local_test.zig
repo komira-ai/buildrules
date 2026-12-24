@@ -13,11 +13,7 @@ fn arena() std.heap.ArenaAllocator {
 }
 
 fn expectAll(b: runner.Batch, status: runner.Status) !void {
-    try t.expect(b.targets.len != 0);
-    for (b.targets) |x| {
-        if (x.status != status) std.debug.print("{s}: {s} ({s})\n", .{ x.label, @tagName(x.status), x.message });
-        try t.expectEqual(status, x.status);
-    }
+    try kit.expectAll(b, status);
 }
 
 test "local runner: a second build of a three-target fixture runs no process (defect: the local cache unused)" {
@@ -39,7 +35,7 @@ test "local runner: a second build of a three-target fixture runs no process (de
     const one = try kit.buildAll(a, first.rn(), &rq);
     try expectAll(one[0], .ran);
     try t.expectEqual(@as(usize, 3), first.sandbox.runs);
-    try t.expectEqual(runner.Summary{ .jobs = 3, .ran = 3 }, one[0].jobs);
+    try kit.expectSummary(one[0], runner.Summary{ .jobs = 3, .ran = 3 });
 
     // A second command: a fresh runner over the same store.
     var second: kit.Setup = undefined;
@@ -49,7 +45,7 @@ test "local runner: a second build of a three-target fixture runs no process (de
     try expectAll(two[0], .hit);
     try t.expectEqual(@as(usize, 0), second.sandbox.runs);
     try t.expectEqual(@as(usize, 0), second.host.starts());
-    try t.expectEqual(runner.Summary{ .jobs = 3, .cached = 3 }, two[0].jobs);
+    try kit.expectSummary(two[0], runner.Summary{ .jobs = 3, .cached = 3 });
 }
 
 test "local runner: two checkouts at different paths share the store's records (defect: a key that holds the checkout's path)" {
@@ -81,7 +77,7 @@ test "local runner: two checkouts at different paths share the store's records (
     const b = (try kit.buildAll(a, second.rn(), &rq))[0];
     try expectAll(b, .hit);
     try t.expectEqual(@as(usize, 0), second.sandbox.runs);
-    try t.expectEqual(runner.Summary{ .jobs = 3, .cached = 3 }, b.jobs);
+    try kit.expectSummary(b, runner.Summary{ .jobs = 3, .cached = 3 });
 }
 
 test "local runner: editing a dependency's source builds it and its dependents again, and nothing else (defect: a stale dependent, or every target built again)" {
@@ -108,12 +104,12 @@ test "local runner: editing a dependency's source builds it and its dependents a
     defer second.deinit();
     const two = try kit.buildAll(a, second.rn(), &rq);
     // `a` and `app` again; `b` found. The second pattern's `b` was answered by the first one: no job again.
-    try t.expectEqual(runner.Summary{ .jobs = 3, .cached = 1, .ran = 2 }, two[0].jobs);
-    try t.expectEqual(runner.Summary{}, two[1].jobs);
+    try kit.expectSummary(two[0], runner.Summary{ .jobs = 3, .cached = 1, .ran = 2 });
+    try kit.expectSummary(two[1], runner.Summary{});
     try t.expectEqual(runner.Status.hit, try kit.statusOf(two[1], "root//p:b"));
     try t.expectEqual(@as(usize, 2), second.sandbox.runs);
-    try t.expectEqualStrings("cc", second.sandbox.words.items[0]);
-    try t.expectEqualStrings("ld", second.sandbox.words.items[1]);
+    try t.expectEqualStrings("cc", try kit.wordAt(second.sandbox, 0));
+    try t.expectEqualStrings("ld", try kit.wordAt(second.sandbox, 1));
 
     // The same tree again: everything is found.
     var third: kit.Setup = undefined;
@@ -165,7 +161,7 @@ test "local runner: no request is made but the fetch of a pinned file (defect: a
     defer first.deinit();
     try expectAll((try kit.buildAll(a, first.rn(), &rq))[0], .ran);
     try t.expectEqual(@as(usize, 1), net.urls.items.len);
-    try t.expectEqualStrings(url, net.urls.items[0]);
+    try t.expectEqualStrings(url, try kit.urlAt(&net, 0));
 
     // A second command finds the result: no request.
     var second: kit.Setup = undefined;
@@ -205,8 +201,8 @@ test "local runner: a download no pin names is refused by the fetch, not made (d
     try s.init(a, co, .{ .fetcher = net.fetcher() });
     defer s.deinit();
     const b = (try kit.buildAll(a, s.rn(), &rq))[0];
-    try t.expectEqual(runner.Status.failed, b.targets[0].status);
+    try kit.expectStatusAt(b, 0, .failed);
     try t.expectEqual(@as(usize, 1), net.urls.items.len);
-    try t.expectEqualStrings("https://elsewhere.example.invalid/x.bin", net.urls.items[0]);
-    try t.expectEqual(runner.Summary{ .jobs = 1, .failed = 1 }, b.jobs);
+    try t.expectEqualStrings("https://elsewhere.example.invalid/x.bin", try kit.urlAt(&net, 0));
+    try kit.expectSummary(b, runner.Summary{ .jobs = 1, .failed = 1 });
 }

@@ -16,13 +16,88 @@ fn made(a: Allocator, fs: []const [2][]const u8, platform: ?labels.Label, patter
     return plan.make(a, co.tree, platform, patterns);
 }
 
-fn planOf(a: Allocator, patterns: []const labels.Pattern) !plan.Plan {
-    const m = try made(a, &kit.files, kit.linux, patterns);
-    if (m == .refused) {
-        std.debug.print("refused: {s}\n", .{m.refused});
-        return error.TestUnexpectedResult;
+/// Prints the entries and the patterns of `p`: each target's label and platform, and what each pattern gave.
+fn showPlan(p: plan.Plan) void {
+    for (p.entries, 0..) |e, i| std.debug.print("  entry {d}: {s}, platform {s}, {d} dependencies\n", .{ i, e.label, e.platform, e.deps.len });
+    for (p.patterns, 0..) |x, i| switch (x) {
+        .named => |n| std.debug.print("  pattern {d}: {d} targets\n", .{ i, n.len }),
+        .refused => |why| std.debug.print("  pattern {d}: refused: {s}\n", .{ i, why }),
+    };
+}
+
+/// The plan `m` is; when RULES.toml was refused, prints why and fails.
+fn planFrom(m: plan.Made) !plan.Plan {
+    switch (m) {
+        .plan => |p| return p,
+        .refused => |why| {
+            std.debug.print("refused: {s}\n", .{why});
+            return error.TestUnexpectedResult;
+        },
     }
-    return m.plan;
+}
+
+fn planOf(a: Allocator, patterns: []const labels.Pattern) !plan.Plan {
+    return planFrom(try made(a, &kit.files, kit.linux, patterns));
+}
+
+/// Why `m` refused RULES.toml; when it made a plan, prints it and fails.
+fn refusedOf(m: plan.Made) ![]const u8 {
+    switch (m) {
+        .refused => |why| return why,
+        .plan => |p| {
+            std.debug.print("expected RULES.toml to be refused, got a plan:\n", .{});
+            showPlan(p);
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+/// The targets the pattern `pat` of `p` named; when it was refused or the plan has no such pattern, prints the plan and fails.
+fn namedOf(p: plan.Plan, pat: usize) ![]const plan.Named {
+    if (pat < p.patterns.len) switch (p.patterns[pat]) {
+        .named => |n| return n,
+        .refused => {},
+    };
+    std.debug.print("expected pattern {d} to name targets\n", .{pat});
+    showPlan(p);
+    return error.TestUnexpectedResult;
+}
+
+/// The target `at` the pattern `pat` of `p` named.
+fn namedAt(p: plan.Plan, pat: usize, at: usize) !plan.Named {
+    const n = try namedOf(p, pat);
+    if (at < n.len) return n[at];
+    std.debug.print("expected target {d} of pattern {d}; it named {d}\n", .{ at, pat, n.len });
+    showPlan(p);
+    return error.TestUnexpectedResult;
+}
+
+/// Why the pattern `pat` of `p` was refused; when it was not, prints the plan and fails.
+fn refusalAt(p: plan.Plan, pat: usize) ![]const u8 {
+    if (pat < p.patterns.len) switch (p.patterns[pat]) {
+        .refused => |why| return why,
+        .named => {},
+    };
+    std.debug.print("expected pattern {d} to be refused\n", .{pat});
+    showPlan(p);
+    return error.TestUnexpectedResult;
+}
+
+/// Fails, printing the plan, unless it holds `n` entries.
+fn expectEntries(p: plan.Plan, n: usize) !void {
+    if (p.entries.len == n) return;
+    std.debug.print("expected {d} entries, got {d}\n", .{ n, p.entries.len });
+    showPlan(p);
+    return error.TestUnexpectedResult;
+}
+
+/// Fails, printing the plan, unless pattern `pat` named `n` targets.
+fn expectNamed(p: plan.Plan, pat: usize, n: usize) !void {
+    const got = try namedOf(p, pat);
+    if (got.len == n) return;
+    std.debug.print("expected pattern {d} to name {d} targets, got {d}\n", .{ pat, n, got.len });
+    showPlan(p);
+    return error.TestUnexpectedResult;
 }
 
 fn indexOfTarget(p: plan.Plan, target: []const u8) !u32 {
@@ -36,7 +111,7 @@ test "plan: a target and what it depends on are entries, a dependency before its
     defer ar.deinit();
     const a = ar.allocator();
     const p = try planOf(a, &.{ kit.target("p", "app"), kit.target("p", "a"), kit.target("p", "app") });
-    try t.expectEqual(@as(usize, 3), p.entries.len);
+    try expectEntries(p, 3);
     const app = try indexOfTarget(p, "root//p:app");
     const x = try indexOfTarget(p, "root//p:a");
     const y = try indexOfTarget(p, "root//p:b");
@@ -48,10 +123,10 @@ test "plan: a target and what it depends on are entries, a dependency before its
     try t.expect(std.mem.startsWith(u8, p.entries[app].label, "root//p:app (root//cfg:linux#"));
     // Each pattern names its own targets; one asked twice gives the same entry.
     try t.expectEqual(@as(usize, 3), p.patterns.len);
-    try t.expectEqual(app, p.patterns[0].named[0].entry);
-    try t.expectEqual(x, p.patterns[1].named[0].entry);
-    try t.expectEqual(app, p.patterns[2].named[0].entry);
-    try t.expectEqualStrings("root//p:app", p.patterns[0].named[0].label);
+    try t.expectEqual(app, (try namedAt(p, 0, 0)).entry);
+    try t.expectEqual(x, (try namedAt(p, 1, 0)).entry);
+    try t.expectEqual(app, (try namedAt(p, 2, 0)).entry);
+    try t.expectEqualStrings("root//p:app", (try namedAt(p, 0, 0)).label);
     // The closure of a root is its entries and its dependencies', in the order of the plan; its dependencies leave it out.
     try t.expectEqualSlices(u32, &.{ x, y, app }, try p.closure(a, &.{app}));
     try t.expectEqualSlices(u32, &.{x}, try p.closure(a, &.{x}));
@@ -64,17 +139,17 @@ test "plan: a sub-target keeps its path, and a package or a directory holds the 
     defer ar.deinit();
     const a = ar.allocator();
     const p = try planOf(a, &.{ kit.targetSub("p", "dirs", &.{"content"}), kit.pkg("cfg"), kit.pkg("p"), kit.below("q"), kit.below("") });
-    const sub = p.patterns[0].named[0];
+    const sub = try namedAt(p, 0, 0);
     try t.expectEqualStrings("root//p:dirs[content]", sub.label);
     try t.expectEqual(@as(usize, 1), sub.sub.len);
     try t.expectEqualStrings("content", sub.sub[0]);
     try t.expectEqualStrings("root//p:dirs", p.entries[sub.entry].target);
-    try t.expectEqual(@as(usize, 0), p.patterns[1].named.len);
-    try t.expectEqual(@as(usize, 14), p.patterns[2].named.len);
-    try t.expectEqual(@as(usize, 1), p.patterns[3].named.len);
-    try t.expectEqualStrings("root//q:c", p.patterns[3].named[0].label);
-    try t.expectEqual(@as(usize, 15), p.patterns[4].named.len);
-    try t.expectEqual(@as(usize, 15), p.entries.len);
+    try expectNamed(p, 1, 0);
+    try expectNamed(p, 2, 14);
+    try expectNamed(p, 3, 1);
+    try t.expectEqualStrings("root//q:c", (try namedAt(p, 3, 0)).label);
+    try expectNamed(p, 4, 15);
+    try expectEntries(p, 15);
 }
 
 test "plan: a pattern refused leaves no entry of its own, and the others are planned (defect: a refused pattern's targets built)" {
@@ -82,12 +157,11 @@ test "plan: a pattern refused leaves no entry of its own, and the others are pla
     defer ar.deinit();
     const a = ar.allocator();
     const p = try planOf(a, &.{ kit.target("p", "nothing"), kit.target("p", "a"), kit.pkg("nowhere"), kit.target("nowhere", "x") });
-    try t.expect(p.patterns[0] == .refused);
-    try t.expect(p.patterns[0].refused.len != 0);
-    try t.expect(p.patterns[1] == .named);
-    try t.expect(p.patterns[2] == .refused);
-    try t.expect(p.patterns[3] == .refused);
-    try t.expectEqual(@as(usize, 1), p.entries.len);
+    try t.expect((try refusalAt(p, 0)).len != 0);
+    try expectNamed(p, 1, 1);
+    _ = try refusalAt(p, 2);
+    _ = try refusalAt(p, 3);
+    try expectEntries(p, 1);
 }
 
 test "plan: the platform is the flag's, else a detector's, else the pattern is refused naming the target (defect: a target configured for no platform)" {
@@ -96,20 +170,22 @@ test "plan: the platform is the flag's, else a detector's, else the pattern is r
     const a = ar.allocator();
     const patterns = [_]labels.Pattern{kit.target("p", "a")};
     // A detector, with no flag.
-    const detected = (try made(a, &kit.files, null, &patterns)).plan;
+    const detected = try planFrom(try made(a, &kit.files, null, &patterns));
+    try expectEntries(detected, 1);
     try t.expectEqualStrings("root//cfg:linux", detected.entries[0].platform);
     // The flag, over the detector: the execution platform is a platform too.
     const exec: labels.Label = .{ .cell = "root", .package = "cfg", .name = "exec" };
-    const flagged = (try made(a, &kit.files, exec, &patterns)).plan;
+    const flagged = try planFrom(try made(a, &kit.files, exec, &patterns));
+    try expectEntries(flagged, 1);
     try t.expectEqualStrings("root//cfg:exec", flagged.entries[0].platform);
     // Neither.
     const none = try kit.filesWith(a, "RULES.toml", kit.rules_no_detector_src);
-    const refused = (try made(a, none, null, &patterns)).plan;
-    try t.expectEqualStrings("`root//p:a` has no platform: give --platform, a platform detector or default_target_platform in RULES.toml", refused.patterns[0].refused);
+    const refused = try planFrom(try made(a, none, null, &patterns));
+    try t.expectEqualStrings("`root//p:a` has no platform: give --platform, a platform detector or default_target_platform in RULES.toml", try refusalAt(refused, 0));
     // A flag that is no platform.
     const not_platform: labels.Label = .{ .cell = "root", .package = "p", .name = "a" };
-    const bad = (try made(a, &kit.files, not_platform, &patterns)).plan;
-    try t.expect(bad.patterns[0] == .refused);
+    const bad = try planFrom(try made(a, &kit.files, not_platform, &patterns));
+    _ = try refusalAt(bad, 0);
 }
 
 test "plan: RULES.toml that is missing or does not load refuses the request with its text (defect: a plan over rules that did not load)" {
@@ -118,9 +194,9 @@ test "plan: RULES.toml that is missing or does not load refuses the request with
     const a = ar.allocator();
     const patterns = [_]labels.Pattern{kit.target("p", "a")};
     const missing = try made(a, &.{.{ "p/RULES", "" }}, kit.linux, &patterns);
-    try t.expect(std.mem.startsWith(u8, missing.refused, "cannot read RULES.toml"));
+    try t.expect(std.mem.startsWith(u8, try refusedOf(missing), "cannot read RULES.toml"));
     const broken = try made(a, &.{.{ "RULES.toml", "cells = 3\n" }}, kit.linux, &patterns);
-    try t.expect(broken.refused.len != 0);
+    try t.expect((try refusedOf(broken)).len != 0);
     const no_prelude = try made(a, &.{.{ "RULES.toml", kit.rules_src }}, kit.linux, &patterns);
     try t.expect(no_prelude == .refused or no_prelude.plan.patterns[0] == .refused);
 }

@@ -52,8 +52,8 @@ const os_sandbox = if (builtin.os.tag == .macos) sb.macos else sb.linux;
 /// How deep a directory input is laid out: a record chain longer than this is refused, which bounds the walk's stack.
 pub const max_input_depth = 128;
 
-/// How deep `removeRun` goes below the outputs directory looking for directories a command made unusable.
-const max_unlock_depth = 4096;
+/// How deep `removeRun` goes below the outputs directory looking for directories a command made unusable (`Bridge.max_unlock_depth`).
+const default_max_unlock_depth = 4096;
 
 /// The errors of the bridge besides the sandbox's and the store's (the file comment says each).
 pub const Error = error{
@@ -90,6 +90,8 @@ pub const Bridge = struct {
     message_buf: [1024]u8 = undefined,
     /// The path of the input being laid out, for the message of an error that does not name it.
     at: []const u8 = "",
+    /// How deep below the outputs directory the removal of a run looks for directories to make usable; a test lowers it to reach the bound.
+    max_unlock_depth: usize = default_max_unlock_depth,
 
     /// The bridge as the target job's sandbox.
     pub fn sandbox(b: *Bridge) executor.Sandbox {
@@ -141,7 +143,7 @@ pub const Bridge = struct {
 
         try std.fs.cwd().makePath(b.scratch);
         try std.fs.cwd().makeDir(run_dir);
-        defer removeRun(run_dir, spec.dir);
+        defer removeRun(run_dir, spec.dir, b.max_unlock_depth);
         try b.layOut(a, req, run_dir);
 
         const started = std.time.nanoTimestamp();
@@ -363,29 +365,35 @@ fn readNode(a: Allocator, dir: std.fs.Dir, name: []const u8, climb: usize, nest:
     return .{ .directory = .{ .entries = entries.items } };
 }
 
-/// Removes the run's directory, after making every directory the command left below the outputs directory usable by its owner.
-fn removeRun(run_dir: []const u8, sandbox_dir: []const u8) void {
+/// Removes the run's directory, after making every directory the command left below the outputs directory usable by its owner, as deep as
+/// `max_depth` levels below it.
+pub fn removeRun(run_dir: []const u8, sandbox_dir: []const u8, max_depth: usize) void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (std.fmt.bufPrint(&buf, "{s}/out", .{sandbox_dir})) |out| {
         if (std.fs.cwd().openDir(out, .{ .iterate = true, .no_follow = true })) |opened| {
             var d = opened;
             defer d.close();
-            unlock(d, 0);
+            unlock(d, 0, max_depth);
         } else |_| {}
     } else |_| {}
     std.fs.cwd().deleteTree(run_dir) catch {};
 }
 
+/// The directory `name` of `dir` with the owner's every permission, opened; an error when either step fails.
+fn unlockOne(dir: std.fs.Dir, name: []const u8) !std.fs.Dir {
+    try std.posix.fchmodat(dir.fd, name, 0o700, 0);
+    return dir.openDir(name, .{ .iterate = true, .no_follow = true });
+}
+
 /// Gives the owner every permission on each directory below `dir`, links not followed: a command can leave a directory it cannot be
-/// removed from (a copy of a read-only tree).
-fn unlock(dir: std.fs.Dir, depth: usize) void {
-    if (depth > max_unlock_depth) return;
+/// removed from (a copy of a read-only tree). A directory that cannot be made usable is left, with what is below it.
+fn unlock(dir: std.fs.Dir, depth: usize, max_depth: usize) void {
+    if (depth > max_depth) return;
     var it = dir.iterate();
     while (it.next() catch null) |e| {
         if (e.kind != .directory) continue;
-        std.posix.fchmodat(dir.fd, e.name, 0o700, 0) catch continue;
-        var sub = dir.openDir(e.name, .{ .iterate = true, .no_follow = true }) catch continue;
+        var sub = unlockOne(dir, e.name) catch continue;
         defer sub.close();
-        unlock(sub, depth + 1);
+        unlock(sub, depth + 1, max_depth);
     }
 }
