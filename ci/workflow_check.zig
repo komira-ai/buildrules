@@ -1337,7 +1337,8 @@ test "a run that does not read its change, select its targets from it, or build 
     // the build before the selection, and the selection before the files of the change: each reads a file not written yet
     const select_step = "      - name: The targets this run builds and tests\n        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"\n";
     const change_step = "      - name: The files of the change\n        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"\n";
-    const late_select = try mutate(a, try mutate(a, r.wf, select_step, ""), "      - name: The pinned package, with no candidate\n", select_step ++ "      - name: The pinned package, with no candidate\n");
+    // (after the build, at the end of the shard job: its `Stop buck2` is the fixture's last)
+    const late_select = try mutateLast(a, try mutate(a, r.wf, select_step, ""), "      - name: Stop buck2\n", select_step ++ "      - name: Stop buck2\n");
     try expectFinding(a, r, late_select, "does not build the targets it selected after it does select the targets it builds");
     const late_change = try mutate(a, try mutate(a, r.wf, change_step, ""), select_step, select_step ++ change_step);
     try expectFinding(a, r, late_change, "does not select the targets it builds after it does write the files of its change");
