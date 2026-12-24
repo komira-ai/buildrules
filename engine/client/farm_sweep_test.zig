@@ -46,7 +46,7 @@ fn sweep(comptime scenario: fn (Allocator) anyerror!void, end: ?anyerror) !void 
 }
 
 /// Targets that each end in another way: no host (422), a key refused, a result the client cannot read (404), the wall limit, the last
-/// attempt, an answer that is not `job-build`'s, and one skipped for its failed dependency; then a target answered earlier.
+/// attempt, an answer that is not `job-build`'s, one skipped for its failed dependency and one built; then a target answered earlier.
 const failing = [_]kit.Spec{
     .{ .label = "root//p:a" },
     .{ .label = "root//p:b" },
@@ -55,13 +55,14 @@ const failing = [_]kit.Spec{
     .{ .label = "root//p:e" },
     .{ .label = "root//p:f" },
     .{ .label = "root//p:g" },
+    .{ .label = "root//p:h" },
 };
 
 fn failures(gpa: Allocator) anyerror!void {
     const w = try kit.World.init(&failing);
     try w.keyer.refused.put(kit.keep, "root//p:b", "root//p:b: no rule `nope`");
     try w.keyer.cores.put(kit.keep, "root//p:g", 2);
-    // Submits go a, d, e, f, g: the first is refused; results are asked d, e, f, g: the first is not this client's.
+    // Submits go a, d, e, f, g, h: the first is refused; results are asked d, e, f, g, h: the first is not this client's.
     w.gateway.fault(.{ .route = .submit, .status = 422, .body = "{\"error\":\"no-capable-host\"}" });
     w.gateway.fault(.{ .route = .result, .status = 404, .body = "{\"error\":\"unknown-job\"}" });
     w.gateway.end("root//p:e", &.{.{ .state = "JOB_STATE_FAILED", .exit = null, .reason = "RESULT_REASON_WALL_LIMIT" }});

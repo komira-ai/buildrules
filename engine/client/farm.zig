@@ -237,7 +237,13 @@ pub const Farm = struct {
 
     /// Fails with `e`, `message` saying why.
     fn refuse(f: *Farm, e: anyerror, comptime fmt: []const u8, args: anytype) anyerror {
-        f.message = try std.fmt.allocPrint(f.a, fmt, args);
+        return f.said(e, std.fmt.allocPrint(f.a, fmt, args));
+    }
+
+    /// Fails with `e`, `message` the text made for it; or with `error.OutOfMemory` when it could not be made. One function for every
+    /// message `refuse` formats.
+    fn said(f: *Farm, e: anyerror, text: Allocator.Error![]u8) anyerror {
+        f.message = try text;
         return e;
     }
 
