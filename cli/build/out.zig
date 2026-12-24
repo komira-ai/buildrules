@@ -44,8 +44,7 @@ pub fn copy(a: Allocator, dir: std.fs.Dir, from: []const u8, to: []const u8) !vo
         else => return e,
     };
     defer src.close();
-    try dir.makePath(to);
-    var dst = try dir.openDir(to, .{});
+    var dst = try dir.makeOpenPath(to, .{});
     defer dst.close();
     var walker = try src.walk(a);
     defer walker.deinit();

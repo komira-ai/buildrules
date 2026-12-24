@@ -95,8 +95,8 @@ pub fn parse(a: Allocator, verb: Verb, argv: []const []const u8, refusal: *Refus
     }
     if (tree) |text| out.tree = digest(text) orelse return refuse(a, refusal, "--tree takes the SHA-256 digest of a tree, 64 lowercase hexadecimal digits, not {s}", .{text});
     if (out.json and out.out != null and std.mem.eql(u8, out.out.?, "-")) return refuse(a, refusal, "--json and --out - both write standard output: give one", .{});
-    out.patterns = try patterns.toOwnedSlice(a);
-    out.config = try config.toOwnedSlice(a);
+    out.patterns = patterns.items;
+    out.config = config.items;
     if (verb == .run) {
         if (out.patterns.len != 1) return refuse(a, refusal, "run takes one TARGET, not {d}", .{out.patterns.len});
     } else if (out.patterns.len == 0) return refuse(a, refusal, "give at least one TARGET", .{});

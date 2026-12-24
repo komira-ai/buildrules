@@ -73,7 +73,8 @@ test "out: a directory output's tree is copied into DIR, links as links, added t
     try t.expectEqualStrings("top", try tmp.dir.readFile("dist/top.txt", &buf));
     try t.expectEqualStrings("leaf", try tmp.dir.readFile("dist/sub/deeper/leaf.txt", &buf));
     try t.expectEqualStrings("kept", try tmp.dir.readFile("dist/kept.txt", &buf));
-    try t.expectEqualStrings("sub/deeper/leaf.txt", try tmp.dir.readLink("dist/link", &buf));
+    var lbuf: [64]u8 = undefined;
+    try t.expectEqualStrings("sub/deeper/leaf.txt", try tmp.dir.readLink("dist/link", &lbuf));
     var empty = try tmp.dir.openDir("dist/empty", .{});
     empty.close();
 }
@@ -94,6 +95,10 @@ test "out: a copy that cannot be made fails with the file system's error (defect
     try tmp.dir.symLink("sub", "tree/l", .{});
     try tmp.dir.makePath("dist2/l/x");
     try t.expect(std.meta.isError(out.copy(t.allocator, tmp.dir, "tree", "dist2")));
+    // A directory of the tree where DIR holds a file of its name.
+    try tmp.dir.makePath("dist3");
+    try tmp.dir.writeFile(.{ .sub_path = "dist3/sub", .data = "a file" });
+    try t.expect(std.meta.isError(out.copy(t.allocator, tmp.dir, "tree", "dist3")));
 }
 
 test "out: a tree whose walk cannot allocate is out of memory (defect: an allocation failure read as a copy made)" {

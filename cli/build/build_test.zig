@@ -18,7 +18,7 @@ fn usageErr(h: *kit.Harness, verb: build_cmd.Verb, message: []const u8) ![]const
 test "build: each flag is read and handed to the runner, the report written as the runner gave it (defect: a flag parsed but not passed on)" {
     const h = try kit.Harness.create();
     defer h.destroy();
-    const r = try h.run(.build, &.{ "//a:b", "--tree", hex, "--platform", "//cfg:linux", "--config", "jobs=8", "--config", "strip=false", "--config", "opt_level=O3", "--config", "features=a,b", "--no-keep-going", "--build-report", "out/report.json" });
+    const r = try h.run(.build, &.{ "//a:b", "--tree", hex, "--platform", "//cfg:linux", "--config", "jobs=8", "--config", "strip=false", "--config", "opt_level=O3", "--config", "features=a,b", "--no-keep-going", "--build-report", "report.json" });
     try t.expectEqualStrings("", r.err);
     try t.expectEqual(@as(u8, 0), r.code);
     try t.expectEqualStrings("Request: req-1\nran root//a:b\nJobs: 1 (cached: 0, ran: 1, failed: 0)\n", r.out);
@@ -34,7 +34,7 @@ test "build: each flag is read and handed to the runner, the report written as t
     try t.expectEqual(@as(u8, 0xef), b.tree.?[31]);
     try t.expectEqual(false, b.keep_going);
     try t.expectEqual(@as(usize, 1), h.fake.reports);
-    try t.expectEqualStrings(h.fake.report_text, try h.read("out/report.json"));
+    try t.expectEqualStrings(h.fake.report_text, try h.read("report.json"));
     // With no flag: no platform, no config, the working directory, keep going, no report asked for.
     h.fake.reports = 0;
     _ = try h.run(.build, &.{"//a:b"});
