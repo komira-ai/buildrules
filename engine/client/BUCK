@@ -5,14 +5,19 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 engine_module(
     # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through.
     deps = [
+        "//engine/events:events",
+        "//engine/job:job",
+        "//engine/runner:runner",
         "//engine/store:store",
         "//engine/tree:tree",
         "//graphstore:buck2_graph",
     ],
     srcs = [
+        "analyses.zig",
         "capture.zig",
         "digest_cache.zig",
         "ignore.zig",
+        "local.zig",
     ],
     test_srcs = [
         "capture_test.zig",
@@ -22,4 +27,7 @@ engine_module(
     ],
     # The scratch directory, outside the checkout, of the test of a name that is not UTF-8.
     test_deps = ["//tools/testkit:outside_scratch"],
+    # The `buildrules` command builds with the local runner, and its command `job-build` reads its dependencies' providers through the
+    # table of analyses.
+    visibility = ["//cli:"],
 )

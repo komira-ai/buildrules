@@ -296,7 +296,8 @@ fn eventAction(r: record.Record) evt.Action {
 }
 
 /// The target's final key at the tree, as the job makes it (steps 2 to 5 of the file comment): what a caller hands the job as
-/// `Inputs.expected`. Nothing runs and nothing is written; `Inputs.expected` and `Inputs.trunk` are not read, nor the sandbox.
+/// `Inputs.expected`, and the providers of the analysis that made it, which a caller that keys the target's dependents hands back to
+/// their jobs (`Providers`). Nothing runs and nothing is written; `Inputs.expected` and `Inputs.trunk` are not read, nor the sandbox.
 pub fn finalKey(a: Allocator, in: Inputs, failure: *Failure) anyerror!Keyed {
     var j: Job = .{ .a = a, .in = in, .ns = in.who.namespace(), .failure = failure };
     failure.* = .{};
@@ -304,7 +305,7 @@ pub fn finalKey(a: Allocator, in: Inputs, failure: *Failure) anyerror!Keyed {
         error.JobRefused => return .{ .refused = j.refused },
         else => return e,
     };
-    return .{ .key = .{ .label = j.target, .digest = p.gathered.key.digest } };
+    return .{ .key = .{ .label = j.target, .digest = p.gathered.key.digest, .providers = p.res.providers } };
 }
 
 /// A target's final key, or why it cannot be made.
@@ -313,6 +314,8 @@ pub const Keyed = union(enum) {
         /// The configured label of the target: the label its dependents name it by (`DepKey.label`).
         label: []const u8,
         digest: Digest,
+        /// The target's providers, as its analysis at the tree gave them: those a job that builds it gives (`Built.providers`).
+        providers: *const analysis.Collection,
     },
     refused: Refused,
 };

@@ -13,6 +13,10 @@ test "runner: the module answers to the name engine/modules.bzl lists it by" {
 const Fake = struct {
     verb: ?runner.Verb = null,
     keep_going: ?bool = null,
+    patterns: usize = 0,
+    jobs: u32 = 0,
+    store: ?[]const u8 = null,
+    ended: bool = false,
     pattern: ?labels.Pattern = null,
     fail: ?anyerror = null,
 
@@ -20,7 +24,7 @@ const Fake = struct {
         return .{ .ctx = f, .vtable = &vtable };
     }
 
-    const vtable = runner.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .report = report };
+    const vtable = runner.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .end = end, .report = report };
 
     fn of(ctx: *anyopaque) *Fake {
         return @ptrCast(@alignCast(ctx));
@@ -31,6 +35,9 @@ const Fake = struct {
         if (f.fail) |e| return e;
         f.verb = request.verb;
         f.keep_going = request.keep_going;
+        f.patterns = request.patterns.len;
+        f.jobs = request.jobs;
+        f.store = request.store;
         return a.dupe(u8, "req-1");
     }
 
@@ -48,6 +55,12 @@ const Fake = struct {
         return .{ .batch = batch, .tests = &.{.{ .label = "root//p:a", .status = .pass }} };
     }
 
+    fn end(ctx: *anyopaque, _: std.mem.Allocator) anyerror!void {
+        const f = of(ctx);
+        if (f.fail) |e| return e;
+        f.ended = true;
+    }
+
     fn report(ctx: *anyopaque, a: std.mem.Allocator) anyerror![]const u8 {
         const f = of(ctx);
         if (f.fail) |e| return e;
@@ -61,10 +74,14 @@ test "runner: each call reaches the runner with its arguments and gives back its
     const a = ar.allocator();
     var f: Fake = .{};
     const r = f.runnerOf();
-    const request: runner.Request = .{ .verb = .@"test", .keep_going = false };
+    const all = [_]labels.Pattern{ .{ .package = .{ .cell = "root", .path = "p" } }, .{ .recursive = .{ .cell = "root", .path = "" } } };
+    const request: runner.Request = .{ .verb = .@"test", .patterns = &all, .keep_going = false, .jobs = 4, .store = "cache" };
     try t.expectEqualStrings("req-1", try r.begin(a, &request));
     try t.expectEqual(runner.Verb.@"test", f.verb.?);
     try t.expectEqual(false, f.keep_going.?);
+    try t.expectEqual(@as(usize, 2), f.patterns);
+    try t.expectEqual(@as(u32, 4), f.jobs);
+    try t.expectEqualStrings("cache", f.store.?);
 
     const sub = [_][]const u8{"s"};
     const pattern: labels.Pattern = .{ .target = .{ .cell = "root", .package = "p", .name = "a", .sub = &sub } };
@@ -80,7 +97,17 @@ test "runner: each call reaches the runner with its arguments and gives back its
     try t.expectEqualStrings("p", f.pattern.?.package.path);
     try t.expectEqual(runner.TestStatus.pass, tested.tests[0].status);
 
+    try t.expect(!f.ended);
+    try r.end(a);
+    try t.expect(f.ended);
     try t.expectEqualStrings("{}", try r.report(a));
+}
+
+test "runner: a request names one job at a time and the runner's own store unless the command line says otherwise (defect: a default that runs jobs at once or moves the store)" {
+    const request: runner.Request = .{ .verb = .build };
+    try t.expectEqual(@as(u32, 1), request.jobs);
+    try t.expect(request.store == null);
+    try t.expectEqual(@as(usize, 0), request.patterns.len);
 }
 
 test "runner: an error of the runner comes back from each call unchanged (defect: a call that swallows the runner's error)" {
@@ -92,6 +119,7 @@ test "runner: an error of the runner comes back from each call unchanged (defect
     try t.expectError(error.StoreDown, r.begin(a, &.{ .verb = .build }));
     try t.expectError(error.StoreDown, r.build(a, .{ .recursive = .{ .cell = "root", .path = "" } }));
     try t.expectError(error.StoreDown, r.testPattern(a, .{ .recursive = .{ .cell = "root", .path = "" } }));
+    try t.expectError(error.StoreDown, r.end(a));
     try t.expectError(error.StoreDown, r.report(a));
 }
 
