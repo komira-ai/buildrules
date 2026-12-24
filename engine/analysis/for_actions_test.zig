@@ -18,12 +18,12 @@ const bind_o =
     \\
 ;
 
-test "for actions: an artifact carrying others is read with them by a command line, its projections too, and equals the artifact it was made from" {
+test "for actions: an artifact carrying others is read with them by a command line, its projections too, and is not equal to the artifact it was made from" {
     try at.expectOut(bind_o ++
         \\    x = test_associate(o, [a])
         \\
     , "[x == o, render_args(cmd_args(x)).inputs, render_args(cmd_args(x.project(\"p\"))).inputs, render_args(cmd_args(o)).inputs]", "//pkg:plain",
-        \\[True, ["a.c", "out/plain/o"], ["a.c", "out/plain/o/p"], ["out/plain/o"]]
+        \\[False, ["a.c", "out/plain/o"], ["a.c", "out/plain/o/p"], ["out/plain/o"]]
     , &.{});
 }
 

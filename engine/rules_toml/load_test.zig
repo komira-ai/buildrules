@@ -267,6 +267,11 @@ const top_cases = [_]Case{
     .{ .src = "globals = 1\n", .class = .wrong_type, .message = "RULES.toml:1: globals: the value is an integer; it must be a string" },
     .{ .src = "globals = \"/rules/globals.bzl\"\n", .class = .bad_value, .message = "RULES.toml:1: globals: `/rules/globals.bzl` " ++ not_a_path },
     .{ .src = "globals = \"rules/globals.py\"\n", .class = .bad_value, .message = "RULES.toml:1: globals: `rules/globals.py` is not a `.bzl` file" },
+    .{ .src = "globals = \"prelude//prelude.py\"\n", .class = .bad_value, .message = "RULES.toml:1: globals: `prelude//prelude.py` is not a `.bzl` file" },
+    .{ .src = "globals = \"//prelude.bzl\"\n", .class = .bad_value, .message = "RULES.toml:1: globals: `` " ++ not_a_name },
+    .{ .src = "globals = \"a b//prelude.bzl\"\n", .class = .bad_value, .message = "RULES.toml:1: globals: `a b` " ++ not_a_name },
+    .{ .src = "globals = \"prelude//..//x.bzl\"\n", .class = .bad_value, .message = "RULES.toml:1: globals: `..//x.bzl` " ++ not_a_path },
+    .{ .src = "globals = \"prelude//\"\n", .class = .bad_value, .message = "RULES.toml:1: globals: `` " ++ not_a_path },
     .{ .src = "ignore = \"out\"\n", .class = .wrong_type, .message = "RULES.toml:1: ignore: the value is a string; it must be an array" },
     .{ .src = "ignore = [\"out\", 1]\n", .class = .wrong_type, .message = "RULES.toml:1: ignore[1]: the value is an integer; it must be a string" },
     .{ .src = "ignore = [\"out\", \"a/../b\"]\n", .class = .bad_value, .message = "RULES.toml:1: ignore[1]: `a/../b` " ++ not_a_path },
@@ -730,4 +735,13 @@ fn replace(comptime s: []const u8, comptime old: []const u8, comptime new: []con
         const at = std.mem.indexOf(u8, s, old) orelse @compileError("not in the text: " ++ old);
         break :blk s[0..at] ++ new ++ s[at + old.len ..];
     };
+}
+
+test "globals is a path of the repository, or cell//path for a file of a cell, as Buck2's prelude import" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("rules/globals.bzl", (try loadOk(a, "globals = \"rules/globals.bzl\"\n")).globals.?);
+    try t.expectEqualStrings("prelude//prelude.bzl", (try loadOk(a, "globals = \"prelude//prelude.bzl\"\n")).globals.?);
+    try t.expectEqualStrings("my-cell//a/b.bzl", (try loadOk(a, "globals = \"my-cell//a/b.bzl\"\n")).globals.?);
 }

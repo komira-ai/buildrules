@@ -1,0 +1,4 @@
+alias(
+    name = "a",
+    actual = "//export_file:e",
+)

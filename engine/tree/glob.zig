@@ -83,8 +83,24 @@ fn listText(a: Allocator, items: []const []const u8) Allocator.Error![]const u8 
 
 /// The files of the package, relative to its directory, sorted byte for byte. Each directory is listed once.
 pub fn listFiles(a: Allocator, pkg: Package, failure: *Failure) Error![]const []const u8 {
+    return (try walk(a, pkg, failure)).files;
+}
+
+/// The subpackages of the package, relative to its directory and sorted byte for byte: each directory below it that holds a build file
+/// and has no directory between it and the package that does. This is Buck2's `subpackages` of a package listing
+/// (app/buck2_common/src/package_listing/interpreter.rs, `Directory::gather`), which `__internal__.sub_packages()` answers; the walk is
+/// `listFiles`'s, so a subpackage is found as `glob()` leaves it.
+pub fn subPackages(a: Allocator, pkg: Package, failure: *Failure) Error![]const []const u8 {
+    return (try walk(a, pkg, failure)).packages;
+}
+
+const Walked = struct { files: []const []const u8, packages: []const []const u8 };
+
+/// Every directory of the package listed once: its files, and its subpackages (not entered), each sorted byte for byte.
+fn walk(a: Allocator, pkg: Package, failure: *Failure) Error!Walked {
     const cell = if (pkg.cells) |c| c.locate(pkg.dir).cell else "";
     var files: std.ArrayList([]const u8) = .empty;
+    var packages: std.ArrayList([]const u8) = .empty;
     var dirs: std.ArrayList([]const u8) = .empty;
     try dirs.append(a, "");
     while (dirs.pop()) |dir| {
@@ -104,11 +120,15 @@ pub fn listFiles(a: Allocator, pkg: Package, failure: *Failure) Error![]const []
             }
             try entries.append(a, .{ .path = path, .name = e.name, .directory = e.kind == .directory });
         }
-        if (dir.len != 0 and holdsBuildFile(entries.items, pkg.build_files)) continue;
+        if (dir.len != 0 and holdsBuildFile(entries.items, pkg.build_files)) {
+            try packages.append(a, dir);
+            continue;
+        }
         for (entries.items) |e| try (if (e.directory) &dirs else &files).append(a, e.path);
     }
     std.mem.sort([]const u8, files.items, {}, lessThan);
-    return files.items;
+    std.mem.sort([]const u8, packages.items, {}, lessThan);
+    return .{ .files = files.items, .packages = packages.items };
 }
 
 fn lessThan(_: void, x: []const u8, y: []const u8) bool {

@@ -217,6 +217,7 @@ pub const type_names = [_][]const u8{
     "ConfiguredProvidersLabel",
     "ConfiguredTargetLabel",
     "Dependency",
+    "DigestConfig",
     "DynamicValue",
     "Label",
     "OutputArtifact",

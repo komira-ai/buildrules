@@ -1,0 +1,66 @@
+# The actions the pinned Buck2 release lists for the targets of the fixture project testdata/project, for each of its target platforms, as
+# Buck2 printed them in this build (tools/buck2_cases/prelude_actions.zig). The directory is the prelude in the archive of the commit
+# RULES.toml pins, unpacked (`buck2-<commit>/<subdir>`). The build files of the project are named `BUCK.fixture`, so that they are no packages of this repository; the
+# program copies them as `BUCK`. The release is linux x86_64's, so the action runs there.
+load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//tools/buck2_cases:defs.bzl", "prelude_actions")
+
+prelude_actions(
+    name = "buck2_actions",
+    project = "testdata/project",
+    targets = [
+        "root//alias:a",
+        "root//command_alias:c",
+        "root//export_file:e",
+        "root//filegroup:f",
+        "root//genrule:g",
+        "root//http_archive:ha",
+        "root//http_file:h",
+        "root//remote_file:r",
+        "root//sh_binary:s",
+        "root//sh_test:t",
+        "root//test_suite:ts",
+        "root//zip_file:z",
+    ],
+    platforms = [
+        "root//platforms:linux-x86_64",
+        "root//platforms:macos-arm64",
+    ],
+    fails = ["root//missing:"],
+    source = "//engine/rules_toml:buck2",
+    prelude = "buck2-6507dd157a6f81a810c48583edf1758dd0c337c5/prelude",
+    exec_compatible_with = LINUX_X86_64,
+)
+
+engine_module(
+    deps = [
+        "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/analyze:analyze",
+        "//engine/check_load:check_load",
+        "//engine/config:config",
+        "//engine/labels:labels",
+        "//engine/rule:rule",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+    ],
+    srcs = [
+        "listing.zig",
+        "project.zig",
+    ],
+    test_srcs = [
+        "listing_test.zig",
+        "project_test.zig",
+        "upstream_test.zig",
+    ],
+    data = {
+        # The archive of the commit the external cell `prelude` pins, unpacked (engine/rules_toml/BUCK); the fixture project; the actions
+        # Buck2 lists for its targets (`:buck2_actions`, made in this build); and the rules whose listing does not match yet, each with
+        # its reason.
+        "buck2": "//engine/rules_toml:buck2",
+        "buck2_actions.txt": ":buck2_actions",
+        "excluded.txt": "testdata/excluded.txt",
+        "project": "testdata/project",
+    },
+)

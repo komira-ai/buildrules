@@ -204,7 +204,9 @@ pub fn platformConfiguration(g: *Graph, header: []const u8, v: Value) Error!data
         const setting_label = labelOf(setting.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintSettingInfo` must be a `TargetLabel`, not {s}", setting.field("label").?);
         const value_label = labelOf(value.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not {s}", value.field("label").?);
         if (!key.label.eql(setting_label.label)) return g.refuse("{s}\nkey `{s}` in constraints dict does not match constraint value `{s}`", &.{ c.header, key.text, value_label.text });
-        o.* = .{ .setting = key.label, .value = value_label.label };
+        const default_value = setting.field("default").?;
+        const default: ?labels.Label = if (default_value == .none) null else (labelOf(default_value) orelse return c.refuseValue("the `default` of a `ConstraintSettingInfo` must be a `ProvidersLabel`, not {s}", default_value)).label;
+        o.* = .{ .setting = key.label, .value = value_label.label, .default = default };
     }
     if (data.check(label)) |why| return g.refuse("{s}\n`{s}`: {s}", &.{ c.header, label, why });
     return data.Configuration.of(a, label, out);
@@ -338,14 +340,15 @@ pub fn emptyDict(ev: *Eval) EvalError!Value {
     return .{ .dict = d };
 }
 
-/// `ConstraintSettingInfo(label)`.
-pub fn settingValue(g: *Graph, ev: *Eval, setting: labels.Label) EvalError!Value {
-    return instance(ev, "ConstraintSettingInfo", &.{ try labelValue(g, setting), .none });
+/// `ConstraintSettingInfo(label, default)`.
+pub fn settingValue(g: *Graph, ev: *Eval, setting: labels.Label, default: ?labels.Label) EvalError!Value {
+    const default_value: Value = if (default) |d| try labelValue(g, d) else .none;
+    return instance(ev, "ConstraintSettingInfo", &.{ try labelValue(g, setting), default_value });
 }
 
 /// `ConstraintValueInfo(setting, label)`.
 pub fn constraintValue(g: *Graph, ev: *Eval, c: data.Constraint) EvalError!Value {
-    return instance(ev, "ConstraintValueInfo", &.{ try settingValue(g, ev, c.setting), try labelValue(g, c.value) });
+    return instance(ev, "ConstraintValueInfo", &.{ try settingValue(g, ev, c.setting, c.default), try labelValue(g, c.value) });
 }
 
 /// `ConfigurationInfo` of `constraints`, and of `values` (a config key and the value it must have).
@@ -372,7 +375,7 @@ pub fn collection(g: *Graph, ev: *Eval, l: labels.Label) EvalError!Value {
     var items: [2]Value = undefined;
     var n: usize = 1;
     switch (info) {
-        .constraint_setting => |s| items[0] = try settingValue(g, ev, s),
+        .constraint_setting => |s| items[0] = try settingValue(g, ev, s.label, s.default),
         .constraint_value => |c| {
             items[0] = try constraintValue(g, ev, c);
             items[1] = try configurationValue(g, ev, &.{c}, &.{});

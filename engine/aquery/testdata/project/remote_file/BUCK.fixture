@@ -1,0 +1,6 @@
+# The address is a documentation domain: the analysis declares the download, and no action of these fixtures runs.
+remote_file(
+    name = "r",
+    url = "https://example.com/r.bin",
+    sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+)

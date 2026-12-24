@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
+const rule = @import("rule.zig");
 const t = std.testing;
 
 /// The value `simple` records as `out` for the expression `expr` in the build file `pkg/RULES`, the files `more` beside.
@@ -204,5 +205,58 @@ test "natives: native holds the natives and fail, and a build file sees each nat
     try refused("native.fail(\"a\", \"b\")\n", &.{}, "fail: a b");
     // The natives are methods of the package being evaluated.
     try refused("fail(repr(native.glob))\n", &.{}, "fail: <built-in method glob of package value>");
-    try expectOut("fail get_base_path get_cell_name get_parent_modifiers glob implicit_package_symbol load_symbols npm_lock package package_name read_config read_package_value read_parent_package_value read_root_config repository_name rule_exists set_cfg_constructor set_modifiers write_package_value", "\" \".join(dir(native))", &.{}, .{});
+    try expectOut("fail get_base_path get_cell_name get_parent_modifiers glob implicit_package_symbol load_symbols npm_lock oncall package package_name read_config read_oncall read_package_value read_parent_package_value read_root_config repository_name rule_exists set_cfg_constructor set_modifiers write_package_value", "\" \".join(dir(native))", &.{}, .{});
+}
+
+test "natives: oncall gives the package its contact, read_oncall reads it, None when none was given" {
+    const got = try outOf("str(oncall(\"team-a\")) + read_oncall()", &.{}, .{});
+    defer t.allocator.free(got);
+    try t.expectEqualStrings("Noneteam-a", got);
+    try expectOut("None", "str(read_oncall())", &.{}, .{});
+    try expectOut("None", "str(native.read_oncall())", &.{}, .{});
+
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = [_][2][]const u8{ .{ "rules/defs.bzl", kit.defs_bzl }, .{ "pkg/RULES", "load(\"//rules:defs.bzl\", \"simple\")\nnative.oncall(\"team-b\")\nsimple(name = \"a\")\n" }, .{ "none/RULES", "" } };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    try t.expectEqualStrings("team-b", p.oncall.?);
+    var plain = try repo.eval(t.allocator, "root", "none", &failure);
+    defer plain.deinit();
+    try t.expectEqual(@as(?[]const u8, null), plain.oncall);
+}
+
+test "natives: oncall is refused twice, after a target, after rule_exists or read_oncall, outside a build file, and with a bad argument" {
+    const defs = "load(\"//rules:defs.bzl\", \"simple\")\n";
+    try refused("oncall(\"a\")\noncall(\"b\")\n", &.{}, "Called `oncall` more than once in the file.");
+    try refused(defs ++ "simple(name = \"a\")\noncall(\"x\")\n", &.{}, "Called `oncall` after one or more targets were declared, `oncall` must be first.");
+    try refused("rule_exists(\"a\")\noncall(\"x\")\n", &.{}, "Called `oncall` after one or more targets were declared, `oncall` must be first.");
+    try refused("read_oncall()\noncall(\"x\")\n", &.{}, "Called `oncall` after calling `read_oncall`, `oncall` must be first.");
+    try refused("oncall(1)\n", &.{}, "Type of parameter `name` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try refused("oncall()\n", &.{}, "oncall: missing argument for name");
+    try refused("oncall(name = \"x\")\n", &.{}, "oncall: unexpected keyword argument \"name\"");
+    try refused("oncall(\"a\", \"b\")\n", &.{}, "oncall: got 2 arguments, want at most 1");
+    try refused("read_oncall(1)\n", &.{}, "read_oncall: got 1 arguments, want at most 0");
+    try inBzl("oncall(\"x\")", "`oncall()` can only be called from a build file context; current file context is Bzl");
+    try inBzl("read_oncall()", "`read_oncall()` can only be called from a build file context; current file context is Bzl");
+    try refused("", &.{.{ "pkg/PACKAGE", "oncall(\"x\")\n" }}, "`oncall()` can only be called from a build file context; current file context is Package");
+}
+
+test "natives: __internal__.sub_packages gives the packages below the package, sorted, none below another one" {
+    const more = [_][2][]const u8{
+        .{ "pkg/b/RULES", "" },
+        .{ "pkg/a/z/RULES", "" },
+        .{ "pkg/a/z/deep/RULES", "" },
+        .{ "pkg/a/f.txt", "" },
+        .{ "pkg/c/f.txt", "" },
+        .{ "pkg/c/d/RULES", "" },
+    };
+    try expectOut("a/z,b,c/d", "\",\".join(__internal__.sub_packages())", &more, .{});
+    try expectOut("", "\",\".join(__internal__.sub_packages())", &.{}, .{});
+    try expectOut("sub_packages", "\",\".join(dir(__internal__))", &.{}, .{});
+    try refused("__internal__.sub_packages(1)\n", &.{}, "sub_packages: got 1 arguments, want at most 0");
+    try inBzl("__internal__.sub_packages()", "`sub_packages()` can only be called from a build file context; current file context is Bzl");
 }

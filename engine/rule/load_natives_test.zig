@@ -143,9 +143,8 @@ test "load natives: the stubs load, and fail when called with the name and the p
     try expectRun("ok\n", "def f():\n    return TransitionInfo(), call_stack(), __internal__.sub_packages()\n\nprint(\"ok\")\n");
     try expectRun("error: `TransitionInfo()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "TransitionInfo()\n");
     try expectRun("error: `call_stack()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "call_stack()\n");
-    try expectRun("error: `__internal__.sub_packages()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "__internal__.sub_packages()\n");
-    try t.expectEqual(rule.stubs.names.len + rule.stubs.sub_names.len, rule.stubs.all.len);
-    try t.expectEqualStrings("__internal__.sub_packages", rule.stubs.all[rule.stubs.all.len - 1]);
+    try t.expectEqual(rule.stubs.names.len, rule.stubs.all.len);
+    try t.expectEqualStrings("call_stack", rule.stubs.all[rule.stubs.all.len - 1]);
 }
 
 test "load natives: __buck2_builtins__ holds every global but starlark-rust's standard ones" {

@@ -11,8 +11,10 @@
 //! (the loader below, over engine/tree's `Loader`, reads `load` bytes with `Tree.read`), the `globals` file of RULES.toml, the listings of
 //! `glob()`, the stats of each source an attribute names, each package file read or looked for, and each lockfile `npm_lock()` reads
 //! and the npm-shrinkwrap.json it looks for beside it. Those records are the package's validity set (`Package.validity`): the package
-//! holds at another tree when each call, made again there, sees what it saw (rule.zig, `holds`). The tree of an external cell is pinned
-//! by its digest and is not recorded.
+//! holds at another tree when each call, made again there, sees what it saw (rule.zig, `holds`). A package of an external cell is read
+//! through engine/tree's `Overlay` over the repository and `Options.external`, which mounts the tree of each external cell at its
+//! project path (`.external/<cell>`): its build file, `glob()` listings and sources are recorded there. The files a `load` of an external
+//! cell reads come from the mounted tree directly (pinned by its digest) and are not recorded.
 //!
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
@@ -23,7 +25,11 @@
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
 //!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
 //! - the build file: also each symbol the `globals` file of RULES.toml exports, which wins over a name of the same text (as Buck2's root
-//!   implicit import does), and which `implicit_package_symbol` reads.
+//!   implicit import does), and which `implicit_package_symbol` reads. The `globals` file is a path of the root cell or `cell//path`
+//!   (`prelude//prelude.bzl`), and the build files of every cell, an external cell's own included, see it. Each member of its exported
+//!   `native` struct is also a global of the build file (Buck2's `native_globals_for_buck_files`, as the prelude's `native = _native` gives
+//!   its rules), winning over a symbol of the same name; `native` exported as anything but a struct is refused;
+//! - every file: `__internal__`, the namespace of `sub_packages()`, which only a build file may call.
 //!
 //! The natives, with Buck2's parameters and texts. A native that needs the build file's context fails elsewhere with
 //! ``` `glob()` can only be called from a build file context; current file context is Bzl ```, the context being Buck2's (`Context`):
@@ -38,6 +44,9 @@
 //! | `get_base_path()` | `package_name()`, by Buck2's other name for it |
 //! | `get_cell_name()` | the package's cell |
 //! | `rule_exists(name)` | whether the package has a target of that name so far; build file only |
+//! | `oncall(name)` | names the package's team: once, before any target is declared, `rule_exists` is asked or `read_oncall` is called (Buck2's three refusals); build file only; `Package.oncall` |
+//! | `read_oncall()` | the team `oncall` gave, or None; after it `oncall` is refused; build file only |
+//! | `__internal__.sub_packages()` | the packages below the package (each directory below it that holds a build file, not those below another one), as paths relative to it, sorted; build file only |
 //! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none), but read by a file of an external cell (Buck2's prelude) it is `default`, as Buck2 gives the default of a key nothing sets. Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules |
 //! | `read_root_config(section, key, default=None)` | `read_config`: Buck2 reads the root cell's configuration, and RULES.toml is the one configuration |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds, and names the value as an assignment of a global does (a rule takes its key as its name) |
@@ -117,6 +126,8 @@ pub const Package = struct {
     package_files: []const []const u8,
     /// The super package its package files made (package_file.zig); its values live in the session.
     super: package_file.Super,
+    /// The contact the build file's `oncall()` gave, or null.
+    oncall: ?[]const u8,
     /// Every call the evaluation made of the repository's tree, in order (the module comment).
     validity: []const tree.Recording.Record,
     session: *Session,
@@ -196,12 +207,13 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
     if (o.package_files_only) return result(h);
     var predeclared = h.base;
     if (o.rules.globals) |g| {
-        const cp = o.resolver.locate(g);
+        const cp = try globalsFile(a, o.resolver, g, failure);
         const at: eval.loader.Path = .{ .cell = cp.cell, .path = cp.path };
         const file = try Host.read(h, a, at) orelse return refuse(a, failure, try std.fmt.allocPrint(a, "cannot load the globals file `{s}`: {s}", .{ g, h.load_failure.? }));
         const m = h.session.run(.{ .path = try cp.text(a), .text = file.text, .file_type = .bzl, .at = at }) catch |e| return h.failed(failure, e);
         h.globals = m;
         predeclared = try overlay(a, h.base, m);
+        predeclared = try nativeMembers(a, predeclared, m, failure);
     }
     h.file = .build;
     const path = try join(a, o.package.path, file_name);
@@ -216,13 +228,49 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
     return result(h);
 }
 
+/// RULES.toml's `globals` as a file of a cell: `cell//path` names a cell (a name or alias the root cell knows) and a path in it, any other
+/// value is a path of the repository, in whichever cell holds it.
+fn globalsFile(a: Allocator, resolver: *const labels.Resolver, g: []const u8, failure: *Failure) EvalError!labels.CellPath {
+    const sep = std.mem.indexOf(u8, g, "//") orelse return resolver.locate(g);
+    var lf: labels.Failure = .{};
+    const cell = resolver.cellOf(a, g[0..sep], .{ .cell = resolver.root }, g, &lf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidLabel => return refuse(a, failure, try std.fmt.allocPrint(a, "cannot load the globals file `{s}`: {s}", .{ g, lf.message })),
+    };
+    return .{ .cell = cell, .path = g[sep + 2 ..] };
+}
+
+/// `base` with each member of the `native` struct the `globals` module `m` exports as a global (Buck2's `native_globals_for_buck_files`,
+/// app/buck2_interpreter/src/file_loader.rs, which the prelude import gives a build file): a member wins over a name of the same text.
+/// A `native` that is not a struct is refused with Buck2's words.
+fn nativeMembers(a: Allocator, base: eval.resolve.Predeclared, m: *const eval.module.Module, failure: *Failure) EvalError!eval.resolve.Predeclared {
+    const exported = switch (m.symbol("native")) {
+        .exported => |v| v,
+        else => return base,
+    };
+    const members = switch (exported) {
+        .structure => |s| s,
+        else => return refuse(a, failure, "`native` in `prelude.bzl` must be a struct"),
+    };
+    const over = try a.alloc(eval.value.Named, members.names.len);
+    for (over, members.names, members.values) |*o, name, v| o.* = .{ .name = name, .value = v };
+    return layer(a, base, over);
+}
+
 /// The host of an evaluation of the package `o.package` and its session, started with every file's globals (`Host.base`) and nothing
 /// evaluated yet; `Host.session.deinit` frees the session. modules.zig loads `.bzl` files in it.
 pub fn begin(a: Allocator, o: Options, failure: *Failure) EvalError!*Host {
     const h = try a.create(Host);
     const session = try a.create(Session);
     const recording = try a.create(tree.Recording);
-    recording.* = tree.Recording.init(a, o.repository);
+    // A repository with external cells mounted reads a package of one of them as it reads any other: by its path in the repository.
+    var base = o.repository;
+    if (o.external.len != 0) {
+        const mounted = try a.create(tree.Overlay);
+        mounted.* = tree.Overlay.init(o.repository, o.external);
+        base = mounted.tree();
+    }
+    recording.* = tree.Recording.init(a, base);
     var lf: labels.Failure = .{};
     const repo_dir = o.resolver.projectPath(a, o.package, &lf) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -269,6 +317,7 @@ fn result(h: *Host) Package {
         .loaded_files = h.loaded.items,
         .package_files = h.package_files.items,
         .super = h.super,
+        .oncall = h.oncall,
         .validity = h.recording.records.items,
         .session = h.session,
     };
@@ -327,6 +376,12 @@ pub const Host = struct {
     /// What the build file's `package()` gave, once it called it.
     build_fields: ?package_file.Fields = null,
     package_files: std.ArrayList([]const u8) = .empty,
+    /// What the build file's `oncall()` gave, once it called it.
+    oncall: ?[]const u8 = null,
+    /// Whether the build file called `read_oncall()`, after which `oncall()` is refused.
+    oncall_read: bool = false,
+    /// Whether the build file made a target or asked whether one exists, after which `oncall()` is refused (Buck2's `RecordingTargets` state).
+    targets_started: bool = false,
     /// The refusal of the last load the tree could not answer, said after the interpreter's error.
     load_failure: ?[]const u8 = null,
     /// Each config key `read_config` read, in the order of the reads (a key read twice is here twice): those of the package's evaluation,
@@ -420,7 +475,12 @@ pub const Host = struct {
         const rule_v = try bound(a, self, &b_rule);
         const transition_v = try bound(a, self, &b_transition);
         const host_info_v = try bound(a, self, &@import("load_natives.zig").b_host_info);
-        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 7 + members.items.len - 1);
+        const internal_names = try a.dupe([]const u8, &.{"sub_packages"});
+        const internal_values = try a.dupe(Value, &.{try bound(a, self, &b_sub_packages)});
+        const internal = try a.create(eval.value.Struct);
+        internal.* = .{ .names = internal_names, .values = internal_values, .kind = .namespace };
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 8 + members.items.len - 1);
+        named.appendAssumeCapacity(.{ .name = "__internal__", .value = .{ .structure = internal } });
         named.appendAssumeCapacity(.{ .name = "anon_rule", .value = anon_rule_v });
         named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
         named.appendAssumeCapacity(.{ .name = "host_info", .value = host_info_v });
@@ -558,6 +618,7 @@ fn bound(a: Allocator, self: Value, b: *const eval.value.Builtin) Allocator.Erro
 const b_anon_rule: eval.value.Builtin = .{ .name = "anon_rule", .call = spec.anonRuleFn };
 const b_rule: eval.value.Builtin = .{ .name = "rule", .call = spec.ruleFn };
 const b_transition: eval.value.Builtin = .{ .name = "transition", .call = @import("transition.zig").transitionFn };
+const b_sub_packages: eval.value.Builtin = .{ .name = "sub_packages", .call = subPackagesFn };
 
 /// The natives, sorted by name.
 const native_builtins = [_]eval.value.Builtin{
@@ -568,9 +629,11 @@ const native_builtins = [_]eval.value.Builtin{
     .{ .name = "implicit_package_symbol", .call = implicitPackageSymbolFn },
     .{ .name = "load_symbols", .call = loadSymbolsFn },
     .{ .name = "npm_lock", .call = @import("npm.zig").npmLockFn },
+    .{ .name = "oncall", .call = oncallFn },
     .{ .name = "package", .call = package_file.packageFn },
     .{ .name = "package_name", .call = packageNameFn },
     .{ .name = "read_config", .call = readConfigFn },
+    .{ .name = "read_oncall", .call = readOncallFn },
     .{ .name = "read_package_value", .call = package_file.readPackageValueFn },
     .{ .name = "read_parent_package_value", .call = package_file.readParentPackageValueFn },
     .{ .name = "read_root_config", .call = readRootConfigFn },
@@ -668,8 +731,53 @@ fn ruleExistsFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const name = out[0].?;
     if (name != .string) return spec.paramType(ev, "name", "str", name);
     try requireBuild(ev, h, "rule_exists");
+    h.targets_started = true;
     for (h.nodes.items) |n| if (std.mem.eql(u8, n.label.name, name.string)) return Value.@"true";
     return Value.@"false";
+}
+
+/// `oncall(name)` (app/buck2_interpreter_for_build/src/interpreter/natives.rs and `ModuleInternals::set_oncall`): the contact of the
+/// package, a string given by position. Build file only; it is refused after a target was made or `rule_exists()` asked
+/// (``Called `oncall` after one or more targets were declared, `oncall` must be first.``), after `read_oncall()` (``Called `oncall` after
+/// calling `read_oncall`, `oncall` must be first.``), and when called twice (``Called `oncall` more than once in the file.``).
+fn oncallFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "oncall", args, &.{.{ .name = "name", .required = true, .positional_only = true }}, &out);
+    const name = out[0].?;
+    if (name != .string) return spec.paramType(ev, "name", "str", name);
+    try requireBuild(ev, h, "oncall");
+    if (h.targets_started) return ev.fail("Called `oncall` after one or more targets were declared, `oncall` must be first.", &.{});
+    if (h.oncall_read) return ev.fail("Called `oncall` after calling `read_oncall`, `oncall` must be first.", &.{});
+    if (h.oncall != null) return ev.fail("Called `oncall` more than once in the file.", &.{});
+    h.oncall = try h.a.dupe(u8, name.string);
+    return .none;
+}
+
+/// `read_oncall()`: the contact `oncall()` gave, or None; after it `oncall()` is refused. Build file only.
+fn readOncallFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    try args.count(ev, "read_oncall", 0, 0);
+    try requireBuild(ev, h, "read_oncall");
+    h.oncall_read = true;
+    const name = h.oncall orelse return .none;
+    return .{ .string = name };
+}
+
+/// `__internal__.sub_packages()` (app/buck2_interpreter_for_build/src/interpreter/functions/internals.rs): the subpackages of the package,
+/// as paths relative to it, sorted byte for byte, a list of strings: each directory below the package that holds a build file and has
+/// none above it below the package (engine/tree's `glob.subPackages`, over the package's recorded tree). Build file only.
+fn subPackagesFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    try args.count(ev, "sub_packages", 0, 0);
+    try requireBuild(ev, h, "sub_packages");
+    var tf: tree.Failure = .{};
+    const pkg: tree.glob.Package = .{ .tree = h.recording.tree(), .dir = h.repo_dir, .build_files = &.{@tagName(h.rules.build_file_name)}, .cells = h.resolver };
+    const found = tree.glob.subPackages(h.a, pkg, &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return ev.fail("{}", &.{.{ .s = tf.message }}),
+    };
+    return list(ev, found);
 }
 
 fn readConfigFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -810,6 +918,7 @@ pub fn call(ev: *Eval, r: *const Rule, args: Args) Error!Value {
         return ev.fail("Attempted to register target {} twice, re-run the command with `--stack` to obtain a call stack of the first registration", &.{.{ .s = node.text }});
     }
     try h.nodes.append(h.a, node);
+    h.targets_started = true;
     return .none;
 }
 

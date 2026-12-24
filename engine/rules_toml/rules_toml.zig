@@ -131,6 +131,7 @@ pub const Rules = struct {
     /// The file the rules were loaded from, as `load` was handed it.
     file: []const u8,
     build_file_name: BuildFileName = .RULES,
+    /// The one `.bzl` file whose symbols each build file sees: a path of the repository, or `cell//path` for a file of a cell.
     globals: ?[]const u8 = null,
     ignore: []const []const u8 = &.{},
     /// The names of the platforms that can run actions, in the order of the file; each is in `platforms`.

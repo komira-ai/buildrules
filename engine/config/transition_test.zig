@@ -311,6 +311,7 @@ test "transition: a PlatformInfo that makes no configuration is refused, naming 
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = refs.s[ConstraintSettingInfo], label = \"v\")}, values = {}))", "the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not \"v\"" },
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = refs.s[ConstraintSettingInfo], label = refs.s[ConstraintSettingInfo])}, values = {}))", "the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not ConstraintSettingInfo(label=root//cfg:os, default=None)" },
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {refs.cpu[ConstraintSettingInfo].label: refs.v[ConstraintValueInfo]}, values = {}))", "key `root//cfg:cpu` in constraints dict does not match constraint value `root//cfg:linux`" },
+        .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = ConstraintSettingInfo(label = K, default = 1), label = refs.v[ConstraintValueInfo].label)}, values = {}))", "the `default` of a `ConstraintSettingInfo` must be a `ProvidersLabel`, not 1" },
         .{ "PlatformInfo(label = \"a b\", configuration = platform.configuration)", "`a b`: configuration label contains a character it may not have" },
     };
     inline for (cases) |c| try expectRefusal(bad(c[0], "False"), t_build, &.{ "//pkg:t", on_linux }, bad_header ++ c[1]);
@@ -764,4 +765,37 @@ test "transition: a forward node's dependency and a transition_dep are of the ki
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try dependencyKinds(arena.allocator());
+}
+
+test "transition: a platform of a constraint with a default keeps the default when a transition returns it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const defs = rule_impl ++
+        \\def _to(platform, refs):
+        \\    return refs.p[PlatformInfo]
+        \\TR = transition(impl = _to, refs = {"p": "//pkg:p"})
+        \\t = rule(impl = _r, attrs = {}, cfg = TR)
+        \\
+    ;
+    const build = kit.constraint_load ++
+        \\load(":defs.bzl", "t")
+        \\constraint(name = "os", values = ["linux", "macos"], default = "linux")
+        \\platform(name = "p", constraint_values = [":os[macos]"])
+        \\t(name = "t")
+        \\
+    ;
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build }, .{ "pkg/c.bzl", kit.constraint_bzl } };
+    const argv = [_][]const u8{ "//pkg:t", on_linux };
+    const got = try kit.cquery(a, &files, kit.rules_src, &argv);
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    const os = try kit.label(&repo, a, "//pkg:os");
+    var macos = os;
+    macos.sub = &.{"macos"};
+    var linux = os;
+    linux.sub = &.{"linux"};
+    const p = try config.Configuration.of(a, "root//pkg:p", &.{.{ .setting = os, .value = macos, .default = linux }});
+    const needle = try std.fmt.allocPrint(a, "root//pkg:t ({s})", .{try p.text(a)});
+    try t.expect(std.mem.indexOf(u8, got, needle) != null);
+    try t.expect(std.mem.startsWith(u8, got, "exit 0\n"));
 }

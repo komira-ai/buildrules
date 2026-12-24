@@ -1,0 +1,7 @@
+# The address is a documentation domain: the analysis declares the download and the extraction, and no action of these fixtures runs.
+http_archive(
+    name = "ha",
+    urls = ["https://example.com/ha.tar.gz"],
+    sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    strip_prefix = "ha-1",
+)

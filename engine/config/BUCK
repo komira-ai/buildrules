@@ -26,6 +26,7 @@ engine_module(
         "transition.zig",
     ],
     test_srcs = [
+        "cells_test.zig",
         "configured_test.zig",
         "cquery_test.zig",
         "data_test.zig",

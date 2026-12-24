@@ -22,8 +22,23 @@ zig_test(
 zig_test(
     name = "prelude_rules_unit",
     src = "prelude_rules_test.zig",
-    imports = ["prelude_rules.zig"],
+    imports = ["prelude_rules.zig", "buck2_run.zig"],
     exec_tools = {"BUCK2_STAND_IN": ":prelude_rules_stand_in"},
+    zig = _ZIG,
+)
+
+zig_test(
+    name = "prelude_actions_unit",
+    src = "prelude_actions_test.zig",
+    imports = ["prelude_actions.zig", "buck2_run.zig"],
+    exec_tools = {"BUCK2_STAND_IN": ":prelude_actions_stand_in"},
+    zig = _ZIG,
+)
+
+# What prelude_actions_unit runs in place of Buck2.
+zig_exe(
+    name = "prelude_actions_stand_in",
+    src = "prelude_actions_stand_in.zig",
     zig = _ZIG,
 )
 
@@ -37,19 +52,24 @@ zig_exe(
 group(
     name = "tests",
     deps = [
+        ":prelude_actions_unit",
         ":prelude_rules_unit",
         ":sys_unit",
     ],
     visibility = ["PUBLIC"],
 )
 
-# main.zig and prelude_rules_main.zig only forward their arguments and streams to `entry`, and are compiled into no unit test.
+# main.zig, prelude_rules_main.zig and prelude_actions_main.zig only forward their arguments and streams to `entry`, and are compiled into no
+# unit test.
 zig_coverage(
     test_targets = [
+        ":prelude_actions_unit",
         ":prelude_rules_unit",
         ":sys_unit",
     ],
     expect = [
+        "tools/buck2_cases/buck2_run.zig",
+        "tools/buck2_cases/prelude_actions.zig",
         "tools/buck2_cases/prelude_rules.zig",
         "tools/buck2_cases/sys.zig",
     ],
@@ -106,8 +126,19 @@ zig_exe(
 zig_exe(
     name = "prelude_rules",
     src = "prelude_rules_main.zig",
-    imports = ["prelude_rules.zig"],
+    imports = ["prelude_rules.zig", "buck2_run.zig"],
     unit_tests = [":prelude_rules_unit", _ZIG_VERSION],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The program that writes the actions Buck2 gives the targets of a fixture project (prelude_actions.zig), built only when its unit tests passed;
+# it runs the same release. engine/aquery's `:buck2_actions` runs it (defs.bzl's `prelude_actions`).
+zig_exe(
+    name = "prelude_actions",
+    src = "prelude_actions_main.zig",
+    imports = ["prelude_actions.zig", "buck2_run.zig"],
+    unit_tests = [":prelude_actions_unit", _ZIG_VERSION],
     zig = _ZIG,
     visibility = ["PUBLIC"],
 )

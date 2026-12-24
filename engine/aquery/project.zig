@@ -1,0 +1,159 @@
+//! A project the engine analyses as `buck2 aquery` would: RULES.toml and the repository's tree, the trees of its external cells, and the
+//! analysis of each target asked for, configured for one target platform, after each of its dependencies. Nothing is built and no action
+//! runs; what an analysis gives is its action records (engine/actions's record.zig), in the order it registered them.
+//!
+//! The project's cells are where RULES.toml puts them, and an external cell is at the directory of its name below the project's root (as
+//! Buck2's project in tools/buck2_cases/prelude_actions.zig has the prelude): the paths of the records are those Buck2's actions read.
+//!
+//! A failure is a message: a refusal of the configuration (engine/config's), or a failed analysis (engine/analyze's message, then the
+//! error as the interpreter renders it).
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const labels = @import("labels");
+const tree = @import("tree");
+const rules_toml = @import("rules_toml");
+const rule = @import("rule");
+const config = @import("config");
+const analysis = @import("analysis");
+const actions = @import("actions");
+const analyze = @import("analyze");
+const Node = config.configured.Node;
+
+/// What the project is.
+pub const Options = struct {
+    /// What the packages' sessions are made from.
+    gpa: Allocator,
+    rules: *const rules_toml.Rules,
+    resolver: *const labels.Resolver,
+    /// The repository: the build files and sources of the project's cells.
+    repository: tree.Tree,
+    /// The tree of each external cell.
+    external: []const tree.loader.Mount = &.{},
+    /// The machine `host_info()` describes.
+    machine: rule.load_natives.Machine = .{},
+    natives: rule.package.Natives,
+};
+
+/// Why a call failed: the message.
+pub const Failure = struct { message: []const u8 = "" };
+
+pub const Error = error{ OutOfMemory, Failed };
+
+/// The analysis of one target: its configured label and its actions.
+pub const Analysed = struct {
+    label: []const u8,
+    actions: []const actions.record.Record,
+};
+
+/// The project's configuration graph, and each target analysed so far, by its configured label's text.
+pub const Project = struct {
+    a: Allocator,
+    g: config.Graph,
+    targets: config.configured.Targets,
+    done: std.StringHashMapUnmanaged(analyze.Result) = .empty,
+    failure: analyze.Failure = .{},
+
+    /// The project of `o`, everything made in `a` (an arena the caller frees after `deinit`). It lives at its address while used.
+    pub fn init(p: *Project, a: Allocator, o: Options) void {
+        p.* = .{
+            .a = a,
+            .g = config.Graph.init(a, .{ .gpa = o.gpa, .rules = o.rules, .resolver = o.resolver, .repository = o.repository, .external = o.external, .machine = o.machine, .natives = o.natives }),
+            .targets = undefined,
+        };
+        p.targets = config.configured.Targets.init(&p.g);
+    }
+
+    pub fn deinit(p: *Project) void {
+        p.g.deinit();
+    }
+
+    /// The target `target` (a label of the root cell's, as `root//pkg:name` or `//pkg:name`) configured for the target platform `platform`
+    /// (a name of RULES.toml's `[platforms]`, or a label), analysed after its dependencies.
+    pub fn analyse(p: *Project, target: []const u8, platform: []const u8, failure: *Failure) Error!Analysed {
+        return p.analyseOr(target, platform) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Refused => {
+                failure.message = p.g.message;
+                return error.Failed;
+            },
+            error.AnalysisFailed => {
+                failure.message = try std.mem.concat(p.a, u8, &.{ p.failure.message, "\n", p.failure.rendered });
+                return error.Failed;
+            },
+        };
+    }
+
+    fn analyseOr(p: *Project, target: []const u8, platform: []const u8) (config.graph.Error || analyze.driver.Error)!Analysed {
+        const g = &p.g;
+        const at: labels.cells.Context = .{ .cell = g.o.resolver.root };
+        var lf: labels.Failure = .{};
+        const label = g.o.resolver.label(p.a, target, .absolute, at, &lf) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidLabel => return g.refuse("`{s}`: {s}", &.{ target, lf.message }),
+        };
+        const named = try config.platform.named(g, platform);
+        const flag = if (named) |l| l else g.o.resolver.label(p.a, platform, .absolute, at, &lf) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidLabel => return g.refuse("the platform `{s}`: {s}", &.{ platform, lf.message }),
+        };
+        const n = try g.node(label);
+        // As `buck2 aquery --target-platforms` configures a target: for the platform, then as the root package's modifiers say.
+        const cfg = try p.a.create(config.Configuration);
+        cfg.* = try config.platform.targetConfiguration(g, n, flag);
+        const constructed = try config.modifier.targetConfiguration(g, n, cfg);
+        // A target asked for by its label is never left out: an incompatible one is refused.
+        const node = (try p.targets.requested(n, constructed, .named)).?;
+        const result = try p.analyseNode(node);
+        return .{ .label = try node.label.text(p.a), .actions = result.actions };
+    }
+
+    /// The result of `n`, analysed after each of its dependencies, each once.
+    fn analyseNode(p: *Project, n: *const Node) analyze.driver.Error!analyze.Result {
+        const key = try n.label.text(p.a);
+        if (p.done.get(key)) |r| return r;
+        for (n.deps) |d| _ = try p.analyseNode(d);
+        const result = try analyze.analyze(p.a, .{
+            .node = n,
+            .deps = .{ .ctx = p, .get = get },
+            .actions = .{ .resolver = .{ .ctx = p, .artifact = artifactPath, .cell = cellPath }, .project_root = "" },
+        }, &p.failure);
+        try p.done.put(p.a, key, result);
+        return result;
+    }
+
+    /// The providers of `l`, analysed before the target that reads them (`analyseNode`); nothing is stored, so their digest is zero.
+    fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?analyze.Stored {
+        const p: *Project = @ptrCast(@alignCast(ctx));
+        const r = p.done.get(try l.text(p.a)).?;
+        return .{ .collection = r.providers, .digest = @splat(0) };
+    }
+
+    /// The message of the failure of the package `pkg` (a package of the root cell, as `//pkg`), or null when it loads.
+    pub fn packageFailure(p: *Project, pkg: []const u8) Allocator.Error!?[]const u8 {
+        const cp: labels.CellPath = .{ .cell = p.g.o.resolver.root, .path = pkg };
+        _ = p.g.package(cp) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Refused => return p.g.message,
+        };
+        return null;
+    }
+};
+
+/// Where an artifact is below the project's root: a source below its cell's directory, an output at its path.
+fn artifactPath(ctx: *anyopaque, a: Allocator, x: *const analysis.Artifact) Allocator.Error![]const u8 {
+    return switch (try analysis.artifact.location(a, x)) {
+        .source => |s| analysis.out_path.join(a, cellPath(ctx, s.cell), s.path),
+        .output => |o| o,
+    };
+}
+
+/// The directory of the cell `cell` below the project's root: RULES.toml's path for a cell of the repository, the cell's name for an
+/// external cell (the file comment). The analysis names only cells RULES.toml declares.
+fn cellPath(ctx: *anyopaque, cell: []const u8) []const u8 {
+    const p: *const Project = @ptrCast(@alignCast(ctx));
+    for (p.g.o.rules.cells) |c| {
+        if (std.mem.eql(u8, c.name, cell)) return if (std.mem.eql(u8, c.path, ".")) "" else c.path;
+    }
+    return cell;
+}

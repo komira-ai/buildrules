@@ -24,6 +24,7 @@
 //! | `as_output()` | the `OutputArtifact` of a declared output (an `Artifact` only) |
 //! | `project(path, hide_prefix = False)` | the artifact at `path` below it (an `Artifact` only) |
 //! | `as_input()` | the `Artifact` it was made from (an `OutputArtifact` only) |
+//! | `with_associated_artifacts(artifacts)`, `without_associated_artifacts()` | the artifact carrying other artifacts, or none (below; an `Artifact` only) |
 //!
 //! Written as Buck2 writes them: `<source artifact pkg/a.c>` (the path below the cell); during its analysis a declared output as
 //! `<build artifact out.txt declared at root//pkg/defs.bzl:3:11-40>`, its short path and where it was declared, with
@@ -54,8 +55,13 @@
 //! An artifact may carry associated artifacts (Buck2's `AssociatedArtifacts`): the artifacts the action that produces it was given,
 //! which the module of actions attaches (`withAssociated`) to what `ctx.actions.write(..., with_inputs = True)`, `copy_file` and
 //! `copied_dir` return. A command line that reads the artifact reads them too (cmd_args.zig, `walk`), and a projection keeps them. They
-//! are no part of its identity: two artifacts that differ only in them are equal. Buck2's methods that change them
-//! (`with_associated_artifacts`, `without_associated_artifacts`) are not here: no module of the engine makes them yet.
+//! are part of its identity, as Buck2's `ArtifactFingerprint` has them: an artifact that carries others equals, and hashes as, only one
+//! that carries the same artifacts in the same order. Two methods change them:
+//!
+//! | method | gives |
+//! |---|---|
+//! | `with_associated_artifacts(artifacts)` | the artifact carrying what it carried, then each artifact of the list `artifacts`, each once; each is taken alone, without what it carries, and must be bound (an output not yet bound is refused as a command line refuses it); a list of other values is refused (``Type of parameter `artifacts` doesn't match, expected `list[Artifact]`, actual ...``); a promise artifact refuses it: ``Promise artifacts do not support associated artifacts`` |
+//! | `without_associated_artifacts()` | the artifact carrying none |
 //!
 //! **Promise artifacts** (Buck2's `StarlarkPromiseArtifact` and `PromiseArtifact`, app/buck2_build_api/src/interpreter/rule_defs/
 //! artifact/starlark_promise_artifact.rs and artifact_groups/promise.rs): an artifact an anon target will give (engine/anon,
@@ -105,6 +111,7 @@ const eval = @import("starlark_eval");
 const attrs = @import("attrs");
 const labels = @import("labels");
 const label = @import("label.zig");
+const rule = @import("rule");
 const out_path = @import("out_path.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
@@ -218,6 +225,9 @@ pub const Artifact = struct {
     key: []const u8,
     /// What a command line that reads it reads too, each once.
     associated: []const *const Artifact = &.{},
+    /// What tells it from every other artifact as a dict key and in `==` when it carries associated artifacts: its `key` and the key of
+    /// each of them, in order (Buck2's `ArtifactFingerprint`); empty when it carries none, when its `key` is that.
+    ident: []const u8 = "",
 
     pub fn toValue(x: *const Artifact) Value {
         return .{ .host = .{ .kind = if (x.base == .promise) &promise_kind else &kind, .ptr = x } };
@@ -291,7 +301,22 @@ pub fn withAssociated(a: Allocator, x: *const Artifact, associated: []const *con
     const y = try a.create(Artifact);
     y.* = x.*;
     y.associated = associated;
+    y.ident = "";
+    if (associated.len != 0) {
+        var all: std.ArrayList(u8) = .empty;
+        try all.appendSlice(a, x.key);
+        for (associated) |z| {
+            try all.append(a, 1);
+            try all.appendSlice(a, z.key);
+        }
+        y.ident = all.items;
+    }
     return y;
+}
+
+/// What an artifact is as a dict key and in `==`: `ident` when it carries associated artifacts, else `key`.
+fn identity(x: *const Artifact) []const u8 {
+    return if (x.ident.len == 0) x.key else x.ident;
 }
 
 /// The artifact at `projected` below `base`, with `hidden` parts hidden.
@@ -401,7 +426,7 @@ fn writeOutput(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
 }
 
 fn artifactKey(ptr: *const anyopaque) []const u8 {
-    return artifactOf(ptr).key;
+    return identity(artifactOf(ptr));
 }
 
 fn outputKey(ptr: *const anyopaque) []const u8 {
@@ -418,7 +443,8 @@ fn keyOf(v: Value) ?[]const u8 {
 // The keys of the two kinds start with different letters (`A`, `O`): an artifact is never equal to an output artifact.
 
 fn artifactEquals(_: *Eval, ptr: *const anyopaque, other: Value) Error!bool {
-    return std.mem.eql(u8, artifactOf(ptr).key, keyOf(other) orelse return false);
+    const y = Artifact.fromValue(other) orelse return false;
+    return std.mem.eql(u8, identity(artifactOf(ptr)), identity(y));
 }
 
 fn outputEquals(_: *Eval, ptr: *const anyopaque, other: Value) Error!bool {
@@ -438,16 +464,20 @@ fn artifactJson(ev: *Eval, ptr: *const anyopaque) Error!Value {
 const b_as_output: eval.value.Builtin = .{ .name = "as_output", .call = asOutput };
 const b_project: eval.value.Builtin = .{ .name = "project", .call = project };
 const b_as_input: eval.value.Builtin = .{ .name = "as_input", .call = asInput };
+const b_with_associated: eval.value.Builtin = .{ .name = "with_associated_artifacts", .call = withAssociatedArtifacts };
+const b_without_associated: eval.value.Builtin = .{ .name = "without_associated_artifacts", .call = withoutAssociatedArtifacts };
 
 fn artifactAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
     const x = artifactOf(ptr);
     if (std.mem.eql(u8, name, "as_output")) return try bound(ev, x.toValue(), &b_as_output);
     if (std.mem.eql(u8, name, "project")) return try bound(ev, x.toValue(), &b_project);
+    if (std.mem.eql(u8, name, "with_associated_artifacts")) return try bound(ev, x.toValue(), &b_with_associated);
+    if (std.mem.eql(u8, name, "without_associated_artifacts")) return try bound(ev, x.toValue(), &b_without_associated);
     return common(ev, x, name);
 }
 
 fn artifactAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
-    return &.{ "as_output", "basename", "extension", "is_source", "owner", "project", "short_path" };
+    return &.{ "as_output", "basename", "extension", "is_source", "owner", "project", "short_path", "with_associated_artifacts", "without_associated_artifacts" };
 }
 
 fn outputAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
@@ -558,6 +588,41 @@ fn project(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const hidden = x.hidden + if (hide.bool) out_path.parts(x.short) else 0;
     const y = try make(ev.arena, x.base, try out_path.join(ev.arena, x.projected, p.string), hidden);
     return (try withAssociated(ev.arena, y, x.associated)).toValue();
+}
+
+/// `a.with_associated_artifacts(artifacts)` (Buck2's `StarlarkArtifactLike::with_associated_artifacts`): the artifact `a` carrying what it
+/// carried and each artifact of the list `artifacts`, each once, in that order. Each is taken as the artifact alone, without what it
+/// carries (Buck2's `get_artifact_group`), and must be bound. A promise artifact takes none.
+fn withAssociatedArtifacts(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var given: [1]?Value = undefined;
+    try eval.args.bind(ev, "with_associated_artifacts", args, &.{.{ .name = "artifacts", .required = true }}, &given);
+    const v = given[0].?;
+    const wrong = "list[Artifact]";
+    if (v != .list) return rule.spec.paramType(ev, "artifacts", wrong, v);
+    for (v.list.items.items) |e| {
+        if (Artifact.fromValue(e) == null) return rule.spec.paramType(ev, "artifacts", wrong, v);
+    }
+    const x = Artifact.fromValue(self.?).?;
+    if (x.base == .promise) return ev.fail("Promise artifacts do not support associated artifacts", &.{});
+    var all: std.ArrayList(*const Artifact) = .empty;
+    try all.appendSlice(ev.arena, x.associated);
+    for (v.list.items.items) |e| {
+        const y = (try input(ev, e)).?;
+        const alone = if (y.associated.len == 0) y else try withAssociated(ev.arena, y, &.{});
+        const seen = for (all.items) |z| {
+            if (std.mem.eql(u8, z.key, alone.key)) break true;
+        } else false;
+        if (!seen) try all.append(ev.arena, alone);
+    }
+    return (try withAssociated(ev.arena, x, all.items)).toValue();
+}
+
+/// `a.without_associated_artifacts()`: the artifact `a` carrying none.
+fn withoutAssociatedArtifacts(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    try args.count(ev, "without_associated_artifacts", 0, 0);
+    const x = Artifact.fromValue(self.?).?;
+    if (x.associated.len == 0) return x.toValue();
+    return (try withAssociated(ev.arena, x, &.{})).toValue();
 }
 
 fn asInput(ev: *Eval, self: ?Value, args: Args) Error!Value {
