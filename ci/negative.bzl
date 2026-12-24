@@ -17,6 +17,7 @@ load(":system_libs.bzl", "system_libs_problems")
 load(":build_setting.bzl", "setting_problems")
 load(":cli_rows.bzl", "rows_of_part", "slow_labels")
 load(":docs_site.bzl", "docs_site_problems")
+load(":isa_default.bzl", "isa_default_problems")
 load(":mojo_target_cpu.bzl", "target_cpu_problems")
 load(":mojo_versions.bzl", "versions_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
@@ -131,6 +132,7 @@ def negative_problems(ctx, part = "all"):
             problems.append("{} is red on {}, but not for the reason it carries (expected \"{}\"): {}".format(label, platform, reason, str(got.unwrap_err())))
     problems += setting_problems(ctx)
     problems += target_cpu_problems(ctx)
+    problems += isa_default_problems(ctx)
     return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx, part) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx) + docs_site_problems(ctx)
 
 # Coverage fixtures that fail when their actions run, not at analysis (so CASES cannot hold them): built here, each must FAIL and say why. The partner

@@ -60,6 +60,9 @@ load(":select.bzl", "toolchain_for")
 load(":test_run.bzl", "cov_run", "test_run")
 
 _TOOLCHAIN = "toolchains//:rust"
+
+# The triple a unit is compiled for when it names none: the table's (linux-x86_64).
+_DEFAULT_TRIPLE = "x86_64-unknown-linux-gnu"
 _NONCE = read_config("buildrules", "unit_nonce", "")
 
 def _file(dep):
@@ -235,7 +238,8 @@ def _flags(ctx, crate_type, test):
         f += ["--cap-lints", "allow"]
     for c in a.cfgs:
         f += ["--cfg", c]
-    # The ISA level of the target platform (empty for a build script or proc-macro, which runs on the build host, and when the platform has none).
+    # The ISA level of the target platform, or DEFAULT_X86_64_LEVEL's on a platform with none (rules/isa.bzl); empty for a build script or proc-macro,
+    # which runs on the build host, and for a unit of an Arm triple on a platform with no level.
     f += list(a.isa_flags)
     f += list(a.rustc_flags)
     return f
@@ -593,7 +597,7 @@ _cargo_unit = rule(
         "target_kind": attrs.string(default = ""),
         "target_name": attrs.string(default = ""),
         "unit_mode": attrs.string(default = "build"),
-        "triple": attrs.string(default = "x86_64-unknown-linux-gnu"),
+        "triple": attrs.string(default = _DEFAULT_TRIPLE),
         "version": attrs.string(),
         "toolchain": attrs.exec_dep(default = _TOOLCHAIN, providers = [RustToolchainInfo]),
         "_rustc_diag": attrs.exec_dep(default = "buildrules//rules/rust:rustc_diag", providers = [RunInfo]),
@@ -619,14 +623,15 @@ def cargo_unit(name, rustc = None, **kwargs):
             `postgres = { url-env = "NAME" }` in [*.metadata.buildrules].
 
     The target platform's ISA level (rules/isa.bzl) becomes rustc flags for units that run on the TARGET (`side = "target"`, not a
-    proc-macro); build scripts and proc-macros run on the build host and never get them. A unit in mode `test` is two targets: `<name>__bin`
+    proc-macro), and on a platform with no level a unit for an x86_64 `triple` gets `DEFAULT_X86_64_LEVEL`'s (`rustc_isa_flags`); build
+    scripts and proc-macros run on the build host and never get them. A unit in mode `test` is two targets: `<name>__bin`
     compiles the binary on the ISA-agnostic platform, and `<name>` (test_run.bzl) runs it on the platform of the target's level: `test_run`,
     or `cov_run` for a unit with `coverage = True`.
     """
     if "toolchain" not in kwargs:
         kwargs["toolchain"] = toolchain_for(rustc)
     if kwargs.get("side", "target") == "target" and kwargs.get("crate_type") != "proc-macro" and "isa_flags" not in kwargs:
-        kwargs["isa_flags"] = rustc_isa_flags()
+        kwargs["isa_flags"] = rustc_isa_flags(kwargs.get("triple", _DEFAULT_TRIPLE).split("-")[0])
     postgres_url_env = kwargs.pop("postgres_url_env", None)
     if kwargs.get("mode") != "test":
         # Given to the unit itself, which refuses it while the graph is analysed (`_impl`): only the run of a test starts a server.
