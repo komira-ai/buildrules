@@ -47,6 +47,7 @@ test
 query
 cquery
 graph_use
+runner
 client
 ```
 
@@ -80,6 +81,7 @@ client
 | `query` | the query language of `buck2 uquery` (its functions and set operators) evaluated over a graph read through `GraphView`, and its output formats; the graph `buck2 uquery --output-all-attributes --json` prints, read into memory (`json_graph.zig`) |
 | `cquery` | the query language evaluated over the configured graph, as `buck2 cquery` evaluates it: a `GraphView` over a universe of configured targets (a target literal names every configuration of the target the closure holds), the command `cquery EXPR` with `--target-platforms`, `--target-universe` and `--json`, the `GraphView` over the configured closure of one target's dependencies, through which an analysis evaluates its `attrs.query()` values and `$(query_*)` macros; and the command `uquery QUERY` over a tree, as `buck2 uquery` evaluates one: a `GraphView` over the unconfigured targets of the tree's build files, each package evaluated when the query first reads it, and the same query over engine/query's stored view of the packages it read, written to an object store in memory |
 | `graph_use` | re-evaluating only the packages that edited files touch, over the stored graph of the trunk |
+| `runner` | the interface the commands `build`, `test` and `run` hand each pattern of their command line to, which every runner answers: a request opened with the verb, the target platform, the config keys the command line sets, the tree and whether to keep going, each pattern's targets answered with their status, outputs, `RunInfo` and the jobs run, each test with its status, and the build report |
 | `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm; and the capture of a working tree (`capture.zig`): its files, links and directories stored as file blobs and folder records, only what the store lacks, named by the digest of the root's record (the tree T a build reads), reading the directory through `tree` and leaving out what RULES.toml's `ignore` and the tree's `.gitignore` files name (`ignore.zig`), with a cache of the digests of the files it read, as bytes its caller keeps (`digest_cache.zig`) |
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
@@ -93,6 +95,7 @@ for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`, 
 `tools/guards` import `query` to evaluate a BXL script's queries over a graph a query printed (docs/bxl-replacements.md); `toml`,
 `query` and `rule` name them in `engine_module(visibility = [...])`.
 The `buildrules` command also imports `job` for its command `job-build`, and `events` for `job-build --request` and its command `log`; each names it in `engine_module(visibility = [...])`.
+Its commands `build`, `test` and `run` (`cli/build`) import `runner` for the runner interface, `labels` and `rules_toml` to read their patterns and `--config` against RULES.toml, and `events` for the summary of jobs; each names `//cli/build:` in `engine_module(visibility = [...])`.
 
 **Buck2's test data.** `engine/testdata` is a package of engine/ that is not a module: the harness that runs the data directories of Buck2's
 own tests against the engine ([testdata/README.md](testdata/README.md)). It imports `config`, `cquery`, `rule` and `tree`, and nothing imports it but its
@@ -103,7 +106,8 @@ program, `tools/buck2_cases`. `cquery` imports the modules before it that it rea
 `buildrules` command (`cli/`), which imports the `query` module for the commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`,
 and the `rule` module for `targets --json` over the build files of the working directory.
 It imports the `job` module for the command `job-build`, which runs the target job, and the `events` module for the events `job-build` writes
-and the command `log`, which reads them; no other command reaches the engine.
+and the command `log`, which reads them; and `cli/build`, the commands `build`, `test` and `run`, which hand their targets to a runner through the
+`runner` module's interface; no other command reaches the engine.
 
 **The farm is named in two places only.** No code, BUCK file or document under `engine/` names a service of the farm or a word of the
 remote build protocol buck2 speaks, except in `engine/store/farm` (the store of the farm) and `engine/client/farm` (the runner that sends

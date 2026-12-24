@@ -18,6 +18,7 @@ test {
     _ = @import("autopin_table_test.zig");
     _ = @import("autopin_zip_test.zig");
     _ = @import("buckgen_test.zig");
+    _ = @import("build_cmd_test.zig");
     _ = @import("cargo_cmd_test.zig");
     _ = @import("cargo_graph_test.zig");
     _ = @import("cargo_platforms_test.zig");
