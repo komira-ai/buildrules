@@ -29,6 +29,7 @@ engine_module(
         "digest_cache_test.zig",
         "farm_http_test.zig",
         "farm_kit_test.zig",
+        "farm_sweep_test.zig",
         "farm_test.zig",
         "ignore_test.zig",
         "kit_test.zig",

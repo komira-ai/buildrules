@@ -25,8 +25,8 @@
 //!    error of the store (exit 3), is lost, does not start or is cancelled by another is sent again under the id `<key>-<tag>-<n>` (the
 //!    tag from the request id, n the attempt), `Config.attempts` times in all; then the target fails.
 //!
-//! **Cancel.** The caller's cancel flag (the command's ^C) is read before each target and around each pause. Once it is set, each job of
-//! the request on the farm is cancelled, no other job is sent, and the call fails with `error.Cancelled`.
+//! **Cancel.** The caller's cancel flag (the command's ^C) is read before each target, before each submit and after each pause. Once it
+//! is set, each job of the request on the farm is cancelled, no other job is sent, and the call fails with `error.Cancelled`.
 //!
 //! **Ids.** A key's hexadecimal is 64 bytes, so a job runs with no live log on the farm (the gateway keeps one for an id of 63 bytes at
 //! most); its result and the request's log are read as for any job.
@@ -309,6 +309,7 @@ pub const Farm = struct {
             .answers = try a.alloc(?Answer, p.targets.len),
         };
         @memset(r.answers, null);
+        try f.known.ensureUnusedCapacity(f.a, @intCast(p.targets.len));
         r.all() catch |e| {
             if (e == error.Cancelled) try f.end(a);
             return e;
@@ -414,16 +415,16 @@ const Run = struct {
         return false;
     }
 
-    /// Records how target `i` ended.
-    fn answer(r: *Run, i: u32, ans: Answer) anyerror!void {
+    /// Records how target `i` ended; `build` made room in `known` for each target of the plan.
+    fn answer(r: *Run, i: u32, ans: Answer) void {
         r.answers[i] = ans;
-        try r.f.known.put(r.f.a, r.plan.targets[i].label, ans);
+        r.f.known.putAssumeCapacity(r.plan.targets[i].label, ans);
         if (ans.status == .failed and !r.b.keep_going) r.f.stopped = true;
     }
 
     fn skip(r: *Run, i: u32, reason: []const u8) anyerror!void {
         try r.f.client.emit(r.a, .{ .skip = .{ .target = r.plan.targets[i].label, .reason = reason } });
-        try r.answer(i, .{ .status = .skipped });
+        r.answer(i, .{ .status = .skipped });
     }
 
     /// Makes the key of target `i` and probes the store: the job to send, or null when the target is answered.
@@ -445,7 +446,7 @@ const Run = struct {
             .refused => |m| {
                 // A target with no key has no stream of its own: the client's stream says why.
                 try f.client.emit(a, .{ .skip = .{ .target = t.label, .reason = m } });
-                try r.answer(i, .{ .status = .failed, .message = m });
+                r.answer(i, .{ .status = .failed, .message = m });
                 return null;
             },
         };
@@ -463,7 +464,7 @@ const Run = struct {
         try pending.stream.emit(a, .{ .finish = .{ .outcome = .hit, .label = t.label, .result = hit.digest } });
         r.jobs.jobs += 1;
         r.jobs.cached += 1;
-        try r.answer(i, .{ .status = .hit, .key = k });
+        r.answer(i, .{ .status = .hit, .key = k });
         return null;
     }
 
@@ -497,7 +498,6 @@ const Run = struct {
                 if (try r.submit(p)) try flight.append(r.a, p.*);
             }
             if (flight.items.len == 0) return;
-            try r.checkCancel(flight.items);
             f.seams.pause.wait(f.config.poll_ms);
             try r.checkCancel(flight.items);
             var k: usize = 0;
@@ -525,7 +525,7 @@ const Run = struct {
             .ran => r.jobs.ran += 1,
             else => r.jobs.failed += 1,
         }
-        try r.answer(p.index, ans);
+        r.answer(p.index, ans);
     }
 
     fn fail(r: *Run, p: *Pending, message: []const u8, outcome: evt.Outcome) anyerror!void {
@@ -679,100 +679,70 @@ const Run = struct {
     }
 
     /// The spec of the job of `p` (the gateway's `SubmitJobRequest`): the same bytes for the same key, tree, platform and config.
-    fn spec(r: *const Run, p: *const Pending) anyerror![]const u8 {
-        const f = r.f;
-        const c = f.config;
+    fn spec(r: *const Run, p: *const Pending) Allocator.Error![]const u8 {
+        const c = r.f.config;
         const a = r.a;
-        var out: std.Io.Writer.Allocating = .init(a);
-        var s: std.json.Stringify = .{ .writer = &out.writer };
         const label = r.plan.targets[p.index].label;
-        writeSpec(&s, a, c, r.b, p, label) catch return error.OutOfMemory;
-        return out.written();
+        const head = [_][]const u8{
+            "job-build",   "--tree",             c.tree_path, "--store",                 c.store_path, "--target", label, "--platform", r.b.platform,
+            "--principal", c.who.principal.name, "--class",   @tagName(c.who.class), "--key",      p.stream.job.name,
+        };
+        const args = try a.alloc([]const u8, head.len + 2 * p.deps.len + 2);
+        @memcpy(args[0..head.len], &head);
+        for (p.deps, 0..) |d, i| {
+            args[head.len + 2 * i] = "--dep";
+            args[head.len + 2 * i + 1] = try std.fmt.allocPrint(a, "{s}={s}", .{ d.label, &hex(d.key) });
+        }
+        args[args.len - 2] = "--engine";
+        args[args.len - 1] = c.engine;
+        const mounts: [2]Mount = .{
+            .{ .provider = .{ .provider = c.provider, .ref = r.b.tree_ref }, .target = c.tree_path, .mode = "MOUNT_MODE_READ_ONLY" },
+            .{ .hostPath = c.store_host, .target = c.store_path, .mode = "MOUNT_MODE_READ_WRITE" },
+        };
+        const needs: ?Needs = if (p.key.cores) |cores| .{
+            .cpuMillis = try std.fmt.allocPrint(a, "{d}", .{@as(u64, cores) * 1000}),
+            .memoryBytes = try std.fmt.allocPrint(a, "{d}", .{@as(u64, cores) * c.memory_per_core}),
+        } else null;
+        const body: Spec = .{
+            .jobId = p.id,
+            .image = c.image,
+            .command = c.program,
+            .args = args,
+            .needs = needs,
+            .constraints = .{ .os = c.system, .arch = c.arch, .isaLevel = c.isa_level },
+            .wallLimitSeconds = try std.fmt.allocPrint(a, "{d}", .{c.wall_seconds}),
+            .historyKey = try std.fmt.allocPrint(a, "{s} job-build", .{label}),
+            .mounts = mounts[0..if (c.store_host == null) 1 else 2],
+        };
+        return std.json.Stringify.valueAlloc(a, .{ .spec = body }, .{ .emit_null_optional_fields = false });
     }
 };
 
-fn writeSpec(s: *std.json.Stringify, a: Allocator, c: Config, b: Farm.Begun, p: *const Pending, label: []const u8) !void {
-    try s.beginObject();
-    try s.objectField("spec");
-    try s.beginObject();
-    try s.objectField("jobId");
-    try s.write(p.id);
-    try s.objectField("image");
-    try s.write(c.image);
-    try s.objectField("command");
-    try s.write(c.program);
-    try s.objectField("args");
-    try s.beginArray();
-    const class: []const u8 = @tagName(c.who.class);
-    for ([_][]const u8{
-        "job-build",  "--tree",     c.tree_path, "--store",       c.store_path, "--target", label, "--platform", b.platform,
-        "--principal", c.who.principal.name, "--class", class, "--key", p.stream.job.name,
-    }) |x| try s.write(x);
-    for (p.deps) |d| {
-        try s.write("--dep");
-        try s.write(try std.fmt.allocPrint(a, "{s}={s}", .{ d.label, &hex(d.key) }));
-    }
-    try s.write("--engine");
-    try s.write(c.engine);
-    try s.endArray();
-    if (p.key.cores) |cores| {
-        try s.objectField("needs");
-        try s.beginObject();
-        try s.objectField("cpuMillis");
-        try s.write(try std.fmt.allocPrint(a, "{d}", .{@as(u64, cores) * 1000}));
-        try s.objectField("memoryBytes");
-        try s.write(try std.fmt.allocPrint(a, "{d}", .{@as(u64, cores) * c.memory_per_core}));
-        try s.endObject();
-    }
-    try s.objectField("constraints");
-    try s.beginObject();
-    try s.objectField("os");
-    try s.write(c.system);
-    try s.objectField("arch");
-    try s.write(c.arch);
-    if (c.isa_level) |isa| {
-        try s.objectField("isaLevel");
-        try s.write(isa);
-    }
-    try s.endObject();
-    try s.objectField("wallLimitSeconds");
-    try s.write(try std.fmt.allocPrint(a, "{d}", .{c.wall_seconds}));
-    try s.objectField("labels");
-    try s.beginObject();
-    try s.objectField("class");
-    try s.write("target");
-    try s.endObject();
-    try s.objectField("historyKey");
-    try s.write(try std.fmt.allocPrint(a, "{s} job-build", .{label}));
-    try s.objectField("mounts");
-    try s.beginArray();
-    try s.beginObject();
-    try s.objectField("provider");
-    try s.beginObject();
-    try s.objectField("provider");
-    try s.write(c.provider);
-    try s.objectField("ref");
-    try s.write(b.tree_ref);
-    try s.endObject();
-    try s.objectField("target");
-    try s.write(c.tree_path);
-    try s.objectField("mode");
-    try s.write("MOUNT_MODE_READ_ONLY");
-    try s.endObject();
-    if (c.store_host) |host| {
-        try s.beginObject();
-        try s.objectField("hostPath");
-        try s.write(host);
-        try s.objectField("target");
-        try s.write(c.store_path);
-        try s.objectField("mode");
-        try s.write("MOUNT_MODE_READ_WRITE");
-        try s.endObject();
-    }
-    try s.endArray();
-    try s.endObject();
-    try s.endObject();
-}
+/// The gateway's `JobSpec`, in its JSON names, its fields in the order they are written; a null field is left out.
+const Spec = struct {
+    jobId: []const u8,
+    image: []const u8,
+    command: []const u8,
+    args: []const []const u8,
+    /// Cores and memory, when the target's weight gives them; with none the farm sizes the job by `historyKey`. Numbers of 64 bits are
+    /// strings in the gateway's JSON.
+    needs: ?Needs,
+    constraints: struct { os: []const u8, arch: []const u8, isaLevel: ?[]const u8 },
+    wallLimitSeconds: []const u8,
+    labels: struct { class: []const u8 = "target" } = .{},
+    historyKey: []const u8,
+    mounts: []const Mount,
+};
+
+const Needs = struct { cpuMillis: []const u8, memoryBytes: []const u8 };
+
+/// A mount of the job: the tree from the store's provider, read-only, or the store's directory on the host, read-write.
+const Mount = struct {
+    provider: ?struct { provider: []const u8, ref: []const u8 } = null,
+    hostPath: ?[]const u8 = null,
+    target: []const u8,
+    mode: []const u8,
+};
 
 /// The terminal states of a job.
 const State = enum { succeeded, failed, cancelled, lost, failed_to_start };

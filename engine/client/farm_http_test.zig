@@ -1,6 +1,6 @@
 //! The farm's transport over HTTP (farm_http.zig) against a server on the loopback interface, port 0: a GET with its query, a POST with
 //! its JSON body, the bearer token on each; the endpoints and tokens refused; an answer too long, cut short or cut in a chunk, and one
-//! whole in chunks; an allocator that fails; and a port nothing listens on.
+//! whole in chunks; a connection closed before any answer; an allocator that fails; and a port nothing listens on.
 const std = @import("std");
 const http = @import("farm_http.zig");
 const kit = @import("farm_kit_test.zig");
@@ -34,7 +34,7 @@ test "farm http: a GET keeps its path and query, a POST sends its body as JSON, 
 }
 
 test "farm http: an endpoint that is not a scheme and a host, and a token a header cannot carry, are refused (defect: a token sent to a path, or a header split)" {
-    for ([_][]const u8{ "ftp://h", "http://h/v1", "http://u@h", "http://h?x=1", "not a uri", "http://", "http:///x" }) |e| {
+    for ([_][]const u8{ "ftp://h", "http://h/v1", "http://u@h", "http://h?x=1", "not a uri", "http://", "http:///x", "http:x" }) |e| {
         try t.expectError(error.BadEndpoint, http.Client.init(t.allocator, .{ .endpoint = e, .token = "x" }));
     }
     try t.expectError(error.BadToken, http.Client.init(t.allocator, .{ .endpoint = "https://h:1", .token = "" }));
@@ -88,4 +88,24 @@ test "farm http: a port nothing listens on fails the call with the connection's 
     var c = try http.Client.init(t.allocator, .{ .endpoint = endpoint, .token = "x" });
     defer c.deinit();
     try t.expectError(error.ConnectionRefused, c.transport().call(t.allocator, .GET, "/v1/jobs/x/result", null));
+}
+
+test "farm http: a connection closed before any answer fails the call, a GET and a POST too long to be taken (defect: a closed connection read as an empty answer)" {
+    const s = try kit.Server.start(null);
+    defer s.stop();
+    var c = try client(s, 1 << 20);
+    defer c.deinit();
+    s.mode = .drop;
+    if (c.transport().call(t.allocator, .GET, "/v1/jobs/x/result", null)) |r| {
+        t.allocator.free(r.body);
+        return error.TestUnexpectedResult;
+    } else |_| {}
+    // A body far past what the connection buffers: the server closes with it unread, so the send itself fails.
+    const big = try t.allocator.alloc(u8, 16 << 20);
+    defer t.allocator.free(big);
+    @memset(big, ' ');
+    if (c.transport().call(t.allocator, .POST, "/v1/jobs", big)) |r| {
+        t.allocator.free(r.body);
+        return error.TestUnexpectedResult;
+    } else |_| {}
 }

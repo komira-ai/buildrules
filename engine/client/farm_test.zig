@@ -587,7 +587,7 @@ test "farm: job-build's line on stdout: hit is a hit, built is ran, anything els
         .{ .label = "root//p:hit" },  .{ .label = "root//p:bare" }, .{ .label = "root//p:junk" },
         .{ .label = "root//p:other" }, .{ .label = "root//p:short" }, .{ .label = "root//p:noran" },
         .{ .label = "root//p:bad" },  .{ .label = "root//p:empty" }, .{ .label = "root//p:ranx" },
-        .{ .label = "root//p:noexit" }, .{ .label = "root//p:zero" },
+        .{ .label = "root//p:noexit" }, .{ .label = "root//p:zero" }, .{ .label = "root//p:ranbare" },
     });
     w.gateway.end("root//p:hit", &.{.{ .stdout = try std.fmt.allocPrint(a, "hit {s} shared\n", .{&d}) }});
     w.gateway.end("root//p:bare", &.{.{ .stdout = try std.fmt.allocPrint(a, "built {s} shared written\n", .{&d}) }});
@@ -597,6 +597,7 @@ test "farm: job-build's line on stdout: hit is a hit, built is ran, anything els
     w.gateway.end("root//p:short", &.{.{ .stdout = "hit abc shared" }});
     w.gateway.end("root//p:bad", &.{.{ .stdout = "hit " ++ "zz" ** 32 ++ " shared" }});
     w.gateway.end("root//p:empty", &.{.{ .stdout = "" }});
+    w.gateway.end("root//p:ranbare", &.{.{ .stdout = try std.fmt.allocPrint(a, "built {s} shared written ran\n", .{&d}) }});
     w.gateway.end("root//p:ranx", &.{.{ .stdout = try std.fmt.allocPrint(a, "built {s} shared written ran x\n", .{&d}) }});
     // A job that succeeded with no exit code is read by its stdout; one that failed with exit 0 failed.
     w.gateway.end("root//p:noexit", &.{.{ .exit = null, .stdout = try std.fmt.allocPrint(a, "built {s} shared written ran 1\n", .{&d}) }});
@@ -613,9 +614,10 @@ test "farm: job-build's line on stdout: hit is a hit, built is ran, anything els
     try t.expectEqual(runner.Status.failed, find(b, "root//p:bad").?.status);
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "the job {s} printed no answer of job-build: ", .{&leaf("root//p:empty")}), find(b, "root//p:empty").?.message);
     try t.expectEqual(runner.Status.ran, find(b, "root//p:ranx").?.status);
+    try t.expectEqual(runner.Status.ran, find(b, "root//p:ranbare").?.status);
     try t.expectEqual(runner.Status.ran, find(b, "root//p:noexit").?.status);
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "the job {s} exited 0: oom", .{&leaf("root//p:zero")}), find(b, "root//p:zero").?.message);
-    try t.expectEqual(runner.Summary{ .jobs = 11, .cached = 1, .ran = 4, .failed = 6 }, b.jobs);
+    try t.expectEqual(runner.Summary{ .jobs = 12, .cached = 1, .ran = 5, .failed = 6 }, b.jobs);
 }
 
 test "farm: an answer of the farm that is not a job result is the farm's error (defect: a garbled answer read as a result)" {
@@ -626,6 +628,7 @@ test "farm: an answer of the farm that is not a job result is the farm's error (
         .{ .raw = "not json", .why = "SyntaxError" },
         .{ .raw = "{\"result\":{\"state\":\"JOB_STATE_RUNNING\"}}", .why = "NotTerminal" },
         .{ .raw = "{\"result\":{\"state\":\"JOB_STATE_SUCCEEDED\",\"exitCode\":0,\"stdoutTail\":\"!!!!\"}}", .why = "InvalidCharacter" },
+        .{ .raw = "{\"result\":{\"state\":\"JOB_STATE_SUCCEEDED\",\"exitCode\":0,\"stdoutTail\":\"abc\"}}", .why = "InvalidPadding" },
     };
     for (cases) |x| {
         const w = try kit.World.init(&example);
@@ -845,6 +848,18 @@ test "farm: the job keyer makes the key the job makes, and says what the job ref
     const refused = try jk.keyer().key(a, "//p:nope", &.{});
     try t.expect(refused == .refused);
     try t.expect(refused.refused.len > 0);
+    // An allocation that fails while the key is made is the keyer's error.
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var each = std.heap.ArenaAllocator.init(t.allocator);
+        defer each.deinit();
+        var fa = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = i });
+        if (jk.keyer().key(fa.allocator(), "//p:a", &.{})) |got| {
+            try t.expect(got == .key);
+            try t.expectEqualSlices(u8, &want.key.digest, &got.key.digest);
+            break;
+        } else |e| try t.expectEqual(error.OutOfMemory, e);
+    }
 }
 
 fn noRun(_: *anyopaque, _: Allocator, _: job.executor.Request) anyerror!job.executor.Finished {
@@ -995,4 +1010,23 @@ test "farm: a target that depends on a skipped target is skipped too (defect: a 
     try t.expectEqual(runner.Status.skipped, find(b, "root//p:c").?.status);
     try t.expectEqual(runner.Status.skipped, find(b, "root//p:d").?.status);
     try t.expectEqual(@as(usize, 1), w.gateway.count(.submit));
+}
+
+test "farm: a cancel that comes while a job is sent is seen before the next job is sent, by the check before each submit (defect: the next job sent after ^C)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const w = try kit.World.init(&siblings);
+    // The submit of a waits once (a 503 answered, then sent again), and the cancel comes in that wait.
+    w.gateway.fault(.{ .route = .submit, .status = 503, .body = "{\"error\":\"state-write-failed\"}" });
+    var cfg = named(kit.config(), "mid");
+    cfg.width = 2;
+    var c: kit.Client = undefined;
+    try client(&c, a, w, cfg, true);
+    c.pause.cancel_at = 1;
+    try t.expectError(error.Cancelled, c.farm.runner().build(a, package("root", "p")));
+    try t.expectEqualStrings("cancelled: 1 jobs on the farm were asked to stop, 0 of them did not answer", c.farm.message);
+    try t.expectEqual(@as(usize, 2), w.gateway.count(.submit));
+    try t.expect(w.gateway.job(&leaf("root//p:a")).?.cancelled);
+    try t.expect(w.gateway.job(&leaf("root//p:b")) == null);
 }

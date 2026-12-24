@@ -101,7 +101,7 @@ pub const Client = struct {
             },
         });
         defer req.deinit();
-        if (body) |b| try req.sendBodyComplete(@constCast(b)) else try req.sendBodiless();
+        try if (body) |b| req.sendBodyComplete(@constCast(b)) else req.sendBodiless();
         var resp = try req.receiveHead(&.{});
         const status: u16 = @intFromEnum(resp.head.status);
         // Read before the body: the reader invalidates the head's strings. A connection cut before the announced length ends the body

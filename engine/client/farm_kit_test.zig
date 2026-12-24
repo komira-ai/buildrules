@@ -131,6 +131,11 @@ pub const MemStore = struct {
 
     /// Stores a target result record under `key` in the shared namespace, as a job that built it would; the record's digest.
     pub fn record(m: *MemStore, key: Digest) Digest {
+        return m.recordIn(key, .shared);
+    }
+
+    /// Stores a target result record under `key` in the namespace `ns`; the record's digest.
+    pub fn recordIn(m: *MemStore, key: Digest, ns: records.Namespace) Digest {
         const providers = records.put_blob(m.store(), "providers") catch unreachable;
         const r: tr.Record = .{
             .key = key,
@@ -141,7 +146,7 @@ pub const MemStore = struct {
             .validity = .{ .package = &.{}, .reads = &.{} },
             .engine = "engine 1",
         };
-        _ = records.put_target_result(keep, m.store(), .shared, .{ .digest = key, .final = true }, r) catch .existed;
+        _ = records.put_target_result(keep, m.store(), ns, .{ .digest = key, .final = true }, r) catch .existed;
         const bytes = tr.encode(keep, r) catch unreachable;
         return tr.digestOf(bytes);
     }
@@ -583,11 +588,11 @@ pub const Server = struct {
     authorization: []const u8 = "",
     content_type: []const u8 = "",
     target: []const u8 = "",
-    /// What the server does instead of answering: none, a body longer than its length says, a chunk cut, a whole body in chunks, or
-    /// `size` bytes.
+    /// What the server does instead of answering: none, a body longer than its length says, a chunk cut, a whole body in chunks,
+    /// `size` bytes, or nothing: the connection closed once the head is read.
     mode: Mode = .answer,
 
-    pub const Mode = union(enum) { answer, short, chunk_cut, chunked, big: usize };
+    pub const Mode = union(enum) { answer, short, chunk_cut, chunked, big: usize, drop };
 
     pub fn start(g: ?*Gateway) !*Server {
         const addr = try std.net.Address.parseIp4("127.0.0.1", 0);
@@ -626,6 +631,7 @@ pub const Server = struct {
         const w = &writer.interface;
         var srv = std.http.Server.init(reader.interface(), w);
         var req = try srv.receiveHead();
+        if (s.mode == .drop) return;
         const method: http.Method = if (req.head.method == .POST) .POST else .GET;
         s.target = try keep.dupe(u8, req.head.target);
         var it = req.iterateHeaders();
@@ -648,6 +654,7 @@ pub const Server = struct {
                 try w.writeAll("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\na\r\nhalf");
                 return w.flush();
             },
+            .drop => unreachable,
             .chunked => {
                 try w.writeAll("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nwhol\r\n1\r\ne\r\n0\r\n\r\n");
                 return w.flush();

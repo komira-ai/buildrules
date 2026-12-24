@@ -41,7 +41,9 @@ pub const Plan = struct {
 pub fn plan(a: Allocator, view: GraphView, pattern: labels.Pattern, failure: *Failure) Error!Plan {
     const roots = try view.byPattern(a, pattern, failure);
     var p: Planner = .{ .a = a, .view = view, .failure = failure };
-    for (roots) |id| _ = try p.visit(id);
+    // `first[k]` is the old index of the k-th root.
+    const first = try a.alloc(u32, roots.len);
+    for (roots, first) |id, *x| x.* = try p.visit(id);
 
     // The order: by wave, then by label. `order[k]` is the old index of the k-th target, `at[i]` the new index of the old one i.
     const n = p.found.items.len;
@@ -62,7 +64,7 @@ pub fn plan(a: Allocator, view: GraphView, pattern: labels.Pattern, failure: *Fa
         waves = @max(waves, f.wave + 1);
     }
     const named = try a.alloc(u32, roots.len);
-    for (roots, named) |id, *x| x.* = at[p.index(try p.keyOf(id)).?];
+    for (first, named) |old, *x| x.* = at[old];
     return .{ .targets = targets, .named = named, .waves = waves };
 }
 
