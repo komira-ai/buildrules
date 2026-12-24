@@ -398,7 +398,7 @@ test "artifact: what an artifact carries is part of its identity: equal only to 
     try expectOut(assoc_head ++
         \\    x = o.with_associated_artifacts([a])
         \\
-    , "[x == o, o == x, x == o.with_associated_artifacts([a]), x == o.with_associated_artifacts([a, a]), x == x.with_associated_artifacts([a]), o.with_associated_artifacts([a, b]) == o.with_associated_artifacts([b, a]), o.with_associated_artifacts([a, b]) == o.with_associated_artifacts([a]).with_associated_artifacts([b]), len({o: 1, x: 2, o.with_associated_artifacts([a]): 3}), len({o: 1, o.without_associated_artifacts(): 2}), x.project(\"p\") == o.project(\"p\").with_associated_artifacts([a])]", "//pkg:plain",
+    , "[x == o, o == x, x == o.with_associated_artifacts([a]), x == o.with_associated_artifacts([a, a]), x == x.with_associated_artifacts([a]), o.with_associated_artifacts([a, b]) == o.with_associated_artifacts([b, a]), o.with_associated_artifacts([a, b]) == o.with_associated_artifacts([a]).with_associated_artifacts([b]), len(dict([(o, 1), (x, 2), (o.with_associated_artifacts([a]), 3)])), len(dict([(o, 1), (o.without_associated_artifacts(), 2)])), x.project(\"p\") == o.project(\"p\").with_associated_artifacts([a])]", "//pkg:plain",
         \\[False, False, True, True, True, False, True, 2, 1, True]
     , &.{});
 }
