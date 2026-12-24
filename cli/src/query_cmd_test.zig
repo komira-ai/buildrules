@@ -463,7 +463,7 @@ test "query_commands: affected with no store marks the owners of an edited file 
     defer h.destroy();
     const edited = direct(h, &.{ "affected", "--paths", "lib/lib.txt" });
     try t.expectEqual(@as(u8, 0), edited.code);
-    try t.expectEqualStrings("0 root//lib:lib root//rules/defs.bzl:node\n1 root//app:app root//rules/defs.bzl:node\n1 root//lib:extra root//rules/defs.bzl:node\n", edited.out);
+    try t.expectEqualStrings("0 root//lib:lib node\n1 root//app:app node\n1 root//lib:extra node\n", edited.out);
     try t.expect(kit.contains(edited.err, "rule files: unrecorded"));
 }
 

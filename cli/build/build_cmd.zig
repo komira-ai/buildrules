@@ -41,11 +41,11 @@ pub const Io = struct {
 
 const flags_text =
     \\  --tree T             build the captured tree whose SHA-256 digest is T (64 lowercase hexadecimal digits), not the
-    \\                       working directory
+    \\                       working directory; the local runner refuses it, as it builds the working directory
     \\  --platform LABEL     the target platform (default: the platform RULES.toml's detectors give)
     \\  --config KEY=VALUE   set a config key that RULES.toml declares in [config], VALUE read as the key's type (an int in
     \\                       decimal, a bool true or false, a list its items between commas); a key it does not declare is
-    \\                       refused with the keys it declares
+    \\                       refused with the keys it declares; the local runner takes the key rerun alone
     \\
 ;
 

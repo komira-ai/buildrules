@@ -220,3 +220,35 @@ test "plan: every allocation that fails is out of memory (defect: an allocation 
         return;
     }
 }
+
+/// A package `x` whose `user` has an execution dependency on `tool`: the dependency is configured for the execution platform.
+const exec_defs_bzl =
+    \\def _impl(ctx):
+    \\    return [DefaultInfo()]
+    \\tool = rule(impl = _impl, attrs = {})
+    \\user = rule(impl = _impl, attrs = {"tool": attrs.exec_dep()})
+    \\
+;
+
+const exec_build =
+    \\load("//x:defs.bzl", "tool", "user")
+    \\tool(name = "tool")
+    \\user(name = "user", tool = ":tool")
+    \\
+;
+
+test "plan: a dependency configured for an execution platform refuses the pattern, naming the dependency (defect: an execution dependency built as a target job of the target platform)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const fs = try std.mem.concat(a, [2][]const u8, &.{ &kit.files, &.{ .{ "x/defs.bzl", exec_defs_bzl }, .{ "x/RULES", exec_build } } });
+    const p = try planFrom(try made(a, fs, kit.linux, &.{ kit.target("x", "user"), kit.target("p", "a") }));
+    const why = try refusalAt(p, 0);
+    const tail = " is configured for an execution platform, and a target job is given a target platform only";
+    if (!std.mem.startsWith(u8, why, "`root//x:tool (") or !std.mem.endsWith(u8, why, tail)) {
+        std.debug.print("refused with `{s}`, not one naming root//x:tool and the execution platform\n", .{why});
+        return error.TestUnexpectedResult;
+    }
+    // The other pattern of the request is planned all the same.
+    try expectNamed(p, 1, 1);
+}

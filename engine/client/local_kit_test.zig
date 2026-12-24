@@ -132,7 +132,7 @@ pub const defs_bzl =
     \\check = rule(impl = _check, attrs = {"verdict": attrs.string(default = "pass")})
     \\def _suite(ctx):
     \\    return [DefaultInfo()]
-    \\test_suite = rule(impl = _suite, attrs = {"tests": attrs.list(attrs.dep(), default = [])})
+    \\test_suite = rule(impl = _suite, attrs = {"deps": attrs.list(attrs.dep(), default = [])})
     \\def _fwd(ctx):
     \\    return [DefaultInfo(default_outputs = ctx.attrs.dep[DefaultInfo].default_outputs)]
     \\fwd = rule(impl = _fwd, attrs = {"dep": attrs.dep()})
@@ -157,7 +157,7 @@ pub const p_build =
     \\check(name = "bad_test", verdict = "fail")
     \\check(name = "slow_test", verdict = "slow")
     \\check(name = "skip_test", verdict = "skip")
-    \\test_suite(name = "suite", tests = [":good_test", ":bad_test"])
+    \\test_suite(name = "suite", deps = [":good_test", ":bad_test"])
     \\fwd(name = "fwd", dep = ":a")
     \\bare(name = "bare")
     \\src(name = "source", src = "a.c")

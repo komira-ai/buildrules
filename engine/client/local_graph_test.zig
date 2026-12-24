@@ -129,11 +129,11 @@ test "local_graph: the targets an edit affects are the owners of the path and ev
     const r = try loadRepo(a, &repo);
     const edited = try ask(a, r.loaded, r.mem.tree(), "affected", &.{ "--paths", "lib/lib.txt" });
     try t.expectEqual(@as(u8, 0), edited.code);
-    try t.expectEqualStrings("0 root//lib:lib root//rules/defs.bzl:node\n1 root//app:app root//rules/defs.bzl:node\n1 root//lib:extra root//rules/defs.bzl:node\n", edited.out);
+    try t.expectEqualStrings("0 root//lib:lib node\n1 root//app:app node\n1 root//lib:extra node\n", edited.out);
     // A file the tree lacks marks every target of the package above it (`app:app`), and nothing depends on that.
     const deleted = try ask(a, r.loaded, r.mem.tree(), "affected", &.{ "--paths", "app/gone.txt" });
     try t.expectEqual(@as(u8, 0), deleted.code);
-    try t.expectEqualStrings("0 root//app:app root//rules/defs.bzl:node\n", deleted.out);
+    try t.expectEqualStrings("0 root//app:app node\n", deleted.out);
 }
 
 test "local_graph: a package that fails to evaluate refuses the load with the evaluator's message (defect: the graph lacks the package and rdeps answers without its targets)" {
@@ -158,6 +158,7 @@ test "local_graph: a directory RULES.toml ignores is not evaluated, so a package
         .{ "RULES.toml", "ignore = [\"gen\"]\n" ++ rules_text },
         .{ "rules/defs.bzl", defs_bzl },
         .{ "lib/RULES", lib_build },
+        .{ "lib/lib.txt", "lib" },
         .{ "gen/RULES", "fail(\"generated\")\n" },
     };
     const r = try loadRepo(a, &files);

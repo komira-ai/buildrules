@@ -158,6 +158,8 @@ root//:greeting
   runs. `build`, `test` and `run` evaluate only the packages their targets and the dependencies of those need.
 - Only the root cell is queried with no store, and `--space`, `--trunk` and `--at`, which name a stored graph, are refused there.
   `affected` with no store does not know which build files load which `.bzl` file: an edited `.bzl` file marks only the targets of the
-  package it is in.
-- `--tree T`, which names a captured tree, is refused by the local runner: it builds the working directory.
+  package it is in, and its rule-type column is the rule's name alone (`node`), where a stored graph gives the file that defines it
+  too (`root//rules/defs.bzl:node`).
+- `--tree T`, which names a captured tree, is refused by the local runner: it builds the working directory. Of `--config`, it takes
+  the key `rerun` alone.
 - One person, one store: every result is in the shared namespace, written by the principal `local`. Results from a farm are not read.
