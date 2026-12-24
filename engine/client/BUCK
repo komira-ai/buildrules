@@ -3,8 +3,15 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through.
+    # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through; and,
+    # for the farm runner, the runner interface it answers, the events it writes, the build graph its waves are read from, the target job
+    # whose keys it makes, and the labels of its patterns.
     deps = [
+        "//engine/events:events",
+        "//engine/job:job",
+        "//engine/labels:labels",
+        "//engine/query:query",
+        "//engine/runner:runner",
         "//engine/store:store",
         "//engine/tree:tree",
         "//graphstore:buck2_graph",
@@ -12,13 +19,20 @@ engine_module(
     srcs = [
         "capture.zig",
         "digest_cache.zig",
+        "farm.zig",
+        "farm_http.zig",
         "ignore.zig",
+        "waves.zig",
     ],
     test_srcs = [
         "capture_test.zig",
         "digest_cache_test.zig",
+        "farm_http_test.zig",
+        "farm_kit_test.zig",
+        "farm_test.zig",
         "ignore_test.zig",
         "kit_test.zig",
+        "waves_test.zig",
     ],
     # The scratch directory, outside the checkout, of the test of a name that is not UTF-8.
     test_deps = ["//tools/testkit:outside_scratch"],
