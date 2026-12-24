@@ -1,5 +1,4 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
-load("@buildrules//rules:isa.bzl", "zig_cpu")
 load("@buildrules//rules/cxx:toolchain.bzl", "cxx_toolchains")
 load("@buildrules//rules/mojo:toolchain.bzl", "mojo_toolchains")
 load("@buildrules//rules/mopm:toolchain.bzl", "mopm_toolchains")
@@ -14,8 +13,9 @@ load(":rust_pins.bzl", "EXTRA_RUST_VERSIONS")
 rust_toolchains(extra = EXTRA_RUST_VERSIONS)
 
 # The C/C++ toolchain of the prelude's cxx_library and cxx_binary: pinned zig, no host compiler.
-# `zig cc`'s CPU follows the target platform's ISA level (rules/isa.bzl); no level = DEFAULT_X86_64_LEVEL, the level of every language there.
-cxx_toolchains(target_cpu = zig_cpu())
+# `zig cc`'s CPU is cxx_toolchains' default, `zig_cpu()`: the target platform's ISA level (rules/isa.bzl), or DEFAULT_X86_64_LEVEL on a platform with none.
+# Called with no `target_cpu`, as a consumer calls it, so ci/isa_default.bzl's checks of this toolchain read that default.
+cxx_toolchains()
 
 # The pinned mopm (rules/mopm/pins.bzl plus buildrules-pins.toml's [mopm."V"] tables in mopm_pins.bzl), and the Mojo
 # toolchains mopm's unit graphs name (mojo_pins.bzl, written by `buildrules mojo sync`): buildrules pins no Mojo itself.

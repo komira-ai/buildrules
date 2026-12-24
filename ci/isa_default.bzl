@@ -6,7 +6,7 @@ ci/mojo_target_cpu.bzl; the machine code itself is audited by //ci:isa_default (
     (`side = "exec"`) and a unit for an Arm triple (the fixtures of ci/negative/BUCK) get none, its control for the x86_64 triple gets the level's;
   - Zig: the `-mcpu` of the compile actions of a `zig_test` and a `zig_exe`; what names the baseline (`ZIG_X86_64_BASELINE`: //ci:cpu_check, a release's
     `buildrules` and the pinned `unpack`) keeps it on every platform, and a compile for `aarch64-macos` carries no `-mcpu`;
-  - C: the `target_cpu` of the cxx toolchain (`zig_cpu()`), on the platforms it is compatible with (linux x86_64 in this package's vocabulary).
+  - C: the `target_cpu` of the cxx toolchain, which toolchains/BUCK declares with `cxx_toolchains()` and no `target_cpu` (its default, `zig_cpu()`), on the platforms it is compatible with (linux x86_64 in this package's vocabulary).
 
 The expected values are written out here, not read from rules/isa.bzl, so raising the constant changes them in the same pull request. `isa_default_problems` is a
 part of ci/negative.bxl, which the public CI runs as a part of ci/completeness.bxl.
