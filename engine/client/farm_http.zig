@@ -57,7 +57,7 @@ pub const Client = struct {
         const endpoint = try gpa.dupe(u8, config.endpoint);
         errdefer gpa.free(endpoint);
         const uri = std.Uri.parse(endpoint) catch return error.BadEndpoint;
-        const host = uri.host orelse return error.BadEndpoint;
+        if (uri.host == null) return error.BadEndpoint;
         const scheme_ok = std.mem.eql(u8, uri.scheme, "http") or std.mem.eql(u8, uri.scheme, "https");
         if (!scheme_ok or uri.user != null or uri.query != null or !uri.path.isEmpty()) return error.BadEndpoint;
         return .{
