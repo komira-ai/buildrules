@@ -6,17 +6,30 @@ and file utilities), the zig distribution (C link driver, and the compiler for
 Actions never search the worker's PATH.
 """
 
-def _on_tool_exec(rule_fn, targeted = False):
+def _on_tool_exec(rule_fn, targeted = False, compiles = False):
     """`rule_fn`, run on the tool execution platform (rules/core/platform.bzl, `TOOL_EXEC`: linux x86_64 on a farm, the Mac itself in local mode on macOS arm64) unless the call
     says otherwise. `targeted`: the rule has a zig `target`, which defaults to the one that platform runs (`TOOL_TARGET`) and is not written when it is the attribute's own
-    default, so a farm's commands are what they always were."""
+    default. `compiles`: the rule compiles for its `target`, at the CPU of `zig_x86_64_cpu()` (rules/isa.bzl) when that is an x86_64 triple, unless the call names
+    `x86_64_cpu` itself."""
     def call(**kwargs):
         if "exec_compatible_with" not in kwargs:
             kwargs["exec_compatible_with"] = TOOL_EXEC
         if targeted and "target" not in kwargs and TOOL_TARGET != _DEFAULT_TARGET:
             kwargs["target"] = TOOL_TARGET
+        if compiles and "x86_64_cpu" not in kwargs:
+            kwargs["x86_64_cpu"] = zig_x86_64_cpu()
         return rule_fn(**kwargs)
     return call
+
+def _cpu_flags(ctx):
+    """zig's `-mcpu` of the compile: `x86_64_cpu` for an x86_64 `target`, nothing for another architecture's (its baseline, as before) or when it is empty."""
+    if ctx.attrs.x86_64_cpu and ctx.attrs.target.split("-")[0] == "x86_64":
+        return [ctx.attrs.x86_64_cpu]
+    return []
+
+# The attribute of every rule that compiles for a zig `target`: the `-mcpu` flag of an x86_64 one (`_cpu_flags`). The macros give it `zig_x86_64_cpu()`,
+# the target platform's x86-64 level or DEFAULT_X86_64_LEVEL's (rules/isa.bzl); a tool that must run on a CPU below that level names a lower level's flag.
+_CPU_ATTR = {"x86_64_cpu": attrs.string(default = "")}
 
 # The `target` attribute's default of every zig rule below.
 _DEFAULT_TARGET = "x86_64-linux-musl"
@@ -30,6 +43,7 @@ ZigExeInfo = provider(fields = {
 load("@buildrules//rules/core:test_runtime.bzl", "RUNNER_ENV", "data_map")
 load(":checks.bzl", "check_c_lib_target", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
 load("@buildrules//rules/core:platform.bzl", "TOOL_EXEC", "TOOL_TARGET")
+load("@buildrules//rules:isa.bzl", "zig_x86_64_cpu")
 load("@buildrules//rules/core:unpack.bzl", "UNPACK", "unpack_cmd")
 load("@buildrules//rules/core:rerun.bzl", "RERUN_ATTRS", "rerun_env", "rerun_info")
 load("@buildrules//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
@@ -259,11 +273,9 @@ export ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR HOME
 "$1/zig" build-exe -OReleaseSafe -target TARGET -fstrip "$2" "-femit-bin=$3"
 rm -rf "$T"
 """
-    # The target, the optimization mode and the strip flag are written into
-    # the script, so that with the defaults the command (and the action key)
-    # of every zig_exe is what it was before the attributes existed.
+    # The target, its CPU, the optimization mode and the strip flag are written into the script.
     check_target_triple(ctx.label, ctx.attrs.target)
-    script = script.replace("-OReleaseSafe -target TARGET -fstrip ", "-O{} -target {} {} ".format(_zig_optimize(ctx), ctx.attrs.target, "-fstrip" if ctx.attrs.strip else "-fno-strip"))
+    script = script.replace("-OReleaseSafe -target TARGET -fstrip ", "-O{} -target {} {} ".format(_zig_optimize(ctx), " ".join([ctx.attrs.target] + _cpu_flags(ctx)), "-fstrip" if ctx.attrs.strip else "-fno-strip"))
     cmd = busybox_sh(bb, script, zig, _zig_root(ctx), out.as_output())
     if ctx.attrs.imports:
         # Files `src` imports by a relative name: inputs at their paths, so
@@ -297,7 +309,7 @@ zig_exe_rule = rule(
         # `zig_test` targets the executable waits for.
         "unit_tests": attrs.list(attrs.dep(), default = []),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
-    },
+    } | _CPU_ATTR,
 )
 
 # Variables a driver test's action sets itself (tools/mojo/tools/zig_launch.zig).
@@ -357,7 +369,7 @@ def _zig_test_impl(ctx):
     cmd.add("--", "test")
     if _zig_optimize(ctx) != "Debug":
         cmd.add("-O" + ctx.attrs.optimize)
-    cmd.add("-target", ctx.attrs.target, root)
+    cmd.add("-target", ctx.attrs.target, _cpu_flags(ctx), root)
     ctx.actions.run(
         cmd_args(cmd, hidden = hidden),
         category = "zig_test",
@@ -425,7 +437,7 @@ zig_test_rule = rule(
         # The runner of the action (tools/zig_launch.zig), built by the
         # pinned zig directly: no test needs a shell to run.
         "_launcher": attrs.exec_dep(default = "buildrules//rules/zig:zig_launch"),
-    } | RERUN_ATTRS,
+    } | RERUN_ATTRS | _CPU_ATTR,
 )
 
 def _zig_bootstrap_exe_impl(ctx):
@@ -444,13 +456,13 @@ def _zig_bootstrap_exe_impl(ctx):
     if ctx.attrs.test_src:
         tested = [ctx.actions.declare_output(ctx.label.name + ".tested")]
         ctx.actions.run(
-            cmd_args(zig_exe, "test", "-target", ctx.attrs.target, ctx.attrs.test_src, cmd_args(tested[0].as_output(), format = "-femit-bin={}"), hidden = inputs),
+            cmd_args(zig_exe, "test", "-target", ctx.attrs.target, _cpu_flags(ctx), ctx.attrs.test_src, cmd_args(tested[0].as_output(), format = "-femit-bin={}"), hidden = inputs),
             env = env,
             category = "zig_bootstrap_test",
         )
     out = ctx.actions.declare_output(ctx.label.name)
     ctx.actions.run(
-        cmd_args(zig_exe, "build-exe", "-OReleaseSafe", "-target", ctx.attrs.target, "-fstrip", ctx.attrs.src, cmd_args(out.as_output(), format = "-femit-bin={}"), hidden = tested + passed + inputs),
+        cmd_args(zig_exe, "build-exe", "-OReleaseSafe", "-target", ctx.attrs.target, _cpu_flags(ctx), "-fstrip", ctx.attrs.src, cmd_args(out.as_output(), format = "-femit-bin={}"), hidden = tested + passed + inputs),
         env = env,
         category = "zig_bootstrap_exe",
     )
@@ -472,7 +484,7 @@ zig_bootstrap_exe_rule = rule(
         "test_src": attrs.option(attrs.source(), default = None),
         "unit_tests": attrs.list(attrs.dep(), default = []),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
-    },
+    } | _CPU_ATTR,
 )
 
 def _zig_c_library_impl(ctx):
@@ -491,6 +503,7 @@ def _zig_c_library_impl(ctx):
         "-O" + _zig_optimize(ctx),
         "-target",
         ctx.attrs.target,
+        _cpu_flags(ctx),
         "-fstrip",
         "-lc",
         "--name",
@@ -528,7 +541,7 @@ zig_c_library_rule = rule(
         "srcs": attrs.list(attrs.source()),
         "target": attrs.string(default = _DEFAULT_TARGET),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
-    },
+    } | _CPU_ATTR,
 )
 
 def _zig_shared_library_impl(ctx):
@@ -553,6 +566,7 @@ def _zig_shared_library_impl(ctx):
             "-O" + _zig_optimize(ctx),
             "-target",
             ctx.attrs.target,
+            _cpu_flags(ctx),
             "-fstrip",
             name_flag,
             ctx.attrs.src,
@@ -578,7 +592,7 @@ zig_shared_library_rule = rule(
         "target": attrs.string(default = "x86_64-linux-gnu.2.34"),
         "unit_tests": attrs.list(attrs.dep(), default = []),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig_next"),
-    },
+    } | _CPU_ATTR,
 )
 
 def _conda_libs_impl(ctx):
@@ -611,12 +625,12 @@ conda_libs = _on_tool_exec(conda_libs_rule)
 # The distribution is unpacked on the tool execution platform: the pinned `unpack` of that platform runs it (rules/pins/BUCK, `:unpack`).
 zig_dist = _on_tool_exec(zig_dist_rule)
 
-zig_bootstrap_exe = _on_tool_exec(zig_bootstrap_exe_rule, targeted = True)
-zig_exe = _on_tool_exec(zig_exe_rule, targeted = True)
-zig_test = _on_tool_exec(zig_test_rule, targeted = True)
+zig_bootstrap_exe = _on_tool_exec(zig_bootstrap_exe_rule, targeted = True, compiles = True)
+zig_exe = _on_tool_exec(zig_exe_rule, targeted = True, compiles = True)
+zig_test = _on_tool_exec(zig_test_rule, targeted = True, compiles = True)
 zig_module = zig_module_rule
-zig_c_library = _on_tool_exec(zig_c_library_rule, targeted = True)
-zig_shared_library = _on_tool_exec(zig_shared_library_rule)
+zig_c_library = _on_tool_exec(zig_c_library_rule, targeted = True, compiles = True)
+zig_shared_library = _on_tool_exec(zig_shared_library_rule, compiles = True)
 
 def _zig_exe_target_test_impl(ctx):
     got = ctx.attrs.exe[ZigExeInfo].target

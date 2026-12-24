@@ -59,9 +59,10 @@ jobs:
           restore-keys: |
             buck-out-${{ runner.os }}-
 
-      # x86-64-v3 tests of //ci:matrix run on the runner's CPU: //ci:cpu_check (ci/cpu_check.zig) fails naming the flags /proc/cpuinfo lacks.
-      - name: CPU has x86-64-v3
-        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:cpu_check -- /proc/cpuinfo
+      # Every Rust, Zig, C and Mojo compile of a platform with no ISA level targets DEFAULT_X86_64_LEVEL of rules/isa.bzl, and its tests run on the
+      # runner's CPU: //ci:cpu_check (ci/cpu_check.zig) reads that level from the file and fails naming the flags /proc/cpuinfo lacks.
+      - name: CPU has the default x86-64 level
+        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:cpu_check -- rules/isa.bzl /proc/cpuinfo
 
       # //ci:all builds every target of the tree except the refusal fixtures (ci/all.bzl lists each with its reason). This step fails when a
       # target is in neither //ci:all nor //ci:mojo nor that list, so a new target cannot go unbuilt. It runs on every event, a pull request's too.
@@ -232,9 +233,10 @@ jobs:
             buck-out-${{ runner.os }}-${{ matrix.shard }}-
             buck-out-${{ runner.os }}-
 
-      # x86-64-v3 tests of //ci:matrix run on the runner's CPU: //ci:cpu_check (ci/cpu_check.zig) fails naming the flags /proc/cpuinfo lacks.
-      - name: CPU has x86-64-v3
-        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:cpu_check -- /proc/cpuinfo
+      # Every Rust, Zig, C and Mojo compile of a platform with no ISA level targets DEFAULT_X86_64_LEVEL of rules/isa.bzl, and its tests run on the
+      # runner's CPU: //ci:cpu_check (ci/cpu_check.zig) reads that level from the file and fails naming the flags /proc/cpuinfo lacks.
+      - name: CPU has the default x86-64 level
+        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:cpu_check -- rules/isa.bzl /proc/cpuinfo
 
       # The files the change touches: the merge commit against its first parent, one path per line as it is (not quoted). Read only for a pull request
       # (ci/pr_targets.bzl).

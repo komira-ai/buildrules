@@ -1,5 +1,6 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
 load("@buildrules//rules:matrix.bzl", "group", "isa_at", "macos_at", "rust_at")
 load("@buildrules//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
@@ -7,6 +8,7 @@ load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
 load(":build_setting.bzl", "setting_at")
 load(":workflow_lint.bzl", "actionlint_check")
+load(":isa_literal.bzl", "isa_literal")
 load(":no_shell.bzl", "NO_SHELL_EXCLUDED", "no_shell")
 load(":no_ts_site.bzl", "no_ts_site")
 load(":lock_hashes.bzl", "lock_hashes")
@@ -34,6 +36,7 @@ setting_at(
 #   buck2 build //ci:rust_default      one cell: the default Rust (RUST_DEFAULT) and the default zig (0.12.0, the oldest pinned)
 #   buck2 build //ci:rust_oldest       one cell: the oldest supported Rust (RUST_OLDEST)
 #   buck2 build //ci:zig_next          one cell: the other pinned zig (0.15.2)
+#   buck2 build //ci:isa_default       one cell: the ISA example on the platform with no level (DEFAULT_X86_64_LEVEL of rules/isa.bzl)
 #   buck2 build //ci:isa_v3            one cell: the ISA example at x86-64-v3
 #
 # The generated-unit examples (examples/p4ws) name units by content id; the three crates that build are listed. The other three
@@ -70,8 +73,11 @@ group(name = "zig_next", deps = [
     "//examples/zig:hello_unit_next",
 ])
 
-# ISA: the same example under the baseline and under x86-64-v3 (ymm in the machine code, the AVX2 test on a v3 worker).
-group(name = "isa_v1", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
+# ISA: the same example on the platform with no level, which compiles Rust and C at DEFAULT_X86_64_LEVEL of rules/isa.bzl (`expected_vector_width()`
+# follows it: ymm in the machine code at x86-64-v3 and up), under the baseline (no ymm), and under x86-64-v3 (the AVX2 test on a v3 worker).
+group(name = "isa_default", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
+
+isa_at(name = "isa_v1", level_id = "x86_64_v1", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
 
 isa_at(name = "isa_v3", level_id = "x86_64_v3", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
 
@@ -361,6 +367,7 @@ group(name = "matrix", deps = [
     ":rust_default",
     ":rust_oldest",
     ":zig_next",
+    ":isa_default",
     ":isa_v1",
     ":isa_v3",
 ])
@@ -782,12 +789,16 @@ zig_test(
     },
 )
 
-# The CPU check the public CI runs before it builds (ci/cpu_check.zig): the machine's /proc/cpuinfo names every x86-64-v3 flag the tests of
-# //ci:matrix need, or the run fails naming the missing ones. Its unit tests run as part of the executable's build.
+# The CPU check the public CI runs before it builds (ci/cpu_check.zig): the machine's /proc/cpuinfo names every flag of the level rules/isa.bzl gives a
+# platform with no ISA level (`DEFAULT_X86_64_LEVEL`, read from that file), which every Rust, Zig, C and Mojo compile of the CI targets, or the run fails
+# naming the missing ones. The executable is compiled at the x86-64 baseline and waits for no test, so on a runner below the level it builds and runs
+# (with the pinned zig and busybox alone) and names the flags, instead of stopping at the first tool compiled for the level; its tests run with the rest
+# of //ci (and under kcov, `:coverage`), and one of them reads the real rules/isa.bzl.
 zig_test(
     name = "cpu_check_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "cpu_check.zig",
+    data = {"rules/isa.bzl": "//rules:isa.bzl"},
 )
 
 zig_exe(
@@ -795,7 +806,7 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "cpu_check_main.zig",
     imports = ["cpu_check.zig"],
-    unit_tests = [":cpu_check_unit"],
+    x86_64_cpu = ZIG_X86_64_BASELINE,
     visibility = ["PUBLIC"],
 )
 
@@ -1028,6 +1039,25 @@ zig_exe(
     src = "no_shell_main.zig",
     imports = ["no_shell_check.zig"],
     unit_tests = [":no_shell_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# The check that no rule hard-codes an x86-64 level outside rules/isa.bzl (ci/isa_literal_check.zig): a rule that wrote its own `-mcpu=x86_64_v3` or
+# `target_cpu = "x86-64"` would stay behind when DEFAULT_X86_64_LEVEL is raised. Its unit tests hold each spelling red (the lines the rules wrote before the
+# constant among them) and the table, a test and a rule reading the table green; `x86_64_level_only_in_isa_bzl` runs it over every package's files (the
+# same list as the no-shell lint).
+zig_test(
+    name = "isa_literal_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "isa_literal_check.zig",
+)
+
+zig_exe(
+    name = "isa_literal_exe",
+    exec_compatible_with = LINUX_X86_64,
+    src = "isa_literal_main.zig",
+    imports = ["isa_literal_check.zig"],
+    unit_tests = [":isa_literal_unit"],
     visibility = ["PUBLIC"],
 )
 
@@ -1288,6 +1318,12 @@ no_shell(
     allow = "no_shell_allow.tsv",
     packages = _PACKAGES,
     require = ["BUCK", "ci/no_shell_check.zig", "ci/no_shell_allow.tsv", "rules/zig/zig.bzl", "tools/install/install.sh", "tools/held/BUCK", "examples/crates/Cargo.toml", ".github/workflows/ci.yml"],
+)
+
+isa_literal(
+    name = "x86_64_level_only_in_isa_bzl",
+    packages = _PACKAGES,
+    require = ["rules/cxx/native.bzl", "rules/cxx/toolchain.bzl", "rules/native/defs.bzl", "rules/rust/cargo_unit.bzl", "rules/zig/zig.bzl", "toolchains/BUCK"],
 )
 
 no_ts_site(
@@ -1563,9 +1599,11 @@ group(name = "all", deps = [
     "//examples/mojo/copy_of_cshim:same_bytes",
     ":workflow",
     ":cpu_check",
+    ":cpu_check_unit",
     ":mojo_tables",
     ":lock_hashes",
     ":no_typescript_site_files_remain",
+    ":x86_64_level_only_in_isa_bzl",
     ":floors",
     ":docs_check",
     ":engine_names_check",
@@ -1875,8 +1913,8 @@ export_file(
 # zig 0.12, which has no block counters, so the report is lines only; each file holds its tests, whose lines are counted with the rest.
 zig_coverage(
     blocks = False,
-    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check", ":cpu_check_unit"],
-    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig", "ci/cpu_check.zig"],
+    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":isa_literal_unit", ":no_shell_unit", ":no_ts_site_unit", ":agents_check", ":cpu_check_unit"],
+    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/isa_literal_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig", "ci/cpu_check.zig"],
 )
 
 # AGENTS.md, the rules every change is written and reviewed against: its shared core (between the marker lines) is ci/shared_core.md byte for byte, that copy

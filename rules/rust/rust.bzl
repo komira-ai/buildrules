@@ -117,7 +117,7 @@ _COMMON = {
     "crate_root": attrs.source(),
     "deps": attrs.list(attrs.dep(providers = [RustCrateInfo]), default = []),
     "edition": attrs.string(default = "2021"),
-    # The target platform's ISA level as rustc flags (rules/isa.bzl); the macros below set it.
+    # The target platform's ISA level as rustc flags, DEFAULT_X86_64_LEVEL's on a platform with none (rules/isa.bzl); the macros below set it.
     "isa_flags": attrs.list(attrs.string(), default = []),
     "rustc_flags": attrs.list(attrs.string(), default = []),
     "srcs": attrs.list(attrs.source()),

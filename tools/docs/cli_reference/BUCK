@@ -4,6 +4,7 @@
 # escape byte, 40 hex digits or an absolute path (src/reference.zig, src/scan.zig), finds the commands from the `Commands:` block of a clap
 # help when none are given (src/help.zig), and writes each command as a heading and a text fence (src/page.zig). fake_cli
 # (src/fake_cli.zig) is the program the tests run it on; it is not shipped.
+load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_test")
@@ -144,6 +145,8 @@ _CROSS = {
         imports = _SRCS,
         zig = _ZIG,
         target = triple,
+        # A release runs on any x86-64 machine, whatever level the farm compiles for (rules/isa.bzl).
+        x86_64_cpu = ZIG_X86_64_BASELINE,
         unit_tests = _UNIT_TESTS,
         visibility = ["PUBLIC"],
     )
