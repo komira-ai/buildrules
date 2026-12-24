@@ -5,6 +5,10 @@ const runner = @import("runner.zig");
 const labels = @import("labels");
 const t = std.testing;
 
+test "runner: the module answers to the name engine/modules.bzl lists it by" {
+    try t.expectEqualStrings("runner", runner.name());
+}
+
 /// A runner that keeps what it was handed and answers with fixed values, or fails every call with `fail`.
 const Fake = struct {
     verb: ?runner.Verb = null,

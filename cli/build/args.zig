@@ -3,10 +3,10 @@
 //! command line that is not one of the verb's is refused with a message (`Refusal`), the command's usage error.
 
 const std = @import("std");
-const client = @import("client");
+const runner = @import("runner");
 const Allocator = std.mem.Allocator;
 
-pub const Verb = client.runner.Verb;
+pub const Verb = runner.Verb;
 
 /// One `--config KEY=VALUE`, as written: the key before the first `=`, the value after it.
 pub const Config = struct { key: []const u8, value: []const u8 };

@@ -123,3 +123,42 @@ test "request: an allocation that fails is out of memory wherever it falls (defe
         break;
     }
 }
+
+test "request: a refusal whose message cannot be made is out of memory, for every refusal (defect: a failed allocation read as a refusal)" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const cases = [_]struct { verb: args.Verb = .build, argv: []const []const u8, rules: []const u8 = kit.rules_toml }{
+        .{ .argv = &.{"//a:b"}, .rules = "[cells\n" },
+        .{ .argv = &.{"//a:b"}, .rules = "[cells]\nsub = \"sub\"\n" },
+        .{ .argv = &.{ "//a:b", "--config", "jobs=1", "--config", "jobs=2" } },
+        .{ .argv = &.{ "//a:b", "--config", "frob=1" } },
+        .{ .argv = &.{ "//a:b", "--config", "jobs=many" } },
+        .{ .argv = &.{ "//a:b", "--platform", "//cfg/..." } },
+        .{ .argv = &.{"nope//a:b"} },
+        .{ .verb = .run, .argv = &.{"//pkg:"} },
+    };
+    for (cases) |c| {
+        var refusal: args.Refusal = .{};
+        const parsed = try args.parse(a, c.verb, c.argv, &refusal);
+        var first: request.Fault = .{};
+        try t.expectError(error.Refused, request.resolve(a, &parsed, c.rules, &first));
+        var index: usize = 0;
+        while (true) : (index += 1) {
+            defer kit.betweenRuns();
+            var scratch = std.heap.ArenaAllocator.init(t.allocator);
+            defer scratch.deinit();
+            var failing = t.FailingAllocator.init(scratch.allocator(), .{ .fail_index = index });
+            var fault: request.Fault = .{};
+            const got = request.resolve(failing.allocator(), &parsed, c.rules, &fault);
+            if (failing.has_induced_failure) {
+                try t.expectError(error.OutOfMemory, got);
+                continue;
+            }
+            try t.expectError(error.Refused, got);
+            try t.expectEqual(first.usage, fault.usage);
+            try t.expectEqualStrings(first.message, fault.message);
+            break;
+        }
+    }
+}

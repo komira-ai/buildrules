@@ -4,10 +4,9 @@
 //! its second, and so on until a run meets no failure: each run that meets one must end 1, out of memory, and the last must give what the
 //! first gave.
 const std = @import("std");
-const client = @import("client");
+const runner = @import("runner");
 const labels = @import("labels");
 const build_cmd = @import("build_cmd.zig");
-const runner = client.runner;
 const Allocator = std.mem.Allocator;
 const t = std.testing;
 

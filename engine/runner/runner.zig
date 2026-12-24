@@ -1,4 +1,4 @@
-//! The runner (engine/README.md, `client`): what the commands `build`, `test` and `run` of the `buildrules` command hand their targets to.
+//! The `runner` module of the build engine (engine/README.md): what the commands `build`, `test` and `run` of the `buildrules` command hand their targets to.
 //! A runner that builds here and one that sends each build to the farm both answer this interface, so a command is the same code for
 //! either. The command reads the command line and RULES.toml; the runner builds.
 //!
@@ -11,6 +11,11 @@ const events = @import("events");
 const labels = @import("labels");
 const rules_toml = @import("rules_toml");
 const Allocator = std.mem.Allocator;
+
+/// The module's name, as engine/modules.bzl and engine/README.md list it.
+pub fn name() []const u8 {
+    return "runner";
+}
 
 /// What the command line names to build: a target (with its sub-targets), or every target of a package or below a directory.
 pub const Pattern = labels.Pattern;

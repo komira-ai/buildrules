@@ -36,6 +36,31 @@ test "out: no output, two outputs of one name, or several for - are refused with
     try t.expectEqualStrings("--out dist: two outputs are named lib.a: x/lib.a and y/lib.a", message);
     try t.expectError(error.Refused, out.plan(a, "-", same[0..2], &message));
     try t.expectEqualStrings("--out -: the targets have 2 outputs, and - takes one file", message);
+    // Each refusal again with the allocator failing at each allocation in turn.
+    const refused = [_]struct { dest: []const u8, items: []const out.Item }{
+        .{ .dest = "dist", .items = &.{} },
+        .{ .dest = "dist", .items = &same },
+        .{ .dest = "-", .items = same[0..2] },
+    };
+    for (refused) |c| {
+        var first: []const u8 = "";
+        try t.expectError(error.Refused, out.plan(a, c.dest, c.items, &first));
+        var index: usize = 0;
+        while (true) : (index += 1) {
+            defer kit.betweenRuns();
+            var scratch = std.heap.ArenaAllocator.init(t.allocator);
+            defer scratch.deinit();
+            var failing = t.FailingAllocator.init(scratch.allocator(), .{ .fail_index = index });
+            const got = out.plan(failing.allocator(), c.dest, c.items, &message);
+            if (failing.has_induced_failure) {
+                try t.expectError(error.OutOfMemory, got);
+                continue;
+            }
+            try t.expectError(error.Refused, got);
+            try t.expectEqualStrings(first, message);
+            break;
+        }
+    }
     var none: [0]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&none);
     try t.expectError(error.OutOfMemory, out.plan(fba.allocator(), "dist", &.{}, &message));

@@ -3,12 +3,8 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through; the
-    # events (a target's status, the summary of jobs), labels (a pattern) and RULES.toml values (a config key's value) the runner speaks in.
+    # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through.
     deps = [
-        "//engine/events:events",
-        "//engine/labels:labels",
-        "//engine/rules_toml:rules_toml",
         "//engine/store:store",
         "//engine/tree:tree",
         "//graphstore:buck2_graph",
@@ -17,17 +13,13 @@ engine_module(
         "capture.zig",
         "digest_cache.zig",
         "ignore.zig",
-        "runner.zig",
     ],
     test_srcs = [
         "capture_test.zig",
         "digest_cache_test.zig",
         "ignore_test.zig",
         "kit_test.zig",
-        "runner_test.zig",
     ],
     # The scratch directory, outside the checkout, of the test of a name that is not UTF-8.
     test_deps = ["//tools/testkit:outside_scratch"],
-    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) hand their targets to a runner.
-    visibility = ["//cli/build:"],
 )

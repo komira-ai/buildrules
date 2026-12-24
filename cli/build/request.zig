@@ -3,11 +3,10 @@
 //! as its key's type. What comes out is the runner's request and the patterns to hand it.
 
 const std = @import("std");
-const client = @import("client");
+const runner = @import("runner");
 const labels = @import("labels");
 const rules_toml = @import("rules_toml");
 const args = @import("args.zig");
-const runner = client.runner;
 const Allocator = std.mem.Allocator;
 
 pub const Resolved = struct {

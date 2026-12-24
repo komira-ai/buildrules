@@ -3,7 +3,7 @@
 //! stops at the first pattern whose tests failed; `--json` lists the tests.
 const std = @import("std");
 const kit = @import("kit_test.zig");
-const client = @import("client");
+const runner = @import("runner");
 const t = std.testing;
 
 const suite = [_]kit.Answer{.{
@@ -44,7 +44,7 @@ test "test_verb: each test's line, the Tests line and the summary line say what 
         \\Jobs: 2 (cached: 1, ran: 1, failed: 0)
         \\
     , r.out);
-    try t.expectEqual(client.runner.Verb.@"test", h.fake.begun.?.verb);
+    try t.expectEqual(runner.Verb.@"test", h.fake.begun.?.verb);
 }
 
 test "test_verb: tests that passed or skipped are exit 0 (defect: a skipped test failing the request)" {

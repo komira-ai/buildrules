@@ -3,6 +3,7 @@
 //! not a digest and a count of targets the verb does not take are refused with their message.
 const std = @import("std");
 const args = @import("args.zig");
+const kit = @import("kit_test.zig");
 const t = std.testing;
 
 const digest_hex = "00ff0123456789abcdef00000000000000000000000000000000000000000a0b";
@@ -122,6 +123,10 @@ test "args: a command line the verb does not take is refused with its message (d
         try t.expectError(error.Usage, args.parse(a, c.verb, c.argv, &refusal));
         try t.expectEqualStrings(c.says, refusal.message);
     }
+    // Each refusal again with the allocator failing at each allocation in turn: a run that meets the failure is out of memory, the
+    // first that meets none is the refusal.
+    for (cases) |c| try refusedWhereverMemoryRunsOut(c.verb, c.argv, c.says);
+    try refusedWhereverMemoryRunsOut(.build, &.{ "//a:b", "--tree", "xyz" }, "--tree takes the SHA-256 digest of a tree, 64 lowercase hexadecimal digits, not xyz");
     // `--json` with an --out that is not standard output is a command line build takes.
     const p = try parse(a, .build, &.{ "//a:b", "--json", "--out", "dist" });
     try t.expect(p.json);
@@ -133,4 +138,23 @@ test "args: a refusal whose message cannot be made is out of memory, and so is a
     var refusal: args.Refusal = .{};
     try t.expectError(error.OutOfMemory, args.parse(fba.allocator(), .build, &.{"--frob"}, &refusal));
     try t.expectError(error.OutOfMemory, args.parse(fba.allocator(), .build, &.{"//a:b"}, &refusal));
+}
+
+fn refusedWhereverMemoryRunsOut(verb: args.Verb, argv: []const []const u8, says: []const u8) !void {
+    var index: usize = 0;
+    while (true) : (index += 1) {
+        defer kit.betweenRuns();
+        var scratch = std.heap.ArenaAllocator.init(t.allocator);
+        defer scratch.deinit();
+        var failing = t.FailingAllocator.init(scratch.allocator(), .{ .fail_index = index });
+        var refusal: args.Refusal = .{};
+        const got = args.parse(failing.allocator(), verb, argv, &refusal);
+        if (failing.has_induced_failure) {
+            try t.expectError(error.OutOfMemory, got);
+            continue;
+        }
+        try t.expectError(error.Usage, got);
+        try t.expectEqualStrings(says, refusal.message);
+        break;
+    }
 }

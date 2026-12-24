@@ -34,7 +34,7 @@ pub const Ctx = struct {
     err: *std.Io.Writer,
     runner: Runner = &spawn,
     execer: Execer = &execReal,
-    /// What `build`, `test` and `run` hand their targets to (engine/client/runner.zig); null: the binary's, which has none yet.
+    /// What `build`, `test` and `run` hand their targets to (engine/runner/runner.zig); null: the binary's, which has none yet.
     builder: ?build_cmd.Runner = null,
 
     pub fn say(self: *Ctx, comptime fmt: []const u8, args: anytype) void {

@@ -1,15 +1,14 @@
 //! `buildrules build`, `test` and `run`: the command line read (args.zig) and resolved against RULES.toml in the working directory
-//! (request.zig), each pattern handed to a runner (engine/client/runner.zig) in the order of the command line, a line printed for each
+//! (request.zig), each pattern handed to a runner (engine/runner/runner.zig) in the order of the command line, a line printed for each
 //! target and test, and the summary line `Jobs: N (cached: N, ran: N, failed: N)`; `--out` copies the outputs (out.zig), `--json` prints
 //! one JSON object instead of the lines, `--build-report` writes the runner's build report, and `run` runs the target's `RunInfo` with the
 //! arguments after `--`. There is no daemon: each command is one process, and what a build keeps between commands is in the runner's store.
 
 const std = @import("std");
-const client = @import("client");
 pub const args = @import("args.zig");
 pub const request = @import("request.zig");
 pub const out = @import("out.zig");
-pub const runner = client.runner;
+pub const runner = @import("runner");
 const Allocator = std.mem.Allocator;
 
 pub const Verb = runner.Verb;
@@ -148,11 +147,11 @@ fn noneBegin(_: *anyopaque, _: Allocator, _: *const runner.Request) anyerror![]c
     return error.NoRunner;
 }
 
-fn noneBuild(_: *anyopaque, _: Allocator, _: client.runner.Pattern) anyerror!runner.Batch {
+fn noneBuild(_: *anyopaque, _: Allocator, _: runner.Pattern) anyerror!runner.Batch {
     return error.NoRunner;
 }
 
-fn noneTest(_: *anyopaque, _: Allocator, _: client.runner.Pattern) anyerror!runner.Tested {
+fn noneTest(_: *anyopaque, _: Allocator, _: runner.Pattern) anyerror!runner.Tested {
     return error.NoRunner;
 }
 

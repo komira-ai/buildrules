@@ -95,7 +95,7 @@ test "build_cmd: run builds with the context's runner and starts the program thr
     try t.expectEqual(@as(usize, 2), spawned_len);
     try t.expectEqualStrings("buck-out/bin", spawned[0]);
     try t.expectEqualStrings("x", spawned[1]);
-    // `client`'s other calls, which this runner refuses, for the record of the test.
+    // the runner's other calls, which this runner refuses, for the record of the test.
     try t.expectError(error.NotHere, Runner.testPattern(&Runner.unused, h.a(), .{ .recursive = .{ .cell = "root", .path = "" } }));
     try t.expectError(error.NotHere, Runner.report(&Runner.unused, h.a()));
 }

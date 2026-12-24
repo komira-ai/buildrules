@@ -98,6 +98,8 @@ test "out_cmd: --out - writes the one output's bytes to standard output and the 
     try t.expectEqual(@as(u8, 0), r.code);
     try t.expectEqualStrings("the bytes\n", r.out);
     try t.expectEqualStrings("Request: req-1\nran root//a:x\nJobs: 1 (cached: 0, ran: 1, failed: 0)\n", r.err);
+    // The cases below fail before standard output is written, so streams that fail do not change their exit.
+    h.writers = true;
 
     try withTree(h);
     h.fake.answers = &tree_answer;
@@ -121,6 +123,8 @@ test "out_cmd: --out - writes the one output's bytes to standard output and the 
     const code = @import("build_cmd.zig").run(.{ .arena = h.a(), .dir = h.tmp.dir, .out = &out, .err = &err.writer, .runner = h.fake.runnerOf(), .spawn = h.spawner.spawnOf() }, .build, &.{ "//a:x", "--out", "-" });
     try t.expectEqual(@as(u8, 1), code);
     try t.expect(std.mem.startsWith(u8, err.written(), "buildrules: build: --out -: cannot write standard output\n"));
+    var both = std.Io.Writer.failing;
+    try t.expectEqual(@as(u8, 1), @import("build_cmd.zig").run(.{ .arena = h.a(), .dir = h.tmp.dir, .out = &out, .err = &both, .runner = h.fake.runnerOf(), .spawn = h.spawner.spawnOf() }, .build, &.{ "//a:x", "--out", "-" }));
 }
 
 test "out_cmd: --json prints one object with the request, each target's status and outputs, what --out copied and the jobs (defect: a field of the lines missing from the object)" {

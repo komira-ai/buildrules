@@ -5,8 +5,7 @@
 const std = @import("std");
 const build_cmd = @import("build_cmd.zig");
 const kit = @import("kit_test.zig");
-const client = @import("client");
-const runner = client.runner;
+const runner = @import("runner");
 const t = std.testing;
 
 const hex = "0123456789abcdef" ** 4;

@@ -1,5 +1,5 @@
 # The commands `build`, `test` and `run` of the `buildrules` command (build_cmd.zig says what they do): the command line read and resolved
-# against RULES.toml, each pattern handed to a runner (engine/client/runner.zig), the outputs copied for --out. A Zig module the CLI (cli/BUCK)
+# against RULES.toml, each pattern handed to a runner (engine/runner/runner.zig), the outputs copied for --out. A Zig module the CLI (cli/BUCK)
 # imports as `build_cmd`, tested against a fake runner as one build action, its coverage held to coverage_floor.txt.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
@@ -17,10 +17,10 @@ _SRCS = [
 
 # The runner interface, the summary of jobs a runner reports, the patterns and labels of the command line, and RULES.toml's config keys.
 _DEPS = [
-    "//engine/client:client",
     "//engine/events:events",
     "//engine/labels:labels",
     "//engine/rules_toml:rules_toml",
+    "//engine/runner:runner",
 ]
 
 # One test file per subject; build_cmd_test.zig imports them all, and kit_test.zig holds the fake runner and the harness they share.

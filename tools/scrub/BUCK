@@ -90,6 +90,7 @@ scrub_test(
     "//engine/regex:scrub_files",
     "//engine/rule:scrub_files",
     "//engine/rules_toml:scrub_files",
+    "//engine/runner:scrub_files",
     "//engine/sandbox:scrub_files",
     "//engine/select:scrub_files",
     "//engine/store:scrub_files",
