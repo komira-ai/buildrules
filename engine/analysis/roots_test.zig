@@ -98,3 +98,21 @@ test "roots: the cell root of a target of another cell is that cell's directory,
         \\["other//", ["./other"], ["."], ["../out/plain/o.txt"], ["out/plain/o.txt"], ["./other"], ["./.."], ["/r/other"], ["."]]
     );
 }
+
+test "roots: relative_to an output artifact writes the path from the artifact it is the output of" {
+    try expect(
+        \\    out = ctx.actions.declare_output("o.txt")
+        \\    ctx.actions.run(outputs = [out.as_output()])
+        \\
+    , "[get_args(cmd_args(src, relative_to = out.as_output())) == get_args(cmd_args(src, relative_to = out)), get_args(cmd_args(src, relative_to = out.as_output())) == get_args(cmd_args(src))]",
+        \\[True, False]
+    );
+}
+
+test "roots: a value that is no host value is neither a cell root nor the project root" {
+    const label = @import("label.zig");
+    try t.expect(label.CellRoot.fromValue(.{ .string = "cell//" }) == null);
+    try t.expect(!label.isProjectRoot(.{ .string = "StarlarkProjectRoot" }));
+    try t.expect(label.CellRoot.fromValue(label.projectRoot()) == null);
+    try t.expect(label.isProjectRoot(label.projectRoot()));
+}
