@@ -28,17 +28,19 @@ pub fn writeFile(_: *anyopaque, path: []const u8, bytes: []const u8) anyerror!vo
     try std.fs.cwd().writeFile(.{ .sub_path = path, .data = bytes });
 }
 
-/// The Linux sandbox whose program is the toolbox `toolbox` (a file) and whose runs each work in a directory below `scratch` (made when
-/// it is not there), both made absolute: the sandbox's runner changes its working directory. `error.NoUserNamespaces` when this machine
-/// does not let an unprivileged process make a user namespace (linux_sandbox.zig's `userNamespaces`).
+/// The Linux sandbox whose program is the toolbox `toolbox` (a file) and whose runs each work in a directory below `scratch`, both made
+/// absolute: the sandbox's runner changes its working directory. `scratch` is made first, when it is not there, whatever comes after: it
+/// is a declared output of the run (tools/buck2_cases/defs.bzl), which each run leaves as it found it (it removes only its own directory
+/// below). `error.NoUserNamespaces` when this machine does not let an unprivileged process make a user namespace (linux_sandbox.zig's
+/// `userNamespaces`).
 pub fn linux(_: *anyopaque, a: Allocator, toolbox: []const u8, scratch: []const u8) anyerror!testdata.build.Opener {
     return linuxWith(a, toolbox, scratch, linux_sandbox.userNamespaces);
 }
 
 /// `linux` with `namespaces` saying whether the machine lets an unprivileged process make a user namespace.
 pub fn linuxWith(a: Allocator, toolbox: []const u8, scratch: []const u8, namespaces: *const fn () bool) anyerror!testdata.build.Opener {
-    if (!namespaces()) return error.NoUserNamespaces;
     try std.fs.cwd().makePath(scratch);
+    if (!namespaces()) return error.NoUserNamespaces;
     const l = try a.create(linux_sandbox.Linux);
     l.* = .{ .toolbox = try std.fs.cwd().realpathAlloc(a, toolbox), .scratch = try std.fs.cwd().realpathAlloc(a, scratch) };
     return l.opener();

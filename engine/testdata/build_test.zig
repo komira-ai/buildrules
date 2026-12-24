@@ -260,17 +260,17 @@ test "build: a pattern, a platform or a target that is none, and a recursive pat
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const cases = [_]struct { argv: []const []const u8, starts: []const u8 }{
+    // `whole`: the refusal is the whole error stream.
+    const cases = [_]struct { argv: []const []const u8, starts: []const u8, whole: bool = false }{
         .{ .argv = &.{"//ok:a:b"}, .starts = "Error parsing target pattern `//ok:a:b`: " },
         .{ .argv = &.{"//..."}, .starts = "build: the recursive pattern `//...` is not taken: give a target or a package\n" },
         .{ .argv = &.{ "//ok:w", "--target-platforms", "//cfg:a:b" }, .starts = "--target-platforms `//cfg:a:b`: " },
-        .{ .argv = &.{"//ok:nope"}, .starts = "" },
+        .{ .argv = &.{"//ok:nope"}, .starts = "Unknown target `nope` from package `root//ok`.\n", .whole = true },
     };
     for (cases) |c| {
         const r = try built(a, &.{}, c.argv, engine.fake_opener);
         try t.expectEqual(build.exit_fail, r.code);
-        try t.expectStringStartsWith(r.err, c.starts);
-        try t.expect(r.err.len != 0);
+        if (c.whole) try t.expectEqualStrings(c.starts, r.err) else try t.expectStringStartsWith(r.err, c.starts);
     }
 }
 

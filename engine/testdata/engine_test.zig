@@ -1,5 +1,5 @@
 //! Buck2's command as the engine's: `targets` with `--json` once (`--json-lines` dropped), `cquery`, `ctargets` and `uquery` (`query` too)
-//! as written, `build` as the engine's `build` (`analyze --build`) and `audit providers` as `analyze`, every other argument as written, every other verb
+//! as written, `build` as the harness's build (build.zig) and `audit providers` as `analyze`, every other argument as written, every other verb
 //! refused; and the real engine run over a tree.
 
 const std = @import("std");
@@ -73,7 +73,7 @@ test "a verb the engine has no command for over a tree is refused, naming it; so
     try t.expectEqualStrings("the engine has no `analyze` over a tree: Buck2 has no such command", (try engine.translate(a, &.{ "analyze", "//:" })).refused);
 }
 
-test "build is the engine's build (analyze --build), and audit providers its analyze, each other argument as written" {
+test "build is the harness's build (build.zig), and audit providers the engine's analyze, each other argument as written" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();

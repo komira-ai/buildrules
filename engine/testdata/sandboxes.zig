@@ -39,8 +39,9 @@ pub const Item = struct {
 
 /// Gives each thing of the declared input `in` to `visit`, a directory before its entries, its entries by name; bytes and folder
 /// records read from `s`. A blob or a folder record the store does not hold is `error.InputMissing`: the executor checked the inputs
-/// in the store before it asked the sandbox.
-pub fn layout(a: Allocator, s: ObjectStore, in: executor.Input, ctx: anytype, comptime visit: fn (@TypeOf(ctx), Item) anyerror!void) anyerror!void {
+/// in the store before it asked the sandbox. `visit` is given `ctx` back; one function for every visitor, so its every error arm is one
+/// block, whichever sandbox reaches it.
+pub fn layout(a: Allocator, s: ObjectStore, in: executor.Input, ctx: *anyopaque, visit: Visit) anyerror!void {
     switch (in.what) {
         .file => |b| try visit(ctx, .{ .path = in.path, .what = .{ .file = .{ .bytes = try blob(a, s, b), .mode = in.mode } } }),
         .symlink => |text| try visit(ctx, .{ .path = in.path, .what = .{ .symlink = text } }),
@@ -48,7 +49,10 @@ pub fn layout(a: Allocator, s: ObjectStore, in: executor.Input, ctx: anytype, co
     }
 }
 
-fn folder(a: Allocator, s: ObjectStore, path: []const u8, mode: u12, d: tstr.Digest, ctx: anytype, comptime visit: fn (@TypeOf(ctx), Item) anyerror!void) anyerror!void {
+/// What `layout` gives each thing to.
+pub const Visit = *const fn (ctx: *anyopaque, it: Item) anyerror!void;
+
+fn folder(a: Allocator, s: ObjectStore, path: []const u8, mode: u12, d: tstr.Digest, ctx: *anyopaque, visit: Visit) anyerror!void {
     try visit(ctx, .{ .path = path, .what = .{ .directory = mode } });
     const key = tstr.keyOf(d);
     const bytes = s.get(a, &key) catch |e| return if (e == error.NotFound) error.InputMissing else e;
@@ -287,7 +291,8 @@ pub const Fake = struct {
         return .{ .status = .{ .exited = ran.code }, .stdout = ran.stdout, .stderr = ran.stderr, .outputs = outputs };
     }
 
-    fn putItem(m: *MemFs, it: Item) anyerror!void {
+    fn putItem(ctx: *anyopaque, it: Item) anyerror!void {
+        const m: *MemFs = @ptrCast(@alignCast(ctx));
         try m.put(it.path, switch (it.what) {
             .file => |x| .{ .file = x },
             .directory => |mode| .{ .directory = mode },

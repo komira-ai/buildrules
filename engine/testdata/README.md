@@ -149,7 +149,7 @@ comment describes its columns. An error names the table and the line.
   - `console-only`: the test is about Buck2's console output.
   - `rage/log-only`: the test reads Buck2's event log (`log show`, recorded events).
   - `later:WORK`: the first thing in the test that the engine cannot do yet is the later work WORK, one of `audit`, `buckconfig`, `build`,
-    `configurations`, `host-programs`, `load-data`, `package-visibility`, `query`, `sub-packages` and `targets` (tables.zig's `Later` says what
+    `configurations`, `download`, `host-programs`, `load-data`, `package-visibility`, `query`, `sub-packages` and `targets` (tables.zig's `Later` says what
     each covers).
 
   The why says that first thing in words.

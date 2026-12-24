@@ -134,7 +134,8 @@ const Seen = struct {
     a: Allocator,
     items: std.ArrayList(sandboxes.Item) = .empty,
 
-    fn visit(s: *Seen, it: sandboxes.Item) anyerror!void {
+    fn visit(ctx: *anyopaque, it: sandboxes.Item) anyerror!void {
+        const s: *Seen = @ptrCast(@alignCast(ctx));
         try s.items.append(s.a, it);
     }
 };
@@ -258,7 +259,8 @@ const Stopping = struct {
     stop: usize,
     seen: usize = 0,
 
-    fn visit(s: *Stopping, _: sandboxes.Item) anyerror!void {
+    fn visit(ctx: *anyopaque, _: sandboxes.Item) anyerror!void {
+        const s: *Stopping = @ptrCast(@alignCast(ctx));
         defer s.seen += 1;
         if (s.seen == s.stop) return error.Stopped;
     }
@@ -322,4 +324,47 @@ test "the fake sandbox: under each allocation's failure in turn a run is out of 
         try t.expect(got.outputs[2] == .missing);
         break;
     } else return error.TestNeverHadMemoryEnough;
+}
+
+test "MemFs: each operation gives the error of the path it was given, a link loop, a file on the way, a directory where a file goes and back, nothing at all, and only the last is the operation's own (defect: an error of the path taken for an answer)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: MemFs = .{ .a = a };
+    try m.makePath("/p");
+    try m.put("/p/f", .{ .file = .{ .bytes = "f", .mode = 0o644 } });
+    // A link to itself, relative to its directory: followed past the limit.
+    try m.put("/p/loop", .{ .symlink = "loop" });
+    const fs = m.files();
+
+    try t.expectError(error.SymLinkLoop, m.resolve(a, "/p/loop", true));
+    try t.expectError(error.SymLinkLoop, m.get(a, "/p/loop/x"));
+    try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/nope/x"));
+    try t.expectError(error.NotDir, m.put("/p/f/x", .{ .file = .{ .bytes = "", .mode = 0o644 } }));
+    try t.expectError(error.NotFound, m.put("/q/x", .{ .file = .{ .bytes = "", .mode = 0o644 } }));
+    try t.expectError(error.IsDir, m.put("/p", .{ .file = .{ .bytes = "", .mode = 0o644 } }));
+    try t.expectError(error.NotDir, m.put("/p/f", .{ .directory = 0o755 }));
+    try t.expectError(error.NotDir, m.makePath("/p/f/g"));
+
+    try t.expectError(error.NotFound, fs.vtable.read(fs.ctx, a, "/p/f/x"));
+    try t.expectError(error.SymLinkLoop, fs.vtable.read(fs.ctx, a, "/p/loop"));
+    try t.expectError(error.NotFound, fs.vtable.read(fs.ctx, a, "/p/none"));
+    try t.expectError(error.IsDir, fs.vtable.read(fs.ctx, a, "/p"));
+
+    try t.expectError(error.SymLinkLoop, fs.vtable.write(fs.ctx, "/p/loop", .{ .bytes = "", .mode = 0o644 }));
+    try t.expectError(error.IsDir, fs.vtable.write(fs.ctx, "/p", .{ .bytes = "", .mode = 0o644 }));
+    try t.expectError(error.NotDir, fs.vtable.makePath(fs.ctx, "/p/f/g"));
+
+    try t.expectError(error.SymLinkLoop, fs.vtable.symlink(fs.ctx, "/p/loop/x", "t"));
+    try t.expectError(error.PathAlreadyExists, fs.vtable.symlink(fs.ctx, "/p/f", "t"));
+    try t.expectError(error.NotFound, fs.vtable.symlink(fs.ctx, "/q/x", "t"));
+
+    try t.expectError(error.SymLinkLoop, m.produced(a, "/p/loop/x"));
+    try t.expect(try m.produced(a, "/p/f/x") == .missing);
+
+    try t.expectError(error.SymLinkLoop, fs.vtable.unlink(fs.ctx, "/p/loop/x"));
+    try t.expectError(error.NotFound, fs.vtable.unlink(fs.ctx, "/p/none"));
+    try t.expectError(error.NotLink, fs.vtable.unlink(fs.ctx, "/p/f"));
+    try fs.vtable.unlink(fs.ctx, "/p/loop");
+    try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/p/loop"));
 }

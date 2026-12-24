@@ -113,7 +113,7 @@ pub const Later = enum {
     buckconfig,
     /// What the harness's build (build.zig: the engine's target jobs, executor and sandbox) does not do: a flag or a pattern of `buck2
     /// build` it does not take (`-c`, `--show-output`, `--out`, `--build-report`, a recursive pattern, a sub-target, ...), the build
-    /// report, an action kind or a field the executor does not run (a remote-only or local-only executor, a download, a cache probe),
+    /// report, an action kind or a field the executor does not run (a remote-only or local-only executor, a cache probe),
     /// a configuration the target job cannot build a target in, a provider value its store cannot keep, a global or a check of analysis
     /// the target job lacks for anon targets (`PromiseArtifact`, the checks of an anon rule's attributes, a promise resolved in a
     /// dependency's analysis), `run`, `test`, `install`, `clean`, `bxl`, `expand-external-cell` and `aquery`.
@@ -124,6 +124,9 @@ pub const Later = enum {
     /// transition adds, and the checks Buck2 makes of what a transition gives; a transition function read with the analysis natives, whose
     /// `PlatformInfo` is not the one engine/config gives it.
     configurations,
+    /// A `download_file` action: the target job refuses one, for it gives the executor no fetcher (engine/fetch has one, which the
+    /// target job does not run yet), nor does the harness give it a network.
+    download,
     /// A program of the host an action runs (`fbpython`, `python3`, `sh`, `bash`, `echo`, ...): Buck2 runs an action's command on the
     /// host, the engine's sandbox has only its declared inputs and the harness's toolbox (toolbox.zig: `cp`, `true`, `false`).
     @"host-programs",

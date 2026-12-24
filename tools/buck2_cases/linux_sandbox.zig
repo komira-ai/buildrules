@@ -33,6 +33,8 @@ pub const Linux = struct {
     scratch: []const u8,
     runs: usize = 0,
     os: sandbox.os.Os = sandbox.os.kernel,
+    /// What runs a spec: engine/sandbox's `linux.run`; a unit test gives one of its own, which runs no process.
+    runner: *const @TypeOf(sandbox.linux.run) = &sandbox.linux.run,
     /// The last run's diagnostic, when `linux.run` failed.
     diag: sandbox.linux.Diagnostic = .none,
 
@@ -67,7 +69,7 @@ const Over = struct {
             if (in.what == .symlink) continue;
             const at = try std.fs.path.join(a, &.{ in_dir, in.path });
             if (std.fs.path.dirname(at)) |d| try std.fs.cwd().makePath(d);
-            try sandboxes.layout(a, o.store, .{ .path = at, .mode = in.mode, .what = in.what }, a, write);
+            try sandboxes.layout(a, o.store, .{ .path = at, .mode = in.mode, .what = in.what }, o, write);
             try inputs.append(a, .{
                 .path = try std.mem.concat(a, u8, &.{ toolbox.inputs_dir, "/", in.path }),
                 .source = at,
@@ -96,7 +98,7 @@ const Over = struct {
             .cwd = testdata.build.project_root,
             .timeout_ns = if (req.timeout_seconds) |t| @as(u64, t) * std.time.ns_per_s else null,
         };
-        const r = sandbox.linux.run(l.os, a, s, &l.diag) catch |e| {
+        const r = l.runner(l.os, a, s, &l.diag) catch |e| {
             // The executor gives the build the error alone: what failed is written here, beside the report.
             std.debug.print("buck2_cases: the Linux sandbox failed: {s} {any}\n", .{ @errorName(e), l.diag });
             return e;
@@ -125,25 +127,40 @@ pub fn status(s: spec.Status) executor.Status {
 }
 
 /// Whether this machine lets an unprivileged process make a user namespace and write "deny" to its setgroups, the first thing the
-/// sandbox's init does. Asked in a forked child, which makes the namespace and exits; this process is left as it was.
+/// sandbox's init does.
 pub fn userNamespaces() bool {
-    const linux = std.os.linux;
-    const pid = linux.fork();
+    return userNamespacesOn(sandbox.os.kernel);
+}
+
+/// `userNamespaces` over `os`: asked in a forked child (`probe`), which makes the namespace and exits with what it found; this process is
+/// left as it was. A fake `os` whose fork answers 0 runs the child's part in the calling process, and its exit returns.
+pub fn userNamespacesOn(os: sandbox.os.Os) bool {
+    const sys = sandbox.os;
+    var args = sys.CloneArgs{ .exit_signal = std.os.linux.SIG.CHLD };
+    const pid = sys.clone3(os, &args);
     if (pid == 0) {
-        if (linux.E.init(linux.unshare(linux.CLONE.NEWUSER)) != .SUCCESS) linux.exit_group(1);
-        const fd = linux.open("/proc/self/setgroups", .{ .ACCMODE = .WRONLY }, 0);
-        if (linux.E.init(fd) != .SUCCESS) linux.exit_group(2);
-        if (linux.write(@intCast(fd), "deny", 4) != 4) linux.exit_group(3);
-        linux.exit_group(0);
+        sys.exitGroup(os, probe(os));
+        return false;
     }
-    if (linux.E.init(pid) != .SUCCESS) return false;
+    if (sys.failed(pid)) return false;
     var waited: u32 = 0;
-    _ = linux.waitpid(@intCast(pid), &waited, 0);
-    return linux.W.IFEXITED(waited) and linux.W.EXITSTATUS(waited) == 0;
+    if (sys.failed(sys.wait4(os, @intCast(pid), &waited))) return false;
+    return std.os.linux.W.IFEXITED(waited) and std.os.linux.W.EXITSTATUS(waited) == 0;
+}
+
+/// The child's part of `userNamespacesOn`: 0 when it made a user namespace and wrote "deny" to its setgroups; else the step that failed,
+/// 1 the namespace, 2 the open, 3 the write.
+pub fn probe(os: sandbox.os.Os) u8 {
+    const sys = sandbox.os;
+    if (sys.failed(os.call(os.ctx, .unshare, .{ std.os.linux.CLONE.NEWUSER, 0, 0, 0, 0, 0 }))) return 1;
+    const fd = sys.openat(os, sys.AT_FDCWD, "/proc/self/setgroups", .{ .ACCMODE = .WRONLY }, 0);
+    if (sys.failed(fd)) return 2;
+    if (sys.write(os, @intCast(fd), "deny") != 4) return 3;
+    return 0;
 }
 
 /// Writes one thing of an input below the run's `in` directory.
-fn write(_: Allocator, it: sandboxes.Item) anyerror!void {
+fn write(_: *anyopaque, it: sandboxes.Item) anyerror!void {
     switch (it.what) {
         .file => |f| try std.fs.cwd().writeFile(.{ .sub_path = it.path, .data = f.bytes, .flags = .{ .mode = f.mode } }),
         .directory => try std.fs.cwd().makePath(it.path),
