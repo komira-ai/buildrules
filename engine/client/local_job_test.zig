@@ -511,8 +511,9 @@ const Sweep = struct {
     patterns: []const labels.Pattern,
     verb: runner.Verb = .build,
 
-    /// One whole request over `store`, its results allocated from `a`, `gpa` what the runner keeps.
-    fn run(w: Sweep, a: Allocator, gpa: Allocator, store: graph.ObjectStore) !void {
+    /// One whole request over `store`, its results allocated from `a`, `gpa` what the runner keeps; whether a target or a test failed
+    /// with a message that names running out of memory.
+    fn run(w: Sweep, a: Allocator, gpa: Allocator, store: graph.ObjectStore) !bool {
         var scratch = arena();
         defer scratch.deinit();
         var s: kit.Setup = undefined;
@@ -522,15 +523,33 @@ const Sweep = struct {
         rq.jobs = w.jobs;
         const r = s.rn();
         _ = try r.begin(a, &rq);
+        var named = false;
         for (w.patterns) |p| {
             if (w.verb == .@"test") {
-                _ = try r.testPattern(a, p);
-            } else _ = try r.build(a, p);
+                const tested = try r.testPattern(a, p);
+                if (namesOutOfMemory(tested.batch)) named = true;
+                for (tested.tests) |x| {
+                    if (std.mem.indexOf(u8, x.message, out_of_memory) != null) named = true;
+                }
+            } else {
+                const built = try r.build(a, p);
+                if (namesOutOfMemory(built)) named = true;
+            }
         }
         try r.end(a);
         _ = try r.report(a);
+        return named;
     }
 };
+
+/// How the evaluation of a package names a failed allocation: engine/rule's package evaluation renders it as the package's failure
+/// (engine/rule/package_test.zig's allocation sweep holds that), which the runner gives as a failed target.
+const out_of_memory = "out of memory";
+
+fn namesOutOfMemory(b: runner.Batch) bool {
+    for (b.targets) |x| if (std.mem.indexOf(u8, x.message, out_of_memory) != null) return true;
+    return false;
+}
 
 fn storeFails(w: Sweep) !void {
     var n: usize = 0;
@@ -540,7 +559,7 @@ fn storeFails(w: Sweep) !void {
         defer ar.deinit();
         var m: kit.MemStore = .{ .a = ar.allocator() };
         m.fail_at = n;
-        w.run(ar.allocator(), t.allocator, m.store()) catch |e| {
+        _ = w.run(ar.allocator(), t.allocator, m.store()) catch |e| {
             try t.expectEqual(error.Transport, e);
             continue;
         };
@@ -549,10 +568,11 @@ fn storeFails(w: Sweep) !void {
     }
 }
 
-/// Fails when the request ended well although the allocation `index` failed, printing where that allocation was made: the call that
-/// swallowed its out-of-memory is on that stack.
-fn expectNotSwallowed(failing: *t.FailingAllocator, index: usize) !void {
-    if (!failing.has_induced_failure) return;
+/// Whether the request ended with no allocation failed. Fails when the allocation `index` failed and no result names it, printing where
+/// that allocation was made: the call that swallowed its out-of-memory is on that stack.
+fn endedWithAll(failing: *t.FailingAllocator, index: usize, named: bool) !bool {
+    if (!failing.has_induced_failure) return true;
+    if (named) return false;
     std.debug.print("allocation {d} failed and the request still ended well; it was made at:\n", .{index});
     std.debug.dumpStackTrace(failing.getStackTrace());
     return error.TestUnexpectedResult;
@@ -566,13 +586,12 @@ fn runnerAllocationFails(w: Sweep) !void {
         defer ar.deinit();
         var m: kit.MemStore = .{ .a = ar.allocator() };
         var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = index });
-        w.run(ar.allocator(), failing.allocator(), m.store()) catch |e| {
+        const named = w.run(ar.allocator(), failing.allocator(), m.store()) catch |e| {
             try t.expectEqual(error.OutOfMemory, e);
             try t.expect(failing.has_induced_failure);
             continue;
         };
-        try expectNotSwallowed(&failing, index);
-        return;
+        if (try endedWithAll(&failing, index, named)) return;
     }
 }
 
@@ -584,13 +603,12 @@ fn resultAllocationFails(w: Sweep) !void {
         defer ar.deinit();
         var m: kit.MemStore = .{ .a = ar.allocator() };
         var failing = t.FailingAllocator.init(ar.allocator(), .{ .fail_index = index });
-        w.run(failing.allocator(), t.allocator, m.store()) catch |e| {
+        const named = w.run(failing.allocator(), t.allocator, m.store()) catch |e| {
             try t.expectEqual(error.OutOfMemory, e);
             try t.expect(failing.has_induced_failure);
             continue;
         };
-        try expectNotSwallowed(&failing, index);
-        return;
+        if (try endedWithAll(&failing, index, named)) return;
     }
 }
 
@@ -608,7 +626,7 @@ test "local runner: every store call that fails is the request's error, unchange
     try storeFails(.{ .co = co, .jobs = 1, .patterns = &tests, .verb = .@"test" });
 }
 
-test "local runner: every allocation that fails is out of memory, and the runner frees what it kept (defect: an allocation failure swallowed, or a leak on the way out)" {
+test "local runner: every allocation that fails is out of memory or a result that names it, and the runner frees what it kept (defect: an allocation failure swallowed, or a leak on the way out)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
