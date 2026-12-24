@@ -709,13 +709,19 @@ const Run = struct {
             .cpuMillis = try std.fmt.allocPrint(a, "{d}", .{@as(u64, cores) * 1000}),
             .memoryBytes = try std.fmt.allocPrint(a, "{d}", .{@as(u64, cores) * c.memory_per_core}),
         } else null;
+        // The hosts the job may run on, by the gateway's names, in this order.
+        var constraints: std.json.ArrayHashMap([]const u8) = .{};
+        try constraints.map.ensureTotalCapacity(a, 3);
+        constraints.map.putAssumeCapacity("os", c.system);
+        constraints.map.putAssumeCapacity("arch", c.arch);
+        if (c.isa_level) |isa| constraints.map.putAssumeCapacity("isaLevel", isa);
         const body: Spec = .{
             .jobId = p.id,
             .image = c.image,
             .command = c.program,
             .args = args,
             .needs = needs,
-            .constraints = .{ .os = c.system, .arch = c.arch, .isaLevel = c.isa_level },
+            .constraints = constraints,
             .wallLimitSeconds = try std.fmt.allocPrint(a, "{d}", .{c.wall_seconds}),
             .historyKey = try std.fmt.allocPrint(a, "{s} job-build", .{label}),
             .mounts = mounts[0..if (c.store_host == null) 1 else 2],
@@ -733,7 +739,8 @@ const Spec = struct {
     /// Cores and memory, when the target's weight gives them; with none the farm sizes the job by `historyKey`. Numbers of 64 bits are
     /// strings in the gateway's JSON.
     needs: ?Needs,
-    constraints: struct { os: []const u8, arch: []const u8, isaLevel: ?[]const u8 },
+    /// The operating system, `arch` and the ISA level at least (left out when the config names none).
+    constraints: std.json.ArrayHashMap([]const u8),
     wallLimitSeconds: []const u8,
     labels: struct { class: []const u8 = "target" } = .{},
     historyKey: []const u8,
