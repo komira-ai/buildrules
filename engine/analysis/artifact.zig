@@ -303,13 +303,17 @@ pub fn withAssociated(a: Allocator, x: *const Artifact, associated: []const *con
     y.associated = associated;
     y.ident = "";
     if (associated.len != 0) {
-        var all: std.ArrayList(u8) = .empty;
-        try all.appendSlice(a, x.key);
+        var n = x.key.len;
+        for (associated) |z| n += 1 + z.key.len;
+        const all = try a.alloc(u8, n);
+        var at = x.key.len;
+        @memcpy(all[0..at], x.key);
         for (associated) |z| {
-            try all.append(a, 1);
-            try all.appendSlice(a, z.key);
+            all[at] = 1;
+            @memcpy(all[at + 1 ..][0..z.key.len], z.key);
+            at += 1 + z.key.len;
         }
-        y.ident = all.items;
+        y.ident = all;
     }
     return y;
 }

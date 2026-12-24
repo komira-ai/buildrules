@@ -197,3 +197,26 @@ test "nodes: a forward node is the rule type `forward` with the attribute `actua
     };
     try kit.sweepAll(Run{ .f = &f }, Run.run);
 }
+
+test "nodes: a tests attribute holds the labels in it, and a value that is no label or list of them names none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.rich_files);
+    defer f.deinit();
+    const c = try f.node("//pkg:t");
+    const at = c.node.rule.index("tests").?;
+    const label = c.get("tests").?.list[0];
+    const values = try a.dupe(NV, c.values);
+    var changed = c.*;
+    changed.values = values;
+    // A string among the labels of the list is passed over.
+    values[at] = .{ .list = try a.dupe(NV, &.{ .{ .string = "s" }, label }) };
+    const mixed = try cquery.nodes.convert(a, &changed);
+    try t.expectEqualStrings("root//pkg:tst ({L})", try f.plain(try ids(a, mixed.tests)));
+    // A value that is neither a label nor a list names no test.
+    values[at] = .{ .string = "s" };
+    const none = try cquery.nodes.convert(a, &changed);
+    try t.expectEqual(@as(usize, 0), none.tests.len);
+}

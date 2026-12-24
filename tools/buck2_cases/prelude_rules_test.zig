@@ -279,3 +279,30 @@ test "each allocation refused in turn fails the program, and with none refused i
     }
     try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "buck2 stand-in\nalpha\n");
 }
+
+fn noProbe(d: std.fs.Dir) !void {
+    try d.deleteFile("probe.star");
+}
+fn releaseFileIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/buck2");
+}
+fn buckconfigIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/project/.buckconfig");
+}
+fn buckrootIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/project/.buckroot");
+}
+fn trustStoreCopyIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/roots.pem");
+}
+
+test "a missing build file is refused, naming it, at every allocation" {
+    try refused(null, noProbe, null, "prelude_rules: cannot read {s}: FileNotFound\n", "probe.star");
+}
+
+test "an unpacked release, a .buckconfig, a .buckroot and a trust store copy that cannot be written are each refused, naming the path, at every allocation" {
+    try refused(null, releaseFileIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/buck2");
+    try refused(null, buckconfigIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/project/.buckconfig");
+    try refused(null, buckrootIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/project/.buckroot");
+    try refused(null, trustStoreCopyIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/roots.pem");
+}

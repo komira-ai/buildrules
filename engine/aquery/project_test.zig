@@ -87,7 +87,7 @@ const repository = [_][2][]const u8{
     .{ "prelude/prelude.bzl", prelude_bzl },
     .{ "defs.bzl", defs_bzl },
     .{ "cfg/RULES", "constraint_setting(name = \"os\")\nconstraint_value(name = \"linux_os\", constraint_setting = \":os\")\nconstraint_value(name = \"exec_os\", constraint_setting = \":os\")\nplatform(name = \"linux\", constraint_values = [\":linux_os\"])\nplatform(name = \"exec\", constraint_values = [\":exec_os\"])\n" },
-    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\", \"fwd\", \"gen\", \"proj\")\ngen(name = \"g\")\nfwd(name = \"fw\", dep = \":g\")\nproj(name = \"pj\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\n" },
+    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\", \"fwd\", \"gen\", \"proj\")\ngen(name = \"g\")\nfwd(name = \"fw\", dep = \":g\")\nproj(name = \"pj\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\nfiles(name = \"v\", deps = [\":g\"])\n" },
     .{ "pkg/a.txt", "a" },
     .{ "other_dir/RULES", "load(\"@root//:defs.bzl\", \"files\")\nfiles(name = \"y\", srcs = [\"c.txt\"], visibility = [\"PUBLIC\"])\n" },
     .{ "other_dir/c.txt", "c" },
@@ -183,6 +183,10 @@ test "project: an action that produced a default output of its own target is lis
 
 test "project: a default output that is a projection of an output lists no action for it, only the target's own" {
     try expect("root//pkg:pj", "linux", &.{ "root//pkg:pj (root//cfg:linux#", ")\nwrite out/root/pkg/pj__", "/p.txt: p\n" });
+}
+
+test "project: a command line that names an output of a dependency gives its path below the project's root" {
+    try expect("root//pkg:v", "linux", &.{ "root//pkg:v (root//cfg:linux#", ")\nwrite out/root/pkg/v__", "/o.txt: out/root/pkg/g__", "/g.txt\n" });
 }
 
 test "project: a platform is a name of RULES.toml's [platforms] or a label, and a target is given as `root//` or `//`" {

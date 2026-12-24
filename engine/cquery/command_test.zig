@@ -302,3 +302,19 @@ test "cquery: two recursive patterns in one query walk the repository once and n
     try kit.expectSwept(&fs, &.{ "set(//pkg/... //pkg/sub/...)", on_linux }, "exit 0\nout:\nroot//pkg:a ({L})\nroot//pkg/sub:s ({L})\nerr:\n");
     try kit.expectRun(&fs, &.{ "set(//pkg/sub:s)", "--target-universe=//pkg/...,//pkg/sub/...", on_linux }, "exit 0\nout:\nroot//pkg/sub:s ({L})\nerr:\n");
 }
+
+test "cquery: a tree that runs out of memory reading RULES.toml, statting the directory of a recursive pattern or listing the repository ends the command with error.OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = files(select_build);
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    for ([_]kit.Faulty.Op{ .read, .stat, .list }) |op| {
+        var faulty: kit.Faulty = .{ .inner = repo.mem.tree(), .fails = op };
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        try t.expectError(error.OutOfMemory, kit.runTree(a, faulty.asTree(), &out.writer, &err.writer, &.{ "set(//pkg/...)", on_linux }));
+        try t.expectEqualStrings("", out.written());
+        try t.expectEqualStrings("", err.written());
+    }
+}

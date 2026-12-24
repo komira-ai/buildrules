@@ -361,6 +361,17 @@ test "a failing run for a platform, a --fails pattern that loads, a failure with
     try refusedEverywhere(null, noProject, null, &.{}, false, "prelude_actions: cannot read the project <path>: FileNotFound\n", "project");
     try refusedEverywhere(null, projectHoldsALink, null, &.{}, false, "prelude_actions: cannot copy link of the project <path>: a sym_link is neither a file nor a directory\n", "project");
     try refusedEverywhere(null, workIsAFile, null, &.{}, false, "prelude_actions: cannot make the directory <path>: NotDir\n", "work/project");
+    try refusedEverywhere(null, directoryIsAFile, null, &.{}, false, "prelude_actions: cannot copy pkg into <path>: ", "work/project");
+    try refusedEverywhere(null, fileIsADirectory, null, &.{}, false, "prelude_actions: cannot copy BUCK.fixture into <path>: ", "work/project");
+}
+
+test "a --fails without a value is refused at every allocation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a);
+    defer x.tmp.cleanup();
+    try argvFailsAtEveryAllocation(try std.mem.concat(a, []const u8, &.{ try x.args(a, "work", &.{}), &.{"--fails"} }));
 }
 
 test "the time Buck2 puts before a line is taken off only when the line starts with a bracket and holds the closing bracket and a blank" {
@@ -369,4 +380,24 @@ test "the time Buck2 puts before a line is taken off only when the line starts w
     try t.expectEqualStrings("RULE a", without_time("RULE a"));
     try t.expectEqualStrings("[no end", without_time("[no end"));
     try t.expectEqualStrings("", without_time(""));
+}
+
+fn releaseFileIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/buck2");
+}
+fn buckconfigIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/project/.buckconfig");
+}
+fn buckrootIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/project/.buckroot");
+}
+fn trustStoreCopyIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/roots.pem");
+}
+
+test "an unpacked release, a .buckconfig, a .buckroot and a trust store copy that cannot be written are each refused, naming the path, at every allocation" {
+    try refusedEverywhere(null, releaseFileIsADirectory, null, &.{}, false, "prelude_actions: cannot write <path>: IsDir\n", "work/buck2");
+    try refusedEverywhere(null, buckconfigIsADirectory, null, &.{}, false, "prelude_actions: cannot write <path>: IsDir\n", "work/project/.buckconfig");
+    try refusedEverywhere(null, buckrootIsADirectory, null, &.{}, false, "prelude_actions: cannot write <path>: IsDir\n", "work/project/.buckroot");
+    try refusedEverywhere(null, trustStoreCopyIsADirectory, null, &.{}, false, "prelude_actions: cannot write <path>: IsDir\n", "work/roots.pem");
 }

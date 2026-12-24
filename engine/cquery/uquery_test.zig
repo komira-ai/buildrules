@@ -469,3 +469,29 @@ test "tree_graph: the view answers a target's node and dependencies, refuses a n
     };
     try kit.sweepRuns(Run{}, Run.run);
 }
+
+test "uquery: a tree that runs out of memory reading RULES.toml, statting the directory of a recursive pattern or listing the repository ends the run with error.OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    for ([_]kit.Faulty.Op{ .read, .stat, .list }) |op| {
+        var faulty: kit.Faulty = .{ .inner = repo.mem.tree(), .fails = op };
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        try t.expectError(error.OutOfMemory, uquery.runIn(a, .{ .gpa = a, .out = &out.writer, .err = &err.writer, .tree = faulty.asTree() }, &.{"//pkg/..."}, .memory));
+        try t.expectEqualStrings("", out.written());
+        try t.expectEqualStrings("", err.written());
+    }
+}
+
+test "uquery: the tests of a target whose tests attribute is a select are none, the select's branches are not taken" {
+    const fs = [_][2][]const u8{.{ "pkg/RULES", "node(name = \"b\")\n" ++
+        "node(name = \"t\", tests = select({\"//cfg:is_linux\": [\":b\"], \"DEFAULT\": []}))\n" ++
+        "node(name = \"u\", tests = [\":b\"])\n" }};
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("exit 0\nout:\nerr:\n", try run(a, &fs, &.{"testsof(//pkg:t)"}, .memory));
+    try t.expectEqualStrings("exit 0\nout:\nroot//pkg:b\nerr:\n", try run(a, &fs, &.{"testsof(//pkg:u)"}, .memory));
+}

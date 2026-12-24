@@ -112,8 +112,10 @@ fn parse(a: Allocator, argv: []const []const u8, f: *Failure) error{ Refused, Ou
         return f.refuse(a, "unknown argument `{s}`", .{argv[i]});
     }
     inline for (std.meta.fields(Args)) |field| {
-        const missing = if (field.type == []const u8) @field(args, field.name).len == 0 else @field(args, field.name).items.len == 0;
-        if (missing and !std.mem.eql(u8, field.name, "fails")) return f.refuse(a, "`--" ++ field.name ++ "` is required", .{});
+        if (comptime !std.mem.eql(u8, field.name, "fails")) {
+            const missing = if (field.type == []const u8) @field(args, field.name).len == 0 else @field(args, field.name).items.len == 0;
+            if (missing) return f.refuse(a, "`--" ++ field.name ++ "` is required", .{});
+        }
     }
     return args;
 }

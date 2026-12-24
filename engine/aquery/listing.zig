@@ -212,35 +212,29 @@ pub fn kindName(k: record.Kind) []const u8 {
 pub fn fromRecords(a: Allocator, records: []const record.Record) Allocator.Error![]const Action {
     const out = try a.alloc(Action, records.len);
     for (records, out) |r, *x| {
-        var attrs: std.ArrayList(Attr) = .empty;
-        try attrs.append(a, .{ .name = "kind", .value = kindName(r.kind()) });
-        try attrs.append(a, .{ .name = "category", .value = r.category });
-        try attrs.append(a, .{ .name = "identifier", .value = r.identifier orelse "" });
-        switch (r.payload) {
-            .run => |run| try attrs.append(a, .{ .name = "cmd", .value = try commandLine(a, run.exe, run.arguments) }),
-            .write => |w| try attrs.append(a, .{ .name = "contents", .value = w.content }),
-            .write_json => |w| try attrs.append(a, .{ .name = "contents", .value = w.content }),
-            else => {},
-        }
+        const more: ?Attr = switch (r.payload) {
+            .run => |run| .{ .name = "cmd", .value = try commandLine(a, run.exe, run.arguments) },
+            .write => |w| .{ .name = "contents", .value = w.content },
+            .write_json => |w| .{ .name = "contents", .value = w.content },
+            else => null,
+        };
+        const attrs = try a.alloc(Attr, if (more == null) 3 else 4);
+        attrs[0] = .{ .name = "kind", .value = kindName(r.kind()) };
+        attrs[1] = .{ .name = "category", .value = r.category };
+        attrs[2] = .{ .name = "identifier", .value = r.identifier orelse "" };
+        if (more) |m| attrs[3] = m;
         const outputs = try a.alloc([]const u8, r.outputs.len);
         for (r.outputs, outputs) |o, *p| p.* = shortPath(o.path);
-        x.* = .{ .attrs = attrs.items, .outputs = outputs };
+        x.* = .{ .attrs = attrs, .outputs = outputs };
     }
     return out;
 }
 
 /// `[a, b, c]`: the words of `exe`, then those of `arguments`, as Buck2's aquery writes a command line.
 fn commandLine(a: Allocator, exe: []const []const u8, arguments: []const []const u8) Allocator.Error![]const u8 {
-    var out: std.Io.Writer.Allocating = .init(a);
-    out.writer.writeByte('[') catch return error.OutOfMemory;
-    var first = true;
-    for ([_][]const []const u8{ exe, arguments }) |words| for (words) |w| {
-        if (!first) out.writer.writeAll(", ") catch return error.OutOfMemory;
-        out.writer.writeAll(w) catch return error.OutOfMemory;
-        first = false;
-    };
-    out.writer.writeByte(']') catch return error.OutOfMemory;
-    return out.written();
+    const words = try std.mem.concat(a, []const u8, &.{ exe, arguments });
+    const body = try std.mem.join(a, ", ", words);
+    return std.mem.concat(a, u8, &.{ "[", body, "]" });
 }
 
 /// The short path of the engine's output at `path`: what follows its target's directory (`<name>__<hash>`), or `path` when it has none.
@@ -275,7 +269,6 @@ fn isContentDir(s: []const u8) bool {
 }
 
 fn isHex(s: []const u8) bool {
-    if (s.len != 16) return false;
     for (s) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return false;
     return true;
 }
@@ -290,7 +283,7 @@ pub fn normalize(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < text.len) {
-        if (!pathByte(text[i]) or (i > 0 and pathByte(text[i - 1]))) {
+        if (!pathByte(text[i])) {
             try out.append(a, text[i]);
             i += 1;
             continue;
@@ -353,12 +346,9 @@ fn normalizePath(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
 }
 
 fn outPath(a: Allocator, cell: []const u8, pkg: []const []const u8, name: []const u8, rest: []const []const u8) Allocator.Error![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    try out.print(a, "$OUT({s}//", .{cell});
-    for (pkg, 0..) |p, k| try out.print(a, "{s}{s}", .{ if (k == 0) "" else "/", p });
-    try out.print(a, ":{s})", .{name});
-    for (rest) |p| try out.print(a, "/{s}", .{p});
-    return out.items;
+    const dir = try std.mem.join(a, "/", pkg);
+    const tail = try std.mem.join(a, "/", rest);
+    return std.fmt.allocPrint(a, "$OUT({s}//{s}:{s}){s}{s}", .{ cell, dir, name, if (rest.len == 0) "" else "/", tail });
 }
 
 /// `text` with each path relative to a directory made a path below the project's root: a part of a word that begins `../` at the start
@@ -454,10 +444,16 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
 /// The directories a written file's relative paths are taken from: `own` (the directory of the file), then each output of each action
 /// of the target (`xs`, its outputs below `dir`) as a directory.
 fn directories(a: Allocator, xs: []const Action, own: []const u8, dir: []const u8) Allocator.Error![]const []const u8 {
-    var out: std.ArrayList([]const u8) = .empty;
-    try out.append(a, own);
-    for (xs) |x| for (x.outputs) |o| try out.append(a, try std.mem.concat(a, u8, &.{ dir, "/", o }));
-    return out.items;
+    var n: usize = 1;
+    for (xs) |x| n += x.outputs.len;
+    const out = try a.alloc([]const u8, n);
+    out[0] = own;
+    var k: usize = 1;
+    for (xs) |x| for (x.outputs) |o| {
+        out[k] = try std.mem.concat(a, u8, &.{ dir, "/", o });
+        k += 1;
+    };
+    return out;
 }
 
 /// The key an action is matched by: its first output's short path, or empty when it has no output.
@@ -483,23 +479,22 @@ pub fn compare(a: Allocator, want: []const Action, want_dir: []const u8, got: []
         const order: std.math.Order = if (i >= w.len) .gt else if (j >= g.len) .lt else std.mem.order(u8, key(w[i]), key(g[j]));
         switch (order) {
             .lt => {
-                try lines.append(a, try std.fmt.allocPrint(a, "action {f}: Buck2 has it ({s}), the engine has not", .{ quoted(key(w[i])), w[i].get("category") orelse "" }));
+                try add(a, &lines, "action {s}: Buck2 has it ({s}), the engine has not", .{ try quoted(a, key(w[i])), w[i].get("category") orelse "" });
                 i += 1;
             },
             .gt => {
-                try lines.append(a, try std.fmt.allocPrint(a, "action {f}: the engine has it ({s}), Buck2 has not", .{ quoted(key(g[j])), g[j].get("category") orelse "" }));
+                try add(a, &lines, "action {s}: the engine has it ({s}), Buck2 has not", .{ try quoted(a, key(g[j])), g[j].get("category") orelse "" });
                 j += 1;
             },
             .eq => {
                 for (compared) |name| {
                     const x = w[i].get(name);
                     const y = g[j].get(name);
-                    if (x == null and y == null) continue;
-                    if (x != null and y != null and std.mem.eql(u8, x.?, y.?)) continue;
-                    try lines.append(a, try std.fmt.allocPrint(a, "action {f} {s}: Buck2 {f}, the engine {f}", .{ quoted(key(w[i])), name, quoted(x), quoted(y) }));
+                    if (sameValue(x, y)) continue;
+                    try add(a, &lines, "action {s} {s}: Buck2 {s}, the engine {s}", .{ try quoted(a, key(w[i])), name, try quoted(a, x), try quoted(a, y) });
                 }
                 if (!sameOutputs(w[i].outputs, g[j].outputs)) {
-                    try lines.append(a, try std.fmt.allocPrint(a, "action {f} outputs: Buck2 {f}, the engine {f}", .{ quoted(key(w[i])), list(w[i].outputs), list(g[j].outputs) }));
+                    try add(a, &lines, "action {s} outputs: Buck2 {s}, the engine {s}", .{ try quoted(a, key(w[i])), try list(a, w[i].outputs), try list(a, g[j].outputs) });
                 }
                 i += 1;
                 j += 1;
@@ -509,32 +504,34 @@ pub fn compare(a: Allocator, want: []const Action, want_dir: []const u8, got: []
     return lines.items;
 }
 
+/// Adds the line `fmt` gives `args` to `lines`.
+fn add(a: Allocator, lines: *std.ArrayList([]const u8), comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+    try lines.append(a, try std.fmt.allocPrint(a, fmt, args));
+}
+
+/// Whether two values of an attribute are the same: both none, or both the same text.
+fn sameValue(x: ?[]const u8, y: ?[]const u8) bool {
+    const p = x orelse return y == null;
+    const q = y orelse return false;
+    return std.mem.eql(u8, p, q);
+}
+
 fn sameOutputs(x: []const []const u8, y: []const []const u8) bool {
     if (x.len != y.len) return false;
     for (x, y) |p, q| if (!std.mem.eql(u8, p, q)) return false;
     return true;
 }
 
-const Quoted = struct {
-    s: ?[]const u8,
-    pub fn format(q: Quoted, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        if (q.s) |s| try w.print("\"{f}\"", .{std.zig.fmtString(s)}) else try w.writeAll("none");
-    }
-};
-
-fn quoted(s: ?[]const u8) Quoted {
-    return .{ .s = s };
+/// `s` as a quoted string, or `none` when it is null.
+fn quoted(a: Allocator, s: ?[]const u8) Allocator.Error![]const u8 {
+    const text = s orelse return "none";
+    return std.fmt.allocPrint(a, "\"{f}\"", .{std.zig.fmtString(text)});
 }
 
-const List = struct {
-    xs: []const []const u8,
-    pub fn format(l: List, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        try w.writeByte('[');
-        for (l.xs, 0..) |x, i| try w.print("{s}\"{f}\"", .{ if (i == 0) "" else ", ", std.zig.fmtString(x) });
-        try w.writeByte(']');
-    }
-};
-
-fn list(xs: []const []const u8) List {
-    return .{ .xs = xs };
+/// `["a", "b"]`: each of `xs` quoted.
+fn list(a: Allocator, xs: []const []const u8) Allocator.Error![]const u8 {
+    const items = try a.alloc([]const u8, xs.len);
+    for (xs, items) |x, *q| q.* = try quoted(a, x);
+    const body = try std.mem.join(a, ", ", items);
+    return std.fmt.allocPrint(a, "[{s}]", .{body});
 }

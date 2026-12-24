@@ -478,3 +478,14 @@ test "universe: a closure of more than eight targets is held whole; each allocat
     };
     try kit.sweepAll(Run{ .f = &f }, Run.run);
 }
+
+test "cquery: testsof() of an execution dependency configures its tests for the execution platform another target holds" {
+    const build =
+        \\node(name = "tst")
+        \\node(name = "e", tests = [":tst"])
+        \\node(name = "user", exec_deps = [":e"])
+        \\
+    ;
+    const fs = files(build);
+    try kit.expectSwept(&fs, &.{ "testsof(//pkg:e)", "--target-universe=//pkg:user", on_linux }, "exit 0\nout:\nroot//pkg:tst ({E})\nerr:\n");
+}

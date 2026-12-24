@@ -79,8 +79,42 @@ fn refusesEachMalformedLine(a: Allocator) !void {
         .{ "target \"x\"\naction 0\noutput \"o\" z\n", "3: text after the last JSON string" },
         .{ "target \"x\"\nplatform \"p\" z\n", "2: text after the last JSON string" },
         .{ "fails \"p\" \"l\" z\n", "1: text after the last JSON string" },
+        .{ "target \"x\"\naction 0\nattr x\n", "3: a JSON string is expected" },
+        .{ "target \"x\"\naction 0\nattr \"n\"\n", "3: two JSON strings are separated by a space" },
+        .{ "target \"x\"\naction 0\nattr \"n\" v\n", "3: a JSON string is expected" },
+        .{ "target \"x\"\naction 0\noutput o\n", "3: a JSON string is expected" },
+        .{ "target \"x\"\nplatform p\n", "2: a JSON string is expected" },
+        .{ "fails p\n", "1: a JSON string is expected" },
+        .{ "fails \"p\" l\n", "1: a JSON string is expected" },
     };
     for (cases) |c| try t.expectEqualStrings(c[1], try refusedLine(a, c[0]));
+}
+
+fn parsesOneTarget(a: Allocator) !void {
+    var r: listing.Refusal = .{};
+    const l = try listing.parse(a, "target \"x (p#0123456789abcdef)\"\nplatform \"p\"\naction 0\nattr \"kind\" \"copy\"\noutput \"o\"\nend\n", &r);
+    try t.expectEqual(@as(usize, 1), l.targets.len);
+    try t.expectEqual(@as(usize, 0), l.fails.len);
+    try t.expectEqualStrings("p", l.targets[0].platform);
+    try t.expectEqual(@as(usize, 1), l.targets[0].actions.len);
+    try t.expectEqualStrings("copy", l.targets[0].actions[0].get("kind").?);
+    try t.expectEqualStrings("o", l.targets[0].actions[0].outputs[0]);
+}
+
+test "listing: a listing of one target gives that target with its action" {
+    try sweep(parsesOneTarget);
+}
+
+fn parsesNoTarget(a: Allocator) !void {
+    var r: listing.Refusal = .{};
+    const l = try listing.parse(a, "# no target\n\nfails \"p\" \"l\"\n", &r);
+    try t.expectEqual(@as(usize, 0), l.targets.len);
+    try t.expectEqual(@as(usize, 1), l.fails.len);
+    try t.expectEqualStrings("l", l.failure("p").?);
+}
+
+test "listing: a listing of failing packages alone gives no target" {
+    try sweep(parsesNoTarget);
 }
 
 test "listing: a line outside the form is refused, naming its number and what is wrong" {
@@ -142,9 +176,18 @@ fn listsRecords(a: Allocator) !void {
             .outputs = &.{output("elsewhere/e")},
             .payload = .{ .copy = .{ .mode = .copy, .executable = null } },
         },
+        .{
+            .category = "copy",
+            .identifier = "d",
+            .inputs = &.{},
+            .outputs = &.{output(out_dir)},
+            .payload = .{ .copy = .{ .mode = .copy, .executable = null } },
+        },
     };
     const got = try listing.fromRecords(a, &records);
-    try t.expectEqual(@as(usize, 4), got.len);
+    try t.expectEqual(@as(usize, 5), got.len);
+    // An output that is a target's directory itself has nothing after it, and keeps its whole path.
+    try t.expectEqualStrings(out_dir, got[4].outputs[0]);
     try t.expectEqualStrings("run", got[0].get("kind").?);
     try t.expectEqualStrings("genrule", got[0].get("category").?);
     try t.expectEqualStrings("", got[0].get("identifier").?);
@@ -185,6 +228,15 @@ fn normalizesBothLayouts(a: Allocator) !void {
         .{ "out/root/pkg/t__0123456789abcdeg/x", "out/root/pkg/t__0123456789abcdeg/x" },
         .{ "out/root/pkg/__0123456789abcdef/x", "out/root/pkg/__0123456789abcdef/x" },
         .{ "out/root", "out/root" },
+        .{ "out/root/x-zzzzzzzzzzzzzzzz/y", "out/root/x-zzzzzzzzzzzzzzzz/y" },
+        .{ "out/root/pkg/abc0123456789abcdef/x", "out/root/pkg/abc0123456789abcdef/x" },
+        .{ "out/root/pkg/t__0123456789ABCDEF/x", "out/root/pkg/t__0123456789ABCDEF/x" },
+        // A configuration that is not 16 hexadecimal digits, nor two of them after a `-`.
+        .{ "buck-out/v2/art/root/0123456789abcdefX0123456789abcdef/pkg/__t__/x", "buck-out/v2/art/root/0123456789abcdefX0123456789abcdef/pkg/__t__/x" },
+        .{ "buck-out/v2/art/root/zzzzzzzzzzzzzzzz-0123456789abcdef/pkg/__t__/x", "buck-out/v2/art/root/zzzzzzzzzzzzzzzz-0123456789abcdef/pkg/__t__/x" },
+        .{ "buck-out/v2/art/root/0123456789abcdef-zzzzzzzzzzzzzzzz/pkg/__t__/x", "buck-out/v2/art/root/0123456789abcdef-zzzzzzzzzzzzzzzz/pkg/__t__/x" },
+        // A part that begins `__` and does not end with it.
+        .{ "buck-out/v2/art/root/0123456789abcdef/pkg/__txx/x", "buck-out/v2/art/root/0123456789abcdef/pkg/__txx/x" },
         .{ "a/b/c", "a/b/c" },
         .{ "pkg/a.txt", "pkg/a.txt" },
         .{ "", "" },
@@ -206,6 +258,9 @@ fn resolvesRelative(a: Allocator) !void {
         .{ "../a/./b", "o/c", "o/a/b" },
         .{ "x../y", "o", "x../y" },
         .{ "..", "o", ".." },
+        // A base with no parts, or with an empty part.
+        .{ "../x", "", "../x" },
+        .{ "../x", "o/", "x" },
     };
     for (cases) |c| try t.expectEqualStrings(c[2], try listing.resolveRelative(a, c[0], &[_][]const u8{c[1]}));
 }
@@ -294,8 +349,10 @@ fn comparesActionsWhateverTheirOrder(a: Allocator) !void {
     const entries = act(&.{ .{ .name = "kind", .value = "write" }, .{ .name = "identifier", .value = "entries" } }, &.{"entries"});
     const zip = act(&.{ .{ .name = "kind", .value = "run" }, .{ .name = "category", .value = "zip" } }, &.{"z.zip"});
     const bare = act(&.{.{ .name = "kind", .value = "copy" }}, &.{});
-    const want = [_]listing.Action{ zip, entries, bare };
-    const got = [_]listing.Action{ bare, entries, zip };
+    // A written file with no output is identified by the empty key, as `bare` is.
+    const unnamed = act(&.{ .{ .name = "kind", .value = "write" }, .{ .name = "contents", .value = "x" } }, &.{});
+    const want = [_]listing.Action{ zip, entries, bare, unnamed };
+    const got = [_]listing.Action{ bare, unnamed, entries, zip };
     try t.expectEqual(@as(usize, 0), (try listing.compare(a, &want, buck2_dir, &got, engine_dir)).len);
 }
 
@@ -314,6 +371,16 @@ fn namesActionsByTheirOutputs(a: Allocator) !void {
     try t.expectEqual(@as(usize, 2), first.len);
     try t.expectEqualStrings("action \"c\": the engine has it (), Buck2 has not", first[0]);
     try t.expectEqualStrings("action \"d\": Buck2 has it (), the engine has not", first[1]);
+    // An action only Buck2 has is named with its category.
+    const zip = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "category", .value = "zip" } };
+    const lacking = try listing.compare(a, &.{act(&zip, &.{"z.zip"})}, buck2_dir, &.{}, engine_dir);
+    try t.expectEqual(@as(usize, 1), lacking.len);
+    try t.expectEqualStrings("action \"z.zip\": Buck2 has it (zip), the engine has not", lacking[0]);
+    // An attribute only the engine's action has.
+    const named = [_]listing.Attr{ .{ .name = "kind", .value = "copy" }, .{ .name = "identifier", .value = "i" } };
+    const extra = try listing.compare(a, &.{act(&kind, &.{"c"})}, buck2_dir, &.{act(&named, &.{"c"})}, engine_dir);
+    try t.expectEqual(@as(usize, 1), extra.len);
+    try t.expectEqualStrings("action \"c\" identifier: Buck2 none, the engine \"i\"", extra[0]);
 }
 
 test "listing: an action only one side has, or whose outputs differ, is named by its outputs" {
