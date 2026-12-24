@@ -5,7 +5,7 @@ which declares `toolchains//:cxx` for the prelude's `cxx_library` / `cxx_binary`
 
 - compiler, assembler, archiver: `zig cc | c++ | ar | ranlib` of the pinned zig 0.12.0 (`rules/pins`), through
   `zig_cc_launcher` (expands the nested response files the prelude passes, fixes zig's cache directories);
-- target `x86_64-linux-gnu.2.34` (the glibc floor of the Rust rules), CPU baseline `x86_64`, `-fPIC`, `-g0` for compiles and `-Wl,--strip-debug` for links
+- target `x86_64-linux-gnu.2.34` (the glibc floor of the Rust rules), CPU the target platform's ISA level or, on a platform with none, `DEFAULT_X86_64_LEVEL` of `rules/isa.bzl` (`zig_cpu()`; a native library adds the baseline `-mcpu=x86_64` after it), `-fPIC`, `-g0` for compiles and `-Wl,--strip-debug` for links
   (debug info would record the working directory; zig cc assembles the C runtime's start-up objects at link time with debug info of their
   own, which `-g0` does not reach, so the link strips it; `hermetic_check` fails a binary that still has debug info or the link directory in its bytes);
 - `nm`, `objcopy`, `strip` and every Python tool of the prelude are refusals that name the tool (exit 2), never a

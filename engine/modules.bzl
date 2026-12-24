@@ -23,6 +23,7 @@ ENGINE_MODULES = [
     "aquery",
     "key",
     "store",
+    "events",
     "job",
     "sandbox",
     "fetch",
@@ -30,5 +31,6 @@ ENGINE_MODULES = [
     "query",
     "cquery",
     "graph_use",
+    "runner",
     "client",
 ]

@@ -1,6 +1,7 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The buildrules command line, in Zig, built by the pinned zig behind its unit tests.
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
+load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
 load(":release.bzl", "release_binaries")
 load("@buildrules//tools/docs:release.bzl", "DOCS_BROWSER", "docs_release_binaries")
 load(":version.bzl", "cli_version", "version_stamp")
@@ -33,10 +34,13 @@ zig_module(
 # (graphstore/README.md), the query commands over those tables (the engine's `query` module: deps, rdeps, owners, targets, uquery, affected), `targets --json`
 # over the build files of the working directory (the engine's `rule` module), and the
 # committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes and the `:table` check of the rules compares.
-# The engine's `job` module is the target job that `buildrules job-build` runs.
+# The engine's `job` module is the target job that `buildrules job-build` runs; its `events` module the events a job writes and
+# `buildrules log` reads. `buildrules build`, `test` and `run` are cli/build's module, which hands their targets to a runner.
 _DEPS = [
     ":buildrules_version",
+    "//cli/build:build_cmd",
     "//engine/check_load:check_load",
+    "//engine/events:events",
     "//engine/job:job",
     "//engine/query:query",
     "//engine/rule:rule",
@@ -91,6 +95,7 @@ _TESTS = [
     "cargo_units",
     "cargo_walk",
     "buckgen",
+    "build_cmd",
     "check_load_cmd",
     "contract",
     "ctx",
@@ -101,6 +106,7 @@ _TESTS = [
     "init",
     "job_build",
     "lockreaders",
+    "log_cmd",
     "failclosed",
     "mojo_cmd",
     "mojo_format6",
@@ -191,6 +197,8 @@ _CROSS = {
         deps = _DEPS,
         zig = _ZIG,
         target = triple,
+        # A release runs on any x86-64 machine, whatever level the farm compiles for (rules/isa.bzl).
+        x86_64_cpu = ZIG_X86_64_BASELINE,
         unit_tests = [":" + test + "_unit" for test in _TESTS] + [":version_unit"],
         visibility = ["PUBLIC"],
     )

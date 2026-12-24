@@ -1,10 +1,11 @@
 //! The tests of the `job` module, one file each: the executor on `run` actions (executor_test.zig), on the actions it runs in-process
 //! (in_process_test.zig), on downloads through the fetcher the job hands in (fetcher_test.zig), a graph of actions over a local store
 //! (graph_test.zig), and its refusals and errors with the allocation and store sweeps (failures_test.zig); the target job
-//! (target_job_test.zig, its refusals in target_job_failures_test.zig and its sweeps in target_job_sweep_test.zig, over the repository of
-//! repo_kit_test.zig), the store watch it runs the executor through (store_watch_test.zig), the inputs of a target's actions
-//! (action_inputs_test.zig) and the paths of its input tree (input_paths_test.zig); kit_test.zig holds what they share. The stored results
-//! of anon targets: anon_results_test.zig, over the jobs of anon_kit_test.zig.
+//! (target_job_test.zig, its refusals in target_job_failures_test.zig, its dynamic steps in dynamic_steps_test.zig, its sweeps in
+//! target_job_sweep_test.zig and the events it writes in target_job_events_test.zig, over the repository of repo_kit_test.zig), the
+//! store watch it runs the executor through (store_watch_test.zig), the inputs of a target's actions and the content its dynamic steps
+//! read (action_inputs_test.zig) and the paths of its input tree (input_paths_test.zig); kit_test.zig holds what they share. The stored
+//! results of anon targets: anon_results_test.zig, over the jobs of anon_kit_test.zig.
 const std = @import("std");
 const module = @import("job.zig");
 
@@ -17,6 +18,8 @@ test {
     _ = @import("target_job_test.zig");
     _ = @import("target_job_failures_test.zig");
     _ = @import("target_job_sweep_test.zig");
+    _ = @import("dynamic_steps_test.zig");
+    _ = @import("target_job_events_test.zig");
     _ = @import("store_watch_test.zig");
     _ = @import("action_inputs_test.zig");
     _ = @import("input_paths_test.zig");

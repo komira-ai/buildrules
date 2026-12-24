@@ -1,0 +1,31 @@
+# The `events` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
+# floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module(
+    # The forms of the store's records that an event reuses (outputs, blobs, digests) and the blobs of a failed action's log that the build
+    # report reads; the object store interface the events are written to and read from.
+    deps = [
+        "//engine/store:store",
+        "//graphstore:buck2_graph",
+    ],
+    srcs = [
+        "log.zig",
+        "record.zig",
+        "report.zig",
+        "writer.zig",
+    ],
+    test_srcs = [
+        "kit_test.zig",
+        "log_test.zig",
+        "record_test.zig",
+        "report_test.zig",
+        "writer_test.zig",
+    ],
+    # The `buildrules log` command (cli/src/log_cmd.zig) reads a request's log and writes its build report; `buildrules job-build`
+    # (cli/src/job_build.zig) writes the job's events; the commands `build`, `test` and `run` (cli/build) print the summary of jobs.
+    visibility = [
+        "//cli:",
+        "//cli/build:",
+    ],
+)

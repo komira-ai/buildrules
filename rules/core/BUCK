@@ -1,3 +1,10 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
+# Read by the tests of engine/job that build a target with its dynamic step in the target job (dynamic_steps_test.zig).
+export_file(
+    name = "run_check_validation.bzl",
+    src = "run_check_validation.bzl",
+    visibility = ["//engine/job:"],
+)
+
 scrub_files()

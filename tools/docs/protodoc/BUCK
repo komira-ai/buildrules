@@ -6,6 +6,7 @@
 # of the tests are written in code (src/encode_test.zig, src/set_test.zig, src/fixture_test.zig, src/converge_test.zig,
 # src/catalog_test.zig, src/operator_test.zig), no binary fixture; the golden pages src/testdata/releases_converge.md and
 # src/testdata/hostkeeper.operator.v1.Convergence.md and the golden catalog src/testdata/releases_converge.catalog.json are written by hand.
+load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
@@ -129,6 +130,8 @@ _CROSS = {
         imports = _SRCS,
         zig = _ZIG,
         target = triple,
+        # A release runs on any x86-64 machine, whatever level the farm compiles for (rules/isa.bzl).
+        x86_64_cpu = ZIG_X86_64_BASELINE,
         unit_tests = [":" + name for name in _TESTS] + [":all_unit", "buildrules//rules/pins:zig_next_version"],
         visibility = ["PUBLIC"],
     )

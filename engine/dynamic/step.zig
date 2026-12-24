@@ -3,8 +3,8 @@
 //!
 //! `run(a, p, contents, failure)` runs the step `p` (registry.zig, `Pending`). When a step whose providers it reads has not run, nothing
 //! runs, and the outcome is `waiting`, naming that step. Then it asks `contents` for the content of each artifact the step reads, by the
-//! input an action would name it by (engine/actions, `registry.inputOf`): the job asks its executor, a test a fake. When one does not
-//! exist, nothing runs, and the outcome is `waiting`, naming it.
+//! input an action would name it by (engine/actions, `registry.inputOf`): the job reads it from its tree and its store, a test from a fake.
+//! When one does not exist, nothing runs, and the outcome is `waiting`, naming it.
 //!
 //! Otherwise the step's analysis runs in the session that registered it: its outputs (engine/analysis/outputs.zig, `initStep`), with each
 //! output bound to the step declared again (`redeclare`); its `ctx.actions` (engine/actions) with the methods of this module (a step
@@ -44,7 +44,7 @@ const Artifact = analysis.Artifact;
 const Pending = registry.Pending;
 const record = actions.record;
 
-/// Where a step reads the content of the artifacts it reads: the job binds it to its executor, a test to a table.
+/// Where a step reads the content of the artifacts it reads: the job binds it to its tree and its store (engine/job), a test to a table.
 pub const Contents = struct {
     ctx: *anyopaque,
     /// The content of the artifact `input` names, made in `a`, or null when it does not exist.

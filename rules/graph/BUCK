@@ -3,11 +3,15 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # checks are //rules/graph/tests:all; the indexing is done by the Zig tool of //tools/graph_index. This package has no target of its own but the scrub list and
 # graph.bzl as a file.
 
-# Read by the tests of engine/anon that ask for the rules of rules/rust as anon targets (cargo_unit_test.zig): rules/rust/cargo_unit.bzl loads it.
+# Read by the tests of engine/anon that ask for the rules of rules/rust as anon targets (cargo_unit_test.zig): rules/rust/cargo_unit.bzl loads it;
+# and by the tests of engine/job that build rules/cxx's `c_check` (dynamic_steps_test.zig): rules/cxx/defs.bzl loads it.
 export_file(
     name = "graph.bzl",
     src = "graph.bzl",
-    visibility = ["//engine/anon:"],
+    visibility = [
+        "//engine/anon:",
+        "//engine/job:",
+    ],
 )
 
 scrub_files()

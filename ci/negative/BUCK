@@ -124,6 +124,44 @@ cargo_unit(
     target_compatible_with = ["buildrules//platforms:isa_x86_64_v3"],
 )
 
+# A unit of a cargo graph for another release platform (rules/rust/units.bzl, `RELEASE_TRIPLES`) and its control, the same unit for the default triple:
+# on a platform with no ISA level the first gets no rustc CPU flag and the second DEFAULT_X86_64_LEVEL's (rules/isa.bzl, `rustc_isa_flags`). ci/isa_default.bzl
+# reads their `isa_flags` on the platforms that state their CPU in the prelude's constraint values; neither is built (no pinned rustc has an aarch64 std).
+cargo_unit(
+    name = "rust_unit_for_an_arm_triple",
+    pkg = "isafix",
+    version = "0.1.0",
+    crate_name = "isafix",
+    mode = "build",
+    edition = "2021",
+    root = "src/lib.rs",
+    crate_hash = "0123456789",
+    opt_level = "0",
+    debuginfo = "0",
+    debug_assertions = True,
+    overflow_checks = True,
+    triple = "aarch64-apple-darwin",
+    exec_compatible_with = LINUX_X86_64,
+    target_compatible_with = ["prelude//cpu/constraints:x86_64"],
+)
+
+cargo_unit(
+    name = "rust_unit_for_an_x86_64_triple",
+    pkg = "isafix",
+    version = "0.1.0",
+    crate_name = "isafix",
+    mode = "build",
+    edition = "2021",
+    root = "src/lib.rs",
+    crate_hash = "0123456789",
+    opt_level = "0",
+    debuginfo = "0",
+    debug_assertions = True,
+    overflow_checks = True,
+    exec_compatible_with = LINUX_X86_64,
+    target_compatible_with = ["prelude//cpu/constraints:x86_64"],
+)
+
 # A coverage target with no test to measure: the rule refuses (rules/coverage/checks.bzl).
 zig_coverage_rule(
     name = "zig_coverage_of_no_test",
