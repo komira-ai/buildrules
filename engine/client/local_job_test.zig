@@ -89,14 +89,14 @@ test "local runner: a target whose result the store holds is not given to a chil
     try t.expectEqual(@as(usize, 0), again.sandbox.runs);
 }
 
-test "local runner: with --jobs 1 more than the limit waits for a child to end before the next starts (defect: more children than --jobs)" {
+test "local runner: with --jobs 2, targets named as patterns of their own are each started and waited for before the next pattern is read (defect: a pattern answered before its targets ended)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
     var s: kit.Setup = undefined;
     try open(a, &s, .{});
     defer s.deinit();
-    // Three independent targets and a limit of two: the third starts after the first is waited for.
+    // Three independent targets, each a pattern of its own, and a limit of two.
     const patterns = [_]labels.Pattern{ kit.target("p", "a"), kit.target("p", "b"), kit.target("q", "c") };
     var rq = kit.requestOf(.build, &patterns);
     rq.jobs = 2;
