@@ -1075,6 +1075,7 @@ _PACKAGES = [
     "//ci:scrub_files",
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
+    "//cli/build:scrub_files",
     "//engine:scrub_files",
     "//engine/actions:scrub_files",
     "//engine/analysis:scrub_files",
@@ -1369,6 +1370,7 @@ group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", "
 # counters, one action per test.
 group(name = "floors", deps = [
     "//cli:coverage_floor",
+    "//cli/build:coverage_floor",
     "//ci:coverage_floor",
     "//ci:engine_coverage_floor",
     "//engine/actions:coverage_floor",
