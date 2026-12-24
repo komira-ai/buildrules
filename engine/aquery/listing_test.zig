@@ -174,7 +174,11 @@ fn normalizesBothLayouts(a: Allocator) !void {
         // A path after a `/` in a word.
         .{ "about/out/root/t__0123456789abcdef/x", "about/$OUT(root//:t)/x" },
         .{ "P/buck-out/v2/art/root/0123456789abcdef/__t__/x", "P/$OUT(root//:t)/x" },
+        // A content-based path has no configuration: an output of an action, or an input in the aquery's placeholder directory.
+        .{ "[z, buck-out/v2/art/root/pkg/sub/__t__/output_artifacts/o/z.zip, buck-out/v2/art/root/__z__/aquery_placeholder/entries]", "[z, $OUT(root//pkg/sub:t)/o/z.zip, $OUT(root//:z)/entries]" },
         // Not output paths: left as they are.
+        .{ "buck-out/v2/art/root/pkg/__t__/other/x", "buck-out/v2/art/root/pkg/__t__/other/x" },
+        .{ "buck-out/v2/art/root/pkg/__t__/output_artifacts", "buck-out/v2/art/root/pkg/__t__/output_artifacts" },
         .{ "buck-out/v2/art/root/nothash/pkg/__t__/x", "buck-out/v2/art/root/nothash/pkg/__t__/x" },
         .{ "buck-out/v2/art/root/0123456789abcdef/pkg/x", "buck-out/v2/art/root/0123456789abcdef/pkg/x" },
         .{ "buck-out/v2/art/root", "buck-out/v2/art/root" },
@@ -203,11 +207,26 @@ fn resolvesRelative(a: Allocator) !void {
         .{ "x../y", "o", "x../y" },
         .{ "..", "o", ".." },
     };
-    for (cases) |c| try t.expectEqualStrings(c[2], try listing.resolveRelative(a, c[0], c[1]));
+    for (cases) |c| try t.expectEqualStrings(c[2], try listing.resolveRelative(a, c[0], &[_][]const u8{c[1]}));
 }
 
 test "listing: a path relative to an output's directory is made a path below the project's root; `..` above the root stays" {
     try sweep(resolvesRelative);
+}
+
+fn resolvesFromTheFirstBaseThatGivesAnOutputPath(a: Allocator) !void {
+    const own = "o/a";
+    const dir = buck2_dir ++ "/d";
+    // The first base gives no output path, the second does.
+    try t.expectEqualStrings("[" ++ buck2_dir ++ "/x]", try listing.resolveRelative(a, "[../x]", &.{ own, dir }));
+    // The first base that does is taken, though a later one does too.
+    try t.expectEqualStrings("[" ++ buck2_dir ++ "/x]", try listing.resolveRelative(a, "[../x]", &.{ dir, buck2_dir ++ "/e/f" }));
+    // None does: the first.
+    try t.expectEqualStrings("[o/x]", try listing.resolveRelative(a, "[../x]", &.{ own, "p/q" }));
+}
+
+test "listing: a relative path is taken from the first of several directories under which it is an output path, else from the first" {
+    try sweep(resolvesFromTheFirstBaseThatGivesAnOutputPath);
 }
 
 fn targetDirs(a: Allocator) !void {
@@ -299,4 +318,20 @@ fn namesActionsByTheirOutputs(a: Allocator) !void {
 
 test "listing: an action only one side has, or whose outputs differ, is named by its outputs" {
     try sweep(namesActionsByTheirOutputs);
+}
+
+fn comparesPathsRelativeToAnotherOutput(a: Allocator) !void {
+    // A script writes a path relative to the directory `d/e`, an output of another action of its target; relative to the script's own
+    // directory it is no output path in either layout.
+    const write = [_]listing.Attr{ .{ .name = "kind", .value = "write" }, .{ .name = "contents", .value = "tar -f ../../a.tar" } };
+    const dir_kind = [_]listing.Attr{.{ .name = "kind", .value = "copy" }};
+    const actions_of = [_]listing.Action{ act(&write, &.{"s.sh"}), act(&dir_kind, &.{"d/e"}) };
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &actions_of, buck2_dir, &actions_of, engine_dir)).len);
+    const other = [_]listing.Attr{ .{ .name = "kind", .value = "write" }, .{ .name = "contents", .value = "tar -f $OUT(root//pkg:t)/a.tar" } };
+    const same = [_]listing.Action{ act(&other, &.{"s.sh"}), act(&dir_kind, &.{"d/e"}) };
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &actions_of, buck2_dir, &same, engine_dir)).len);
+}
+
+test "listing: a path a script writes relative to another output of its target matches in both layouts" {
+    try sweep(comparesPathsRelativeToAnotherOutput);
 }

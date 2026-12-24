@@ -1,6 +1,7 @@
 //! A project the engine analyses as `buck2 aquery` would: RULES.toml and the repository's tree, the trees of its external cells, and the
 //! analysis of each target asked for, configured for one target platform, after each of its dependencies. Nothing is built and no action
-//! runs; what an analysis gives is its action records (engine/actions's record.zig), in the order it registered them.
+//! runs; what an analysis gives is its action records (engine/actions's record.zig): those of the actions that produced the target's default
+//! outputs, then its own, in the order it registered them (`Project.listed`).
 //!
 //! The project's cells are where RULES.toml puts them, and an external cell is at the directory of its name below the project's root (as
 //! Buck2's project in tools/buck2_cases/prelude_actions.zig has the prelude): the paths of the records are those Buck2's actions read.
@@ -63,7 +64,7 @@ pub const Failure = struct { message: []const u8 = "" };
 
 pub const Error = error{ OutOfMemory, Failed };
 
-/// The analysis of one target: its configured label and its actions.
+/// The analysis of one target: its configured label and its actions, as `listed` gives them.
 pub const Analysed = struct {
     label: []const u8,
     actions: []const actions.record.Record,
@@ -128,7 +129,38 @@ pub const Project = struct {
         // A target asked for by its label is never left out: an incompatible one is refused.
         const node = (try p.targets.requested(n, constructed, .named)).?;
         const result = try p.analyseNode(node);
-        return .{ .label = try node.label.text(p.a), .actions = result.actions };
+        return .{ .label = try node.label.text(p.a), .actions = try p.listed(result) };
+    }
+
+    /// The actions Buck2's `ctx.aquery().all_actions(node)` gives for a target literal, each once: the action that produced each of the
+    /// `default_outputs` of the target's `DefaultInfo`, in their order, whichever analysis declared it (an alias's are its actual's),
+    /// then the target's own actions in the order it registered them. A default output no action produced (a source file, or a
+    /// projection of an output) gives none.
+    fn listed(p: *Project, r: analyze.Result) Allocator.Error![]const actions.record.Record {
+        var found: std.ArrayList(*const actions.record.Record) = .empty;
+        const info = r.providers.get(analysis.builtin.named("DefaultInfo")).?;
+        for (info.get("default_outputs").?.list.items.items) |v| {
+            const path = switch (try analysis.artifact.location(p.a, analysis.Artifact.fromValue(v).?)) {
+                .source => continue,
+                .output => |o| o,
+            };
+            try include(p.a, &found, p.producer(path) orelse continue);
+        }
+        for (r.actions) |*x| try include(p.a, &found, x);
+        const out = try p.a.alloc(actions.record.Record, found.items.len);
+        for (found.items, out) |x, *y| y.* = x.*;
+        return out;
+    }
+
+    /// The record of an analysed target that has the output `path`, or null.
+    fn producer(p: *Project, path: []const u8) ?*const actions.record.Record {
+        var it = p.done.valueIterator();
+        while (it.next()) |r| {
+            for (r.actions) |*x| {
+                for (x.outputs) |o| if (std.mem.eql(u8, o.path, path)) return x;
+            }
+        }
+        return null;
     }
 
     /// The result of `n`, analysed after each of its dependencies, each once.
@@ -162,6 +194,12 @@ pub const Project = struct {
         return null;
     }
 };
+
+/// Adds `x` to `found` unless it is there.
+fn include(a: Allocator, found: *std.ArrayList(*const actions.record.Record), x: *const actions.record.Record) Allocator.Error!void {
+    for (found.items) |y| if (y == x) return;
+    try found.append(a, x);
+}
 
 /// Where an artifact is below the project's root: a source below its cell's directory, an output at its path.
 fn artifactPath(ctx: *anyopaque, a: Allocator, x: *const analysis.Artifact) Allocator.Error![]const u8 {

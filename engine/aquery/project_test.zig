@@ -61,13 +61,33 @@ const defs_bzl =
     \\
     \\failing = rule(impl = _fail, attrs = {})
     \\
+    \\def _gen(ctx):
+    \\    o = ctx.actions.declare_output("g.txt")
+    \\    ctx.actions.write(o, "g")
+    \\    return [DefaultInfo(default_outputs = [o])]
+    \\
+    \\gen = rule(impl = _gen, attrs = {})
+    \\
+    \\def _fwd(ctx):
+    \\    ctx.actions.write("w.txt", "w")
+    \\    return [DefaultInfo(default_outputs = ctx.attrs.dep[DefaultInfo].default_outputs)]
+    \\
+    \\fwd = rule(impl = _fwd, attrs = {"dep": attrs.dep()})
+    \\
+    \\def _proj(ctx):
+    \\    o = ctx.actions.declare_output("p.txt")
+    \\    ctx.actions.write(o, "p")
+    \\    return [DefaultInfo(default_outputs = [o.project("x")])]
+    \\
+    \\proj = rule(impl = _proj, attrs = {})
+    \\
 ;
 
 const repository = [_][2][]const u8{
     .{ "prelude/prelude.bzl", prelude_bzl },
     .{ "defs.bzl", defs_bzl },
     .{ "cfg/RULES", "constraint_setting(name = \"os\")\nconstraint_value(name = \"linux_os\", constraint_setting = \":os\")\nconstraint_value(name = \"exec_os\", constraint_setting = \":os\")\nplatform(name = \"linux\", constraint_values = [\":linux_os\"])\nplatform(name = \"exec\", constraint_values = [\":exec_os\"])\n" },
-    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\n" },
+    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\", \"fwd\", \"gen\", \"proj\")\ngen(name = \"g\")\nfwd(name = \"fw\", dep = \":g\")\nproj(name = \"pj\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\n" },
     .{ "pkg/a.txt", "a" },
     .{ "other_dir/RULES", "load(\"@root//:defs.bzl\", \"files\")\nfiles(name = \"y\", srcs = [\"c.txt\"], visibility = [\"PUBLIC\"])\n" },
     .{ "other_dir/c.txt", "c" },
@@ -146,6 +166,23 @@ fn holds(got: []const u8, parts: []const []const u8) bool {
 
 test "project: a target is analysed after its dependencies; a source is below its cell's directory, an external cell's below its name" {
     try expect("root//pkg:t", "linux", &.{ "root//pkg:t (root//cfg:linux#", ")\nwrite out/root/pkg/t__", "/o.txt: pkg/a.txt\next/e.txt\nother_dir/c.txt\n" });
+}
+
+test "project: a target whose default output a dependency's action produced lists that action before its own" {
+    try expect("root//pkg:fw", "linux", &.{ "root//pkg:fw (root//cfg:linux#", ")\nwrite out/root/pkg/g__", "/g.txt: g\nwrite out/root/pkg/fw__", "/w.txt: w\n" });
+}
+
+test "project: an action that produced a default output of its own target is listed once" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try analysed(a, "root//pkg:g", "linux");
+    try t.expect(holds(got, &.{ ")\nwrite out/root/pkg/g__", "/g.txt: g\n" }));
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, got, "write out/"));
+}
+
+test "project: a default output that is a projection of an output lists no action for it, only the target's own" {
+    try expect("root//pkg:pj", "linux", &.{ "root//pkg:pj (root//cfg:linux#", ")\nwrite out/root/pkg/pj__", "/p.txt: p\n" });
 }
 
 test "project: a platform is a name of RULES.toml's [platforms] or a label, and a target is given as `root//` or `//`" {

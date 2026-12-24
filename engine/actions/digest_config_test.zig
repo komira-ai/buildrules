@@ -49,3 +49,8 @@ test "digest_config: DigestConfig is a type an annotation names, and the call an
     try kit.expectBodyRefused("    ctx.actions.digest_config().allows_sha1(1)\n", "allows_sha1: got 1 arguments, want at most 0");
     try kit.expectBodyRefused("    ctx.actions.digest_config().allows_blake3(x = 1)\n", "allows_blake3: unexpected keyword argument \"x\"");
 }
+
+test "digest_config: allows_sha256 and allows_blake3_keyed refuse an argument as the other two methods do" {
+    try kit.expectBodyRefused("    ctx.actions.digest_config().allows_sha256(1)\n", "allows_sha256: got 1 arguments, want at most 0");
+    try kit.expectBodyRefused("    ctx.actions.digest_config().allows_blake3_keyed(1)\n", "allows_blake3_keyed: got 1 arguments, want at most 0");
+}

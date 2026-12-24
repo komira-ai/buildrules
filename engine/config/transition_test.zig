@@ -789,6 +789,7 @@ test "transition: a platform of a constraint with a default keeps the default wh
     const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build }, .{ "pkg/c.bzl", kit.constraint_bzl } };
     const argv = [_][]const u8{ "//pkg:t", on_linux };
     const got = try kit.cquery(a, &files, kit.rules_src, &argv);
+    try kit.expectCquery(&files, &argv, got);
     var repo = try kit.Repo.init(a, &files, kit.rules_src);
     const os = try kit.label(&repo, a, "//pkg:os");
     var macos = os;
@@ -817,14 +818,37 @@ fn fakeAttr(_: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.
 
 const fake_platform_kind: eval.value.HostKind = .{ .name = "PlatformInfo", .repr = fakeRepr, .attr = fakeAttr };
 const fake_configuration_kind: eval.value.HostKind = .{ .name = "ConfigurationInfo", .repr = fakeRepr, .attr = fakeAttr };
+const fake_setting_kind: eval.value.HostKind = .{ .name = "ConstraintSettingInfo", .repr = fakeRepr, .attr = fakeAttr };
+const fake_value_kind: eval.value.HostKind = .{ .name = "ConstraintValueInfo", .repr = fakeRepr, .attr = fakeAttr };
+/// A host value named as a provider that has no attributes: no instance of a provider, whatever its name.
+const fake_bare_kind: eval.value.HostKind = .{ .name = "PlatformInfo", .repr = fakeRepr };
+const fake_bare_struct: eval.value.Struct = .{ .names = &.{}, .values = &.{} };
+
+/// `fake_setting(label, default)`: the other module's `ConstraintSettingInfo(label = label, default = default)`.
+fn fakeSetting(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    const s = try ev.arena.create(eval.value.Struct);
+    s.* = .{ .names = &.{ "label", "default" }, .values = try ev.arena.dupe(eval.value.Value, &.{ args.positional[0], args.positional[1] }) };
+    return .{ .host = .{ .kind = &fake_setting_kind, .ptr = s } };
+}
+
+/// `fake_value(setting, label)`: the other module's `ConstraintValueInfo(setting = setting, label = label)`.
+fn fakeConstraintValue(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    const s = try ev.arena.create(eval.value.Struct);
+    s.* = .{ .names = &.{ "setting", "label" }, .values = try ev.arena.dupe(eval.value.Value, &.{ args.positional[0], args.positional[1] }) };
+    return .{ .host = .{ .kind = &fake_value_kind, .ptr = s } };
+}
+
+const fake_setting_builtin: eval.value.Builtin = .{ .name = "fake_setting", .call = fakeSetting };
+const fake_value_builtin: eval.value.Builtin = .{ .name = "fake_value", .call = fakeConstraintValue };
 
 /// `fake_platform(label, values)`: the other module's `PlatformInfo(label = label, configuration = ConfigurationInfo(constraints = {},
-/// values = values))`.
+/// values = values))`; with a third argument, its `constraints`.
 fn fakePlatform(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    const constraints: eval.value.Value = if (args.positional.len > 2) args.positional[2] else .{ .dict = try eval.ops.newDict(ev) };
     const configuration = try ev.arena.create(eval.value.Struct);
     configuration.* = .{
         .names = &.{ "constraints", "values", "root_values" },
-        .values = try ev.arena.dupe(eval.value.Value, &.{ .{ .dict = try eval.ops.newDict(ev) }, args.positional[1], .{ .dict = try eval.ops.newDict(ev) } }),
+        .values = try ev.arena.dupe(eval.value.Value, &.{ constraints, args.positional[1], .{ .dict = try eval.ops.newDict(ev) } }),
     };
     const platform = try ev.arena.create(eval.value.Struct);
     platform.* = .{
@@ -856,8 +880,11 @@ fn byName(_: void, x: eval.value.Named, y: eval.value.Named) bool {
 /// providers.zig's natives with `fake_platform` and `fake_index` (the other module's `ConstraintSettingInfo` as a provider).
 fn fakeNatives(a: Allocator) !@import("rule").package.Natives {
     var n = try config.providers.natives(a);
-    const globals = try a.alloc(eval.value.Named, n.globals.len + 2);
+    const globals = try a.alloc(eval.value.Named, n.globals.len + 5);
     @memcpy(globals[0..n.globals.len], n.globals);
+    globals[n.globals.len + 2] = .{ .name = "fake_setting", .value = .{ .builtin = &fake_setting_builtin } };
+    globals[n.globals.len + 3] = .{ .name = "fake_value", .value = .{ .builtin = &fake_value_builtin } };
+    globals[n.globals.len + 4] = .{ .name = "fake_bare", .value = .{ .host = .{ .kind = &fake_bare_kind, .ptr = &fake_bare_struct } } };
     globals[n.globals.len] = .{ .name = "fake_platform", .value = .{ .builtin = &fake_platform_builtin } };
     globals[n.globals.len + 1] = .{ .name = "fake_index", .value = .{ .host = .{ .kind = &fake_provider_kind, .ptr = &fake_type } } };
     std.mem.sort(eval.value.Named, globals, {}, byName);
@@ -870,9 +897,9 @@ fn fakeDefs(comptime body: []const u8) []const u8 {
     return rule_impl ++ body ++ "TR = transition(impl = _tr, refs = {\"p\": \"//cfg:linux_x86_64\", \"v\": \"//cfg:os\"})\nt = rule(impl = _r, attrs = {}, cfg = TR)\n";
 }
 
-/// `//pkg:t` configured on `{L}` with the fakes: the name of the configuration it was moved to (`moved`) or is in, or `error: ` and the
-/// graph's refusal.
-fn withFakes(a: Allocator, defs: []const u8, moved: bool) ![]const u8 {
+/// `//pkg:t` configured on `{L}` with the fakes: the name of the configuration it was moved to (`moved`) or is in (with its hash when
+/// `full`), or `error: ` and the graph's refusal.
+fn withFakes(a: Allocator, defs: []const u8, moved: bool, full: bool) ![]const u8 {
     const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", t_build } };
     var repo = try kit.Repo.init(a, &files, kit.rules_src);
     var g = config.Graph.init(a, .{ .gpa = a, .rules = repo.rules, .resolver = repo.resolver, .repository = repo.mem.tree(), .natives = try fakeNatives(a) });
@@ -885,29 +912,36 @@ fn withFakes(a: Allocator, defs: []const u8, moved: bool) ![]const u8 {
         error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{g.message}),
         else => return e,
     };
-    return a.dupe(u8, (if (moved) got.?.deps[0] else got.?).label.cfg.name);
+    const at = (if (moved) got.?.deps[0] else got.?).label.cfg;
+    return if (full) at.text(a) else a.dupe(u8, at.name);
 }
 
 /// Expects `body` (`fakeDefs`) to configure `//pkg:t` in the configuration named `want`, also with allocations refused.
 fn expectWithFakes(comptime body: []const u8, want: []const u8, moved: bool) !void {
+    try expectDefsWithFakes(fakeDefs(body), want, moved, false);
+}
+
+/// `expectWithFakes` for the file `defs` as it is, `want` holding the configuration's hash when `full`.
+fn expectDefsWithFakes(defs: []const u8, want: []const u8, moved: bool, full: bool) !void {
     const Run = struct {
         defs: []const u8,
         want: []const u8,
         moved: bool,
+        full: bool,
         fn run(r: @This(), a: Allocator, refused: bool) !void {
-            const got = try withFakes(a, r.defs, r.moved);
+            const got = try withFakes(a, r.defs, r.moved, r.full);
             if (!refused) return t.expectEqualStrings(r.want, got);
             if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "error: "));
         }
     };
-    try kit.sweepRuns(Run{ .defs = fakeDefs(body), .want = want, .moved = moved }, Run.run);
+    try kit.sweepRuns(Run{ .defs = defs, .want = want, .moved = moved, .full = full }, Run.run);
 }
 
 /// Expects `body` (`fakeDefs`) to be refused with a message that holds `why`.
 fn expectWithFakesRefused(comptime body: []const u8, why: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const got = try withFakes(arena.allocator(), fakeDefs(body), false);
+    const got = try withFakes(arena.allocator(), fakeDefs(body), false, false);
     if (!std.mem.startsWith(u8, got, "error: Error computing transition `root//pkg/defs.bzl:TR (") or std.mem.indexOf(u8, got, why) == null) {
         std.debug.print("got: {s}\nwant it to hold: {s}\n", .{ got, why });
         return error.TestUnexpectedResult;
@@ -937,4 +971,31 @@ test "transition adoption: a host value that is no provider of providers.zig, an
     const loop = rule_impl ++ "def _bad(platform, refs):\n    d = {}\n    d[\"k\"] = d\n    return d\n" ++
         "BAD = transition(impl = _bad, refs = {}, split = True)\nt = rule(impl = _r, attrs = {}, cfg = BAD)\n";
     try expectRefusal(loop, t_build, &.{ "//pkg:t", on_linux }, bad_header ++ "transition function marked `split` must return a dict of `str` to `PlatformInfo`");
+}
+
+const fake_constraint_defs = rule_impl ++
+    \\def _tr(platform, refs):
+    \\    m = refs.m[ConstraintValueInfo]
+    \\    label = platform.label if platform.label.endswith("+fc") else platform.label + "+fc"
+    \\    return fake_platform(label, {}, {m.setting.label: fake_value(fake_setting(m.setting.label, m.setting.default), m.label)})
+    \\TR = transition(impl = _tr, refs = {"m": "//cfg:macos"})
+    \\t = rule(impl = _r, attrs = {}, cfg = TR)
+    \\
+;
+
+test "transition adoption: the constraints of another module's ConfigurationInfo, each a ConstraintValueInfo over a ConstraintSettingInfo, make the configuration the target is moved to" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &.{}, kit.rules_src);
+    const macos = try config.Configuration.of(a, "root//cfg:linux_x86_64+fc", &.{.{ .setting = try kit.label(&repo, a, "//cfg:os"), .value = try kit.label(&repo, a, "//cfg:macos") }});
+    try expectDefsWithFakes(fake_constraint_defs, try macos.text(a), true, true);
+}
+
+test "transition adoption: a value that is a host value with no attributes, named as a provider, is refused as the wrong return type" {
+    try expectWithFakesRefused("def _tr(platform, refs):\n    return fake_bare\n", "transition function not marked as `split` must return a `PlatformInfo`");
+}
+
+test "transition adoption: a ref's providers are indexed by a provider, not by a string" {
+    try expectWithFakesRefused("def _tr(platform, refs):\n    return refs.p[\"x\"]\n", "The providers of `root//cfg:linux_x86_64` are indexed by a provider, not \"x\"");
 }

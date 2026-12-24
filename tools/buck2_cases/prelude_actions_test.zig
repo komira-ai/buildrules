@@ -29,9 +29,14 @@ const Fixture = struct {
     root: []const u8,
 
     fn init(a: Allocator) !Fixture {
+        return initRelease(a, null);
+    }
+
+    /// The fixture whose release is `release` (the stand-in when null).
+    fn initRelease(a: Allocator, release: ?[]const u8) !Fixture {
         var tmp = t.tmpDir(.{});
         errdefer tmp.cleanup();
-        const program = try std.fs.cwd().readFileAlloc(a, try std.process.getEnvVarOwned(a, "BUCK2_STAND_IN"), 1 << 30);
+        const program = if (release) |r| r else try std.fs.cwd().readFileAlloc(a, try std.process.getEnvVarOwned(a, "BUCK2_STAND_IN"), 1 << 30);
         try tmp.dir.writeFile(.{ .sub_path = "release.zst", .data = try frame(a, program) });
         try tmp.dir.writeFile(.{ .sub_path = "roots.pem", .data = "a trust store\n" });
         try tmp.dir.makePath("prelude");
@@ -285,4 +290,83 @@ test "each allocation refused in turn fails the program, and with none refused i
         try t.expectEqual(@as(u8, 1), status);
     }
     try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "fails \"root//missing:\" \"Missing parameter `name`\"\n");
+}
+
+fn notZstd(d: std.fs.Dir) !void {
+    try d.writeFile(.{ .sub_path = "release.zst", .data = "not zstd" });
+}
+fn noRelease(d: std.fs.Dir) !void {
+    try d.deleteFile("release.zst");
+}
+fn noRoots(d: std.fs.Dir) !void {
+    try d.deleteFile("roots.pem");
+}
+fn noPrelude(d: std.fs.Dir) !void {
+    try d.deleteTree("prelude");
+}
+fn preludeIsThere(d: std.fs.Dir) !void {
+    try d.makePath("work/project/prelude");
+}
+fn scriptIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/project/aquery.bxl");
+}
+
+/// What the program does on a fresh fixture (release `release`, the stand-in when null) after `prepare` ran on its directory, with `--out`
+/// replaced by `out` when given, the `--fails` patterns `fails`, and the platforms replaced by `bad` when `bad_platform`: it exits with 1
+/// and an error line that starts with `want` with <path> replaced by the path `sub` of the fixture; and with each allocation refused in turn it
+/// exits with 1 too, so every allocation of the refusal's own path is run out of memory.
+fn refusedEverywhere(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8, fails: []const []const u8, bad_platform: bool, want: []const u8, sub: []const u8) !void {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var x = try Fixture.initRelease(a, release);
+        defer x.tmp.cleanup();
+        try prepare(x.tmp.dir);
+        const argv = try x.args(a, "work", fails);
+        if (out) |o| argv[11] = try x.path(a, o);
+        if (bad_platform) {
+            argv[17] = "bad";
+            argv[19] = "bad";
+        }
+        if (i == 0) {
+            const status, const err = try outcome(a, argv);
+            try t.expectEqual(@as(u8, 1), status);
+            try t.expectStringStartsWith(err, try std.mem.replaceOwned(u8, a, want, "<path>", try x.path(a, sub)));
+        }
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        var err: std.Io.Writer.Allocating = .init(a);
+        try t.expectEqual(@as(u8, 1), prelude_actions.entry(failing.allocator(), argv, &err.writer));
+        if (!failing.has_induced_failure) return;
+    }
+}
+
+test "a missing or damaged release, a missing trust store, a missing prelude, a prelude already linked and a script path that is a directory are each refused, naming the path, at every allocation" {
+    try refusedEverywhere(null, noRelease, null, &.{}, false, "prelude_actions: cannot read <path>: FileNotFound\n", "release.zst");
+    try refusedEverywhere(null, noRoots, null, &.{}, false, "prelude_actions: cannot read <path>: FileNotFound\n", "roots.pem");
+    try refusedEverywhere(null, notZstd, null, &.{}, false, "prelude_actions: cannot decompress <path>: BadMagic\n", "release.zst");
+    try refusedEverywhere("not a program\n", nothing, null, &.{}, false, "prelude_actions: cannot run `<path> --version`: InvalidExe\n", "work/buck2");
+    try refusedEverywhere("#!/bin/false\n", nothing, null, &.{}, false, "prelude_actions: `<path> --version` failed (.{ .Exited = 1 }); it printed:\n", "work/buck2");
+    try refusedEverywhere(null, noPrelude, null, &.{}, false, "prelude_actions: cannot find the prelude <path>: FileNotFound\n", "prelude");
+    try refusedEverywhere(null, preludeIsThere, null, &.{}, false, "prelude_actions: cannot link <path>: PathAlreadyExists\n", "work/project/prelude");
+    try refusedEverywhere(null, scriptIsADirectory, null, &.{}, false, "prelude_actions: cannot write <path>: IsDir\n", "work/project/aquery.bxl");
+}
+
+test "a failing run for a platform, a --fails pattern that loads, a failure without a Missing line and an output that cannot be written are each refused at every allocation" {
+    try refusedEverywhere(null, nothing, null, &.{}, true, "prelude_actions: `<path> --no-buckd bxl ", "work/buck2");
+    try refusedEverywhere(null, nothing, null, &.{"fine:"}, false, "prelude_actions: `uquery fine:` succeeded; the package must fail to load\n", "");
+    try refusedEverywhere(null, nothing, null, &.{"silent:"}, false, "prelude_actions: `uquery silent:` printed no line with `Missing`; it printed:\n", "");
+    try refusedEverywhere(null, nothing, "missing/out.txt", &.{"root//missing:"}, false, "prelude_actions: cannot write <path>: FileNotFound\n", "missing/out.txt");
+    try refusedEverywhere(null, noProject, null, &.{}, false, "prelude_actions: cannot read the project <path>: FileNotFound\n", "project");
+    try refusedEverywhere(null, projectHoldsALink, null, &.{}, false, "prelude_actions: cannot copy link of the project <path>: a sym_link is neither a file nor a directory\n", "project");
+    try refusedEverywhere(null, workIsAFile, null, &.{}, false, "prelude_actions: cannot make the directory <path>: NotDir\n", "work/project");
+}
+
+test "the time Buck2 puts before a line is taken off only when the line starts with a bracket and holds the closing bracket and a blank" {
+    const without_time = @import("buck2_run.zig").withoutTime;
+    try t.expectEqualStrings("RULE a", without_time("[2026-12-22T21:27:29.991+00:00] RULE a"));
+    try t.expectEqualStrings("RULE a", without_time("RULE a"));
+    try t.expectEqualStrings("[no end", without_time("[no end"));
+    try t.expectEqualStrings("", without_time(""));
 }

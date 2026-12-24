@@ -274,3 +274,31 @@ test "cquery: the target of a configuration rule is configured <unbound>, with o
     try kit.expectRun(&fs, &.{ "set(//cfg:linux //pkg:a)", on_macos }, "exit 0\nout:\nroot//cfg:linux (<unbound>)\nroot//pkg:a ({M})\nerr:\n");
     try kit.expectRun(&fs, &.{"set(//cfg:linux)"}, "exit 0\nout:\nroot//cfg:linux (<unbound>)\nerr:\n");
 }
+
+test "cquery: run prints the result and exits 0, and a writer that fails ends the run with the reason on the error stream, exit 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = files(select_build);
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), cquery.command.run(.{ .gpa = a, .out = &out.writer, .err = &err.writer, .tree = repo.mem.tree() }, &.{ "deps(//pkg:t)", on_linux }));
+    try t.expectEqualStrings(try kit.expand(a, "root//pkg:a ({L})\nroot//pkg:t ({L})\n"), out.written());
+    try t.expectEqualStrings("", err.written());
+    // The result is refused when the output stream is flushed.
+    var buffer: [4096]u8 = undefined;
+    var refusing = kit.failingWriter(&buffer);
+    var err2: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 1), cquery.command.run(.{ .gpa = a, .out = &refusing, .err = &err2.writer, .tree = repo.mem.tree() }, &.{ "deps(//pkg:t)", on_linux }));
+    try t.expectEqualStrings("cannot evaluate the query: WriteFailed\n", err2.written());
+}
+
+test "cquery: two recursive patterns in one query walk the repository once and name each target once" {
+    const fs = [_][2][]const u8{
+        .{ "pkg/RULES", "node(name = \"a\")\n" },
+        .{ "pkg/sub/RULES", "node(name = \"s\")\n" },
+    };
+    try kit.expectSwept(&fs, &.{ "set(//pkg/... //pkg/sub/...)", on_linux }, "exit 0\nout:\nroot//pkg:a ({L})\nroot//pkg/sub:s ({L})\nerr:\n");
+    try kit.expectRun(&fs, &.{ "set(//pkg/sub:s)", "--target-universe=//pkg/...,//pkg/sub/...", on_linux }, "exit 0\nout:\nroot//pkg/sub:s ({L})\nerr:\n");
+}

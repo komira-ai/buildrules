@@ -403,6 +403,15 @@ test "artifact: what an artifact carries is part of its identity: equal only to 
     , &.{});
 }
 
+test "artifact: an artifact carrying others is equal to no other kind of value, and no output artifact is equal to it" {
+    try expectOut(assoc_head ++
+        \\    x = o.with_associated_artifacts([a])
+        \\
+    , "[x == 1, x == None, x == \"o\", x == o.as_output(), o.as_output() == x, a == a.with_associated_artifacts([b]), a.with_associated_artifacts([b]) == a.with_associated_artifacts([b]), len(dict([(a, 2), (b, 3), (a.with_associated_artifacts([b]), 4), (a.with_associated_artifacts([b]), 5)])), o.as_output() == 1, o.as_output() == None, o.as_output() == o.as_output()]", "//pkg:plain",
+        \\[False, False, False, False, False, False, True, 3, False, False, True]
+    , &.{});
+}
+
 test "artifact: an artifact is associated alone: what it carries is not read through the artifact that carries it" {
     try expectOut(assoc_head ++
         \\    s = b.with_associated_artifacts([c])

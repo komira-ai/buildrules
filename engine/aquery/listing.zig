@@ -21,10 +21,19 @@
 //!
 //! **Paths.** The two layouts of the outputs differ: Buck2 puts an output of `cell//pkg:name` configured with the hash `H` at
 //! `buck-out/v2/art/<cell>/<H>/<pkg>/__<name>__/<path>`, the engine at `out/<cell>/<pkg>/<name>__<H>/<path>` (engine/analysis's
-//! docs/output-paths.md); a target analysed for its execution platform too has `-<hash>` after `H`. `normalize` writes both as
-//! `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word or follows a `/` in one. A path relative to an output's directory (`relative_to`) climbs a different number of directories
-//! in each layout: in a written file's contents, each such path (a part of a word beginning `../` at the start of the word or after a
-//! `/`) is first made a path below the project's root, from the directory of the output it is written to, then normalized.
+//! docs/output-paths.md); a target analysed for its execution platform too has `-<hash>` after `H`. An output with a content-based path
+//! has no configuration in Buck2's aquery: `buck-out/v2/art/<cell>/<pkg>/__<name>__/output_artifacts/<path>` as an output of an action,
+//! `buck-out/v2/art/<cell>/<pkg>/__<name>__/aquery_placeholder/<path>` as an input (as that listing prints them). `normalize` writes all
+//! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word or follows a `/` in one. A path relative to an output's
+//! directory (`relative_to`) climbs a different number of directories in each layout: in a written file's contents, each such path (a
+//! part of a word beginning `../` at the start of the word or after a `/`) is first made a path below the project's root, then
+//! normalized. The directory it is relative to is not always that of the output the file is written to (http_archive's unpack script
+//! writes the archive's path relative to the directory it unpacks into, another output of the target): the bases tried are the
+//! directory of the file's first output, then each output of each action of the target taken as a directory; the first under which the
+//! path is an output path is taken, else the first.
+//!
+//! **Which actions.** Buck2's `all_actions` of a target gives each action once: first those that produced the `default_outputs` of its
+//! `DefaultInfo` (whichever target declared them: an alias's are its actual's), then the target's own. project.zig lists the engine's so.
 //!
 //! **The comparison** (`compare`) takes Buck2's actions of one target and the engine's. Buck2 prints a target's actions in an order of its
 //! own, not the order the rule registered them, so the order of neither side is compared: an action is identified by what it outputs,
@@ -259,6 +268,12 @@ fn isConfigHash(s: []const u8) bool {
     return s.len == 33 and s[16] == '-' and isHex(s[0..16]) and isHex(s[17..]);
 }
 
+/// Whether `s` is the directory below a target's directory where Buck2 puts the outputs (`output_artifacts`) or the inputs
+/// (`aquery_placeholder`) with content-based paths, as its aquery prints them.
+fn isContentDir(s: []const u8) bool {
+    return std.mem.eql(u8, s, "output_artifacts") or std.mem.eql(u8, s, "aquery_placeholder");
+}
+
 fn isHex(s: []const u8) bool {
     if (s.len != 16) return false;
     for (s) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return false;
@@ -308,10 +323,16 @@ fn normalizePath(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
         var parts: std.ArrayList([]const u8) = .empty;
         var it = std.mem.splitScalar(u8, word[buck2.len..], '/');
         while (it.next()) |p| try parts.append(a, p);
-        if (parts.items.len >= 3 and isConfigHash(parts.items[1])) {
-            for (parts.items[2..], 2..) |p, k| {
+        // A content-based path has no configuration: <cell>/<pkg...>/__<name>__/output_artifacts|aquery_placeholder/<path>
+        if (parts.items.len >= 3) {
+            const hashed = isConfigHash(parts.items[1]);
+            const from: usize = if (hashed) 2 else 1;
+            for (parts.items[from..], from..) |p, k| {
                 if (p.len > 4 and std.mem.startsWith(u8, p, "__") and std.mem.endsWith(u8, p, "__")) {
-                    return outPath(a, parts.items[0], parts.items[2..k], p[2 .. p.len - 2], parts.items[k + 1 ..]);
+                    if (hashed) return outPath(a, parts.items[0], parts.items[2..k], p[2 .. p.len - 2], parts.items[k + 1 ..]);
+                    if (k + 2 < parts.items.len and isContentDir(parts.items[k + 1])) {
+                        return outPath(a, parts.items[0], parts.items[1..k], p[2 .. p.len - 2], parts.items[k + 2 ..]);
+                    }
                 }
             }
         }
@@ -340,9 +361,10 @@ fn outPath(a: Allocator, cell: []const u8, pkg: []const []const u8, name: []cons
     return out.items;
 }
 
-/// `text` with each path relative to the directory `base` (a path below the project's root) made a path below the project's root: a
-/// part of a word that begins `../` at the start of the word or after a `/` (the file comment).
-pub fn resolveRelative(a: Allocator, text: []const u8, base: []const u8) Allocator.Error![]const u8 {
+/// `text` with each path relative to a directory made a path below the project's root: a part of a word that begins `../` at the start
+/// of the word or after a `/`, taken from the first of `bases` (directories below the project's root, at least one) under which it is
+/// an output path (`normalize` changes it), else from the first (the file comment).
+pub fn resolveRelative(a: Allocator, text: []const u8, bases: []const []const u8) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < text.len) {
@@ -354,10 +376,22 @@ pub fn resolveRelative(a: Allocator, text: []const u8, base: []const u8) Allocat
         }
         var end = i;
         while (end < text.len and pathByte(text[end])) end += 1;
-        try out.appendSlice(a, try join(a, base, text[i..end]));
+        try out.appendSlice(a, try resolveFrom(a, bases, text[i..end]));
         i = end;
     }
     return out.items;
+}
+
+/// The path `rel` (beginning `../`) below the project's root, from the first of `bases` under which it is an output path, else from
+/// the first.
+fn resolveFrom(a: Allocator, bases: []const []const u8, rel: []const u8) Allocator.Error![]const u8 {
+    var first: []const u8 = "";
+    for (bases, 0..) |base, k| {
+        const path = try join(a, base, rel);
+        if (k == 0) first = path;
+        if ((try normalizePath(a, path)).ptr != path.ptr) return path;
+    }
+    return first;
 }
 
 /// The path `rel` (beginning `../`) from the directory `base`, below the project's root; `..` above the root stays.
@@ -408,13 +442,22 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
             var value = x.get(name) orelse continue;
             if (std.mem.eql(u8, name, "contents") and x.outputs.len != 0) {
                 const full = try std.mem.concat(a, u8, &.{ dir, "/", x.outputs[0] });
-                value = try resolveRelative(a, value, full[0 .. std.mem.lastIndexOfScalar(u8, full, '/').?]);
+                value = try resolveRelative(a, value, try directories(a, xs, full[0 .. std.mem.lastIndexOfScalar(u8, full, '/').?], dir));
             }
             try attrs.append(a, .{ .name = name, .value = try normalize(a, value) });
         }
         y.* = .{ .attrs = attrs.items, .outputs = x.outputs };
     }
     return out;
+}
+
+/// The directories a written file's relative paths are taken from: `own` (the directory of the file), then each output of each action
+/// of the target (`xs`, its outputs below `dir`) as a directory.
+fn directories(a: Allocator, xs: []const Action, own: []const u8, dir: []const u8) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(a, own);
+    for (xs) |x| for (x.outputs) |o| try out.append(a, try std.mem.concat(a, u8, &.{ dir, "/", o }));
+    return out.items;
 }
 
 /// The key an action is matched by: its first output's short path, or empty when it has no output.
