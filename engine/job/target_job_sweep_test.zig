@@ -316,6 +316,7 @@ const allocation_cases = [_]Case{
     .{ .name = "a result record that was lost", .prep = loseRecord, .want = .built },
     .{ .name = "a key that is not the target's", .right_key = false, .want = .{ .refused = .key_mismatch } },
     .{ .name = "no RULES.toml", .skip = &.{"RULES.toml"}, .right_key = false, .want = .{ .refused = .rules } },
+    .{ .name = "a RULES.toml that cannot be parsed", .extra = &.{.{ "RULES.toml", "execution_platforms = [" }}, .right_key = false, .want = .{ .refused = .rules } },
     .{ .name = "a target label that is not one", .target = "//p:", .right_key = false, .want = .{ .refused = .label } },
     .{ .name = "an unknown target", .target = "//p:nope", .right_key = false, .want = .{ .refused = .graph } },
     .{ .name = "a dependency with no key", .target = "//p:app", .right_key = false, .want = .{ .refused = .dep_key } },

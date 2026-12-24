@@ -69,7 +69,7 @@ test "MemFs as the toolbox's: a read follows links and refuses a directory or a 
     var m: MemFs = .{ .a = a };
     try m.makePath("/project/d");
     try m.put("/project/f", .{ .file = .{ .bytes = "x", .mode = 0o600 } });
-    const fs = m.fs();
+    const fs = m.files();
     try t.expectEqualStrings("x", (try fs.vtable.read(fs.ctx, a, "f")).bytes);
     try t.expectError(error.IsDir, fs.vtable.read(fs.ctx, a, "d"));
     try t.expectError(error.NotFound, fs.vtable.read(fs.ctx, a, "f/g"));

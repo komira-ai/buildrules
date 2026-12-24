@@ -218,9 +218,9 @@ test "the Linux sandbox: a program the toolbox lacks exits 127; a spec the sandb
     const in = try inputs(a);
     const sb = try linuxSandbox(a, tmp, in.m.store());
     const none: []const executor.Input = &.{};
-    const unknown = try sb.run(a, .{ .argv = &.{ "sh", "-c", "true" }, .env = &.{}, .inputs = none, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null });
+    const unknown = try sb.run(a, .{ .argv = &.{ "make", "all" }, .env = &.{}, .inputs = none, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null });
     try t.expectEqual(executor.Status{ .exited = 127 }, unknown.status);
-    try t.expectEqualStrings("sh: not a program of the sandbox (it has cp, false and true)\n", unknown.stderr);
+    try t.expectEqualStrings("make: not a program of the sandbox (it has cp, false and true)\n", unknown.stderr);
     // An environment variable whose name holds `=` is a spec the sandbox refuses.
     try t.expectError(error.InvalidSpec, sb.run(a, .{ .argv = &.{"true"}, .env = &.{.{ .key = "A=B", .value = "" }}, .inputs = none, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null }));
     try t.expectError(error.InputMissing, sb.run(a, .{

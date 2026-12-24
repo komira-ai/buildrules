@@ -93,13 +93,19 @@ pub fn entry(a: Allocator, fs: Fs, argv: []const []const u8) Allocator.Error!Ran
 
     for (dirs.items) |d| fs.vtable.makePath(fs.ctx, d) catch |e| return failed(a, e);
     for (links.items, 0..) |l, k| {
-        if (std.fs.path.dirnamePosix(l.path)) |d| fs.vtable.makePath(fs.ctx, d) catch |e| return undo(a, fs, links.items[0..k], try failed(a, e));
+        if (dirOf(l.path)) |d| fs.vtable.makePath(fs.ctx, d) catch |e| return undo(a, fs, links.items[0..k], try failed(a, e));
         fs.vtable.symlink(fs.ctx, l.path, l.text) catch |e| return undo(a, fs, links.items[0..k], try failed(a, e));
     }
     return undo(a, fs, links.items, try runProgram(a, fs, program));
 }
 
 /// Removes the links `made`, and answers `ran` (or the first failure of a removal).
+/// The directory of the relative path `p`, the part before its last `/`; null for a path with no `/`. The paths of the launcher's
+/// arguments and of an action's outputs are relative, so this is all their parent needs.
+pub fn dirOf(p: []const u8) ?[]const u8 {
+    return p[0 .. std.mem.lastIndexOfScalar(u8, p, '/') orelse return null];
+}
+
 fn undo(a: Allocator, fs: Fs, made: []const Link, ran: Ran) Allocator.Error!Ran {
     var out = ran;
     for (made) |l| fs.vtable.unlink(fs.ctx, l.path) catch |e| {

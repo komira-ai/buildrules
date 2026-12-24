@@ -78,7 +78,7 @@ pub fn launcherArgs(a: Allocator, req: executor.Request) Allocator.Error![]const
         else => try out.appendSlice(a, &.{ "--input", in.path }),
     };
     for (req.outputs) |o| {
-        if (std.fs.path.dirnamePosix(o.path)) |d| try out.appendSlice(a, &.{ "--dir", d });
+        if (toolbox.dirOf(o.path)) |d| try out.appendSlice(a, &.{ "--dir", d });
     }
     try out.append(a, "--");
     try out.appendSlice(a, req.argv);
@@ -109,7 +109,7 @@ pub const MemFs = struct {
     /// The most links a path resolution follows, as Linux's ELOOP.
     pub const max_links = 40;
 
-    pub fn fs(m: *MemFs) toolbox.Fs {
+    pub fn files(m: *MemFs) toolbox.Fs {
         return .{ .ctx = m, .vtable = &vtable };
     }
 
@@ -281,7 +281,7 @@ pub const Fake = struct {
             try m.makePath(parentOf(at));
             try layout(a, f.store, .{ .path = at, .mode = in.mode, .what = in.what }, &m, putItem);
         }
-        const ran = try toolbox.entry(a, m.fs(), try launcherArgs(a, req));
+        const ran = try toolbox.entry(a, m.files(), try launcherArgs(a, req));
         const outputs = try a.alloc(executor.Produced, req.outputs.len);
         for (req.outputs, outputs) |o, *x| x.* = try m.produced(a, o.path);
         return .{ .status = .{ .exited = ran.code }, .stdout = ran.stdout, .stderr = ran.stderr, .outputs = outputs };
