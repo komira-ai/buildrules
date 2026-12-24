@@ -401,3 +401,45 @@ test "an unpacked release, a .buckconfig, a .buckroot and a trust store copy tha
     try refusedEverywhere(null, buckrootIsADirectory, null, &.{}, false, "prelude_actions: cannot write <path>: IsDir\n", "work/project/.buckroot");
     try refusedEverywhere(null, trustStoreCopyIsADirectory, null, &.{}, false, "prelude_actions: cannot write <path>: IsDir\n", "work/roots.pem");
 }
+
+fn emptyProject(d: std.fs.Dir) !void {
+    try d.deleteTree("project");
+    try d.makePath("project");
+}
+
+test "a project directory that holds nothing is copied as nothing, and the actions are still written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a);
+    defer x.tmp.cleanup();
+    try emptyProject(x.tmp.dir);
+    const status, const err = try outcome(a, try x.args(a, "work", &.{}));
+    try t.expectEqualStrings("", err);
+    try t.expectEqual(@as(u8, 0), status);
+    try t.expectError(error.FileNotFound, x.tmp.dir.access("work/project/BUCK", .{}));
+    try t.expectEqualStrings(prelude_actions.bxl, try x.tmp.dir.readFileAlloc(a, "work/project/aquery.bxl", 1 << 20));
+}
+
+test "a Missing line on the output and one on the error stream are written, each as a JSON string, at every allocation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a);
+    defer x.tmp.cleanup();
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var run_arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer run_arena.deinit();
+        const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "both{d}", .{i}), &.{ "stdout:", "root//missing:" });
+        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i });
+        var err: std.Io.Writer.Allocating = .init(run_arena.allocator());
+        const status = prelude_actions.entry(failing.allocator(), argv, &err.writer);
+        if (!failing.has_induced_failure) {
+            try t.expectEqual(@as(u8, 0), status);
+            break;
+        }
+        try t.expectEqual(@as(u8, 1), status);
+    }
+    try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "fails \"stdout:\" \"Missing in the output\"\nfails \"root//missing:\" \"Missing parameter `name`\"\n");
+}

@@ -318,3 +318,27 @@ test "cquery: a tree that runs out of memory reading RULES.toml, statting the di
         try t.expectEqualStrings("", err.written());
     }
 }
+
+test "cquery: an argument that only begins with the name of a flag is no flag, and an unknown one" {
+    const fs = files(select_build);
+    const usage = "usage: cquery EXPR [--target-platforms PLATFORM] [--target-universe PATTERN[,PATTERN]...] [--json]\n";
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "--jsonx" }, "exit 2\nout:\nerr:\nunknown flag --jsonx\n" ++ usage);
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "--target-platformsx=//cfg:linux" }, "exit 2\nout:\nerr:\nunknown flag --target-platformsx=//cfg:linux\n" ++ usage);
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "--target-universex=//pkg:a" }, "exit 2\nout:\nerr:\nunknown flag --target-universex=//pkg:a\n" ++ usage);
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "-ab" }, "exit 2\nout:\nerr:\nunknown flag -ab\n" ++ usage);
+    try t.expect(cquery.command.wants(&.{ "--jsonx", "deps(//a:b)" }));
+    try t.expect(cquery.command.wants(&.{ "-ab", "deps(//a:b)" }));
+    try t.expect(!cquery.command.wants(&.{ "--target-universex", "//a:b" }));
+}
+
+test "cquery: a value of another kind than the annotation names is refused by the build file's evaluation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const wrong = [_][2][]const u8{
+        .{ "pkg/defs.bzl", "def sel() -> ProviderCollection:\n    return select({\"DEFAULT\": [1]})\n\nx = sel()\n" },
+        .{ "pkg/RULES", "load(\":defs.bzl\", \"x\")\nnode(name = \"a\")\n" },
+    };
+    const got = try kit.runWith(a, kit.rules_src, &wrong, &.{ "set(//pkg:a)", on_linux });
+    try t.expect(std.mem.startsWith(u8, got, "exit 1\nout:\nerr:\nError evaluating build file: `root//pkg"));
+}

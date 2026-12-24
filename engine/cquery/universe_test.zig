@@ -489,3 +489,30 @@ test "cquery: testsof() of an execution dependency configures its tests for the 
     const fs = files(build);
     try kit.expectSwept(&fs, &.{ "testsof(//pkg:e)", "--target-universe=//pkg:user", on_linux }, "exit 0\nout:\nroot//pkg:tst ({E})\nerr:\n");
 }
+
+test "universe: the dependencies of a node the universe cannot configure are refused as the node is" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.rich_files);
+    defer f.deinit();
+    const root = try f.node("//pkg:t");
+    var u = cquery.Universe.init(a, &f.graph, &f.targets);
+    try u.add(root, f.cfg);
+    const v = u.view();
+    var failure: query.graph.Failure = .{};
+    const mac: query.graph.Id = .{ .label = .{ .cell = "root", .package = "pkg", .name = "mac_only" }, .cfg = cquery.nodes.idOf(root).cfg };
+    try t.expectError(error.QueryFailed, v.deps(a, mac, &failure));
+    try t.expect(std.mem.startsWith(u8, failure.chain[0], "root//pkg:mac_only"));
+}
+
+test "cquery: the targets a pattern names are listed by package and then by name, whichever order the closure met them in" {
+    const fs = [_][2][]const u8{
+        .{ "zz/RULES", "node(name = \"z\", deps = [\"//aa:b\", \"//aa:a\", \"//aa:c\"])\n" },
+        .{ "aa/RULES", "node(name = \"a\", visibility = [\"PUBLIC\"])\nnode(name = \"b\", visibility = [\"PUBLIC\"])\nnode(name = \"c\", visibility = [\"PUBLIC\"])\n" },
+    };
+    const want = "exit 0\nout:\nroot//aa:a ({L})\nroot//aa:b ({L})\nroot//aa:c ({L})\nroot//zz:z ({L})\nerr:\n";
+    try kit.expectSwept(&fs, &.{ "set(//...)", "--target-universe=//zz:z", on_linux }, want);
+    try kit.expectSwept(&fs, &.{ "set(//...)", "--target-universe=//aa:a,//zz:z", on_linux }, want);
+}

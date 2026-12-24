@@ -495,3 +495,37 @@ test "uquery: the tests of a target whose tests attribute is a select are none, 
     try t.expectEqualStrings("exit 0\nout:\nerr:\n", try run(a, &fs, &.{"testsof(//pkg:t)"}, .memory));
     try t.expectEqualStrings("exit 0\nout:\nroot//pkg:b\nerr:\n", try run(a, &fs, &.{"testsof(//pkg:u)"}, .memory));
 }
+
+test "tree_graph: the dependencies of a name its package lacks are refused by name" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    var g = config.Graph.init(a, .{ .gpa = a, .rules = repo.rules, .resolver = repo.resolver, .repository = repo.mem.tree(), .natives = try cquery.command.buildFileNatives(a) });
+    defer g.deinit();
+    var tg = cquery.tree_graph.TreeGraph.init(a, &g, repo.mem.tree());
+    var failure: query.graph.Failure = .{};
+    const nope: query.graph.Id = .{ .label = .{ .cell = "root", .package = "pkg", .name = "nope" } };
+    try t.expectError(error.QueryFailed, tg.view().deps(a, nope, &failure));
+    try t.expectEqualStrings("Unknown target `nope` from package `root//pkg`.", failure.chain[failure.chain.len - 1]);
+}
+
+test "uquery: a multi-query with --json and an attribute prints the merged targets' attributes, not an object of arguments" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try run(a, &files, &.{ "%s", "--json", "//pkg:a", "//pkg:e", "-a", "name" }, .memory);
+    try t.expect(std.mem.startsWith(u8, got, "exit 0\nout:\n{\n  \"root//pkg:a\": {"));
+    try t.expect(std.mem.indexOf(u8, got, "\"name\": \"e\"") != null);
+    try t.expect(std.mem.indexOf(u8, got, "\"//pkg:a\"") == null);
+}
+
+test "uquery: each allocation of a multi-query's attributes and dot output can be refused, and the run is OutOfMemory or what it answers" {
+    const argvs = [_][]const []const u8{
+        &.{ "%s", "--json", "//pkg:a", "//pkg:e", "-a", "name" },
+        &.{ "%s", "//pkg:a", "//pkg:e", "--output-attribute=name" },
+        &.{ "deps(%s)", "--dot-compact", "//pkg:b", "//pkg:e" },
+        &.{ "deps(%Ss)", "--output-format", "dot", "//pkg:b", "//pkg:e" },
+    };
+    for (argvs) |argv| try expectSweptSame(&files, argv);
+}

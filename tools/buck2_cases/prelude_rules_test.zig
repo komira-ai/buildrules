@@ -306,3 +306,54 @@ test "an unpacked release, a .buckconfig, a .buckroot and a trust store copy tha
     try refused(null, buckrootIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/project/.buckroot");
     try refused(null, trustStoreCopyIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/roots.pem");
 }
+
+fn noRoots(d: std.fs.Dir) !void {
+    try d.deleteFile("roots.pem");
+}
+
+test "a missing trust store is refused, naming it, at every allocation" {
+    try refused(null, noRoots, null, "prelude_rules: cannot read {s}: FileNotFound\n", "roots.pem");
+}
+
+test "a rule named by an empty name and a rule after a time are both listed, in the order printed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a, null, "RULE \n[t] RULE b\nRULE\n");
+    defer x.tmp.cleanup();
+    const status, const err = try outcome(a, try x.args(a, "work"));
+    try t.expectEqualStrings("", err);
+    try t.expectEqual(@as(u8, 0), status);
+    try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "buck2 stand-in\n\nb\n");
+}
+
+test "a project staged with no extra file holds its cells and a link to the prelude, runs Buck2 whatever its status, and is refused at every allocation" {
+    const buck2_run = @import("buck2_run.zig");
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var x = try Fixture.init(a, null, "");
+        defer x.tmp.cleanup();
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        var f: buck2_run.Failure = .{};
+        const in: buck2_run.Inputs = .{
+            .buck2 = try x.path(a, "release.zst"),
+            .prelude = try x.path(a, "prelude"),
+            .roots = try x.path(a, "roots.pem"),
+            .work = try x.path(a, "work"),
+        };
+        if (buck2_run.stage(failing.allocator(), &f, in, prelude_rules.buckconfig, &.{})) |staged| {
+            try t.expect(!failing.has_induced_failure);
+            var s = staged;
+            try t.expectEqualStrings("buck2 stand-in", s.version);
+            try t.expectEqualStrings(try x.path(a, "work/project"), s.project);
+            const r = try s.run(a, &f, &.{"--version"});
+            try t.expectEqualStrings("buck2 stand-in\n", r.stdout);
+            try t.expectEqual(std.process.Child.Term{ .Exited = 0 }, r.term);
+            try t.expectError(error.FileNotFound, x.tmp.dir.access("work/project/BUCK", .{}));
+            break;
+        } else |_| try t.expect(failing.has_induced_failure);
+    }
+}
