@@ -1,7 +1,7 @@
 //! local_host.zig: the host of the local runner over this machine. The store directory is opened where it is told (or where the injected
 //! home says), the outputs are written below the project's root replacing what is there, the children run in the project's root with
 //! their output kept and are waited for oldest first, and each of them fails the way its error says with an allocation or a file that
-//! fails. The children are programs of the pinned busybox the test action puts on PATH.
+//! fails. The children are `act` (fixture/act.zig), which the test action copies to BUILDRULES_TEST_WORK.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -91,11 +91,11 @@ test "local_host: a store directory that is a file cannot be opened, and the hos
 test "local_host: the environment variable reader gives a variable that is set, null for one that is not, and an allocation failure as its own error" {
     const h = try kit.Harness.create();
     defer h.destroy();
-    // PATH is how the children of these tests are found.
-    try t.expect((try local_host.envVar(h.a(), "PATH")) != null);
+    // BUILDRULES_TEST_WORK is where the children of these tests are found.
+    try t.expect((try local_host.envVar(h.a(), "BUILDRULES_TEST_WORK")) != null);
     try t.expect((try local_host.envVar(h.a(), "BUILDRULES_NO_SUCH_VARIABLE")) == null);
     var fa = t.FailingAllocator.init(h.a(), .{ .fail_index = 0 });
-    try t.expectError(error.OutOfMemory, local_host.envVar(fa.allocator(), "PATH"));
+    try t.expectError(error.OutOfMemory, local_host.envVar(fa.allocator(), "BUILDRULES_TEST_WORK"));
     // HOME is the platform's: a test action gives it a directory of its own.
     _ = try local_host.homeFromEnv(h.a());
 }
@@ -252,13 +252,12 @@ test "local_host: an allocation that fails while a file is placed is its error, 
     try t.expect(!h.has("sweep/f.buildrules-tmp"));
 }
 
-/// A child of `sh -c script`.
-fn sh(script: []const u8) []const []const u8 {
-    const S = struct {
-        var argv: [3][]const u8 = .{ "sh", "-c", "" };
-    };
-    S.argv[2] = script;
-    return &S.argv;
+/// `act` (fixture/act.zig, copied to BUILDRULES_TEST_WORK by the BUCK file's `data`) at its absolute path, then `args`: the child every
+/// test below starts, in place of a shell and the system's utilities.
+fn act(a: Allocator, args: []const []const u8) ![]const []const u8 {
+    const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
+    const path = try std.fs.cwd().realpathAlloc(a, try std.fs.path.join(a, &.{ work, "act" }));
+    return std.mem.concat(a, []const u8, &.{ &.{path}, args });
 }
 
 test "local_host: a child runs in the project's root, and wait gives its exit code and what it wrote to stdout and to stderr, kept apart" {
@@ -267,14 +266,14 @@ test "local_host: a child runs in the project's root, and wait gives its exit co
     var lh = try hostOf(h);
     defer lh.deinit();
     const host = lh.host();
-    const id = try host.start(h.a(), sh("echo out; echo err >&2; exit 3"));
+    const id = try host.start(h.a(), try act(h.a(), &.{ "echo", "out\n", "err\n", "3" }));
     const ended = try host.wait(h.a());
     try t.expectEqual(id, ended.id);
     try t.expectEqual(@as(?u8, 3), ended.code);
     try t.expectEqualStrings("out\n", ended.stdout);
     try t.expectEqualStrings("err\n", ended.stderr);
 
-    _ = try host.start(h.a(), &.{"pwd"});
+    _ = try host.start(h.a(), try act(h.a(), &.{"cwd"}));
     const where = try host.wait(h.a());
     try t.expectEqual(@as(?u8, 0), where.code);
     try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "{s}\n", .{lh.root}), where.stdout);
@@ -286,8 +285,8 @@ test "local_host: wait gives the child started first, whichever ended first, and
     var lh = try hostOf(h);
     defer lh.deinit();
     const host = lh.host();
-    const first = try host.start(h.a(), sh("echo first"));
-    const second = try host.start(h.a(), sh("echo second; exit 7"));
+    const first = try host.start(h.a(), try act(h.a(), &.{ "echo", "first\n", "", "0" }));
+    const second = try host.start(h.a(), try act(h.a(), &.{ "echo", "second\n", "", "7" }));
     try t.expect(first != second);
     const a = try host.wait(h.a());
     try t.expectEqual(first, a.id);
@@ -306,7 +305,7 @@ test "local_host: a child killed by a signal has no exit code, and a program tha
     var lh = try hostOf(h);
     defer lh.deinit();
     const host = lh.host();
-    _ = try host.start(h.a(), sh("kill -9 $$"));
+    _ = try host.start(h.a(), try act(h.a(), &.{"kill"}));
     const killed = try host.wait(h.a());
     try t.expectEqual(@as(?u8, null), killed.code);
     try t.expectError(error.FileNotFound, host.start(h.a(), &.{"buildrules-no-such-program"}));
@@ -319,7 +318,7 @@ test "local_host: a child that writes more than a pipe holds to both streams is 
     var lh = try hostOf(h);
     defer lh.deinit();
     const host = lh.host();
-    _ = try host.start(h.a(), sh("head -c 300000 /dev/zero >&2; head -c 300000 /dev/zero"));
+    _ = try host.start(h.a(), try act(h.a(), &.{ "fill", "2", "300000", "+", "fill", "1", "300000" }));
     const ended = try host.wait(h.a());
     try t.expectEqual(@as(?u8, 0), ended.code);
     try t.expectEqual(@as(usize, 300000), ended.stdout.len);
@@ -333,21 +332,23 @@ test "local_host: a child that writes more than the host keeps is ended and the 
     defer lh.deinit();
     const host = lh.host();
     lh.max_output = 4;
-    _ = try host.start(h.a(), sh("echo more than four bytes; exec sleep 1000"));
+    _ = try host.start(h.a(), try act(h.a(), &.{ "fill", "1", "10", "+", "hang" }));
     try t.expectError(error.StdoutStreamTooLong, host.wait(h.a()));
     try t.expectError(error.NoChildStarted, host.wait(h.a()));
-    _ = try host.start(h.a(), &.{ "sleep", "1000" });
+    _ = try host.start(h.a(), try act(h.a(), &.{"hang"}));
 }
 
 const StartCall = struct {
     dir: std.fs.Dir,
     root: []const u8,
+    /// `act` that writes `done` and ends with exit 0.
+    argv: []const []const u8,
 
     pub fn call(self: StartCall, a: Allocator) !bool {
         var lh = LocalHost.init(a, self.dir, self.root);
         defer lh.deinit();
         const host = lh.host();
-        _ = host.start(a, sh("echo done")) catch return false;
+        _ = host.start(a, self.argv) catch return false;
         const ended = host.wait(a) catch return false;
         return ended.code == 0 and std.mem.eql(u8, ended.stdout, "done\n");
     }
@@ -356,12 +357,12 @@ const StartCall = struct {
 test "local_host: an allocation that fails while a child is started or waited for is that call's error, and no child is left running" {
     const h = try kit.Harness.create();
     defer h.destroy();
-    try kit.sweepOom(StartCall{ .dir = h.tmp.dir, .root = try h.tmp.dir.realpathAlloc(h.a(), ".") }, true);
+    try kit.sweepOom(StartCall{ .dir = h.tmp.dir, .root = try h.tmp.dir.realpathAlloc(h.a(), "."), .argv = try act(h.a(), &.{ "echo", "done\n", "", "0" }) }, true);
 }
 
 test "local_host: the clock is this machine's, in microseconds since the epoch" {
     const c = local_host.systemClock();
-    // 2020-09-13 in microseconds: a clock that reads seconds, or 0, is not this one.
+    // 1.6e15 microseconds since the epoch: a clock that reads seconds, or 0, is not this one.
     try t.expect(c.now() > 1_600_000_000_000_000);
 }
 

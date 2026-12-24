@@ -128,9 +128,13 @@ test "build_cmd: a target the local runner cannot plan is exit 1, and a command 
     try fixture(h);
     const missing = h.run(&.{ "build", "//p:nope", "--platform", "//cfg:linux", "--store", "store" });
     try t.expectEqual(@as(u8, 1), missing.code);
-    try t.expect(missing.err.len > 0);
+    // A pattern the plan refuses is a target that failed, said on standard output with the reason.
+    try t.expectEqualStrings("", missing.err);
+    try t.expect(kit.contains(missing.out, "\nfailed root//p:nope: "));
     const unknown_package = h.run(&.{ "build", "//a:b", "--store", "other" });
     try t.expectEqual(@as(u8, 1), unknown_package.code);
+    try t.expectEqualStrings("", unknown_package.err);
+    try t.expect(kit.contains(unknown_package.out, "\nfailed root//a:b: "));
     const usage = h.run(&.{ "test", "//a:b", "--frob", "--store", "none" });
     try t.expectEqual(@as(u8, 2), usage.code);
     try t.expect(!h.has("none"));

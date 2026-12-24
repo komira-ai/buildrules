@@ -82,8 +82,8 @@ const Case = struct {
     scratch: []const u8,
 
     // The fake runner's script, read by `fake`.
-    status: sb.Status = .{ .exited = 0 },
-    states: []const sb.OutputState = &.{},
+    status: sb.spec.Status = .{ .exited = 0 },
+    states: []const sb.spec.OutputState = &.{},
     make: ?*const fn (c: *Case, spec: sb.Spec, out: std.fs.Dir) anyerror!void = null,
     err: ?anyerror = null,
     calls: usize = 0,
@@ -141,7 +141,7 @@ const Case = struct {
         var out = try std.fs.cwd().openDir(out_path, .{});
         defer out.close();
         if (c.make) |m| try m(c, spec, out);
-        const states = try al.alloc(sb.OutputState, spec.outputs.len);
+        const states = try al.alloc(sb.spec.OutputState, spec.outputs.len);
         for (states, 0..) |*s, i| s.* = if (i < c.states.len) c.states[i] else .missing;
         return .{ .status = c.status, .stdout = try al.dupe(u8, "out"), .stderr = try al.dupe(u8, "err"), .outputs = states };
     }
@@ -504,7 +504,7 @@ test "sandbox bridge: a command that is not an input, nor below a directory inpu
     const tool = try c.fileIn("tools/act", 0o755, "bin");
     const inputs = [_]executor.Input{tool};
     const message = "the command `{s}` is not an input of the action, nor below a directory input";
-    for ([_][]const u8{ "/bin/sh", "/project/other", "tools/other", "/project", "/projects/tools/act", "tools/ac", "act" }) |argv0| {
+    for ([_][]const u8{ "/bin/true", "/project/other", "tools/other", "/project", "/projects/tools/act", "tools/ac", "act" }) |argv0| {
         try c.expectRefused(error.ArgvNotInput, try std.fmt.allocPrint(c.a(), message, .{argv0}), c.request(&.{argv0}, &inputs, &.{file("out/o")}));
     }
     // A name too long for the message the bridge keeps is said so, and still refused.
@@ -680,13 +680,13 @@ fn writeLocked(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {
     try out.makeDir("shut");
     try out.writeFile(.{ .sub_path = "shut/f", .data = "f" });
     try out.symLink("shut", "ro/link");
-    var inner = try out.openDir("ro/inner", .{});
+    var inner = try out.openDir("ro/inner", .{ .iterate = true });
     defer inner.close();
     try inner.chmod(0o500);
-    var ro = try out.openDir("ro", .{});
+    var ro = try out.openDir("ro", .{ .iterate = true });
     defer ro.close();
     try ro.chmod(0o500);
-    var shut = try out.openDir("shut", .{});
+    var shut = try out.openDir("shut", .{ .iterate = true });
     defer shut.close();
     try shut.chmod(0o000);
 }
@@ -777,7 +777,7 @@ const Flaky = struct {
         return of(ctx).inner.put_create_only(key, bytes);
     }
 
-    fn putReplace(ctx: *anyopaque, key: []const u8, bytes: []const u8, if_match: graph.Tag) anyerror!void {
+    fn putReplace(ctx: *anyopaque, key: []const u8, bytes: []const u8, if_match: graph.object_store.Tag) anyerror!void {
         return of(ctx).inner.put_replace(key, bytes, if_match);
     }
 };

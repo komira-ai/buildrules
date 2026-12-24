@@ -413,7 +413,6 @@ pub const Host = struct {
     co: Checkout,
     clock: events.writer.Clock,
     fetcher: ?executor.Fetcher = null,
-    engine: []const u8 = engine,
     /// The directory `open` was given, and how many times it was asked to open.
     opened_dir: ?[]const u8 = null,
     opens: usize = 0,

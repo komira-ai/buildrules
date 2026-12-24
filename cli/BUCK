@@ -139,7 +139,8 @@ _TESTS = [
     "valid",
 ]
 
-# What the tests of the sandbox bridge read from BUILDRULES_TEST_WORK: the program they run inside the sandbox (`:act` below).
+# What the tests of the sandbox bridge and of the local host read from BUILDRULES_TEST_WORK: the program they run inside the sandbox, and
+# start as a child (`:act` below).
 _ACT = {"act": ":act"}
 
 [
@@ -148,14 +149,15 @@ _ACT = {"act": ":act"}
         src = "src/" + name + "_test.zig",
         imports = _SRCS,
         deps = _DEPS,
-        data = _ACT if name == "sandbox_bridge" else {},
+        data = _ACT if name in ["local_host", "sandbox_bridge"] else {},
         zig = _ZIG,
     )
     for name in _TESTS
 ]
 
-# act (src/fixture/act.zig): the program the tests of the sandbox bridge run inside the sandbox, at BUILDRULES_TEST_WORK/act. Built static, so the
-# sandbox needs nothing but it; it decides nothing (the tests hold what it writes). It is not in the package's coverage `expect`, which is src/*.zig.
+# act (src/fixture/act.zig): the program the tests of the sandbox bridge run inside the sandbox, and those of the local host start as a child,
+# at BUILDRULES_TEST_WORK/act. Built static, so the sandbox needs nothing but it; it decides nothing (the tests hold what it writes). It is not
+# in the package's coverage `expect`, which is src/*.zig.
 zig_exe(
     name = "act",
     exec_compatible_with = LINUX_X86_64,

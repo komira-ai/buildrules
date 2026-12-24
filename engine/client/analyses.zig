@@ -31,8 +31,8 @@ pub const Analyses = struct {
     }
 
     /// Keeps the providers of the target of configured label `label`.
-    pub fn keep(s: *Analyses, label: []const u8, providers: *const target_job.Collection) Allocator.Error!void {
-        try s.by_label.put(s.a, label, providers);
+    pub fn keep(s: *Analyses, label: []const u8, collection: *const target_job.Collection) Allocator.Error!void {
+        try s.by_label.put(s.a, label, collection);
     }
 
     /// The table as a target job reads it.

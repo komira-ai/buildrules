@@ -124,11 +124,24 @@ test "local runner: editing a dependency's source builds it and its dependents a
     try t.expectEqual(@as(usize, 0), third.sandbox.runs);
 }
 
+/// The rule of the package `d`: `ask` has one output, a download of its `url` pinned by the SHA-256 `sha`.
+const ask_bzl =
+    \\def _ask(ctx):
+    \\    out = ctx.actions.download_file("pinned.bin", ctx.attrs.url, sha256 = ctx.attrs.sha)
+    \\    return [DefaultInfo(default_output = out)]
+    \\ask = rule(impl = _ask, attrs = {"url": attrs.string(), "sha": attrs.string()})
+    \\
+;
+
 /// `kit.files` and the package `d` with one target that downloads `body`, pinned by its SHA-256, from `url`.
 fn downloadFiles(a: Allocator, url: []const u8, body: []const u8) ![]const [2][]const u8 {
     const pin = try std.fmt.allocPrint(a, "{s}", .{&kit.hex(kit.sha(body))});
-    const build = try std.fmt.allocPrint(a, "load(\"//p:defs.bzl\", \"ask\")\nask(name = \"ask\", url = \"{s}\", sha = \"{s}\")\n", .{ url, pin });
-    return kit.filesWith(a, "d/RULES", build);
+    const build = try std.fmt.allocPrint(a, "load(\"//d:defs.bzl\", \"ask\")\nask(name = \"ask\", url = \"{s}\", sha = \"{s}\")\n", .{ url, pin });
+    var out: std.ArrayList([2][]const u8) = .empty;
+    try out.appendSlice(a, &kit.files);
+    try out.append(a, .{ "d/defs.bzl", ask_bzl });
+    try out.append(a, .{ "d/RULES", build });
+    return out.items;
 }
 
 test "local runner: no request is made but the fetch of a pinned file (defect: a network call the rules did not pin)" {

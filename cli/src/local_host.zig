@@ -274,6 +274,7 @@ pub const Session = struct {
     }
 
     pub fn close(s: *Session) void {
+        s.local.deinit();
         s.downloads.deinit();
         s.host.deinit();
         s.dir.close();

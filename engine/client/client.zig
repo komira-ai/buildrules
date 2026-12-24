@@ -1,7 +1,9 @@
-//! The `client` module of the build engine; engine/README.md says what it owns. So far it holds the capture of a working tree
-//! (`capture`): the tree of a directory stored as folder records and file blobs, named by the digest of its root record, the tree T a build
-//! reads; with what it leaves out (`ignore`, RULES.toml's `ignore` and the tree's `.gitignore` files) and the cache of the digests of files
-//! it read (`digest_cache`).
+//! The `client` module of the build engine; engine/README.md says what it owns. It holds the capture of a working tree (`capture`): the tree
+//! of a directory stored as folder records and file blobs, named by the digest of its root record, the tree T a build reads; with what it
+//! leaves out (`ignore`, RULES.toml's `ignore` and the tree's `.gitignore` files) and the cache of the digests of files it read
+//! (`digest_cache`). And it holds the local runner (`local`, docs/design/local-runner.md): the plan of a request (`plan`), the keys and
+//! providers of its targets (`analyses`), the request itself (`request`, `tested`), the outputs it writes (`outputs`, `place`), and the
+//! graph of a working directory for the query commands (`local_graph`).
 pub const capture = @import("capture.zig");
 pub const ignore = @import("ignore.zig");
 pub const digest_cache = @import("digest_cache.zig");

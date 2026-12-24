@@ -272,7 +272,7 @@ const Planner = struct {
             error.OutOfMemory => return error.OutOfMemory,
             error.InvalidLabel => return "is not the label of a platform",
         };
-        var again = config.platform.configurationOf(p.g, l) catch |e| switch (e) {
+        const again = config.platform.configurationOf(p.g, l) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Refused => return "is not the label of a platform",
         };

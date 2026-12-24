@@ -117,6 +117,8 @@ pub const max_jobs: u32 = 1024;
 
 /// The decimal number `text` reads as, from 1 to `max_jobs`; null for any other text.
 fn jobCount(text: []const u8) ?u32 {
+    // parseInt takes a sign and `_` between digits; a count is decimal digits only.
+    for (text) |c| if (!std.ascii.isDigit(c)) return null;
     const n = std.fmt.parseInt(u32, text, 10) catch return null;
     return if (n >= 1 and n <= max_jobs) n else null;
 }

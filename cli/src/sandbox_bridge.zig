@@ -256,7 +256,7 @@ pub const Bridge = struct {
                 .file => |blob| try b.layFile(root, in.path, in.mode, blob),
                 .directory => |digest| {
                     try root.makeDir(in.path);
-                    var d = try root.openDir(in.path, .{});
+                    var d = try root.openDir(in.path, .{ .iterate = true }); // `iterate`: `layTree` changes its permissions, which a directory opened without it does not allow
                     defer d.close();
                     try b.layTree(d, digest, 0);
                 },
@@ -270,7 +270,7 @@ pub const Bridge = struct {
         const bytes = (try records.get_blob(b.gpa, b.store, blob)) orelse return b.missing();
         defer b.gpa.free(bytes);
         const permissions: std.fs.File.Mode = (mode & 0o777) | 0o400 | (if (mode & 0o111 != 0) @as(std.fs.File.Mode, 0o100) else 0);
-        var f = try dir.createFile(name, .{ .exclusive = true, .mode = permissions });
+        const f = try dir.createFile(name, .{ .exclusive = true, .mode = permissions });
         defer f.close();
         try f.writeAll(bytes);
     }
@@ -291,7 +291,7 @@ pub const Bridge = struct {
             .file => |f| try b.layFile(dir, f.name, f.mode, .{ .size = f.size, .sha256 = f.sha256 }),
             .dir => |d| {
                 try dir.makeDir(d.name);
-                var sub = try dir.openDir(d.name, .{});
+                var sub = try dir.openDir(d.name, .{ .iterate = true });
                 defer sub.close();
                 try b.layTree(sub, d.digest, depth + 1);
             },

@@ -381,7 +381,7 @@ test "local runner: --tree is refused, naming the flag (defect: a captured tree 
     const a = ar.allocator();
     const patterns = [_]labels.Pattern{kit.target("p", "a")};
     var rq = kit.requestOf(.build, &patterns);
-    rq.tree = @splat(7);
+    rq.tree = [_]u8{7} ** 32;
     const got = try refusal(a, &kit.files, &rq, patterns[0]);
     try t.expectEqualStrings("root//p:a", got.label);
     try t.expectEqualStrings("--tree: a local runner builds the working directory, not a captured tree", got.message);

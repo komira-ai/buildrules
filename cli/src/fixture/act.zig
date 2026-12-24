@@ -1,4 +1,5 @@
-//! act: the program the sandbox bridge's tests (cli/src/sandbox_bridge_test.zig) run inside the sandbox. It does what its command line says
+//! act: the program the sandbox bridge's tests (cli/src/sandbox_bridge_test.zig) run inside the sandbox, and the child the local host's tests
+//! (cli/src/local_host_test.zig) start, in place of a shell and the system's utilities. It does what its command line says
 //! and prints nothing of its own: the tests hold the files it writes and the status it ends with to what the bridge must give. It is built
 //! static, so the sandbox needs nothing but it. It decides nothing.
 //!
@@ -15,6 +16,7 @@
 //!        env                   writes the environment to stdout, one variable a line
 //!        cwd                   writes the working directory to stdout
 //!        echo OUT ERR CODE     writes OUT to stdout and ERR to stderr, and ends with exit CODE
+//!        fill FD N             writes N zero bytes to the file descriptor FD (1 stdout, 2 stderr)
 //!        kill                  ends the program with SIGKILL
 //!        hang                  waits for ever, on a pipe nothing writes to
 
@@ -96,6 +98,14 @@ fn run(args: []const [*:0]u8) !void {
         stdout(arg(args, 1));
         stderr(arg(args, 2));
         std.process.exit(try std.fmt.parseInt(u8, arg(args, 3), 10));
+    } else if (std.mem.eql(u8, cmd, "fill")) {
+        const fd = try std.fmt.parseInt(std.posix.fd_t, arg(args, 1), 10);
+        var left = try std.fmt.parseInt(usize, arg(args, 2), 10);
+        const zeros = [_]u8{0} ** 4096;
+        while (left > 0) {
+            const n = try std.posix.write(fd, zeros[0..@min(left, zeros.len)]);
+            left -= n;
+        }
     } else if (std.mem.eql(u8, cmd, "kill")) {
         try std.posix.kill(std.os.linux.getpid(), std.posix.SIG.KILL);
     } else if (std.mem.eql(u8, cmd, "hang")) {

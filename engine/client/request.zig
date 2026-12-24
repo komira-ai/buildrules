@@ -221,10 +221,16 @@ pub const Req = struct {
         const roots = try ra.alloc(u32, named.len);
         for (named, roots) |n, *o| o.* = n.entry;
         var summary: runner.Summary = .{};
-        try r.schedule(try r.plan.closure(ra, roots), &summary);
-        const built = try a.alloc(runner.Built, named.len);
-        for (named, built) |n, *o| o.* = try r.built(a, n, with_outputs);
-        return .{ .targets = built, .jobs = summary };
+        const closure = try r.plan.closure(ra, roots);
+        try r.schedule(closure, &summary);
+        const results = try a.alloc(runner.Built, named.len);
+        for (named, results) |n, *o| o.* = try r.built(a, n, with_outputs);
+        // What this pattern built is found, not built, for a pattern that names it later.
+        for (closure) |i| switch (r.slots[i]) {
+            .done => |*d| d.ran = false,
+            else => {},
+        };
+        return .{ .targets = results, .jobs = summary };
     }
 
     /// How the target `n` a pattern named ended.
