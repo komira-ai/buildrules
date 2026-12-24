@@ -114,7 +114,10 @@ pub const Client = struct {
             error.StreamTooLong => error.AnswerTooLarge,
             else => error.TruncatedAnswer,
         };
-        if (announced) |n| if (n != got.len) return error.TruncatedAnswer;
+        if (announced) |n| if (n != got.len) {
+            a.free(got);
+            return error.TruncatedAnswer;
+        };
         return .{ .status = status, .body = got };
     }
 };
