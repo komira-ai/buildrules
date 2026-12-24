@@ -26,9 +26,11 @@
 //! in each layout: in a written file's contents, each such path (a part of a word beginning `../` at the start of the word or after a
 //! `/`) is first made a path below the project's root, from the directory of the output it is written to, then normalized.
 //!
-//! **The comparison** (`compare`) takes Buck2's actions of one target and the engine's, in the order each registered them, and gives one
-//! line for each difference: a missing or extra action, a compared attribute that differs, or outputs that differ. None means the two
-//! listings match.
+//! **The comparison** (`compare`) takes Buck2's actions of one target and the engine's. Buck2 prints a target's actions in an order of its
+//! own, not the order the rule registered them, so the order of neither side is compared: an action is identified by what it outputs,
+//! its first output's short path (empty when it has none), both sides are sorted by it (stably), and the actions with the same one are
+//! compared. It gives one line for each difference, naming the action by that path: an action only Buck2 has or only the engine has,
+//! a compared attribute that differs, or outputs that differ (in their number or any path). None means the two listings match.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -398,7 +400,7 @@ pub fn targetDir(a: Allocator, label: []const u8, layout: Layout) Allocator.Erro
 
 /// The actions of one side made comparable: each compared attribute normalized, a written file's relative paths resolved from the
 /// directory of its output (`dir` and the output's short path give it).
-fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error![]const Action {
+fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error![]Action {
     const out = try a.alloc(Action, xs.len);
     for (xs, out) |x, *y| {
         var attrs: std.ArrayList(Attr) = .empty;
@@ -415,30 +417,50 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
     return out;
 }
 
+/// The key an action is matched by: its first output's short path, or empty when it has no output.
+fn key(x: Action) []const u8 {
+    return if (x.outputs.len == 0) "" else x.outputs[0];
+}
+
+fn keyLess(_: void, x: Action, y: Action) bool {
+    return std.mem.order(u8, key(x), key(y)) == .lt;
+}
+
 /// The differences between Buck2's actions `want` of a target (its outputs below `want_dir`) and the engine's `got` (below `got_dir`),
 /// one line each (the file comment); none when they match.
 pub fn compare(a: Allocator, want: []const Action, want_dir: []const u8, got: []const Action, got_dir: []const u8) Allocator.Error![]const []const u8 {
     var lines: std.ArrayList([]const u8) = .empty;
     const w = try comparable(a, want, want_dir);
     const g = try comparable(a, got, got_dir);
-    for (0..@max(w.len, g.len)) |i| {
-        if (i >= g.len) {
-            try lines.append(a, try std.fmt.allocPrint(a, "action {d}: Buck2 has it ({s}), the engine has not", .{ i, w[i].get("category") orelse "" }));
-            continue;
-        }
-        if (i >= w.len) {
-            try lines.append(a, try std.fmt.allocPrint(a, "action {d}: the engine has it ({s}), Buck2 has not", .{ i, g[i].get("category") orelse "" }));
-            continue;
-        }
-        for (compared) |name| {
-            const x = w[i].get(name);
-            const y = g[i].get(name);
-            if (x == null and y == null) continue;
-            if (x != null and y != null and std.mem.eql(u8, x.?, y.?)) continue;
-            try lines.append(a, try std.fmt.allocPrint(a, "action {d} {s}: Buck2 {f}, the engine {f}", .{ i, name, quoted(x), quoted(y) }));
-        }
-        if (!sameOutputs(w[i].outputs, g[i].outputs)) {
-            try lines.append(a, try std.fmt.allocPrint(a, "action {d} outputs: Buck2 {f}, the engine {f}", .{ i, list(w[i].outputs), list(g[i].outputs) }));
+    std.sort.insertion(Action, w, {}, keyLess);
+    std.sort.insertion(Action, g, {}, keyLess);
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < w.len or j < g.len) {
+        const order: std.math.Order = if (i >= w.len) .gt else if (j >= g.len) .lt else std.mem.order(u8, key(w[i]), key(g[j]));
+        switch (order) {
+            .lt => {
+                try lines.append(a, try std.fmt.allocPrint(a, "action {f}: Buck2 has it ({s}), the engine has not", .{ quoted(key(w[i])), w[i].get("category") orelse "" }));
+                i += 1;
+            },
+            .gt => {
+                try lines.append(a, try std.fmt.allocPrint(a, "action {f}: the engine has it ({s}), Buck2 has not", .{ quoted(key(g[j])), g[j].get("category") orelse "" }));
+                j += 1;
+            },
+            .eq => {
+                for (compared) |name| {
+                    const x = w[i].get(name);
+                    const y = g[j].get(name);
+                    if (x == null and y == null) continue;
+                    if (x != null and y != null and std.mem.eql(u8, x.?, y.?)) continue;
+                    try lines.append(a, try std.fmt.allocPrint(a, "action {f} {s}: Buck2 {f}, the engine {f}", .{ quoted(key(w[i])), name, quoted(x), quoted(y) }));
+                }
+                if (!sameOutputs(w[i].outputs, g[j].outputs)) {
+                    try lines.append(a, try std.fmt.allocPrint(a, "action {f} outputs: Buck2 {f}, the engine {f}", .{ quoted(key(w[i])), list(w[i].outputs), list(g[j].outputs) }));
+                }
+                i += 1;
+                j += 1;
+            },
         }
     }
     return lines.items;

@@ -20,7 +20,7 @@
 //!
 //! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `plugins` (plugins.zig), `transition`
 //!   (transition.zig), the natives below and those of package_file.zig and load_natives.zig, the stubs of the natives the engine does not
-//!   implement yet (stubs.zig), `__buck2_builtins__` (the namespace of every global that is not one of starlark-rust's standard ones), and
+//!   implement yet (stubs.zig), `__buck2_builtins__` (the namespace of every global that is not one of starlark-rust's standard ones, nor `native` or `__internal__`), and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
 //!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
@@ -496,8 +496,10 @@ pub const Host = struct {
 
 /// The globals of every file, sorted by name: `base` (the language's universe) with each of `overs` laid over it in turn, a name of a later
 /// one replacing the same name of an earlier one, and `__buck2_builtins__`, Buck2's namespace of its natives (globals.rs, `base_globals`):
-/// every one of them but starlark-rust's standard globals, which Buck2 does not repeat there. Every package evaluation makes them, so each
-/// array is allocated once, at its size.
+/// every one of them but starlark-rust's standard globals, which Buck2 does not repeat there, and the two the engine adds that Buck2
+/// registers elsewhere (`native`, which only the prelude gives a file, and `__internal__`, a namespace of its own: `inBuiltins`). So a
+/// prelude's `native` made from `__buck2_builtins__` (as Buck2's native.bzl does) has no member `native` to replace itself as the build
+/// file's global. Every package evaluation makes them, so each array is allocated once, at its size.
 fn globalsOf(a: Allocator, base: eval.resolve.Predeclared, overs: []const []const eval.value.Named) Allocator.Error!eval.resolve.Predeclared {
     var total: usize = base.names.len + 1;
     for (overs) |o| total += o.len;
@@ -517,12 +519,12 @@ fn globalsOf(a: Allocator, base: eval.resolve.Predeclared, overs: []const []cons
     }
     std.mem.sort(eval.value.Named, all[0..n], {}, byName);
     var kept: usize = 0;
-    for (all[0..n]) |x| kept += @intFromBool(!isStandard(x.name));
+    for (all[0..n]) |x| kept += @intFromBool(inBuiltins(x.name));
     const ns_names = try a.alloc([]const u8, kept);
     const ns_values = try a.alloc(Value, kept);
     var j: usize = 0;
     for (all[0..n]) |x| {
-        if (isStandard(x.name)) continue;
+        if (!inBuiltins(x.name)) continue;
         ns_names[j] = x.name;
         ns_values[j] = x.value;
         j += 1;
@@ -556,6 +558,12 @@ const standard_names = [_][]const u8{ "False", "None", "True", "abs", "all", "an
 fn isStandard(name: []const u8) bool {
     for (standard_names) |n| if (std.mem.eql(u8, n, name)) return true;
     return false;
+}
+
+/// Whether the global `name` is a member of `__buck2_builtins__`: not a standard one, and not one of the engine's that Buck2's
+/// `base_globals` puts outside that namespace.
+fn inBuiltins(name: []const u8) bool {
+    return !isStandard(name) and !std.mem.eql(u8, name, "native") and !std.mem.eql(u8, name, "__internal__");
 }
 
 /// The kind of file whose evaluation the code running is part of, as Buck2's messages name it (`StarlarkFileType`).

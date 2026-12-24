@@ -237,40 +237,66 @@ fn comparesListings(a: Allocator) !void {
     const want = [_]listing.Action{
         act(&.{ .{ .name = "kind", .value = "run" }, .{ .name = "category", .value = "genrule" }, .{ .name = "cmd", .value = "[bash, " ++ buck2_dir ++ "/s]" }, .{ .name = "buck.x", .value = "ignored" } }, &.{"o"}),
         act(&.{ .{ .name = "kind", .value = "write" }, .{ .name = "contents", .value = "P/../../q/__u__/u" } }, &.{"w/w.sh"}),
-        act(&.{.{ .name = "kind", .value = "copy" }}, &.{}),
+        act(&.{.{ .name = "kind", .value = "copy" }}, &.{"c"}),
     };
     const same = [_]listing.Action{
         act(&.{ .{ .name = "kind", .value = "run" }, .{ .name = "category", .value = "genrule" }, .{ .name = "cmd", .value = "[bash, " ++ engine_dir ++ "/s]" } }, &.{"o"}),
         act(&.{ .{ .name = "kind", .value = "write" }, .{ .name = "contents", .value = "P/../../q/u__0123456789abcdef/u" } }, &.{"w/w.sh"}),
-        act(&.{.{ .name = "kind", .value = "copy" }}, &.{}),
+        act(&.{.{ .name = "kind", .value = "copy" }}, &.{"c"}),
     };
     try t.expectEqual(@as(usize, 0), (try listing.compare(a, &want, buck2_dir, &same, engine_dir)).len);
     const differs = [_]listing.Action{
         act(&.{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[bash, -x]" } }, &.{ "o", "p" }),
         act(&.{ .{ .name = "kind", .value = "write" }, .{ .name = "contents", .value = "P/../../q/u__0123456789abcdef/u" } }, &.{"w/w.sh"}),
-        act(&.{.{ .name = "kind", .value = "copy" }}, &.{"c"}),
-        act(&.{.{ .name = "category", .value = "extra" }}, &.{}),
+        act(&.{.{ .name = "kind", .value = "copy" }}, &.{ "c", "d" }),
+        act(&.{.{ .name = "category", .value = "extra" }}, &.{"x"}),
     };
     const lines = try listing.compare(a, &want, buck2_dir, &differs, engine_dir);
     const expected = [_][]const u8{
-        "action 0 category: Buck2 \"genrule\", the engine none",
-        "action 0 cmd: Buck2 \"[bash, $OUT(root//pkg:t)/s]\", the engine \"[bash, -x]\"",
-        "action 0 outputs: Buck2 [\"o\"], the engine [\"o\", \"p\"]",
-        "action 2 outputs: Buck2 [], the engine [\"c\"]",
-        "action 3: the engine has it (extra), Buck2 has not",
+        "action \"c\" outputs: Buck2 [\"c\"], the engine [\"c\", \"d\"]",
+        "action \"o\" category: Buck2 \"genrule\", the engine none",
+        "action \"o\" cmd: Buck2 \"[bash, $OUT(root//pkg:t)/s]\", the engine \"[bash, -x]\"",
+        "action \"o\" outputs: Buck2 [\"o\"], the engine [\"o\", \"p\"]",
+        "action \"x\": the engine has it (extra), Buck2 has not",
     };
     try t.expectEqual(expected.len, lines.len);
     for (expected, lines) |e, l| try t.expectEqualStrings(e, l);
     const fewer = try listing.compare(a, &want, buck2_dir, same[0..1], engine_dir);
     try t.expectEqual(@as(usize, 2), fewer.len);
-    try t.expectEqualStrings("action 1: Buck2 has it (), the engine has not", fewer[0]);
-    try t.expectEqualStrings("action 2: Buck2 has it (), the engine has not", fewer[1]);
-    // Outputs that differ in a path, not in their number.
-    const renamed = [_]listing.Action{act(&.{.{ .name = "kind", .value = "copy" }}, &.{"d"})};
-    const named = [_]listing.Action{act(&.{.{ .name = "kind", .value = "copy" }}, &.{"c"})};
-    try t.expectEqualStrings("action 0 outputs: Buck2 [\"d\"], the engine [\"c\"]", (try listing.compare(a, &renamed, buck2_dir, &named, engine_dir))[0]);
+    try t.expectEqualStrings("action \"c\": Buck2 has it (), the engine has not", fewer[0]);
+    try t.expectEqualStrings("action \"w/w.sh\": Buck2 has it (), the engine has not", fewer[1]);
 }
 
 test "listing: two listings match when each action's compared attributes and outputs agree once paths are normalized; each difference is a line" {
     try sweep(comparesListings);
+}
+
+fn comparesActionsWhateverTheirOrder(a: Allocator) !void {
+    const entries = act(&.{ .{ .name = "kind", .value = "write" }, .{ .name = "identifier", .value = "entries" } }, &.{"entries"});
+    const zip = act(&.{ .{ .name = "kind", .value = "run" }, .{ .name = "category", .value = "zip" } }, &.{"z.zip"});
+    const bare = act(&.{.{ .name = "kind", .value = "copy" }}, &.{});
+    const want = [_]listing.Action{ zip, entries, bare };
+    const got = [_]listing.Action{ bare, entries, zip };
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &want, buck2_dir, &got, engine_dir)).len);
+}
+
+test "listing: the same actions in a different order match, each identified by its first output" {
+    try sweep(comparesActionsWhateverTheirOrder);
+}
+
+fn namesActionsByTheirOutputs(a: Allocator) !void {
+    const kind = [_]listing.Attr{.{ .name = "kind", .value = "copy" }};
+    // A later output that differs is a difference of the outputs of one action.
+    const later = try listing.compare(a, &.{act(&kind, &.{ "c", "d" })}, buck2_dir, &.{act(&kind, &.{ "c", "e" })}, engine_dir);
+    try t.expectEqual(@as(usize, 1), later.len);
+    try t.expectEqualStrings("action \"c\" outputs: Buck2 [\"c\", \"d\"], the engine [\"c\", \"e\"]", later[0]);
+    // A first output that differs is an action each side lacks, in the order of their outputs.
+    const first = try listing.compare(a, &.{act(&kind, &.{"d"})}, buck2_dir, &.{act(&kind, &.{"c"})}, engine_dir);
+    try t.expectEqual(@as(usize, 2), first.len);
+    try t.expectEqualStrings("action \"c\": the engine has it (), Buck2 has not", first[0]);
+    try t.expectEqualStrings("action \"d\": Buck2 has it (), the engine has not", first[1]);
+}
+
+test "listing: an action only one side has, or whose outputs differ, is named by its outputs" {
+    try sweep(namesActionsByTheirOutputs);
 }

@@ -145,7 +145,7 @@ fn holds(got: []const u8, parts: []const []const u8) bool {
 }
 
 test "project: a target is analysed after its dependencies; a source is below its cell's directory, an external cell's below its name" {
-    try expect("root//pkg:t", "linux", &.{ "root//pkg:t (root//cfg:linux#", ")\nwrite out/root/pkg/t__", "/o.txt: pkg/a.txt ext/e.txt other_dir/c.txt\n" });
+    try expect("root//pkg:t", "linux", &.{ "root//pkg:t (root//cfg:linux#", ")\nwrite out/root/pkg/t__", "/o.txt: pkg/a.txt\next/e.txt\nother_dir/c.txt\n" });
 }
 
 test "project: a platform is a name of RULES.toml's [platforms] or a label, and a target is given as `root//` or `//`" {
@@ -159,7 +159,7 @@ test "project: two targets of one project share a dependency, analysed once" {
     var p: project.Project = undefined;
     try open(a, &p);
     defer p.deinit();
-    try t.expect(holds(try show(a, &p, "root//pkg:t", "linux"), &.{"pkg/a.txt ext/e.txt other_dir/c.txt"}));
+    try t.expect(holds(try show(a, &p, "root//pkg:t", "linux"), &.{"pkg/a.txt\next/e.txt\nother_dir/c.txt"}));
     const before = p.done.count();
     try t.expect(holds(try show(a, &p, "root//pkg:u", "linux"), &.{"/o.txt: ext/e.txt\n"}));
     // Only `u` itself is new: `ext//:x` was analysed for `t`.
@@ -171,7 +171,7 @@ test "project: a target, a platform or a package it cannot read, a failing analy
     try expect("root//pkg:t", "nocell//cfg:linux", &.{"failed: the platform `nocell//cfg:linux`: "});
     try expect("root//pkg:nope", "linux", &.{"failed: Unknown target `nope` from package `root//pkg`."});
     try expect("root//pkg:f", "linux", &.{ "failed: root//pkg:f (root//cfg:linux#", "fail: boom\n" });
-    try expect("root//pkg:c", "linux", &.{ "failed: root//pkg:c (root//cfg:linux#", "is incompatible" });
+    try expect("root//pkg:c", "linux", &.{ "failed: root//pkg:c\n    is incompatible with root//cfg:linux#", " (root//cfg:exec_os unsatisfied)" });
 }
 
 fn packageFailures(a: Allocator) !void {

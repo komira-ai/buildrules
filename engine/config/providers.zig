@@ -100,6 +100,15 @@ pub const Instance = struct {
         return .{ .host = .{ .kind = &instance_kinds[index(i.provider)], .ptr = i } };
     }
 
+    /// The instance `v` is, of any provider of `all`, or null: another module's instance of a provider of the same name is none.
+    pub fn fromValue(v: Value) ?*const Instance {
+        if (v != .host) return null;
+        for (&instance_kinds) |*k| {
+            if (v.host.kind == k) return @ptrCast(@alignCast(v.host.ptr));
+        }
+        return null;
+    }
+
     /// The fields of `v` when it is an instance of `p`, else null.
     pub fn of(v: Value, p: *const Provider) ?*const eval.value.Struct {
         if (v != .host or v.host.kind != &instance_kinds[index(p)]) return null;

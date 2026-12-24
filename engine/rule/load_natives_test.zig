@@ -151,6 +151,10 @@ test "load natives: __buck2_builtins__ holds every global but starlark-rust's st
     try expectRun("True True True False False\n", "b = __buck2_builtins__\nprint(b.read_config == read_config, b.sha256 == sha256, hasattr(b, \"rule\"), hasattr(b, \"len\"), hasattr(b, \"__buck2_builtins__\"))\n");
 }
 
+test "load natives: __buck2_builtins__ has neither native nor __internal__, which Buck2 registers outside it, while the file still sees both" {
+    try expectRun("False False True True\n", "b = __buck2_builtins__\nprint(hasattr(b, \"native\"), hasattr(b, \"__internal__\"), hasattr(native, \"glob\"), hasattr(__internal__, \"sub_packages\"))\n");
+}
+
 test "load natives: read_root_config reads RULES.toml as read_config does" {
     try expectRun("opt 4\n", "print(read_root_config(\"x\", \"mode\"), read_root_config(\"x\", \"jobs\", 1))\n");
     try expectRun("error: root//defs/x.bzl:1: nope: the key is read, but RULES.toml does not declare it in [config]", "read_root_config(\"x\", \"nope\")\n");

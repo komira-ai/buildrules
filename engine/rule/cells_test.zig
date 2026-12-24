@@ -247,3 +247,30 @@ test "a package of an external cell, and one with globals as cell//path, stop cl
     try expectOutcome("globals = \"ext//prelude.bzl\"\n", &.{.{ "app/RULES", "" }}, &.{.{ "prelude.bzl", "native = 1\n" }}, "root", "app", "error: `native` in `prelude.bzl` must be a struct");
     try expectOutcome("globals = \"nope//g.bzl\"\n", &.{.{ "app/RULES", "" }}, &.{}, "root", "app", "error: cannot load the globals file `nope//g.bzl`: " );
 }
+
+test "a native struct the globals file builds from __buck2_builtins__ is the build file's native, and its rules are called through it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // As Buck2's native.bzl: every member of `__buck2_builtins__`, then the prelude's rules.
+    const from_builtins =
+        \\def _impl(ctx):
+        \\    return []
+        \\
+        \\_hidden = rule(impl = _impl, attrs = {"out": attrs.string(default = "")})
+        \\
+        \\def _to_dict(s):
+        \\    d = {}
+        \\    for name in dir(s):
+        \\        d[name] = getattr(s, name)
+        \\    return d
+        \\
+        \\_members = _to_dict(__buck2_builtins__)
+        \\_members["member"] = _hidden
+        \\native = struct(**_members)
+        \\
+    ;
+    var w: World = undefined;
+    try w.init(a, "globals = \"ext//prelude.bzl\"\n", &.{.{ "app/RULES", "prelude = native\nprelude.member(name = \"m\", out = \"x\")\nmember(name = \"n\", out = \"y\")\n" }}, &.{.{ "prelude.bzl", from_builtins }});
+    try t.expectEqualStrings("m:x\nn:y\n", try outcome(a, &w, "root", "app"));
+}
