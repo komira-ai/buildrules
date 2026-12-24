@@ -10,10 +10,13 @@
 # that depends on them. Every other run (the push to main that release.yml tests, a merge group) builds //ci:all, and so does a pull request whose change
 # names a shared rule file, the list of //ci:all, a file no target owns, or no file at all.
 #
-# Three jobs, each on a runner of its own. `completeness` runs the completeness check and the checks that read the graph without building the set.
+# Four jobs, each on a runner of its own. `completeness` runs the completeness check and the checks that read the graph without building the set.
+# `cli_checks` runs the rows of the completeness check that build the command line of this commit and the side-by-side check that runs it: the
+# command line waits for the tests of every engine module, one module's after another, most of two hours on a runner, so those have a job of their
+# own and the rest of the check does not wait for them (ci/cli_rows.bzl).
 # `shard` builds and tests what the run selects, split into the shards of ci/shards.bzl, one job per shard, all at once: //ci:all is
 # replaced by the targets its groups name, so the shards together build what it builds. `build` is the one check a pull request and release.yml
-# wait for: green only when the completeness check and every shard are.
+# wait for: green only when the completeness check, the command line's checks and every shard are.
 name: ci
 
 on:
@@ -67,9 +70,9 @@ jobs:
       # //ci:all builds every target of the tree except the refusal fixtures (ci/all.bzl lists each with its reason). This step fails when a
       # target is in neither //ci:all nor //ci:mojo nor that list, so a new target cannot go unbuilt. It runs on every event, a pull request's too.
       # It also runs the cases of the selection and of its shards over the real graph (ci/pr_targets_cases.bzl): every target //ci:all builds is
-      # in exactly one shard.
+      # in exactly one shard. The rows of the known defects that build the command line are the part `cli`, which the job `cli_checks` runs.
       - name: Every target of the tree is covered
-        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part without_cli
 
       # The coverage check of the step above answered twice, by the BXL script and by tools/guards from the graph a query printed, read by the
       # engine's query module (docs/bxl-replacements.md): on the tree, the two must give the same problem lines (less the accepted
@@ -135,6 +138,44 @@ jobs:
       - name: The root cell's keys are seen from another cell
         run: ./buck2 bxl -c buildrules_re.mode=local -c buildrules//buildrules_re.linux_arm64_enabled=true //ci:root_keys.bxl:check -- --state local
 
+      - name: Stop buck2
+        if: always()
+        run: ./buck2 kill
+
+  # The rows of the completeness check that build the command line, and the side-by-side check that runs it (the header of this file says why).
+  cli_checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release pinned in tools/buck2, as in the job above.
+      - name: Install buck2
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            --output buck2.zst \
+            https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-gnu.zst
+          echo "51d209f834c3509bc83024bf4ede62cd907135e7b289b29ed69d763dcde67b04  buck2.zst" | sha256sum --check --strict -
+          zstd --decompress --quiet buck2.zst -o buck2
+          chmod +x buck2
+          ./buck2 --version
+
+      # As the job above: the outputs of a shard, and nothing saved.
+      - name: Restore the buck2 output cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: buck-out
+          key: buck-out-${{ runner.os }}-cli-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock', '**/*.lock.bzl', 'rules/**/pins.bzl', 'toolchains/*.bzl', 'rust-toolchain.toml') }}
+          restore-keys: |
+            buck-out-${{ runner.os }}-
+
+      # Every Rust, Zig, C and Mojo compile of a platform with no ISA level targets DEFAULT_X86_64_LEVEL of rules/isa.bzl, and its tests run on the
+      # runner's CPU: //ci:cpu_check (ci/cpu_check.zig) reads that level from the file and fails naming the flags /proc/cpuinfo lacks.
+      - name: CPU has the default x86-64 level
+        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:cpu_check -- rules/isa.bzl /proc/cpuinfo
+
       # The package a black-box test runs, read from the real configuration: its pin with no `[blackbox] released_*` key, the candidate the keys name when a
       # release passes them (ci/blackbox_candidate.bxl). Analysis only: nothing is downloaded. What each prints is kept for the side-by-side check below.
       - name: A black-box test runs its pinned package when no candidate is given
@@ -153,7 +194,13 @@ jobs:
       - name: Build the query checks
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks
 
-      # The command line that stores and queries the graph: this job is not the shard that builds it (the `cli` shard), so it builds its own.
+      # The rows of the known defects whose build reaches the command line of this commit (ci/cli_rows.bzl): the repository's own site and the
+      # docs_site fixture whose block runs `buildrules check` with a misspelt flag. Each faulty target is red for its reason and its control builds.
+      - name: The known defects that build the command line are red for their reasons
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part cli
+
+      # The command line that stores and queries the graph: this job is not the shard that builds it (the `cli` shard), so it builds its own,
+      # after the step above has built its tests.
       - name: Build the linux-x86_64 command line the query checks read the graph with
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
 
@@ -368,7 +415,7 @@ jobs:
   # The check a pull request and release.yml wait for: it runs whatever the jobs above ended with, and is green only when each of them is (a job
   # that failed, was cancelled or was skipped is not).
   build:
-    needs: [completeness, shard]
+    needs: [completeness, cli_checks, shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -376,6 +423,11 @@ jobs:
       - name: The completeness check passed
         env:
           RESULT: ${{ needs.completeness.result }}
+        run: test "$RESULT" = success
+
+      - name: The checks of the command line passed
+        env:
+          RESULT: ${{ needs.cli_checks.result }}
         run: test "$RESULT" = success
 
       - name: Every shard built and tested its targets
