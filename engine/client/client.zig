@@ -6,7 +6,13 @@ pub const capture = @import("capture.zig");
 pub const ignore = @import("ignore.zig");
 pub const digest_cache = @import("digest_cache.zig");
 pub const local = @import("local.zig");
+pub const local_graph = @import("local_graph.zig");
 pub const analyses = @import("analyses.zig");
+pub const outputs = @import("outputs.zig");
+pub const place = @import("place.zig");
+pub const plan = @import("plan.zig");
+pub const request = @import("request.zig");
+pub const tested = @import("tested.zig");
 
 /// The module's name, as engine/modules.bzl and engine/README.md list it.
 pub fn name() []const u8 {

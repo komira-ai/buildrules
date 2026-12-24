@@ -21,4 +21,6 @@ engine_module(
         "kit_test.zig",
         "sri_test.zig",
     ],
+    # The `buildrules` command fetches the downloads a target pins, for `build`, `test`, `run` and `job-build`.
+    visibility = ["//cli:"],
 )

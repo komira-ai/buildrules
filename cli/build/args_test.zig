@@ -158,3 +158,34 @@ fn refusedWhereverMemoryRunsOut(verb: args.Verb, argv: []const []const u8, says:
         break;
     }
 }
+
+test "args: --jobs and --store land in their fields for every verb, and are null when not given (defect: a flag of one verb refused, or a default that is not null)" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    for ([_]args.Verb{ .build, .@"test", .run }) |verb| {
+        const p = try parse(a, verb, &.{ "//a:b", "--jobs", "16", "--store", "dir/x" });
+        try t.expectEqual(@as(?u32, 16), p.jobs);
+        try t.expectEqualStrings("dir/x", p.store.?);
+        const none = try parse(a, verb, &.{"//a:b"});
+        try t.expectEqual(@as(?u32, null), none.jobs);
+        try t.expectEqual(@as(?[]const u8, null), none.store);
+    }
+    const edges = try parse(a, .build, &.{ "--jobs", "1", "//a:b" });
+    try t.expectEqual(@as(?u32, 1), edges.jobs);
+    const top = try parse(a, .build, &.{ "--jobs", "1024", "//a:b" });
+    try t.expectEqual(@as(?u32, 1024), top.jobs);
+}
+
+test "args: --jobs outside 1 to 1024 or not a decimal number, a repeat, and a missing value are refused naming the flag (defect: 0, a sign, text or a count too large for the runner taken)" {
+    const bad = [_][]const u8{ "0", "-1", "+1", "1025", "99999999999", "x", "", "0x10", "1_0" };
+    for (bad) |text| {
+        const says = try std.fmt.allocPrint(t.allocator, "--jobs takes a number from 1 to 1024, not {s}", .{text});
+        defer t.allocator.free(says);
+        try refusedWhereverMemoryRunsOut(.build, &.{ "//a:b", "--jobs", text }, says);
+    }
+    try refusedWhereverMemoryRunsOut(.run, &.{ "//a:b", "--jobs", "2", "--jobs", "2" }, "--jobs given twice");
+    try refusedWhereverMemoryRunsOut(.@"test", &.{ "//a:b", "--store", "a", "--store", "b" }, "--store given twice");
+    try refusedWhereverMemoryRunsOut(.build, &.{ "//a:b", "--jobs" }, "--jobs needs a value");
+    try refusedWhereverMemoryRunsOut(.build, &.{ "//a:b", "--store" }, "--store needs a value");
+}

@@ -71,4 +71,6 @@ engine_module(
         "//engine/labels:labels",
         "//engine/rules_toml:rules_toml",
     ],
+    # The sandbox bridge of the `buildrules` command (cli/src/sandbox_bridge.zig) lays an input out from the folder records and blobs.
+    visibility = ["//cli:"],
 )

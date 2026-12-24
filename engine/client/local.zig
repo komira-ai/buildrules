@@ -36,6 +36,7 @@ const events = @import("events");
 const job = @import("job");
 const executor = job.executor;
 const target_job = job.target_job;
+const request = @import("request.zig");
 
 /// The principal every job of a local runner runs as.
 pub const principal = "local";
@@ -123,12 +124,21 @@ pub const Config = struct {
     request: events.writer.Id,
 };
 
-/// A local runner. `init` it with its config, then hand `runner()` to a command; it lives as long as the command.
+/// A local runner. `init` it with its config, then hand `runner()` to a command; it lives as long as the command. `deinit` frees what the
+/// last request kept.
 pub const Local = struct {
     config: Config,
+    /// The request `begin` opened; null before the first and after `deinit`.
+    req: ?*request.Req = null,
 
     pub fn init(config: Config) Local {
         return .{ .config = config };
+    }
+
+    /// Frees what the last request kept: its plan, its keys and its providers. What a call returned is the caller's.
+    pub fn deinit(l: *Local) void {
+        if (l.req) |r| r.destroy();
+        l.req = null;
     }
 
     pub fn runner(l: *Local) runner_mod.Runner {
@@ -137,24 +147,36 @@ pub const Local = struct {
 
     const vtable = runner_mod.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .end = end, .report = report };
 
-    fn begin(_: *anyopaque, _: Allocator, _: *const runner_mod.Request) anyerror![]const u8 {
-        return error.Unimplemented;
+    fn of(ctx: *anyopaque) *Local {
+        return @ptrCast(@alignCast(ctx));
     }
 
-    fn build(_: *anyopaque, _: Allocator, _: runner_mod.Pattern) anyerror!runner_mod.Batch {
-        return error.Unimplemented;
+    /// The request `begin` opened, or `error.NoRequest`.
+    fn open(l: *Local) error{NoRequest}!*request.Req {
+        return l.req orelse error.NoRequest;
     }
 
-    fn testPattern(_: *anyopaque, _: Allocator, _: runner_mod.Pattern) anyerror!runner_mod.Tested {
-        return error.Unimplemented;
+    fn begin(ctx: *anyopaque, a: Allocator, rq: *const runner_mod.Request) anyerror![]const u8 {
+        const l = of(ctx);
+        l.deinit();
+        l.req = try request.Req.create(&l.config, rq);
+        return a.dupe(u8, l.config.request.name);
     }
 
-    fn end(_: *anyopaque, _: Allocator) anyerror!void {
-        return error.Unimplemented;
+    fn build(ctx: *anyopaque, a: Allocator, pattern: runner_mod.Pattern) anyerror!runner_mod.Batch {
+        const r = try of(ctx).open();
+        return r.build(a, pattern, r.verb != .@"test");
     }
 
-    fn report(_: *anyopaque, _: Allocator) anyerror![]const u8 {
-        return error.Unimplemented;
+    fn testPattern(ctx: *anyopaque, a: Allocator, pattern: runner_mod.Pattern) anyerror!runner_mod.Tested {
+        return (try of(ctx).open()).testPattern(a, pattern);
+    }
+
+    fn end(ctx: *anyopaque, _: Allocator) anyerror!void {
+        return (try of(ctx).open()).end();
+    }
+
+    fn report(ctx: *anyopaque, a: Allocator) anyerror![]const u8 {
+        return (try of(ctx).open()).report(a);
     }
 };
-

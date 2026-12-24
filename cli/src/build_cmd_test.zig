@@ -1,6 +1,7 @@
 //! `buildrules build`, `test` and `run` through the command line (cli/build holds the commands and their own tests): the usage lists them
-//! and `--help` prints each one's flags; the binary, which has no runner yet, refuses to build after reading the command line; a runner
-//! the context gives builds, and `run` starts the program through the context's seam with the arguments after `--`.
+//! and `--help` prints each one's flags; the binary, with no runner given, builds with the local runner over a store directory: a target of
+//! writes is built, then found, its events are in the store for `buildrules log`, and a target it cannot plan is exit 1; a runner the
+//! context gives builds, and `run` starts the program through the context's seam with the arguments after `--`.
 const std = @import("std");
 const kit = @import("testkit.zig");
 const main = @import("main.zig");
@@ -28,15 +29,111 @@ test "build_cmd: the usage lists build, test and run, and each one's --help prin
     }
 }
 
-test "build_cmd: the binary with no runner reads the command line, then refuses to build, exit 1 (defect: a build that claims to have run)" {
+const exec_rules_toml =
+    \\execution_platforms = ["exec"]
+    \\globals = "prelude/prelude.bzl"
+    \\
+    \\[cells]
+    \\root = "."
+    \\
+    \\[platforms]
+    \\exec = "root//cfg:exec"
+    \\linux = "root//cfg:linux"
+    \\
+;
+
+const prelude_bzl =
+    \\def _impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\constraint_setting = rule(impl = _impl, is_configuration_rule = True, attrs = {})
+    \\constraint_value = rule(impl = _impl, is_configuration_rule = True, attrs = {
+    \\    "constraint_setting": attrs.dep(providers = [ConstraintSettingInfo]),
+    \\})
+    \\platform = rule(impl = _impl, is_configuration_rule = True, attrs = {
+    \\    "constraint_values": attrs.list(attrs.dep(providers = [ConfigurationInfo]), default = []),
+    \\})
+    \\
+;
+
+const cfg_build =
+    \\constraint_setting(name = "os")
+    \\constraint_value(name = "linux_os", constraint_setting = ":os")
+    \\constraint_value(name = "exec_os", constraint_setting = ":os")
+    \\platform(name = "linux", constraint_values = [":linux_os"])
+    \\platform(name = "exec", constraint_values = [":exec_os"])
+    \\
+;
+
+/// `note` writes one file.
+const defs_bzl =
+    \\def _note(ctx):
+    \\    return [DefaultInfo(default_output = ctx.actions.write(ctx.label.name + ".txt", "note " + ctx.label.name))]
+    \\note = rule(impl = _note, attrs = {})
+    \\
+;
+
+const p_build =
+    \\load("//p:defs.bzl", "note")
+    \\note(name = "n")
+    \\
+;
+
+/// The repository of one target that only writes a file.
+fn fixture(h: *kit.Harness) !void {
+    try h.put("RULES.toml", exec_rules_toml);
+    try h.put("prelude/prelude.bzl", prelude_bzl);
+    try h.put("cfg/RULES", cfg_build);
+    try h.put("p/defs.bzl", defs_bzl);
+    try h.put("p/RULES", p_build);
+}
+
+/// The id after `Request: ` on the first line of `out`.
+fn requestOf(out: []const u8) []const u8 {
+    const line = std.mem.sliceTo(out, '\n');
+    return line["Request: ".len..];
+}
+
+test "build_cmd: the binary with no runner given builds with the local runner into the store directory, and a second build finds the result and runs nothing (defect: a build that claims to have run, or a store that keeps nothing)" {
     const h = try kit.Harness.create();
     defer h.destroy();
-    try h.put("RULES.toml", rules_toml);
-    const r = h.run(&.{ "build", "//a:b" });
-    try t.expectEqual(@as(u8, 1), r.code);
-    try t.expectEqualStrings("buildrules: build: this buildrules has no runner to build with\n", r.err);
-    const usage = h.run(&.{ "test", "//a:b", "--frob" });
+    try fixture(h);
+    const argv = [_][]const u8{ "build", "//p:n", "--platform", "//cfg:linux", "--store", "store" };
+    const first = h.run(&argv);
+    try t.expectEqualStrings("", first.err);
+    try t.expectEqual(@as(u8, 0), first.code);
+    try t.expect(std.mem.startsWith(u8, first.out, "Request: local-"));
+    try t.expect(kit.contains(first.out, "\nran root//p:n\n"));
+    try t.expect(std.mem.endsWith(u8, first.out, "\nJobs: 1 (cached: 0, ran: 1, failed: 0)\n"));
+    try t.expect(h.has("store/ns/shared"));
+    const id = try h.a().dupe(u8, requestOf(first.out));
+
+    const second = h.run(&argv);
+    try t.expectEqualStrings("", second.err);
+    try t.expectEqual(@as(u8, 0), second.code);
+    try t.expect(kit.contains(second.out, "\nhit root//p:n\n"));
+    try t.expect(std.mem.endsWith(u8, second.out, "\nJobs: 1 (cached: 1, ran: 0, failed: 0)\n"));
+    // Each request has an id of its own.
+    try t.expect(!std.mem.eql(u8, id, requestOf(second.out)));
+
+    // The first request's events are in the store, where `buildrules log` reads them.
+    const log = h.run(&.{ "log", id, "--store", "store" });
+    try t.expectEqual(@as(u8, 0), log.code);
+    try t.expect(std.mem.endsWith(u8, log.out, "Jobs: 1 (cached: 0, ran: 1, failed: 0)\n"));
+}
+
+test "build_cmd: a target the local runner cannot plan is exit 1, and a command line it refuses is exit 2 before any store is made" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try fixture(h);
+    const missing = h.run(&.{ "build", "//p:nope", "--platform", "//cfg:linux", "--store", "store" });
+    try t.expectEqual(@as(u8, 1), missing.code);
+    try t.expect(missing.err.len > 0);
+    const unknown_package = h.run(&.{ "build", "//a:b", "--store", "other" });
+    try t.expectEqual(@as(u8, 1), unknown_package.code);
+    const usage = h.run(&.{ "test", "//a:b", "--frob", "--store", "none" });
     try t.expectEqual(@as(u8, 2), usage.code);
+    try t.expect(!h.has("none"));
 }
 
 var spawned: [8][]const u8 = undefined;
@@ -55,7 +152,7 @@ fn fakeSpawn(ctx: *ctxm.Ctx, argv: []const []const u8) anyerror!u8 {
 
 /// A runner whose one target has a RunInfo.
 const Runner = struct {
-    const vtable = build_cmd.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .report = report };
+    const vtable = build_cmd.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .end = end, .report = report };
     var unused: u8 = 0;
 
     fn runner() build_cmd.Runner {
@@ -75,6 +172,8 @@ const Runner = struct {
     fn testPattern(_: *anyopaque, _: std.mem.Allocator, _: build_cmd.runner.Pattern) anyerror!build_cmd.runner.Tested {
         return error.NotHere;
     }
+
+    fn end(_: *anyopaque, _: std.mem.Allocator) anyerror!void {}
 
     fn report(_: *anyopaque, _: std.mem.Allocator) anyerror![]const u8 {
         return error.NotHere;

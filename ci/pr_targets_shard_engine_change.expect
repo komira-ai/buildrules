@@ -1,3 +1,0 @@
---expect
-has:buildrules//engine/client:unit
-not:buildrules//tools/scrub:scrub

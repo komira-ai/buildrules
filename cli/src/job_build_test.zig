@@ -1,10 +1,11 @@
 //! job-build: `buildrules job-build` runs the target job (engine/job/target_job.zig, whose own tests hold what the job does) over a tree
 //! and a store directory: the usage lists it; a target of writes is built (exit 0, `built`), then found (`hit`), with the cutoff against a
 //! trunk's digest; with --request its events are written to the request's log; a target with a dynamic step is built, the step run in
-//! the job; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, dynamic steps past
+//! the job; a target with a dependency is built, the dependency's providers read by analysing it, and one whose key is not the one given
+//! is refused; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, dynamic steps past
 //! --dynamic-max-rounds, a dynamic step that cannot run (each step and action not run printed), a failed command (its log's digests
-//! printed) and an action with no sandbox are exit 1; a call of the store that failed is exit 3, and an object the store gave that is
-//! not one is exit 4.
+//! printed) and an action the sandbox cannot run (a sandbox that fails, a command the bridge refuses) are exit 1; a call of the store that
+//! failed is exit 3, and an object the store gave that is not one is exit 4.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -12,6 +13,7 @@ const main = @import("main.zig");
 const job_build = @import("job_build.zig");
 const Ctx = @import("ctx.zig").Ctx;
 const job = @import("job");
+const client = @import("client");
 const events = @import("events");
 const tree = @import("query").tree;
 const t = std.testing;
@@ -119,10 +121,16 @@ fn harness() !*kit.Harness {
     return h;
 }
 
-const Keyed = struct { label: []const u8, hex: [64]u8 };
+const Keyed = struct { label: []const u8, hex: [64]u8, digest: [32]u8, providers: *const job.target_job.Collection };
 
-/// The key of `target` at the harness's repository, as a caller makes it: the configured label and the key's hexadecimal.
+/// The key of `target` at the harness's repository, as a caller makes it: the configured label, the key's hexadecimal and the providers
+/// of its analysis.
 fn keyOf(h: *kit.Harness, target: []const u8) !Keyed {
+    return keyWith(h, target, &.{});
+}
+
+/// `keyOf` of a target whose dependencies `deps` (each as `keyOf` gave it) a caller keyed first.
+fn keyWith(h: *kit.Harness, target: []const u8, deps: []const Keyed) !Keyed {
     var dir = try h.tmp.dir.openDir("repo", .{});
     defer dir.close();
     var files = tree.DirTree.init(dir);
@@ -130,20 +138,26 @@ fn keyOf(h: *kit.Harness, target: []const u8) !Keyed {
     defer store_dir.close();
     var ds = @import("buck2_graph").graph.DirStore.init(h.a(), store_dir);
     var no_ctx: u8 = 0;
-    var failure: job.target_job.Failure = .{};
-    const k = try job.target_job.finalKey(h.a(), .{
+    const dep_keys = try h.a().alloc(job.target_job.DepKey, deps.len);
+    for (deps, dep_keys) |d, *k| k.* = .{ .label = d.label, .key = d.digest };
+    var table = client.analyses.Analyses.init(h.a(), .{
         .tree = files.tree(),
         .store = ds.store(),
         .target = target,
         .platform = "//cfg:linux",
         .who = .{ .principal = .{ .name = "ci" }, .class = .trusted },
         .expected = undefined,
+        .deps = dep_keys,
         .engine = main.version,
         .project_root = "/project",
         .sandbox = .{ .ctx = &no_ctx, .vtable = &.{ .run = undefined } },
-        .providers = .{ .ctx = &no_ctx, .read = undefined },
-    }, &failure);
-    return .{ .label = k.key.label, .hex = std.fmt.bytesToHex(k.key.digest, .lower) };
+        .providers = undefined,
+    });
+    for (deps) |d| try table.keep(d.label, d.providers);
+    table.base.providers = table.providers();
+    var failure: job.target_job.Failure = .{};
+    const k = try job.target_job.finalKey(h.a(), table.base, &failure);
+    return .{ .label = k.key.label, .hex = std.fmt.bytesToHex(k.key.digest, .lower), .digest = k.key.digest, .providers = k.key.providers };
 }
 
 /// The flags of a job of `target` with the key `hex`, then `more`.
@@ -252,25 +266,76 @@ test "job-build: a key that is not the target's is a usage error, and nothing is
     try t.expect(!h.has("store/ns"));
 }
 
-test "job-build: a refused target, a dependency's providers and an action with no sandbox are exit 1" {
+test "job-build: a target the tree does not have is refused, exit 1, naming it" {
     const h = try harness();
     defer h.destroy();
     const missing = h.run(try flags(h.a(), "//p:nope", zeros, &.{}));
     try t.expectEqual(@as(u8, 1), missing.code);
     try t.expect(kit.contains(missing.err, "Unknown target `nope` from package `root//p`."));
+}
 
+test "job-build: a target with a dependency is built, its dependency's providers read by analysing the dependency, which no job built (defect: a dependency refused for want of a stored providers reader)" {
+    const h = try harness();
+    defer h.destroy();
     const n = try keyOf(h, "//p:n");
-    try t.expectEqual(@as(u8, 0), h.run(try flags(h.a(), "//p:n", &n.hex, &.{})).code);
+    const u = try keyWith(h, "//p:u", &.{n});
     const dep = try std.fmt.allocPrint(h.a(), "{s}={s}", .{ n.label, &n.hex });
-    const use = h.run(try flags(h.a(), "//p:u", zeros, &.{ "--dep", dep }));
-    try t.expectEqual(@as(u8, 1), use.code);
-    try t.expect(kit.contains(use.err, try std.fmt.allocPrint(h.a(), ": the stored providers of its dependency `{s}` cannot be read back\n", .{n.label})));
+    const built = h.run(try flags(h.a(), "//p:u", &u.hex, &.{ "--dep", dep }));
+    try t.expectEqualStrings("", built.err);
+    try t.expectEqual(@as(u8, 0), built.code);
+    try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 1\n"));
+    // The dependency was not built: only the dependent's record is in the store.
+    try t.expect(h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&u.hex})));
+    try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&n.hex})));
+    // The second job finds the record.
+    const hit = h.run(try flags(h.a(), "//p:u", &u.hex, &.{ "--dep", dep }));
+    try t.expect(std.mem.startsWith(u8, hit.out, "hit "));
+}
 
+test "job-build: a dependency whose key is not the one given cannot be read and the target is refused, exit 1, naming the dependency" {
+    const h = try harness();
+    defer h.destroy();
+    const n = try keyOf(h, "//p:n");
+    // The key of the dependent as a caller that believed the dependency's key was all zeros made it.
+    var wrong = n;
+    wrong.digest = [_]u8{0} ** 32;
+    @memcpy(&wrong.hex, zeros[0..64]);
+    const u = try keyWith(h, "//p:u", &.{wrong});
+    const dep = try std.fmt.allocPrint(h.a(), "{s}={s}", .{ n.label, zeros });
+    const r = h.run(try flags(h.a(), "//p:u", &u.hex, &.{ "--dep", dep }));
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expect(kit.contains(r.err, try std.fmt.allocPrint(h.a(), ": the stored providers of its dependency `{s}` cannot be read back\n", .{n.label})));
+}
+
+test "job-build: an action the sandbox cannot run is exit 1, naming it; the bridge that is the default says why it refused the command" {
+    const h = try harness();
+    defer h.destroy();
     const c = try keyOf(h, "//p:c");
+    // A sandbox that fails.
+    var broken: Broken = .{};
+    var counter: Counter = .{};
+    const argv = (try flags(h.a(), "//p:c", &c.hex, &.{}))[1..];
+    try t.expectEqual(@as(u8, 1), job_build.runWith(&h.ctx, argv, main.version, broken.sandbox(), counter.clock()));
+    try t.expectEqualStrings("buildrules: job-build: action `cc` could not run its process in the sandbox\n", h.err.written());
+    // The bridge the command makes: `cc` is not one of the action's inputs, which the bridge refuses before it starts a process.
     const cc = h.run(try flags(h.a(), "//p:c", &c.hex, &.{}));
     try t.expectEqual(@as(u8, 1), cc.code);
-    try t.expectEqualStrings("buildrules: job-build: action `cc` runs a process, and this command has no sandbox to run it in\n", cc.err);
+    const says = "buildrules: job-build: action `cc` could not run its process in the sandbox: ";
+    try t.expect(std.mem.startsWith(u8, cc.err, says));
+    try t.expect(cc.err.len > says.len + 1);
+    try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&c.hex})));
 }
+
+/// A sandbox that cannot run anything.
+const Broken = struct {
+    fn sandbox(b: *Broken) job.executor.Sandbox {
+        return .{ .ctx = b, .vtable = &.{ .run = run } };
+    }
+
+    fn run(_: *anyopaque, _: std.mem.Allocator, _: job.executor.Request) anyerror!job.executor.Finished {
+        return error.NoSandbox;
+    }
+};
 
 test "job-build: a target's dynamic step runs in the job, then the copy of what it wrote, and the target is built" {
     const h = try harness();

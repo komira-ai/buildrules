@@ -1,15 +1,20 @@
 //! `buildrules job-build`: the target job (engine/job/target_job.zig) as a command. It builds one configured target at a tree into a
 //! store, or finds its result there, and says which on stdout; a caller (a runner here, or the farm's job service) runs one per target.
 //!
-//! The command runs the actions that run in-process (writes, copies, directories of links); it has no process sandbox yet, so a target
-//! with a `run` action to run (not found in the action cache) stops with exit 1, naming the action. It reads no dependency's providers
-//! back from their stored blob yet, so a target with a dependency is refused with exit 1, naming the dependency.
+//! The command runs the actions that run in-process (writes, copies, directories of links) itself, and a `run` action not found in the
+//! action cache in the sandbox (engine/sandbox, through the bridge of sandbox_bridge.zig, whose scratch directory is `.run` in the store);
+//! a download is fetched, checked against its pin, by the one network client of the binary. It holds no table of providers: it reads the
+//! providers of each dependency by analysing the dependency itself, with the key `--dep` gives for it (engine/client/analyses.zig), and a
+//! dependency that cannot be analysed so, or whose key is not the one given, is refused with exit 1, naming it.
 //!
 //! With `--request ID` the job writes its events (engine/events/docs/events.md) to the request's log in the store, under the job id the
 //! key's hexadecimal, stamped with this machine's clock; `buildrules log ID` reads them.
 
 const std = @import("std");
 const ctxm = @import("ctx.zig");
+const local_host = @import("local_host.zig");
+const sandbox_bridge = @import("sandbox_bridge.zig");
+const client = @import("client");
 const job = @import("job");
 const events = @import("events");
 const tree = @import("query").tree;
@@ -79,17 +84,12 @@ const Flags = struct {
 };
 
 pub fn run(ctx: *Ctx, argv: []const []const u8, version: []const u8) u8 {
-    var no_ctx: u8 = 0;
-    return runWith(ctx, argv, version, .{ .ctx = &no_ctx, .vtable = &no_sandbox }, .{ .ctx = &no_ctx, .now_us = now });
+    return runWith(ctx, argv, version, null, local_host.systemClock());
 }
 
-/// This machine's clock, in microseconds since the Unix epoch (0 before it).
-fn now(_: *anyopaque) u64 {
-    return @intCast(@max(0, std.time.microTimestamp()));
-}
-
-/// `run` with the sandbox `sandbox` and the clock of the events `clock`, which the tests give.
-pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: job.executor.Sandbox, clock: events.writer.Clock) u8 {
+/// `run` with the sandbox `sandbox` (null: the bridge to the process sandbox over the store) and the clock of the events `clock`, which
+/// the tests give.
+pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: ?job.executor.Sandbox, clock: events.writer.Clock) u8 {
     var ar = std.heap.ArenaAllocator.init(ctx.a);
     defer ar.deinit();
     const a = ar.allocator();
@@ -137,15 +137,23 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         return exit_store;
     };
     defer store_dir.close();
+    const store_root = store_dir.realpathAlloc(a, ".") catch |e| {
+        ctx.err.print("buildrules: job-build: cannot resolve the store {s}: {s}\n", .{ f.store.?, @errorName(e) }) catch {};
+        return exit_store;
+    };
     var files = tree.DirTree.init(tree_dir);
     var ds = graph.DirStore.init(a, store_dir);
     // The job's store errors are told apart from its other errors by whether a call of the store failed.
     var watch: job.store_watch.StoreWatch = .{ .inner = ds.store() };
+    const scratch = std.fs.path.join(a, &.{ store_root, local_host.scratch_name }) catch return outOfMemory(ctx);
+    var bridge: sandbox_bridge.Bridge = .{ .store = watch.store(), .scratch = scratch, .project_root = root };
+    var downloads: local_host.Downloads = undefined;
+    downloads.init(a);
+    defer downloads.deinit();
     // The job's id in the request is its key; the events go through the same watch, so a store error writing one is exit 3 too.
     const job_id = std.fmt.bytesToHex(expected, .lower);
     var stream: events.Writer = .{ .store = watch.store(), .request = request orelse .{ .name = "" }, .job = .{ .name = &job_id }, .clock = clock };
-    var no_ctx: u8 = 0;
-    const in: target_job.Inputs = .{
+    var in: target_job.Inputs = .{
         .tree = files.tree(),
         .store = watch.store(),
         .target = f.target.?,
@@ -156,15 +164,24 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         .trunk = trunk,
         .engine = f.engine orelse version,
         .project_root = root,
-        .sandbox = sandbox,
-        .providers = .{ .ctx = &no_ctx, .read = noProviders },
+        .sandbox = sandbox orelse bridge.sandbox(),
+        .providers = undefined,
+        .executor = .{ .fetcher = downloads.fetcher() },
         .max_rounds = rounds,
         .events = if (request != null) &stream else null,
     };
+    // The providers of a dependency are those its analysis gives; analysing it takes the same inputs, and the providers of its own.
+    var analyses = client.analyses.Analyses.init(a, in);
+    analyses.base.providers = analyses.providers();
+    in.providers = analyses.providers();
     var failure: target_job.Failure = .{};
     const outcome = target_job.run(a, in, &failure) catch |e| switch (e) {
         error.OutOfMemory => return outOfMemory(ctx),
-        error.SandboxFailed => return ctx.fail("job-build: action `{s}` runs a process, and this command has no sandbox to run it in", .{failure.action}),
+        error.SandboxFailed => {
+            const why = bridge.why();
+            if (why.len == 0) return ctx.fail("job-build: action `{s}` could not run its process in the sandbox", .{failure.action});
+            return ctx.fail("job-build: action `{s}` could not run its process in the sandbox: {s}", .{ failure.action, why });
+        },
         else => {
             if (watch.err != null) {
                 ctx.err.print("buildrules: job-build: the store failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
@@ -250,17 +267,4 @@ fn hexKey(text: []const u8) ?target_job.Digest {
     if (text.len != 2 * d.len) return null;
     _ = std.fmt.hexToBytes(&d, text) catch return null;
     return d;
-}
-
-/// The sandbox this command has: none. A `run` action that must run fails with `error.NoSandbox`, which the job gives as
-/// `error.SandboxFailed`.
-const no_sandbox = job.executor.Sandbox.VTable{ .run = noRun };
-
-fn noRun(_: *anyopaque, _: std.mem.Allocator, _: job.executor.Request) anyerror!job.executor.Finished {
-    return error.NoSandbox;
-}
-
-/// This command reads no stored providers back yet: a dependency's are refused by name.
-fn noProviders(_: *anyopaque, _: std.mem.Allocator, _: target_job.ConfiguredLabel, _: []const u8) std.mem.Allocator.Error!?*const target_job.Collection {
-    return null;
 }

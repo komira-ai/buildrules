@@ -25,6 +25,13 @@ blocks = "run"
 name = "Why and how"
 pages = ["docs/why.md", "docs/how.md"]
 
+# Building with no farm: its blocks write a small repository, build it twice, edit it and build again, and query it, each output held to
+# the page byte for byte.
+[[section]]
+name = "Building on your own machine"
+pages = ["docs/local.md"]
+blocks = "run"
+
 [[section]]
 name = "Contract"
 pages = ["docs/contract.md", "docs/rules-toml.md", "docs/pins.md", "docs/prelude-pin.md"]

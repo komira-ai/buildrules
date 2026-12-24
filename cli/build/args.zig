@@ -29,6 +29,10 @@ pub const Args = struct {
     json: bool = false,
     /// `--build-report FILE`.
     report: ?[]const u8 = null,
+    /// `--jobs N`: how many target jobs run at once; null when not given.
+    jobs: ?u32 = null,
+    /// `--store DIR`, as written.
+    store: ?[]const u8 = null,
     /// What follows `--` (`run` only), verbatim.
     args: []const []const u8 = &.{},
 };
@@ -41,7 +45,7 @@ pub const Error = error{ OutOfMemory, Usage };
 /// The flags each verb takes. `run` builds one target and runs it, so it has no `--out`, no `--json` (its standard output is the
 /// program's) and nothing to keep going past.
 fn takes(verb: Verb, flag: []const u8) bool {
-    const all = [_][]const u8{ "--tree", "--platform", "--config", "--build-report" };
+    const all = [_][]const u8{ "--tree", "--platform", "--config", "--build-report", "--jobs", "--store" };
     for (all) |f| if (std.mem.eql(u8, f, flag)) return true;
     if (verb == .run) return false;
     const many = [_][]const u8{ "--keep-going", "--no-keep-going", "--json" };
@@ -89,7 +93,12 @@ pub fn parse(a: Allocator, verb: Verb, argv: []const []const u8, refusal: *Refus
             try config.append(a, .{ .key = value[0..eq], .value = value[eq + 1 ..] });
             continue;
         }
-        const slot: *?[]const u8 = if (std.mem.eql(u8, arg, "--tree")) &tree else if (std.mem.eql(u8, arg, "--platform")) &out.platform else if (std.mem.eql(u8, arg, "--out")) &out.out else &out.report;
+        if (std.mem.eql(u8, arg, "--jobs")) {
+            if (out.jobs != null) return refuse(a, refusal, "--jobs given twice", .{});
+            out.jobs = jobCount(value) orelse return refuse(a, refusal, "--jobs takes a number from 1 to {d}, not {s}", .{ max_jobs, value });
+            continue;
+        }
+        const slot: *?[]const u8 = if (std.mem.eql(u8, arg, "--tree")) &tree else if (std.mem.eql(u8, arg, "--platform")) &out.platform else if (std.mem.eql(u8, arg, "--out")) &out.out else if (std.mem.eql(u8, arg, "--store")) &out.store else &out.report;
         if (slot.* != null) return refuse(a, refusal, "{s} given twice", .{arg});
         slot.* = value;
     }
@@ -101,6 +110,15 @@ pub fn parse(a: Allocator, verb: Verb, argv: []const []const u8, refusal: *Refus
         if (out.patterns.len != 1) return refuse(a, refusal, "run takes one TARGET, not {d}", .{out.patterns.len});
     } else if (out.patterns.len == 0) return refuse(a, refusal, "give at least one TARGET", .{});
     return out;
+}
+
+/// The most target jobs `--jobs` allows at once.
+pub const max_jobs: u32 = 1024;
+
+/// The decimal number `text` reads as, from 1 to `max_jobs`; null for any other text.
+fn jobCount(text: []const u8) ?u32 {
+    const n = std.fmt.parseInt(u32, text, 10) catch return null;
+    return if (n >= 1 and n <= max_jobs) n else null;
 }
 
 /// The 32 bytes of 64 lowercase hexadecimal digits; null for any other text.

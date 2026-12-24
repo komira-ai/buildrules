@@ -411,3 +411,34 @@ test "the real tree names the farm nowhere outside the two farm directories" {
         try t.expect(found);
     }
 }
+
+test "engine names: engine/client/local.zig is read, and a service word in it is a finding (defect: the local runner names a service of the farm)" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const path = "engine/client/local.zig";
+    // The runner is a file of engine/client that is no farm file, and a Zig file that is no test: both rules read it.
+    try t.expect(!exempt(path));
+    try t.expect(diskRuled(path));
+    try t.expectEqualStrings(
+        "engine/client/local.zig:2: names `jobscheduler` (a service of the farm); only engine/store/farm and engine/client/farm may (engine/README.md)",
+        try reportOf(a, path, "const std = @import(\"std\");\n// each target goes to the jobscheduler\n"),
+    );
+    try t.expectEqualStrings(
+        "engine/client/local.zig:1: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)",
+        try reportOf(a, path, "const d: std.fs.Dir = undefined;\n"),
+    );
+    // The file as it is in the tree names none; the same text with a service word added is a finding on the added line.
+    const root = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"), "engine" });
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    const text = try dir.readFileAlloc(a, "client/local.zig", 16 << 20);
+    try t.expect(text.len != 0);
+    try t.expectEqualStrings("", try reportOf(a, path, text));
+    const poisoned = try std.mem.concat(a, u8, &.{ text, "\n// tierstore\n" });
+    const line = std.mem.count(u8, text, "\n") + 2;
+    try t.expectEqualStrings(
+        try std.fmt.allocPrint(a, "engine/client/local.zig:{d}: names `tierstore` (a service of the farm); only engine/store/farm and engine/client/farm may (engine/README.md)", .{line}),
+        try reportOf(a, path, poisoned),
+    );
+}

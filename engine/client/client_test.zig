@@ -4,8 +4,15 @@ const std = @import("std");
 const module = @import("client.zig");
 
 test {
+    _ = @import("analyses_test.zig");
     _ = @import("capture_test.zig");
     _ = @import("ignore_test.zig");
+    _ = @import("local_graph_test.zig");
+    _ = @import("local_job_test.zig");
+    _ = @import("local_run_test.zig");
+    _ = @import("local_test.zig");
+    _ = @import("place_test.zig");
+    _ = @import("plan_test.zig");
     _ = @import("digest_cache_test.zig");
 }
 

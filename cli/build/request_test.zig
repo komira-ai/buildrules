@@ -162,3 +162,22 @@ test "request: a refusal whose message cannot be made is out of memory, for ever
         }
     }
 }
+
+test "request: the patterns, --jobs and --store are in the request, and a request without them has one job and no store (defect: the runner not told its patterns, a count lost, or a default of 0)" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    var fault: request.Fault = .{};
+    const r = try resolve(a, .build, &.{ "//a:b", "other//c:d[s]", "//p/...", "--jobs", "7", "--store", "st" }, kit.rules_toml, &fault);
+    try t.expectEqual(@as(u32, 7), r.request.jobs);
+    try t.expectEqualStrings("st", r.request.store.?);
+    try t.expectEqual(r.patterns.len, r.request.patterns.len);
+    try t.expectEqual(@as(usize, 3), r.request.patterns.len);
+    try t.expectEqualStrings("root//a:b", try r.request.patterns[0].text(a));
+    try t.expectEqualStrings("other//c:d[s]", try r.request.patterns[1].text(a));
+    try t.expectEqualStrings("root//p/...", try r.request.patterns[2].text(a));
+    const plain = try resolve(a, .run, &.{"//a:b"}, kit.rules_toml, &fault);
+    try t.expectEqual(@as(u32, 1), plain.request.jobs);
+    try t.expectEqual(@as(?[]const u8, null), plain.request.store);
+    try t.expectEqual(@as(usize, 1), plain.request.patterns.len);
+}
