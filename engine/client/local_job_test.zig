@@ -549,6 +549,15 @@ fn storeFails(w: Sweep) !void {
     }
 }
 
+/// Fails when the request ended well although the allocation `index` failed, printing where that allocation was made: the call that
+/// swallowed its out-of-memory is on that stack.
+fn expectNotSwallowed(failing: *t.FailingAllocator, index: usize) !void {
+    if (!failing.has_induced_failure) return;
+    std.debug.print("allocation {d} failed and the request still ended well; it was made at:\n", .{index});
+    std.debug.dumpStackTrace(failing.getStackTrace());
+    return error.TestUnexpectedResult;
+}
+
 fn runnerAllocationFails(w: Sweep) !void {
     var index: usize = 0;
     while (true) : (index += 1) {
@@ -562,7 +571,7 @@ fn runnerAllocationFails(w: Sweep) !void {
             try t.expect(failing.has_induced_failure);
             continue;
         };
-        try t.expect(!failing.has_induced_failure);
+        try expectNotSwallowed(&failing, index);
         return;
     }
 }
@@ -580,7 +589,7 @@ fn resultAllocationFails(w: Sweep) !void {
             try t.expect(failing.has_induced_failure);
             continue;
         };
-        try t.expect(!failing.has_induced_failure);
+        try expectNotSwallowed(&failing, index);
         return;
     }
 }

@@ -221,34 +221,44 @@ test "plan: every allocation that fails is out of memory (defect: an allocation 
     }
 }
 
-/// A package `x` whose `user` has an execution dependency on `tool`: the dependency is configured for the execution platform.
+/// A package `x`: `user` has an execution dependency on `tool`, which is configured for the execution platform as its target platform;
+/// `tc_user` has a toolchain dependency on `tc`, which is configured for the target platform and the execution platform both.
 const exec_defs_bzl =
     \\def _impl(ctx):
     \\    return [DefaultInfo()]
     \\tool = rule(impl = _impl, attrs = {})
     \\user = rule(impl = _impl, attrs = {"tool": attrs.exec_dep()})
+    \\tc = rule(impl = _impl, is_toolchain_rule = True, attrs = {})
+    \\tc_user = rule(impl = _impl, attrs = {"toolchain": attrs.toolchain_dep()})
     \\
 ;
 
 const exec_build =
-    \\load("//x:defs.bzl", "tool", "user")
+    \\load("//x:defs.bzl", "tc", "tc_user", "tool", "user")
     \\tool(name = "tool")
     \\user(name = "user", tool = ":tool")
+    \\tc(name = "tc")
+    \\tc_user(name = "tc_user", toolchain = ":tc")
     \\
 ;
 
-test "plan: a dependency configured for an execution platform refuses the pattern, naming the dependency (defect: an execution dependency built as a target job of the target platform)" {
+test "plan: an execution dependency is planned for the execution platform, and a toolchain dependency, configured for both platforms, refuses the pattern naming it (defect: a toolchain built as a target job of one platform)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
     const fs = try std.mem.concat(a, [2][]const u8, &.{ &kit.files, &.{ .{ "x/defs.bzl", exec_defs_bzl }, .{ "x/RULES", exec_build } } });
-    const p = try planFrom(try made(a, fs, kit.linux, &.{ kit.target("x", "user"), kit.target("p", "a") }));
-    const why = try refusalAt(p, 0);
+    const p = try planFrom(try made(a, fs, kit.linux, &.{ kit.target("x", "user"), kit.target("x", "tc_user"), kit.target("p", "a") }));
+    // The execution dependency is a target of its own platform: it is planned, configured for the execution platform.
+    try expectNamed(p, 0, 1);
+    const tool = p.entries[try indexOfTarget(p, "root//x:tool")];
+    try t.expectEqualStrings("root//cfg:exec", tool.platform);
+    // The toolchain dependency carries two configurations, and a target job is given one.
+    const why = try refusalAt(p, 1);
     const tail = " is configured for an execution platform, and a target job is given a target platform only";
-    if (!std.mem.startsWith(u8, why, "`root//x:tool (") or !std.mem.endsWith(u8, why, tail)) {
-        std.debug.print("refused with `{s}`, not one naming root//x:tool and the execution platform\n", .{why});
+    if (!std.mem.startsWith(u8, why, "`root//x:tc (") or !std.mem.endsWith(u8, why, tail)) {
+        std.debug.print("refused with `{s}`, not one naming root//x:tc and the execution platform\n", .{why});
         return error.TestUnexpectedResult;
     }
     // The other pattern of the request is planned all the same.
-    try expectNamed(p, 1, 1);
+    try expectNamed(p, 2, 1);
 }

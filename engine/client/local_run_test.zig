@@ -428,8 +428,17 @@ const r_build =
 /// `kit.files` and package `r`, whose targets depend on `p:a` and `p:dirs` and give an output of their own: building one builds its
 /// dependency without writing the dependency's output.
 fn filesWithAfter(a: Allocator) ![]const [2][]const u8 {
-    const extra = [_][2][]const u8{ .{ "r/after.bzl", after_bzl }, .{ "r/RULES", r_build } };
-    return std.mem.concat(a, [2][]const u8, &.{ &kit.files, &extra });
+    // Package `r` depends on `p:a` and `p:dirs`, which are private to `p` unless made visible.
+    const visible_a = try std.mem.replaceOwned(u8, a, kit.p_build, "lib(name = \"a\", src = \"a.c\")", "lib(name = \"a\", src = \"a.c\", visibility = [\"PUBLIC\"])");
+    const visible = try std.mem.replaceOwned(u8, a, visible_a, "dirs(name = \"dirs\")", "dirs(name = \"dirs\", visibility = [\"PUBLIC\"])");
+    if (std.mem.eql(u8, visible, kit.p_build) or std.mem.eql(u8, visible, visible_a)) {
+        std.debug.print("kit.p_build no longer holds the targets `a` and `dirs` this test makes visible\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    var out: std.ArrayList([2][]const u8) = .empty;
+    for (kit.files) |f| try out.append(a, if (std.mem.eql(u8, f[0], "p/RULES")) .{ f[0], visible } else f);
+    try out.appendSlice(a, &.{ .{ "r/after.bzl", after_bzl }, .{ "r/RULES", r_build } });
+    return out.items;
 }
 
 /// The path the first output of `package:name` is written at, from a build of it alone in a store of its own.
