@@ -14,7 +14,6 @@ const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const rule = @import("rule");
-const check_load = @import("check_load");
 const listing = @import("listing.zig");
 const project = @import("project.zig");
 const t = std.testing;
@@ -89,7 +88,7 @@ const Upstream = struct {
             .repository = u.repository.tree(),
             .external = &u.mounts,
             .machine = farm_machine,
-            .natives = try check_load.corpus.natives(a),
+            .natives = try project.natives(a),
         });
         var lr: listing.Refusal = .{};
         u.buck2 = listing.parse(a, try readWork(a, "buck2_actions.txt"), &lr) catch |e| {

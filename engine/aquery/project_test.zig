@@ -6,7 +6,6 @@ const Allocator = std.mem.Allocator;
 const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
-const analyze = @import("analyze");
 const project = @import("project.zig");
 const kit = @import("kit_test.zig");
 const t = std.testing;
@@ -98,7 +97,7 @@ fn open(a: Allocator, p: *project.Project) !void {
     for (ext_files) |f| try ext.addFile(f[0], f[1]);
     const mounts = try a.alloc(tree.loader.Mount, 1);
     mounts[0] = .{ .cell = "ext", .tree = ext.tree() };
-    p.init(a, .{ .gpa = a, .rules = rules, .resolver = resolver, .repository = repo.tree(), .external = mounts, .natives = try analyze.natives(a) });
+    p.init(a, .{ .gpa = a, .rules = rules, .resolver = resolver, .repository = repo.tree(), .external = mounts, .natives = try project.natives(a) });
 }
 
 /// What `target` for `platform` gives: `label`, a line, then the contents of each write, a line each; or `failed: ` and the message.

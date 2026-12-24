@@ -18,7 +18,30 @@ const config = @import("config");
 const analysis = @import("analysis");
 const actions = @import("actions");
 const analyze = @import("analyze");
+const anon = @import("anon");
+const eval = @import("starlark_eval");
 const Node = config.configured.Node;
+
+/// The globals of a package whose targets are analysed: engine/analyze's natives with the types of engine/anon, sorted by name, each
+/// name once. Made in `a`.
+pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
+    var n = try analyze.natives(a);
+    const more = (try anon.natives(a)).globals;
+    var globals: std.ArrayList(eval.value.Named) = try .initCapacity(a, n.globals.len + more.len);
+    globals.appendSliceAssumeCapacity(n.globals);
+    for (more) |g| {
+        for (n.globals) |h| {
+            if (std.mem.eql(u8, g.name, h.name)) break;
+        } else globals.appendAssumeCapacity(g);
+    }
+    std.mem.sort(eval.value.Named, globals.items, {}, byName);
+    n.globals = globals.items;
+    return n;
+}
+
+fn byName(_: void, x: eval.value.Named, y: eval.value.Named) bool {
+    return std.mem.lessThan(u8, x.name, y.name);
+}
 
 /// What the project is.
 pub const Options = struct {
