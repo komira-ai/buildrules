@@ -11,6 +11,7 @@ const job = @import("job");
 const executor = job.executor;
 const tstr = store.tstr;
 const MemFs = sandboxes.MemFs;
+const kit = @import("kit_test.zig");
 
 test "MemFs: paths are made absolute below the working directory, `.` and `..` read, a `..` past the root kept at the root" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -244,4 +245,81 @@ test "the fake sandbox: a declared input is copied, its outputs read back, its e
         .outputs = &.{},
         .timeout_seconds = null,
     }));
+}
+
+test "parentOf: the directory of an absolute path, `/` for the root and for a path just below it" {
+    try t.expectEqualStrings("/a/b", sandboxes.parentOf("/a/b/c"));
+    try t.expectEqualStrings("/", sandboxes.parentOf("/a"));
+    try t.expectEqualStrings("/", sandboxes.parentOf("/"));
+}
+
+/// A visitor that answers `error.Stopped` at its `stop`th item, as a file system that cannot take one.
+const Stopping = struct {
+    stop: usize,
+    seen: usize = 0,
+
+    fn visit(s: *Stopping, _: sandboxes.Item) anyerror!void {
+        defer s.seen += 1;
+        if (s.seen == s.stop) return error.Stopped;
+    }
+};
+
+test "layout: a visitor's error at any item ends the walk with it, nothing given after (defect: an input half laid out taken for whole)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const st = try stored(a);
+    const s = st.m.store();
+    // The directory gives five items: itself, f, l, s and s/g.
+    for (0..5) |stop| {
+        var v: Stopping = .{ .stop = stop };
+        try t.expectError(error.Stopped, sandboxes.layout(a, s, .{ .path = "d", .mode = 0o755, .what = .{ .directory = st.dir } }, &v, Stopping.visit));
+        try t.expectEqual(stop + 1, v.seen);
+    }
+    var file: Stopping = .{ .stop = 0 };
+    try t.expectError(error.Stopped, sandboxes.layout(a, s, .{ .path = "x", .mode = 0o644, .what = .{ .file = st.f } }, &file, Stopping.visit));
+    var link: Stopping = .{ .stop = 0 };
+    try t.expectError(error.Stopped, sandboxes.layout(a, s, .{ .path = "y", .mode = 0o777, .what = .{ .symlink = "x" } }, &link, Stopping.visit));
+}
+
+test "the fake sandbox: under each allocation's failure in turn a run is out of memory, and the first run with memory enough answers as one that had all it needs (defect: a failure taken for another answer)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const st = try stored(a);
+    const req: executor.Request = .{
+        .argv = &.{ "cp", "src/d/s/g", "buck-out/t/out" },
+        .env = &.{},
+        .inputs = &.{
+            .{ .path = "src/d", .mode = 0o755, .what = .{ .directory = st.dir } },
+            .{ .path = "src/f", .mode = 0o644, .what = .{ .file = st.f } },
+            .{ .path = "src/l", .mode = 0o777, .what = .{ .symlink = "f" } },
+        },
+        .tools = &.{},
+        .outputs = &.{
+            .{ .path = "buck-out/t/out", .type = .file, .content_based = false },
+            .{ .path = "src", .type = .directory, .content_based = false },
+            .{ .path = "none", .type = .file, .content_based = false },
+        },
+        .timeout_seconds = null,
+    };
+    var whole: sandboxes.Fake = .{ .store = st.m.store() };
+    const want = try whole.sandbox().run(a, req);
+    try t.expectEqual(executor.Status{ .exited = 0 }, want.status);
+    var fa = kit.Failing.init();
+    defer fa.deinit();
+    while (fa.i < 1_000_000) {
+        var f: sandboxes.Fake = .{ .store = st.m.store() };
+        const got = f.sandbox().run(fa.allocator(), req) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expectEqual(want.status, got.status);
+        try t.expectEqualStrings(want.stdout, got.stdout);
+        try t.expectEqualStrings(want.stderr, got.stderr);
+        try t.expectEqualStrings(want.outputs[0].file.bytes, got.outputs[0].file.bytes);
+        try t.expectEqual(want.outputs[1].directory.entries.len, got.outputs[1].directory.entries.len);
+        try t.expect(got.outputs[2] == .missing);
+        break;
+    } else return error.TestNeverHadMemoryEnough;
 }

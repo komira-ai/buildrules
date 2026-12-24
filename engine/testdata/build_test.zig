@@ -14,6 +14,7 @@ const graph = @import("buck2_graph").graph;
 const query = @import("query");
 const sandboxes = @import("sandboxes.zig");
 const store = @import("store");
+const tree = @import("tree");
 const ac = store.ac_record;
 
 const rules_toml =
@@ -366,23 +367,114 @@ test "build: a command killed by a signal or past its timeout is said as Buck2 s
     try t.expect(std.mem.endsWith(u8, l.err, ")\nLocal command timed out\nBUILD FAILED\nFailed to build 'root//bad:false (<unspecified>)'\n"));
 }
 
-test "build: every allocation's failure is exit 4, out of memory, or a refusal; never a crash, and the build passes once memory suffices" {
+/// One build the sweep below runs: `files` with `over`, `argv`, in the sandbox `opener` opens.
+const Swept = struct {
+    over: []const [2][]const u8 = &.{},
+    argv: []const []const u8,
+    opener: build.Opener = engine.fake_opener,
+    /// Every file but `RULES.toml` instead of `files` with `over`.
+    no_rules: bool = false,
+};
+
+/// What one run of `build.runIn` answered, made in `a`.
+const Answer = struct { code: u8, out: []const u8, err: []const u8, made: []const build.Made };
+
+fn answer(a: Allocator, m: tree.Tree, s: Swept) !Answer {
+    var out: Writer.Allocating = .init(a);
+    var err: Writer.Allocating = .init(a);
+    var b: build.Built = .{ .a = a };
+    const code = try build.runIn(a, .{ .gpa = a, .out = &out.writer, .err = &err.writer, .tree = m, .sandbox = s.opener, .built = &b }, s.argv);
+    return .{ .code = code, .out = out.written(), .err = err.written(), .made = b.made.items };
+}
+
+fn treeOf(a: Allocator, s: Swept) !tree.Tree {
+    var all: std.ArrayList([2][]const u8) = .empty;
+    for (files) |f| {
+        if (s.no_rules and std.mem.eql(u8, f[0], "RULES.toml")) continue;
+        for (s.over) |o| {
+            if (std.mem.eql(u8, o[0], f[0])) break;
+        } else try all.append(a, f);
+    }
+    try all.appendSlice(a, s.over);
+    return (try kit.memTree(a, all.items)).tree();
+}
+
+test "build: under each allocation's failure in turn a build is out of memory or a failed write, and the first run with memory enough answers as one that had all it needs: the exit, both streams, the outputs kept (defect: a failure taken for another answer)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const m = try kit.memTree(a, &files);
-    var i: usize = 0;
-    while (i < 100_000) : (i += 1) {
-        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = i });
-        var out: Writer.Allocating = .init(a);
-        var err: Writer.Allocating = .init(a);
-        const code = build.run(.{ .gpa = failing.allocator(), .out = &out.writer, .err = &err.writer, .tree = m.tree(), .sandbox = engine.fake_opener }, &.{"//ok:copy"});
-        if (!failing.has_induced_failure) {
-            try t.expectEqual(build.exit_ok, code);
+    var closed: Scripted = .{ .open_fails = true };
+    var boom: Scripted = .{};
+    var killed: Scripted = .{ .finished = .{ .status = .{ .signaled = 9 }, .stdout = "partial", .stderr = "no newline", .outputs = &.{} } };
+    var late: Scripted = .{ .finished = .{ .status = .timed_out, .outputs = &.{} } };
+    const builds = [_]Swept{
+        .{ .argv = &.{ "//ok:copy", "//kinds:", "//given:part", "//given:again" } },
+        .{ .argv = &.{"//bad:nope"} },
+        .{ .argv = &.{"//bad:on_f"} },
+        .{ .argv = &.{ "//compat:", "--target-platforms", "exec" } },
+        .{ .argv = &.{ "//ok:w", "--show-output" } },
+        .{ .argv = &.{"//ok:a:b"} },
+        .{ .argv = &.{"//ok:nope"} },
+        .{ .argv = &.{ "//ok:w", "--target-platforms", "//cfg:a:b" } },
+        .{ .argv = &.{"//ok:w"}, .over = &.{.{ "RULES.toml", "[cells\n" }} },
+        .{ .argv = &.{"//ok:w"}, .over = &.{.{ "RULES.toml", "globals = \"prelude/prelude.bzl\"\n\n[cells]\nother = \"other\"\n" }} },
+        .{ .argv = &.{"//ok:w"}, .no_rules = true },
+        .{ .argv = &.{"//ok:w"}, .opener = closed.opener() },
+        .{ .argv = &.{"//ok:copy"}, .opener = boom.opener() },
+        .{ .argv = &.{"//bad:false"}, .opener = killed.opener() },
+        .{ .argv = &.{"//bad:false"}, .opener = late.opener() },
+    };
+    for (builds) |s| {
+        const m = try treeOf(a, s);
+        const want = try answer(a, m, s);
+        var fa = kit.Failing.init();
+        defer fa.deinit();
+        while (fa.i < 1_000_000) {
+            const got = answer(fa.allocator(), m, s) catch |e| {
+                try t.expect(e == error.OutOfMemory or e == error.WriteFailed);
+                continue;
+            };
+            try t.expectEqual(want.code, got.code);
+            try t.expectEqualStrings(want.out, got.out);
+            try t.expectEqualStrings(want.err, got.err);
+            try t.expectEqual(want.made.len, got.made.len);
+            for (want.made, got.made) |w, g| {
+                try t.expectEqualStrings(w.label, g.label);
+                try t.expectEqual(w.outputs.len, g.outputs.len);
+                for (w.outputs, g.outputs) |wo, go| try t.expectEqualStrings(wo.path, go.path);
+            }
             break;
-        }
-        try t.expect(code != build.exit_ok);
-    } else return error.TestUnexpectedResult;
+        } else return error.TestNeverHadMemoryEnough;
+    }
+}
+
+test "build: a repository whose RULES.toml names no root cell is exit 1, the resolver's refusal written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try built(a, &.{.{ "RULES.toml", "globals = \"prelude/prelude.bzl\"\n\n[cells]\nother = \"other\"\n" }}, &.{"//ok:w"}, engine.fake_opener);
+    try t.expectEqual(build.exit_fail, r.code);
+    try t.expectEqualStrings("No cell name for the root path, add an entry for `.`\n", r.err);
+}
+
+test "build: an error of the machine is exit 4 and written; a write or a flush that fails is not the build's answer" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    const m = try kit.memTree(arena.allocator(), &files);
+    // Each stream holds one byte it cannot flush: the message does not fit, and each flush fails.
+    var out_buf: [1]u8 = undefined;
+    var err_buf: [1]u8 = undefined;
+    var out: Writer = .{ .vtable = &.{ .drain = Writer.failingDrain }, .buffer = &out_buf, .end = 1 };
+    var err: Writer = .{ .vtable = &.{ .drain = Writer.failingDrain }, .buffer = &err_buf, .end = 1 };
+    try t.expectEqual(build.exit_error, build.run(.{ .gpa = failing.allocator(), .out = &out, .err = &err, .tree = m.tree(), .sandbox = engine.fake_opener }, &.{"//ok:w"}));
+    var ok_out: Writer.Allocating = .init(t.allocator);
+    defer ok_out.deinit();
+    var ok_err: Writer.Allocating = .init(t.allocator);
+    defer ok_err.deinit();
+    var oom = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    try t.expectEqual(build.exit_error, build.run(.{ .gpa = oom.allocator(), .out = &ok_out.writer, .err = &ok_err.writer, .tree = m.tree(), .sandbox = engine.fake_opener }, &.{"//ok:w"}));
+    try t.expectEqualStrings("cannot build the targets: OutOfMemory\n", ok_err.written());
 }
 
 /// The fake sandbox with one more input than the command declares: `leak` (its path, its bytes), as an executor that gave a command an

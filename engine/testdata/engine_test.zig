@@ -296,3 +296,22 @@ test "the real engine's uquery is engine/cquery's, over the graph in memory and 
         try t.expectEqualStrings("", err.written());
     }
 }
+
+test "the real engine's build in the Linux sandbox runs its actions in the sandbox the program gives; the fake sandbox's opener out of memory is the build's error" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try kit.memTree(a, &.{
+        .{ "RULES.toml", "build_file_name = \"BUCK\"\nglobals = \"defs.bzl\"\n\n[cells]\n\"root\" = \".\"\n" },
+        .{ "defs.bzl", "def _o(ctx):\n    return [DefaultInfo(default_output = ctx.actions.write(\"o\", \"made\"))]\n\no = rule(impl = _o, attrs = {})\n" },
+        .{ "BUCK", "o(name = \"o\")\n" },
+    });
+    var built: harness_build.Built = .{ .a = a };
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), engine.real().run(t.allocator, m.tree(), .{ .verb = .build, .args = &.{"root//:o"}, .sandbox = .linux, .linux = engine.fake_opener, .built = &built }, &out.writer, &err.writer));
+    try t.expectEqualStrings("made", (try built.find(a, "//:o")).?.outputs[0].what.file.bytes);
+    var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
+    var ms: runner.MemoryStore = .{ .a = a };
+    try t.expectError(error.OutOfMemory, engine.fake_opener.open(engine.fake_opener.ctx, failing.allocator(), ms.store()));
+}

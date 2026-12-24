@@ -263,19 +263,46 @@ test "target job: with no platform, a default platform that is no platform refus
     const refused = try target_job.finalKey(a, in, &failure);
     try t.expectEqual(target_job.Refusal.graph, refused.refused.kind);
     try t.expectStringStartsWith(refused.refused.message, "//p:x: ");
-    // The same job for a target with no default platform, each allocation failing in turn until one run has memory enough.
+    // The same refusal under each allocation's failure in turn: out of memory, until a run with memory enough refuses as the first.
+    var r_i: usize = 0;
+    while (r_i < 100_000) : (r_i += 1) {
+        var each = arena();
+        defer each.deinit();
+        var failing = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = r_i });
+        const k = target_job.finalKey(failing.allocator(), in, &failure) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expectEqualStrings(refused.refused.message, k.refused.message);
+        break;
+    } else return error.TestNeverHadMemoryEnough;
+    // The key of a target with no default platform whose dependencies were built (each looked up among them), each allocation failing
+    // in turn until one run has memory enough.
+    for ([_][]const u8{ "//p:a", "//p:b" }) |dep| {
+        var d = r.inputs(dep, rk.trusted, undefined);
+        d.platform = null;
+        d.expected = (try target_job.finalKey(a, d, &failure)).key.digest;
+        try r.keep((try target_job.run(a, d, &failure)).built);
+    }
+    in.deps = r.keys.items;
+    const want = (try target_job.finalKey(a, blk: {
+        var x = in;
+        x.target = "//p:app";
+        break :blk x;
+    }, &failure)).key;
     var i: usize = 0;
     while (i < 100_000) : (i += 1) {
         var each = arena();
         defer each.deinit();
         var failing = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = i });
         var plain = in;
-        plain.target = "//p:a";
+        plain.target = "//p:app";
         const k = target_job.finalKey(failing.allocator(), plain, &failure) catch |e| {
             try t.expectEqual(error.OutOfMemory, e);
             continue;
         };
-        try t.expect(k == .key);
+        try t.expectEqualStrings(want.label, k.key.label);
+        try t.expectEqualSlices(u8, &want.digest, &k.key.digest);
         break;
     } else return error.TestNeverHadMemoryEnough;
 }

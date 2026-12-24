@@ -11,9 +11,9 @@
 //!   out, and the error stream says so as engine/config's `cquery` says it (`Skipped 1 incompatible targets:` and a line
 //!   `  <configured label>` each).
 //! - The job of a target is given the label of its configuration's platform, or none for `<unspecified>` (the job then configures it as
-//!   `cquery` does), the key `target_job.finalKey` makes, and the key of each dependency built before it. A target the job configures
-//!   to another configured label than the graph's (a configuration that is no platform's: a transition, an execution configuration) is
-//!   refused by name: the job builds a target for a platform.
+//!   `cquery` does), the key `target_job.finalKey` makes, and the key of each dependency built before it. The job builds a target for
+//!   a platform: a dependency it configures to another configured label than the graph's (a configuration that is no platform's: a
+//!   transition, an execution configuration) is kept under the job's label, and the job of its dependent refuses it, naming it.
 //! - A dependency's providers are read back from the build's own table, by the digest of their blob: the engine has no reader of the
 //!   provider format yet, and the build keeps the collection each job gave.
 //!
@@ -168,8 +168,9 @@ fn parseArgs(a: Allocator, argv: []const []const u8) Allocator.Error!union(enum)
 
 const Error = anyerror;
 
-/// `run`, everything made in `a`.
-fn runIn(a: Allocator, io: Io, argv: []const []const u8) Error!u8 {
+/// `run`, everything made in `a`, which the caller frees (an arena): an error of the machine (out of memory, a failed write) is
+/// returned, not written.
+pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) Error!u8 {
     const args = switch (try parseArgs(a, argv)) {
         .args => |x| x,
         .usage => |why| {
@@ -375,10 +376,9 @@ const Run = struct {
         const keyed = target_job.finalKey(r.a, in, &failure) catch |e| return try r.failed(label, e, failure);
         switch (keyed) {
             .refused => |x| return try r.refused(label, x.message, x.rendered),
-            .key => |k| {
-                if (!std.mem.eql(u8, k.label, label)) return try r.refused(label, try std.fmt.allocPrint(r.a, "the job configures `{s}` as `{s}`: it builds a target for a platform, and the configuration `{s}` is not one's", .{ label, k.label, n.label.cfg.name }), "");
-                in.expected = k.digest;
-            },
+            // A job that configures the target otherwise than the build (a configuration no platform's, as a transition gives)
+            // stores its result under its own label: the job of a dependent, which names this one by the build's label, refuses it.
+            .key => |k| in.expected = k.digest,
         }
         const o = target_job.run(r.a, in, &failure) catch |e| return try r.failed(label, e, failure);
         switch (o) {

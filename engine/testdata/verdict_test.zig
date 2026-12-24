@@ -283,3 +283,39 @@ test "output:LABEL fails, saying why, with no build, no such target, not one def
     // The exit is judged first: a failed build reads no output.
     try t.expectEqualStrings("exit 1, want 0", (try judged(a, case(.{ .code = 0 }, .{ .output = "//:t" }, .exact, ""), .{ .exit = 1, .stdout = "", .stderr = "" }, "")).?);
 }
+
+test "output:LABEL and mode:LABEL: under each allocation's failure in turn a verdict is out of memory, and the first with memory enough is the whole one (defect: a failure taken for a verdict)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: build.Built = .{ .a = a, .root = "root" };
+    try b.made.append(a, .{ .label = "root//p:t", .outputs = &.{.{ .path = "t", .what = .{ .file = .{ .mode = 0o755, .bytes = "hi\n" } } }} });
+    try b.made.append(a, .{ .label = "root//:none", .outputs = &.{} });
+    try b.made.append(a, .{ .label = "root//:dir", .outputs = &.{.{ .path = "d", .what = .directory }} });
+    try b.made.append(a, .{ .label = "root//:link", .outputs = &.{.{ .path = "l", .what = .{ .symlink = "x" } }} });
+    try b.made.append(a, .{ .label = "root//:part", .outputs = &.{.{ .path = "d/x", .what = .inside }} });
+    const got: verdict.Outcome = .{ .exit = 0, .stdout = "", .stderr = "", .built = &b };
+    const cases = [_]tables.Case{
+        case(.{ .code = 0 }, .{ .output = "//p:t" }, .exact, "hi"),
+        case(.{ .code = 0 }, .{ .mode = "//p:t" }, .exact, "644"),
+        case(.{ .code = 0 }, .{ .mode = "//p:t" }, .exact, "755"),
+        case(.{ .code = 0 }, .{ .output = "//:other" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .output = "//:none" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .output = "//:dir" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .mode = "//:link" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .output = "//:part" }, .exact, ""),
+    };
+    for (cases) |c| {
+        const want = try judged(a, c, got, "");
+        var fa = kit.Failing.init();
+        defer fa.deinit();
+        while (fa.i < 100_000) {
+            const v = judged(fa.allocator(), c, got, "") catch |e| {
+                try t.expectEqual(error.OutOfMemory, e);
+                continue;
+            };
+            if (want) |w| try t.expectEqualStrings(w, v.?) else try t.expectEqual(null, v);
+            break;
+        } else return error.TestNeverHadMemoryEnough;
+    }
+}

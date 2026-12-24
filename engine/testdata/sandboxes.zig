@@ -85,6 +85,13 @@ pub fn launcherArgs(a: Allocator, req: executor.Request) Allocator.Error![]const
     return out.items;
 }
 
+/// The directory of the absolute path `p`: `/` for `/` and for a path just below it.
+pub fn parentOf(p: []const u8) []const u8 {
+    var i = p.len;
+    while (i > 1 and p[i - 1] != '/') i -= 1;
+    return if (i <= 1) "/" else p[0 .. i - 1];
+}
+
 /// A file system in memory: each absolute path that is there, and what it is. The parent of every path is a directory of the map; `/`
 /// always is.
 pub const MemFs = struct {
@@ -145,7 +152,7 @@ pub const MemFs = struct {
                 .symlink => |text| if (end < path.len or last) {
                     links += 1;
                     if (links > max_links) return error.SymLinkLoop;
-                    const dir = std.fs.path.dirnamePosix(prefix) orelse "/";
+                    const dir = parentOf(prefix);
                     const target = if (std.mem.startsWith(u8, text, "/")) text else try std.mem.concat(a, u8, &.{ dir, "/", text });
                     path = try m.absolute(a, try std.mem.concat(a, u8, &.{ target, path[end..] }));
                     done = 1;
@@ -169,7 +176,7 @@ pub const MemFs = struct {
     /// (`error.NotDir`, as `mkdir -p` through a file), nor a file or a link over a directory (`error.IsDir`).
     pub fn put(m: *MemFs, p: []const u8, n: Node) anyerror!void {
         const at = try m.resolve(m.a, p, false);
-        const dir = std.fs.path.dirnamePosix(at) orelse "/";
+        const dir = parentOf(at);
         if (!std.mem.eql(u8, dir, "/")) {
             const parent = m.nodes.get(dir) orelse return error.NotFound;
             if (parent != .directory) return error.NotDir;
@@ -271,7 +278,7 @@ pub const Fake = struct {
         for (req.inputs) |in| {
             if (in.what == .symlink) continue;
             const at = try std.mem.concat(a, u8, &.{ toolbox.inputs_dir, "/", in.path });
-            if (std.fs.path.dirnamePosix(at)) |d| try m.makePath(d);
+            try m.makePath(parentOf(at));
             try layout(a, f.store, .{ .path = at, .mode = in.mode, .what = in.what }, &m, putItem);
         }
         const ran = try toolbox.entry(a, m.fs(), try launcherArgs(a, req));

@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const toolbox = @import("toolbox.zig");
 const sandboxes = @import("sandboxes.zig");
 const MemFs = sandboxes.MemFs;
+const kit = @import("kit_test.zig");
 
 /// A file system that answers as `inner` but fails the call `fail` with `error.AccessDenied`, or `error.OutOfMemory` with `oom`.
 const Failing = struct {
@@ -201,20 +202,42 @@ test "toolbox: out of memory in the file system is the caller's error, not a sta
     }
 }
 
-test "toolbox: every allocation's failure is the caller's error" {
+test "toolbox: under each allocation's failure in turn a run is out of memory, and the first run with memory enough answers as one that had all it needs: each program, refusal and failure of the file system (defect: a failure taken for another answer)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const argv: []const []const u8 = &.{ "--input", "src/a.txt", "--link", "l", "x", "--dir", "o", "--", "cp", "src/a.txt", "o/b" };
-    var i: usize = 0;
-    while (true) : (i += 1) {
+    const runs = [_]struct { argv: []const []const u8, fail: @FieldType(Failing, "fail") = .none }{
+        .{ .argv = &.{ "--link", "l", "x", "--input", "src/a.txt", "--dir", "o", "--", "cp", "src/a.txt", "o/b" } },
+        .{ .argv = &.{"--nope"} },
+        .{ .argv = &.{"--input"} },
+        .{ .argv = &.{ "--input", "x" } },
+        .{ .argv = &.{"--"} },
+        .{ .argv = &.{ "--", "sh" } },
+        .{ .argv = &.{ "--", "cp", "-r", "a", "b" } },
+        .{ .argv = &.{ "--", "cp", "a" } },
+        .{ .argv = &.{ "--", "cp", "nope", "x" } },
+        .{ .argv = &.{ "--input", "src/a.txt", "--", "true" }, .fail = .makePath },
+        .{ .argv = &.{ "--input", "src/a.txt", "--", "true" }, .fail = .symlink },
+        .{ .argv = &.{ "--input", "src/a.txt", "--", "false" }, .fail = .unlink },
+        .{ .argv = &.{ "--dir", "o", "--", "true" }, .fail = .makePath },
+        .{ .argv = &.{ "--input", "src/a.txt", "--", "cp", "src/a.txt", "b" }, .fail = .read },
+        .{ .argv = &.{ "--input", "src/a.txt", "--", "cp", "src/a.txt", "b" }, .fail = .write },
+    };
+    for (runs) |r| {
         _ = arena.reset(.free_all);
-        const m = try fixture(arena.allocator());
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
-        const r = toolbox.entry(failing.allocator(), m.fs(), argv) catch |e| {
-            try t.expectEqual(error.OutOfMemory, e);
-            continue;
-        };
-        try t.expectEqual(@as(u8, 0), r.code);
-        break;
+        var whole: Failing = .{ .inner = (try fixture(arena.allocator())).fs(), .fail = r.fail };
+        const want = try toolbox.entry(arena.allocator(), whole.fs(), r.argv);
+        var fa = kit.Failing.init();
+        defer fa.deinit();
+        while (fa.i < 100_000) {
+            var f: Failing = .{ .inner = (try fixture(arena.allocator())).fs(), .fail = r.fail };
+            const got = toolbox.entry(fa.allocator(), f.fs(), r.argv) catch |e| {
+                try t.expectEqual(error.OutOfMemory, e);
+                continue;
+            };
+            try t.expectEqual(want.code, got.code);
+            try t.expectEqualStrings(want.stdout, got.stdout);
+            try t.expectEqualStrings(want.stderr, got.stderr);
+            break;
+        } else return error.TestNeverHadMemoryEnough;
     }
 }

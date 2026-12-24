@@ -137,9 +137,9 @@ pub fn userNamespaces() bool {
         linux.exit_group(0);
     }
     if (linux.E.init(pid) != .SUCCESS) return false;
-    var status: u32 = 0;
-    _ = linux.waitpid(@intCast(pid), &status, 0);
-    return linux.W.IFEXITED(status) and linux.W.EXITSTATUS(status) == 0;
+    var waited: u32 = 0;
+    _ = linux.waitpid(@intCast(pid), &waited, 0);
+    return linux.W.IFEXITED(waited) and linux.W.EXITSTATUS(waited) == 0;
 }
 
 /// Writes one thing of an input below the run's `in` directory.

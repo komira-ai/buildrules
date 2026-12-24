@@ -565,3 +565,30 @@ test "the program answers exit 2, out of memory, when an allocation fails, and o
         break;
     }
 }
+
+test "a group of build cases with no Linux sandbox answers OutOfMemory, never a wrong report, when an allocation fails: a pass, a failure in the fake sandbox, a build that could not run" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const groups = [_]struct { cases: []const u8, code: u8 }{
+        .{ .cases = "o\td\tbuild //:t\t-\t0\t-\texit\t-\tb.rs:1\nf\td\tbuild //:t\t-\t0\tstdout\tcontains\tnope\tb.rs:2\n", .code = 0 },
+        .{ .cases = "e\td\tbuild //:t\t-\t0\t-\texit\t-\tb.rs:3\n", .code = runner.engine.exit_error },
+    };
+    for (groups) |gr| {
+        const g = try simpleGroup(a, gr.cases);
+        var whole: kit.Scripted = .{ .a = a, .code = gr.code, .err = "no sandbox\n" };
+        const want = (try kit.runGroupWith(a, g.vendored.tree(), g.tables.tree(), whole.engine_(), null)).report;
+        try t.expect(std.mem.indexOf(u8, want, "no Linux sandbox: ") != null);
+        var fa = kit.Failing.init();
+        defer fa.deinit();
+        while (fa.i < 1_000_000) {
+            var s: kit.Scripted = .{ .a = a, .code = gr.code, .err = "no sandbox\n" };
+            const r = kit.runGroupWith(fa.allocator(), g.vendored.tree(), g.tables.tree(), s.engine_(), null) catch |e| {
+                try t.expect(e == error.OutOfMemory or e == error.WriteFailed);
+                continue;
+            };
+            try t.expectEqualStrings(want, r.report);
+            break;
+        } else return error.TestNeverHadMemoryEnough;
+    }
+}
