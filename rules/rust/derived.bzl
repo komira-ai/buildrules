@@ -12,6 +12,12 @@ in the member's package:
     :bin       its binaries, in `bin/`: always declared, and empty for a member with none (question 5 (a))
     :debug     the library and the binaries, as `cargo build -p <member>`, in `debug/`
     :release   the same under `--release`, in `release/`
+    :test      every test binary of `cargo test -p <member>` (the library's, each `tests/*.rs`, each binary's) compiled, and all of them run
+               by one command, `rust_tests` (rust_tests.zig), which reports each by name: `<kind>-<target name>`, `lib-hook` or `test-usage`.
+               A binary that fails fails the target, and the report names it; when all pass, `test/` holds the report (`report.txt`) and
+               what each wrote (`<name>.passed`). Each binary is started as the table form's `test_run` starts it: `check run` with the
+               test unit's options and environment, under `pg_run` for a member whose row declares `postgres`, on an execution platform
+               of the ISA level it was built for. One target, and no target per test binary (question 5 (a)).
     :lint      clippy over every unit of the member `cargo clippy -p <member> --all-targets` checks, in `lint/`
     :typecheck the pinned rustc over the same units to metadata only, as `cargo check -p <member> --all-targets`, in `typecheck/`
     :flycheck  the runs of `:lint` as diagnostics, one `<unit>_flycheck.json` each, in `flycheck/`
@@ -22,11 +28,12 @@ on which each member target depends, so it has every member's files (question 9 
 the root's clippy.toml.
 
 A member target declares its directory and one dynamic step that reads units.json (the workspace's `:units`, units.bzl). The step takes the
-roots of the member and verb (`build` for `:lib`, `:bin` and `:debug`, `release` for `:release`), walks their dependencies, fails naming a
-unit units.json refuses, asks for one anonymous `cargo_unit` per unit and one `crate_src` per registry crate or git commit, each unit's
-attributes made by `cargo_unit_attrs` (unit_attrs.bzl) as the table form makes them, and fills the directory with the outputs of the roots,
-each under its own file name. A unit is named as the table form names its target (`unit_name`), so its actions are the table form's; it
-is found by its key, which holds no name (engine/key, anon_key.zig).
+roots of the member and verb (`build` for `:lib`, `:bin` and `:debug`, `release` for `:release`, `test` for `:test`), walks their
+dependencies, fails naming a unit units.json refuses, asks for one anonymous `cargo_unit` per unit and one `crate_src` per registry crate or
+git commit, each unit's attributes made by `cargo_unit_attrs` (unit_attrs.bzl) as the table form makes them, and fills the directory with
+the outputs of the roots, each under its own file name (`:test`: its one test command writes the directory). A unit is named as the table
+form names its target (`unit_name`; a test unit's compile `<unit>__bin`, as the `cargo_unit` macro names it), so its actions are the table
+form's; it is found by its key, which holds no name (engine/key, anon_key.zig).
 
 `:lint`, `:typecheck` and `:flycheck` take the member's own units among those its `build` and `test` roots need, but its build scripts, and
 ask for a twin of each in the mode of the step (cargo_unit.bzl: mode `lint` with the row's clippy flags, its `deny_warnings` and the root's
@@ -35,20 +42,20 @@ them, whose dependencies are the plain units the other steps ask for. `:fmt` ask
 roots `fmt_plan` gives for the member's units in units.json and the files of the member at cargo's own target paths, with the member
 directory's rustfmt config or else the workspace's `:rustfmt_config`; a member it cannot check as `cargo fmt` does is refused, naming why.
 
-Not in this part: `:test`, `:coverage` and the named actions (section 5, tasks 8a and 8c). Not in the
+Not in this part: `:coverage` and the named actions (section 5, task 8c). Not in the
 derived form: a Rust release that only buildrules-pins.toml pins (question 8), and an override's `native_deps`, labels a step cannot add as
 dependencies; a target that needs either fails, naming it.
 """
 
-load("//rules:isa.bzl", "rustc_isa_flags")
+load("//rules:isa.bzl", "isa_satisfies", "required_isa", "rustc_isa_flags", "test_exec_compatible_with")
 load("//rules/graph:graph.bzl", "GRAPH_ATTRS")
 load(":cargo_unit.bzl", "cargo_unit_rule", "crate_src")
 load(":fmt.bzl", "AUTO_ROOTS", "CONFIG_NAMES", "fmt_plan", "rustfmt_check")
 load(":pins.bzl", "RUST_VERSIONS")
-load(":providers.bzl", "RustToolchainInfo")
+load(":providers.bzl", "ExecIsaInfo", "RustToolchainInfo", "TestUnitInfo")
 load(":refusal.bzl", "recording")
 load(":select.bzl", "toolchain_for")
-load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "globs_for", "join", "member_dir", "unit_name")
+load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "join", "member_dir", "run_data_globs", "unit_name")
 
 # The values of `cargo_units`.
 FORMS = ["table", "dynamic"]
@@ -165,15 +172,18 @@ def cargo_members(name, ws, members, clippy_conf = None):
 # ---- the member targets ----------------------------------------------------------------------------------------------
 
 # The verb of units.json whose roots a step takes.
-_VERBS = {"bin": "build", "debug": "build", "lib": "build", "release": "release"}
+_VERBS = {"bin": "build", "debug": "build", "lib": "build", "release": "release", "test": "test"}
 
 # The steps that check the member's own units, each with the mode of the twins it asks for (cargo_unit.bzl): `:flycheck` is `:lint` as
 # diagnostics runs.
 _TWINS = {"flycheck": "lint", "lint": "lint", "typecheck": "typecheck"}
 
 def _picks(step, u):
-    """Whether the root `u` is one of the step's: `:lib` the library or proc macro, `:bin` the binaries, `:debug` and `:release` every root."""
+    """Whether the root `u` is one of the step's: `:lib` the library or proc macro, `:bin` the binaries, `:test` the test binaries (not a
+    doctest, which is out of v0, nor a unit only built), `:debug` and `:release` every root."""
     kinds = u["target_kind"]
+    if step == "test":
+        return u["mode"] == "test"
     if step == "lib":
         return "lib" in kinds or "proc-macro" in kinds
     if step == "bin":
@@ -205,16 +215,38 @@ def _post_order(roots, units, dropped):
                 stack.append((d, False))
     return order
 
-def _selects(globs, path):
-    """Whether a glob of `globs_for` selects `path` (below the package), as `glob(globs, exclude = NOT_SOURCES)` does: `**`, `<dir>/**`, or
-    the path itself."""
-    for x in NOT_SOURCES:
-        if path == x or (x.endswith("/**") and path.startswith(x[:-2])):
-            return False
+def _matches(globs, path):
+    """Whether one of `globs` (`**`, `<dir>/**`, or a path) selects `path` (below the package), as `glob(globs)` does."""
     for g in globs:
         if g == "**" or path == g or (g.endswith("/**") and path.startswith(g[:-2])):
             return True
     return False
+
+def _selects(globs, path):
+    """Whether a glob of `globs_for` selects `path` (below the package), as `glob(globs, exclude = NOT_SOURCES)` does."""
+    return _matches(globs, path) and not _matches(NOT_SOURCES, path)
+
+def _test_name(u):
+    """The name `:test` reports the test unit `u` by: its kind and its target's name, `lib-hook`, `test-usage`, `bin-example_hook`. Cargo
+    gives no two targets of one kind in a package one name, so no two test binaries of a member have one name."""
+    return u["target_kind"][0] + "-" + u["target_name"]
+
+def _run_test(ctx, out, names, results, postgres):
+    """The one test command of `:test`: `rust_tests` (rust_tests.zig) runs the test binary of each of `results` (the compiled test units'
+    providers), reported as `names` says, as the table form's `test_run` runs it: `check run` with the unit's options and its environment,
+    under `pg_run` when the member's row declares `postgres` (rules/postgres/README.md)."""
+    a = ctx.attrs
+    fixture = []
+    if postgres:
+        fixture = [a._pg_run[RunInfo], "--prefix", a._pg_prefix[DefaultInfo].default_outputs[0], "--url-env", postgres["url_env"], "--"]
+    cmd = cmd_args(a._rust_tests[RunInfo], "--out", out.as_output())
+    for i in range(len(results)):
+        info = results[i][TestUnitInfo]
+        cmd.add("--test", names[i], fixture, a._check[RunInfo], "run", info.start)
+        for k in sorted(info.env):
+            cmd.add("--env", cmd_args(k, "=", info.env[k], delimiter = ""))
+        cmd.add("--", info.exe, cmd_args(hidden = info.hidden))
+    ctx.actions.run(cmd, category = "rust_test", identifier = ctx.label.name)
 
 def _git_src_name(repo, rev):
     """The name of a git commit's `crate_src`, as the generator names its target (cli/src/buckgen.zig, `gitSrcName`)."""
@@ -263,6 +295,12 @@ def _member_unit_attrs(ctx, j, uid, made, twin = None, conf_dir = None):
     if info == None:
         fail("{}: the unit {} is of the member {}, which the workspace's :cargo_members does not list (cargo_workspace's `members`)".format(ctx.label.raw_target(), uid, _rel(row["path"])))
     kw = cargo_unit_attrs(uid, u, j["units"], made.get, row = row, sources = lambda globs: [info.files[p] for p in sorted(info.files) if _selects(globs, p)], rustc = j["rustc"], twin = twin, conf_dir = conf_dir)
+    if u["mode"] == "test" and twin == None:
+        # What the run of the test reads besides its binary, as the table form's `run_data`: the files of the member's directories that
+        # hold its targets (`run_data_globs` of the member's units).
+        own = {k: v for k, v in j["units"].items() if v["source"] == "path" and v["crate"] == u["crate"] and v["mode"] != "doctest"}
+        globs = run_data_globs(own)
+        kw["run_data"] = [info.files[p] for p in sorted(info.files) if _matches(globs, p)]
     if info.extra_srcs:
         kw["extra_srcs"] = list(info.extra_srcs)
     if u["mode"] == "run-custom-build":
@@ -310,7 +348,8 @@ def _request(ctx, j, order, dropped):
             if override and override.get("native_deps") and u["target_kind"] != ["custom-build"] and u["mode"] == "build":
                 fail("{}: the unit {} links the native_deps of its override ({}), labels a step cannot depend on: not in the derived form".format(who, uid, ", ".join(override["native_deps"])))
             kw = cargo_unit_attrs(uid, u, units, made.get, src = srcs[key], rustc = j["rustc"], override = override, dropped = dropped)
-        made[uid] = _unit(ctx, kw, unit_name(uid))
+        # A test unit is the compile of the binary, which the `cargo_unit` macro names `<unit>__bin` (its run is `:test`'s step).
+        made[uid] = _unit(ctx, kw, unit_name(uid) + ("__bin" if u["mode"] == "test" else ""))
     return made
 
 def _fill_dir(ctx, out, requests, entry):
@@ -327,23 +366,36 @@ def _fill_dir(ctx, out, requests, entry):
                 entries[entry(requests[i][1], o)] = o
         ctx.actions.copied_dir(out.as_output(), {k: entries[k] for k in sorted(entries)})
 
-    promises = [r.promise for r, _n in requests]
+    _when_built([r for r, _n in requests], fill)
+
+def _when_built(requests, f):
+    """Calls `f` with the providers of each of `requests`, in order, once all are analysed."""
+    promises = [r.promise for r in requests]
     if len(promises) == 1:
-        promises[0].map(lambda p: fill([p]))
+        promises[0].map(lambda p: f([p]))
     else:
-        promises[0].join(*promises[1:]).map(fill)
+        promises[0].join(*promises[1:]).map(f)
 
 def _build(ctx, artifacts, outputs):
-    """The step of `:lib`, `:bin`, `:debug` and `:release`: the roots of the member and verb, each output under its file name."""
+    """The step of `:lib`, `:bin`, `:debug` and `:release`: the roots of the member and verb, each output under its file name; and of
+    `:test`: its test binaries, run by one command (`_run_test`)."""
     a = ctx.attrs
     j, name = _read(ctx, artifacts)
     units = j["units"]
     roots = [r for r in j["members"][name][_VERBS[a.step]]["roots"] if _picks(a.step, units[r])]
+    if a.step == "test":
+        # Run, and reported, in the order of their names.
+        roots = sorted(roots, key = lambda r: _test_name(units[r]))
     dropped = _dropped(j)
     order = _post_order(roots, units, {uid: True for uid in dropped})
     _needs(ctx, j, order)
     made = _request(ctx, j, order, dropped)
-    _fill_dir(ctx, outputs.values()[0], [(made[r], None) for r in roots], lambda _n, o: o.basename)
+    out = outputs.values()[0]
+    if a.step == "test" and roots:
+        postgres = j["packages"][name].get("postgres")
+        _when_built([made[r] for r in roots], lambda results: _run_test(ctx, out, [_test_name(units[r]) for r in roots], results, postgres))
+    else:
+        _fill_dir(ctx, out, [(made[r], None) for r in roots], lambda _n, o: o.basename)
     return None
 
 def _check(ctx, artifacts, outputs):
@@ -387,26 +439,46 @@ def _member_impl(ctx):
     ctx.actions.dynamic_output(dynamic = [ctx.attrs.units[DefaultInfo].default_outputs[0]], inputs = [], outputs = [out.as_output()], f = f)
     return [DefaultInfo(default_output = out)]
 
-_cargo_member = rule(
-    impl = _member_impl,
-    attrs = {
-        # The flags of the target platform's ISA level (rules/isa.bzl), for the units that run on the target.
-        "isa_flags": attrs.list(attrs.string(), default = []),
-        "members": attrs.dep(providers = [CargoMembersInfo]),
-        # The member's directory, relative to the workspace root (`.` for the root).
-        "path": attrs.string(),
-        "step": attrs.enum(sorted(_VERBS) + sorted(_TWINS)),
-        # Each Rust release rules/rust/pins.bzl pins -> its toolchain (select.bzl): the step takes units.json's.
-        "toolchains": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RustToolchainInfo])),
-        # The workspace's `:units`: units.json.
-        "units": attrs.dep(),
-        "_graph_index": GRAPH_ATTRS["_graph_index"],
-        "_graph_syntactic": GRAPH_ATTRS["_graph_syntactic"],
-        "_patch_tool": attrs.exec_dep(default = "buildrules//rules/rust:crate_patch"),
-        "_rustc_diag": attrs.exec_dep(default = "buildrules//rules/rust:rustc_diag", providers = [RunInfo]),
-        "_src_toolchain": attrs.exec_dep(default = "toolchains//:rust", providers = [RustToolchainInfo]),
-    },
-)
+_MEMBER_ATTRS = {
+    # The flags of the target platform's ISA level (rules/isa.bzl), for the units that run on the target.
+    "isa_flags": attrs.list(attrs.string(), default = []),
+    "members": attrs.dep(providers = [CargoMembersInfo]),
+    # The member's directory, relative to the workspace root (`.` for the root).
+    "path": attrs.string(),
+    "step": attrs.enum(sorted(_VERBS) + sorted(_TWINS)),
+    # Each Rust release rules/rust/pins.bzl pins -> its toolchain (select.bzl): the step takes units.json's.
+    "toolchains": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RustToolchainInfo])),
+    # The workspace's `:units`: units.json.
+    "units": attrs.dep(),
+    "_graph_index": GRAPH_ATTRS["_graph_index"],
+    "_graph_syntactic": GRAPH_ATTRS["_graph_syntactic"],
+    "_patch_tool": attrs.exec_dep(default = "buildrules//rules/rust:crate_patch"),
+    "_rustc_diag": attrs.exec_dep(default = "buildrules//rules/rust:rustc_diag", providers = [RunInfo]),
+    "_src_toolchain": attrs.exec_dep(default = "toolchains//:rust", providers = [RustToolchainInfo]),
+}
+
+_cargo_member = rule(impl = _member_impl, attrs = _MEMBER_ATTRS)
+
+def _test_impl(ctx):
+    """`:test`: the step of a member target, on an execution platform that has the ISA level its test binaries were built for, as the table
+    form's `test_run` checks it (test_run.bzl): a run elsewhere would die with SIGILL."""
+    have = ctx.attrs._exec_isa[ExecIsaInfo].level
+    if not isa_satisfies(have, ctx.attrs.required_isa):
+        fail(("{}: built for ISA {} but its execution platform reports ISA={}. A test at an ISA level must run on a platform that has it: " +
+              "set exec_compatible_with = test_exec_compatible_with() (rules/isa.bzl), as cargo_package_derived does.").format(ctx.label, ctx.attrs.required_isa, have))
+    return _member_impl(ctx)
+
+# `:test`: a member target whose step runs the test binaries (`_run_test`), with what the run needs.
+_cargo_member_test = rule(impl = _test_impl, attrs = dict(
+    _MEMBER_ATTRS,
+    # The ISA level of the target platform as its REAPI `ISA` value (rules/isa.bzl `required_isa`), "" for none.
+    required_isa = attrs.string(default = ""),
+    _check = attrs.exec_dep(default = "buildrules//rules/check:check", providers = [RunInfo]),
+    _exec_isa = attrs.exec_dep(default = "buildrules//rules/rust:exec_isa", providers = [ExecIsaInfo]),
+    _pg_prefix = attrs.exec_dep(default = "buildrules//rules/postgres:prefix"),
+    _pg_run = attrs.exec_dep(default = "buildrules//rules/postgres:pg_run", providers = [RunInfo]),
+    _rust_tests = attrs.exec_dep(default = "buildrules//rules/rust:rust_tests", providers = [RunInfo]),
+))
 
 def _fmt(ctx, artifacts, outputs):
     """The step of `:fmt`: `rustfmt_check` (fmt.bzl) over the roots `fmt_plan` gives for the member's units in units.json and the files
@@ -476,7 +548,7 @@ def cargo_package_derived(path, third_party, extra_srcs = [], stamp_env = {}, st
     root = "//" + ws + ":"
     toolchains = {v: toolchain_for(v) for v in RUST_VERSIONS}
     for step in sorted(_VERBS) + sorted(_TWINS):
-        _cargo_member(
+        kw = dict(
             name = step,
             step = step,
             path = rel,
@@ -486,6 +558,10 @@ def cargo_package_derived(path, third_party, extra_srcs = [], stamp_env = {}, st
             isa_flags = rustc_isa_flags(),
             visibility = ["PUBLIC"],
         )
+        if step == "test":
+            _cargo_member_test(required_isa = required_isa(), exec_compatible_with = test_exec_compatible_with(), **kw)
+        else:
+            _cargo_member(**kw)
     _cargo_fmt(
         name = "fmt",
         path = rel,

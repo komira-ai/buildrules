@@ -24,6 +24,7 @@ engine_module(
         "attr_test.zig",
         "cargo_package_lint_test.zig",
         "cargo_package_test.zig",
+        "cargo_test_step_test.zig",
         "cargo_unit_test.zig",
         "kit_test.zig",
         "promise_test.zig",
@@ -32,9 +33,9 @@ engine_module(
         "stored_test.zig",
     ],
     # rules/rust/cargo_unit.bzl, rules/rust/derived.bzl and the files they load, at their paths in a cell `buildrules` (cargo_unit_test.zig,
-    # cargo_package_test.zig, cargo_package_lint_test.zig); and of each example workspace, the committed table and glue, each member's files,
-    # the files outside its members that a member's line names and the root's rustfmt config (cargo_package_test.zig): sources only, so no
-    # target of the command line is a dependency.
+    # cargo_package_test.zig, cargo_package_lint_test.zig, cargo_test_step_test.zig); and of each example workspace, the committed table and
+    # glue, each member's files, the files outside its members that a member's line names and the root's rustfmt config
+    # (cargo_package_test.zig): sources only, so no target of the command line is a dependency.
     data = {
         "buildrules/rules/graph/graph.bzl": "//rules/graph:graph.bzl",
         "buildrules/rules/isa.bzl": "//rules:isa.bzl",

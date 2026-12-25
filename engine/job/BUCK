@@ -29,6 +29,7 @@ engine_module(
         "anon_results.zig",
         "executor.zig",
         "input_paths.zig",
+        "npm.zig",
         "store_watch.zig",
         "target_job.zig",
     ],
@@ -44,6 +45,9 @@ engine_module(
         "in_process_test.zig",
         "input_paths_test.zig",
         "kit_test.zig",
+        "npm_modules_test.zig",
+        "npm_tree_test.zig",
+        "npm_unpack_test.zig",
         "repo_kit_test.zig",
         "store_watch_test.zig",
         "target_job_events_test.zig",
@@ -51,16 +55,29 @@ engine_module(
         "target_job_sweep_test.zig",
         "target_job_test.zig",
     ],
-    # What the tests of anon_results.zig evaluate, configure and analyse their targets with (anon_kit_test.zig), besides the modules above.
+    # What the tests of anon_results.zig and npm_modules_test.zig evaluate, configure and analyse their targets with (anon_kit_test.zig),
+    # besides the modules above.
     test_deps = [
         "//engine/tset:tset",
     ],
     # rules/core/run_check_validation.bzl, and rules/cxx/defs.bzl and the file it loads, at their paths in a cell `buildrules`: the rules
     # whose dynamic steps dynamic_steps_test.zig builds in the target job. Sources only, so no target of the command line is a dependency.
+    # Under npm/, the fixture of npm_modules_test.zig: rules/npm's rule, a lockfile, the tarballs of its packages, and tree.txt, the tree
+    # `npm ci --ignore-scripts` made for it (written once; its header says how).
     data = {
         "buildrules/rules/core/run_check_validation.bzl": "//rules/core:run_check_validation.bzl",
         "buildrules/rules/cxx/defs.bzl": "//rules/cxx:defs.bzl",
         "buildrules/rules/graph/graph.bzl": "//rules/graph:graph.bzl",
+        "npm/defs.bzl": "//rules/npm:defs.bzl",
+        "npm/package-lock.json": "testdata/npm/package-lock.json",
+        "npm/tarballs/alpha-1.0.0.tgz": "testdata/npm/tarballs/alpha-1.0.0.tgz",
+        "npm/tarballs/beta-1.0.0.tgz": "testdata/npm/tarballs/beta-1.0.0.tgz",
+        "npm/tarballs/beta-2.0.0.tgz": "testdata/npm/tarballs/beta-2.0.0.tgz",
+        "npm/tarballs/beta-2.0.1.tgz": "testdata/npm/tarballs/beta-2.0.1.tgz",
+        "npm/tarballs/delta-1.0.0.tgz": "testdata/npm/tarballs/delta-1.0.0.tgz",
+        "npm/tarballs/epsilon-1.0.0.tgz": "testdata/npm/tarballs/epsilon-1.0.0.tgz",
+        "npm/tarballs/eta-1.0.0.tgz": "testdata/npm/tarballs/eta-1.0.0.tgz",
+        "npm/tree.txt": "testdata/npm/tree.txt",
     },
     # The `buildrules job-build` command (cli/src/job_build.zig) runs the target job.
     visibility = ["//cli:"],

@@ -1,0 +1,11 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The npm rules of the build engine (docs/design/npm-from-package-lock.md): Buck2 does not load them; the tests of engine/job
+# (npm_modules_test.zig) evaluate them in the engine.
+export_file(
+    name = "defs.bzl",
+    src = "defs.bzl",
+    visibility = ["//engine/job:"],
+)
+
+scrub_files()

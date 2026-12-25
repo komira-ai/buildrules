@@ -1,7 +1,7 @@
 //! `npm_lock(path)` (npm.zig): the package-lock.json of a package read at load time through the package's recording of the tree
 //! (docs/design/npm-from-package-lock.md, sections 3 and 10, step 5). Its read is in the package's validity set, so an edit of the lockfile
 //! marks the package for evaluation again; a refusal of engine/npm_lock fails the load with the entry's message; the entries are plain
-//! values.
+//! values, a registry package's with the URL of its tarball at the registry RULES.toml names.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -133,11 +133,11 @@ test "npm_lock: the entries are plain values, one struct per entry of packages i
         \\"node_modules/a/node_modules/b": {"version": "2.0.0", "inBundle": true}
     );
     const want = "fail: [" ++
-        "struct(path=\"\", kind=\"root\", name=\"fixture\", version=\"1.0.0\", pin=None, tarball=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={\"a\": \"^1.0.0\", \"w\": \"*\"}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={\"c\": \"^3\"}, bundle_dependencies=[\"a\"]), " ++
-        "struct(path=\"w\", kind=\"member\", name=\"w\", version=\"0.1.0\", pin=None, tarball=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
-        "struct(path=\"node_modules/w\", kind=\"link\", name=\"w\", version=\"\", pin=None, tarball=None, link=\"w\", optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
-        "struct(path=\"node_modules/a\", kind=\"registry\", name=\"a\", version=\"1.0.0\", pin=\"" ++ a512 ++ "\", tarball=\"a/-/a-1.0.0.tgz\", link=None, optional=True, has_install_script=True, os=[\"linux\"], cpu=[\"x64\"], libc=[\"glibc\"], bin={\"a\": \"bin/a.js\"}, dependencies={\"b\": \"^2\"}, optional_dependencies={\"d\": \"^4\"}, peer_dependencies={\"e\": \"^5\"}, dev_dependencies={}, bundle_dependencies=[]), " ++
-        "struct(path=\"node_modules/a/node_modules/b\", kind=\"bundled\", name=\"b\", version=\"2.0.0\", pin=None, tarball=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[])" ++
+        "struct(path=\"\", kind=\"root\", name=\"fixture\", version=\"1.0.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={\"a\": \"^1.0.0\", \"w\": \"*\"}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={\"c\": \"^3\"}, bundle_dependencies=[\"a\"]), " ++
+        "struct(path=\"w\", kind=\"member\", name=\"w\", version=\"0.1.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
+        "struct(path=\"node_modules/w\", kind=\"link\", name=\"w\", version=\"\", pin=None, tarball=None, url=None, link=\"w\", optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
+        "struct(path=\"node_modules/a\", kind=\"registry\", name=\"a\", version=\"1.0.0\", pin=\"" ++ a512 ++ "\", tarball=\"a/-/a-1.0.0.tgz\", url=\"https://registry.npmjs.org/a/-/a-1.0.0.tgz\", link=None, optional=True, has_install_script=True, os=[\"linux\"], cpu=[\"x64\"], libc=[\"glibc\"], bin={\"a\": \"bin/a.js\"}, dependencies={\"b\": \"^2\"}, optional_dependencies={\"d\": \"^4\"}, peer_dependencies={\"e\": \"^5\"}, dev_dependencies={}, bundle_dependencies=[]), " ++
+        "struct(path=\"node_modules/a/node_modules/b\", kind=\"bundled\", name=\"b\", version=\"2.0.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[])" ++
         "]";
     try refused("fail(repr(npm_lock(\"package-lock.json\")))\n", &.{.{ "pkg/package-lock.json", lock }}, want);
     // A link to the directory of the lockfile itself is `""`, which a link to nothing (`None`) is not; native names it too, and the path
@@ -147,6 +147,26 @@ test "npm_lock: the entries are plain values, one struct per entry of packages i
         \\"node_modules/fixture": {"resolved": ".", "link": true}
     );
     try refused("fail(repr([e.link for e in native.npm_lock(path = \"package-lock.json\")]))\n", &.{.{ "pkg/package-lock.json", self_link }}, "fail: [None, \"\"]");
+}
+
+test "npm_lock: a registry package's url is its tarball below the registry of RULES.toml's [npm], whatever host its resolved names (defect: the lockfile's resolved URL, or the default registry, downloaded from)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lock = v3(
+        \\"": {"name": "fixture", "dependencies": {"@s/p": "^1.0.0"}},
+        \\"node_modules/@s/p": {"version": "1.0.0", "resolved": "https://elsewhere.example/@s/p/-/p-1.0.0.tgz", "integrity": "
+    ++ a512 ++
+        \\"}
+    );
+    const files = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", "fail(repr([(e.tarball, e.url) for e in npm_lock(\"package-lock.json\")]))\n" },
+        .{ "pkg/package-lock.json", lock },
+    };
+    const rules = try std.mem.concat(a, u8, &.{ kit.rules_src, "\n[npm]\nregistry = \"https://mirror.example/npm\"\n" });
+    try kit.expectRefused(&files, .{ .rules = rules }, "fail: [(None, None), (\"@s/p/-/p-1.0.0.tgz\", \"https://mirror.example/npm/@s/p/-/p-1.0.0.tgz\")]");
+    try kit.expectRefused(&files, .{}, "fail: [(None, None), (\"@s/p/-/p-1.0.0.tgz\", \"https://registry.npmjs.org/@s/p/-/p-1.0.0.tgz\")]");
 }
 
 test "npm_lock: the path is the package's, read in a subdirectory too; a lockfile that cannot be read fails the load naming it" {

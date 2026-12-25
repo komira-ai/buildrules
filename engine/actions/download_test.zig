@@ -11,6 +11,8 @@ const sha256_upper = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B78
 const sha512 = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
 const sri1 = "sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=";
 const sri256 = "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+const sha384 = "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b";
+const sri384 = "sha384-OLBgp1GsljhM2TJ+sbHjaiH9txEUvgdDTAzHv2P24donTt6/529l+9Ua0vFImLlb";
 const sri512 = "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==";
 
 /// A body that calls `download_file("a", "u", <args>)`.
@@ -108,6 +110,43 @@ test "download: download_file records the URL, each hash in the order of its kin
         "\ndownload_file c [] -> [{t}/c file fixed]: u sha256:" ++ sha256 ++ " size 9223372036854775808");
 }
 
+test "download: sha384, in hexadecimal or SRI form, records a sha384 pin; with sha512 given too the pins are in the order of their kinds' numbers, the SHA-512 first (defect: an npm SHA-384 integrity refused, or its pin written out of order)" {
+    try kit.expectBody(
+        \\    ctx.actions.download_file("a", "u", sha384 = "
+    ++ sha384 ++
+        \\")
+        \\    ctx.actions.download_file("b", "u", sha384 = "
+    ++ sri384 ++
+        \\")
+        \\    ctx.actions.download_file("c", "u", sha384 = "
+    ++ sri384 ++
+        \\", sha512 = "
+    ++ sha512 ++
+        \\", sha1 = "
+    ++ sha1 ++
+        \\", sha256 = None)
+        \\    ctx.actions.download_file("d", "u", sha384 = None, sha256 = "
+    ++ sha256 ++
+        \\")
+    , "ok" ++
+        "\ndownload_file a [] -> [{t}/a file]: u sha384:" ++ sha384 ++
+        "\ndownload_file b [] -> [{t}/b file]: u sha384:" ++ sha384 ++
+        "\ndownload_file c [] -> [{t}/c file]: u sha1:" ++ sha1 ++ " sha512:" ++ sha512 ++ " sha384:" ++ sha384 ++
+        "\ndownload_file d [] -> [{t}/d file]: u sha256:" ++ sha256);
+}
+
+test "download: a malformed sha384 is refused as the other kinds' are, naming `sha384` and its 48 bytes (defect: a SHA-384 taken as another length)" {
+    try kit.expectBodyRefused(download("sha384 = \"" ++ sha256 ++ "\""), "Invalid digest for `sha384` argument, expected length of 96 but got 64, digest `" ++ sha256 ++ "`");
+    try kit.expectBodyRefused(download("sha384 = \"g" ++ sha384[1..] ++ "\""), "Invalid digest for `sha384` argument, expected 0-9 a-z hex characters, but got `g`, digest `g" ++ sha384[1..] ++ "`");
+    const bad = "Invalid digest for `sha384` argument, expected `sha384-` and the padded base64 of 48 bytes, digest `";
+    try kit.expectBodyRefused(download("sha384 = \"sha384-" ++ sri512[7..] ++ "\""), bad ++ "sha384-" ++ sri512[7..] ++ "`");
+    try kit.expectBodyRefused(download("sha384 = \"sha384-\""), bad ++ "sha384-`");
+    // An SRI string of another kind is no SHA-384 hash.
+    try kit.expectBodyRefused(download("sha384 = \"" ++ sri256 ++ "\""), "Invalid digest for `sha384` argument, expected length of 96 but got 51, digest `" ++ sri256 ++ "`");
+    // Each hash in turn: a good SHA-512 does not let a bad SHA-384 pass.
+    try kit.expectBodyRefused(download("sha512 = \"" ++ sha512 ++ "\", sha384 = \"" ++ sha1 ++ "\""), "Invalid digest for `sha384` argument, expected length of 96 but got 40, digest `" ++ sha1 ++ "`");
+}
+
 test "download: the output is checked before the hashes, and must be a file" {
     try kit.expectBodyRefused("    ctx.actions.download_file(ctx.actions.declare_output(\"d\", dir = True), \"u\")\n", "Expected File, but `d` is already declared as Directory");
 }
@@ -125,7 +164,8 @@ test "download: each parameter's type is checked with Buck2's words; size_bytes 
     try kit.expectBodyRefused(download("size_bytes = -1, is_executable = 1"), "Integer value is too big to fit in u64: -1");
     try kit.expectBodyRefused(download(h ++ ", size_bytes = 1 << 64"), "Integer value is too big to fit in u64: 18446744073709551616");
     try kit.expectBodyRefused(download(h ++ ", vpnless_url = \"v\""), "ctx.actions.download_file: `vpnless_url` is not supported by the engine yet");
-    try kit.expectBodyRefused(download(h ++ ", sha384 = \"x\""), "download_file: unexpected keyword argument \"sha384\"");
+    try kit.expectBodyRefused(download(h ++ ", sha384 = 1"), "Type of parameter `sha384` doesn't match, expected `None | str`, actual `int (repr: 1)`");
+    try kit.expectBodyRefused(download(h ++ ", sha348 = \"x\""), "download_file: unexpected keyword argument \"sha348\"");
 }
 
 /// A body that calls `cas_artifact("a", "<digest>", "u", <args>)`.

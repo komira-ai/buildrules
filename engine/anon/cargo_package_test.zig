@@ -68,7 +68,7 @@ const prelude_bzl = kit.prelude_bzl ++
 /// The toolchains and tools the rules name by their default labels, and units.json as a target.
 const testing_bzl =
     \\load("@buildrules//rules/rust:derived.bzl", "cargo_package_derived", "cargo_units_form")
-    \\load("@buildrules//rules/rust:providers.bzl", "RustToolchainInfo")
+    \\load("@buildrules//rules/rust:providers.bzl", "ExecIsaInfo", "RustToolchainInfo")
     \\
     \\def _tc_impl(ctx):
     \\    def w(n):
@@ -94,6 +94,11 @@ const testing_bzl =
     \\    return [DefaultInfo(default_output = out), RunInfo(args = cmd_args(out))]
     \\
     \\tool = rule(impl = _tool_impl, attrs = {})
+    \\
+    \\def _exec_isa_impl(ctx):
+    \\    return [DefaultInfo(), ExecIsaInfo(level = "x86-64")]
+    \\
+    \\exec_isa = rule(impl = _exec_isa_impl, attrs = {})
     \\
     \\def _units_file_impl(ctx):
     \\    return [DefaultInfo(default_output = ctx.attrs.src)]
@@ -188,9 +193,11 @@ const support = [_][2][]const u8{
     \\
     },
     .{ "buildrules/rules/rust/RULES",
-    \\load("@root//:testing.bzl", "tool")
+    \\load("@root//:testing.bzl", "exec_isa", "tool")
     \\
     \\tool(name = "crate_patch", visibility = ["PUBLIC"])
+    \\exec_isa(name = "exec_isa", visibility = ["PUBLIC"])
+    \\tool(name = "rust_tests", visibility = ["PUBLIC"])
     \\tool(name = "rustc_diag", visibility = ["PUBLIC"])
     \\
     },
@@ -198,6 +205,13 @@ const support = [_][2][]const u8{
     \\load("@root//:testing.bzl", "tool")
     \\
     \\tool(name = "check", visibility = ["PUBLIC"])
+    \\
+    },
+    .{ "buildrules/rules/postgres/RULES",
+    \\load("@root//:testing.bzl", "tool")
+    \\
+    \\tool(name = "pg_run", visibility = ["PUBLIC"])
+    \\tool(name = "prefix", visibility = ["PUBLIC"])
     \\
     },
     .{ "buildrules/tools/graph_index/RULES",
@@ -226,11 +240,12 @@ const staged = [_][]const u8{
 };
 
 /// The table form of a member's units, as `cargo_package` (rules/rust/cargo.bzl) declares them from the committed table: one `cargo_unit`
-/// per unit of the member but its tests (no step of this part builds a test), named by its id, with the line's arguments; and the roots
-/// of each step as `:table_<step>`, which writes the file name and the path of each output it gives into `outputs.json`.
+/// per unit of the member but a doctest, named by its id, with the line's arguments, and a test unit with its run's data and the row's
+/// Postgres; and the roots of each step as `:table_<step>`, which writes the file name and the path of each output it gives into
+/// `outputs.json`.
 const table_form_bzl =
     \\load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
-    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "unit_name")
+    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "unit_name")
     \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
     \\
     \\def _step_impl(ctx):
@@ -250,12 +265,15 @@ const table_form_bzl =
     \\    here = native.package_name()
     \\    name = [n for n, row in PACKAGES.items() if row["path"] == here][0]
     \\    row = PACKAGES[name]
-    \\    for uid, u in sorted(UNITS.items()):
-    \\        if u["source"] != "path" or u["crate"] != name or u["mode"] in ("doctest", "test"):
-    \\            continue
+    \\    mine = {uid: u for uid, u in UNITS.items() if u["source"] == "path" and u["crate"] == name and u["mode"] != "doctest"}
+    \\    for uid, u in sorted(mine.items()):
     \\        kw = cargo_unit_attrs(uid, u, UNITS, _label, row = row, sources = lambda g: native.glob(g, exclude = NOT_SOURCES), rustc = RUSTC)
     \\        if extra_srcs:
     \\            kw["extra_srcs"] = list(extra_srcs)
+    \\        if u["mode"] == "test":
+    \\            kw["run_data"] = native.glob(run_data_globs(mine))
+    \\            if row.get("postgres"):
+    \\                kw["postgres_url_env"] = row["postgres"]["url_env"]
     \\        if u["mode"] == "run-custom-build":
     \\            if stamp_env:
     \\                kw["stamp_env"] = dict(stamp_env)
@@ -265,7 +283,8 @@ const table_form_bzl =
     \\    build = MEMBERS[name]["build"]["roots"]
     \\    libs = [r for r in build if "lib" in UNITS[r]["target_kind"] or "proc-macro" in UNITS[r]["target_kind"]]
     \\    bins = [r for r in build if "bin" in UNITS[r]["target_kind"]]
-    \\    for step, roots in [("lib", libs), ("bin", bins), ("debug", build), ("release", MEMBERS[name]["release"]["roots"])]:
+    \\    tests = [r for r in MEMBERS[name]["test"]["roots"] if UNITS[r]["mode"] == "test"]
+    \\    for step, roots in [("lib", libs), ("bin", bins), ("debug", build), ("release", MEMBERS[name]["release"]["roots"]), ("test", tests)]:
     \\        _step(name = "table_" + step, deps = [":" + unit_name(r) for r in roots])
     \\
 ;
@@ -732,21 +751,26 @@ pub fn unitJson(comptime crate: []const u8, comptime source: []const u8, comptim
     return "{\"crate\": \"" ++ crate ++ "\", \"version\": \"0.1.0\", \"source\": \"" ++ source ++ "\", \"target_kind\": [\"" ++ kind ++ "\"], " ++
         "\"target_name\": \"" ++ crate ++ "\", \"crate_types\": [\"" ++ (if (std.mem.eql(u8, kind, "lib")) "lib" else "bin") ++ "\"], \"mode\": \"" ++ mode ++ "\", " ++
         "\"side\": \"" ++ (if (std.mem.eql(u8, kind, "custom-build")) "host" else "target") ++ "\", \"edition\": \"2021\", \"crate_root\": \"" ++
-        (if (std.mem.eql(u8, kind, "custom-build")) "build.rs" else if (std.mem.eql(u8, kind, "bin")) "src/main.rs" else "src/lib.rs") ++ "\", \"cfgs\": [], " ++ extra ++
+        (if (std.mem.eql(u8, kind, "custom-build")) "build.rs" else if (std.mem.eql(u8, kind, "bin")) "src/main.rs" else if (std.mem.eql(u8, kind, "test")) "tests/" ++ crate ++ ".rs" else "src/lib.rs") ++ "\", \"cfgs\": [], " ++ extra ++
         "\"profile\": {\"lto\": \"false\", \"codegen_backend\": null, \"rpath\": false, \"incremental\": false, \"strip\": \"none\", \"opt_level\": \"0\", " ++
         "\"debuginfo\": 2, \"debug_assertions\": true, \"overflow_checks\": true, \"panic\": \"unwind\", \"codegen_units\": null}}";
 }
 
 /// The units.json of a workspace of two members, `a` (crates/a) and `b` (crates/b): `a`'s library depends on `b`'s and on the registry
-/// crate `reg`, whose build script and its run an override may drop; `b` has a binary too. `{refused}`, `{overrides}`, `{schema}` and
-/// `{rustc}` are filled by each test.
+/// crate `reg`, whose build script and its run an override may drop; `b` has a binary too. `a` has two tests, of its library and an
+/// integration test, both of the name `a`; `b` has none. `{refused}`, `{overrides}`, `{schema}`, `{rustc}` and `{postgres}` (members
+/// of `a`'s row) are filled by each test.
 const small_units =
     "{\"schema\": {schema}, \"rustc\": \"{rustc}\", \"toolchain\": {}, \"workspace\": {}, " ++
     "\"packages\": {\"a\": " ++ row_a ++ ", \"b\": " ++ row_b ++ "}, " ++
-    "\"members\": {\"a\": {\"build\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}, \"release\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}}, " ++
-    "\"b\": {\"build\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\", \"b-0.1.0:cccccccccc\"], \"units\": []}, \"release\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\"], \"units\": []}}}, " ++
+    "\"members\": {\"a\": {\"build\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}, \"release\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}, " ++
+    "\"test\": {\"roots\": [\"a-0.1.0:eeeeeeeeee\", \"a-0.1.0:dddddddddd\", \"a-0.1.0:aaaaaaaaaa\"], \"units\": []}}, " ++
+    "\"b\": {\"build\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\", \"b-0.1.0:cccccccccc\"], \"units\": []}, \"release\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\"], \"units\": []}, " ++
+    "\"test\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\"], \"units\": []}}}, " ++
     "\"units\": {" ++
     "\"a-0.1.0:aaaaaaaaaa\": " ++ unitJson("a", "path", "lib", "build", "\"path\": \"crates/a\", \"deps\": [[\"b\", \"b-0.1.0:bbbbbbbbbb\"], [\"reg\", \"reg-0.1.0:1111111111\"]], ") ++ ", " ++
+    "\"a-0.1.0:dddddddddd\": " ++ unitJson("a", "path", "lib", "test", "\"path\": \"crates/a\", \"deps\": [[\"b\", \"b-0.1.0:bbbbbbbbbb\"], [\"reg\", \"reg-0.1.0:1111111111\"]], ") ++ ", " ++
+    "\"a-0.1.0:eeeeeeeeee\": " ++ unitJson("a", "path", "test", "test", "\"path\": \"crates/a\", \"deps\": [[\"a\", \"a-0.1.0:aaaaaaaaaa\"]], ") ++ ", " ++
     "\"b-0.1.0:bbbbbbbbbb\": " ++ unitJson("b", "path", "lib", "build", "\"path\": \"crates/b\", \"deps\": [], ") ++ ", " ++
     "\"b-0.1.0:cccccccccc\": " ++ unitJson("b", "path", "bin", "build", "\"path\": \"crates/b\", \"deps\": [[\"b\", \"b-0.1.0:bbbbbbbbbb\"]], ") ++ ", " ++
     "\"reg-0.1.0:1111111111\": " ++ unitJson("reg", "registry", "lib", "build", "\"sha256\": \"" ++ ("ab" ** 32) ++ "\", \"deps\": [[\"build_script_build\", \"reg-0.1.0:3333333333\"]], ") ++ ", " ++
@@ -756,16 +780,17 @@ const small_units =
     "\"sources\": {\"reg-0.1.0\": {\"url\": \"https://example.com/reg-0.1.0.crate\", \"sha256\": \"" ++ ("ab" ** 32) ++ "\"}}, " ++
     "\"overrides\": {overrides}}\n";
 
-pub const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
-pub const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
+const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}{postgres}}";
+const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
 
 /// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units` and
 /// the arguments of `b`'s line.
-const Small = struct {
+pub const Small = struct {
     schema: []const u8 = "1",
     rustc: []const u8 = "1.95.0",
     refused: []const u8 = "{}",
     overrides: []const u8 = "{}",
+    postgres: []const u8 = "",
     members: []const u8 = "[\"crates/a\", \"crates/b\"]",
     form: []const u8 = "dynamic",
     b_args: []const u8 = "extra_srcs = [\"data/b.txt\"]",
@@ -780,7 +805,7 @@ pub const small_member =
     \\
 ;
 
-fn smallFixture(a: Allocator, f: *kit.Fixture, s: Small) !void {
+pub fn smallFixture(a: Allocator, f: *kit.Fixture, s: Small) !void {
     var files: std.ArrayList([2][]const u8) = .empty;
     try smallFiles(a, &files, s);
     try f.initRules(a, try rulesToml(a, s.form), files.items, true);
@@ -790,7 +815,7 @@ fn smallFixture(a: Allocator, f: *kit.Fixture, s: Small) !void {
 fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !void {
     try common(a, files);
     var units: []const u8 = small_units;
-    for ([_][2][]const u8{ .{ "{schema}", s.schema }, .{ "{rustc}", s.rustc }, .{ "{refused}", s.refused }, .{ "{overrides}", s.overrides } }) |r|
+    for ([_][2][]const u8{ .{ "{schema}", s.schema }, .{ "{rustc}", s.rustc }, .{ "{refused}", s.refused }, .{ "{overrides}", s.overrides }, .{ "{postgres}", s.postgres } }) |r|
         units = try std.mem.replaceOwned(u8, a, units, r[0], r[1]);
     try files.appendSlice(a, &.{
         .{ "units.json", units },
@@ -807,6 +832,7 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
         .{ "crates/a/BUCK", "" },
         .{ "crates/a/Cargo.toml", "" },
         .{ "crates/a/src/lib.rs", "" },
+        .{ "crates/a/tests/a.rs", "" },
         .{ "crates/b/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", try std.fmt.allocPrint(a, ", {s}", .{s.b_args})) },
         .{ "crates/b/BUCK", "" },
         .{ "crates/b/Cargo.toml", "" },
@@ -849,7 +875,7 @@ fn smallStep(a: Allocator, s: Small, label: []const u8) !std.StringArrayHashMapU
 }
 
 /// Expects the step of `label` in the small workspace of `s` to fail with `message`.
-fn expectStepRefused(s: Small, label: []const u8, message: []const u8) !void {
+pub fn expectStepRefused(s: Small, label: []const u8, message: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     switch (try smallCompiles(arena.allocator(), s, label)) {

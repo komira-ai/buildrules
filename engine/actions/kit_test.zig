@@ -350,6 +350,12 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
             if (x.is_executable) try w.writeAll(" executable");
         },
         .run => |x| try describeRun(w, x),
+        .npm_unpack => |x| try w.print("{s}@{s}", .{ x.name, x.version }),
+        .npm_tree => |x| for (x.packages, 0..) |p, i| {
+            try w.print("{s}{s}=", .{ if (i == 0) "" else " ", p.path });
+            if (p.input) |n| try w.print("#{d}", .{n}) else try w.writeAll("bundled");
+            if (p.bin.len != 0) try pairs(w, p.bin);
+        },
     }
     return out.written();
 }
