@@ -77,18 +77,19 @@ pub fn collect(env: Env, root: *const analysis.Collection, sub: []const []const 
     if (want_run) {
         if (c.get(analysis.builtin.named("RunInfo"))) |ri| {
             const rendered = analysis.render.render(ev, ri.get("args").?, &.{}, rv) catch |e| return refusedBy(ev, e);
+            // Each hidden input is one of `rendered.inputs` too (engine/analysis's render.zig lists it in both), so this writes it.
             for (rendered.inputs) |x| if (try placeArtifact(env, x.artifact, rv)) |why| return .{ .refused = why };
-            for (rendered.hidden) |x| if (try placeArtifact(env, x.artifact, rv)) |why| return .{ .refused = why };
             run = rendered.argv;
         }
     }
     return .{ .found = .{ .outputs = out.items, .run = run } };
 }
 
-/// The refusal an evaluation's error is: its message; running out of memory is not one.
+/// The refusal an evaluation's error is: its message; running out of memory is not one. The evaluator has no step or memory limit,
+/// so any other error is a failure of the program, which always has a message.
 fn refusedBy(ev: *eval.interp.Eval, e: anyerror) anyerror!Result {
     if (e == error.OutOfMemory) return e;
-    return .{ .refused = if (ev.failure.message.len != 0) ev.failure.message else @errorName(e) };
+    return .{ .refused = ev.failure.message };
 }
 
 /// Writes the output the artifact `x` is, unless it is a source or was written already; null, or why it cannot be.

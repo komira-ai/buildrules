@@ -244,7 +244,7 @@ const Planner = struct {
             .target = try bare.text(p.a),
             .platform = platform,
             .deps = deps,
-            .rule = n.node.rule.name orelse "",
+            .rule = n.node.rule.name.?, // engine/rule refuses a target of a rule no global names
         });
         try p.index.put(p.a, text, i);
         return i;
@@ -254,7 +254,6 @@ const Planner = struct {
     /// is not one that label gives back.
     fn platformOf(p: *Planner, n: *const config.configured.Node, text: []const u8) Error![]const u8 {
         if (n.label.exec != null) return p.refuse("`{s}` is configured for an execution platform, and a target job is given a target platform only", .{text});
-        if (n.label.cfg.hash == null) return p.refuse("`{s}` is configured as `{s}`, which is no platform's configuration", .{ text, n.label.cfg.name });
         const cfg_text = try n.label.cfg.text(p.a);
         if (p.checked.get(cfg_text)) |why| {
             if (why.len == 0) return n.label.cfg.name;

@@ -43,10 +43,8 @@ pub fn run(r: *request.Req, a: Allocator, pattern: labels.Pattern, batch: runner
     if (asked.items.len == 0) return .{ .batch = batch };
     var view: View = .{};
     for (try r.plan.closure(ra, roots.items)) |i| {
-        const d = switch (r.slots[i]) {
-            .done => |d| d,
-            else => continue,
-        };
+        // Each root is done, and request.zig's `pass` makes a target done only when each target it depends on is: so is the closure.
+        const d = r.slots[i].done;
         const e = r.plan.entries[i];
         const deps = try ra.alloc([]const u8, e.deps.len);
         for (e.deps, deps) |j, *o| o.* = r.plan.entries[j].label;

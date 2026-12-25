@@ -162,13 +162,15 @@ pub const Req = struct {
     /// The value of `rerun` the request gives its tests; a refusal's text goes to `why`.
     fn rerunOf(a: Allocator, p: plan_mod.Plan, request: *const runner.Request, why: *[]const u8) Allocator.Error![]const u8 {
         var given: ?[]const u8 = null;
-        for (request.config) |s| if (std.mem.eql(u8, s.key, test_runner.rerun_key)) {
+        // `refusalOf` refused the request over any other key, so each key here is `rerun`.
+        for (request.config) |s| {
+            std.debug.assert(std.mem.eql(u8, s.key, test_runner.rerun_key));
             if (s.value != .string) {
                 why.* = try std.fmt.allocPrint(a, "--config {s}: the value is a string", .{s.key});
                 return "";
             }
             given = s.value.string;
-        };
+        }
         return test_runner.rerunOf(p.rules, given) catch |e| {
             why.* = switch (e) {
                 error.Undeclared => try std.fmt.allocPrint(a, "--config {s}: RULES.toml declares no such key", .{test_runner.rerun_key}),
@@ -246,7 +248,7 @@ pub const Req = struct {
             .failed => |why| return .{ .label = label, .status = .failed, .message = try a.dupe(u8, why) },
             // `schedule` ends only when no target of the closure is undecided (a pass changes nothing, and no child runs), so these three
             // are not reached; they are named, not left to `else`, so that a new state is decided here.
-            .pending, .keyed, .running => return .{ .label = label, .status = .failed, .message = "it was not built" },
+            .pending, .keyed, .running => unreachable,
         };
         const status: runner.Status = if (d.ran) .ran else .hit;
         if (!with_outputs) return .{ .label = label, .status = status };
