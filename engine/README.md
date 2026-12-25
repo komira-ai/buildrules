@@ -94,7 +94,7 @@ Outside engine/, these programs import a module: docblocks (`tools/docs/docblock
 for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`, and `rule` for `targets --json` with no graph store, and the CI checks of
 `tools/guards` import `query` to evaluate a BXL script's queries over a graph a query printed (docs/bxl-replacements.md); `toml`,
 `query` and `rule` name them in `engine_module(visibility = [...])`.
-The `buildrules` command also imports `job` for its command `job-build`, and `events` for `job-build --request` and its command `log`; each names it in `engine_module(visibility = [...])`.
+The `buildrules` command also imports `job` for its command `job-build`, `fetch` for the downloads of that job, and `events` for `job-build --request` and its command `log`; each names it in `engine_module(visibility = [...])`.
 Its commands `build`, `test` and `run` (`cli/build`) import `runner` for the runner interface, `labels` and `rules_toml` to read their patterns and `--config` against RULES.toml, and `events` for the summary of jobs; each names `//cli/build:` in `engine_module(visibility = [...])`.
 
 **Buck2's test data.** `engine/testdata` is a package of engine/ that is not a module: the harness that runs the data directories of Buck2's
@@ -105,7 +105,7 @@ program, `tools/buck2_cases`. `cquery` imports the modules before it that it rea
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
 `buildrules` command (`cli/`), which imports the `query` module for the commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`,
 and the `rule` module for `targets --json` over the build files of the working directory.
-It imports the `job` module for the command `job-build`, which runs the target job, and the `events` module for the events `job-build` writes
+It imports the `job` module for the command `job-build`, which runs the target job, the `fetch` module, whose `Client` fetches that job's downloads, and the `events` module for the events `job-build` writes
 and the command `log`, which reads them; and `cli/build`, the commands `build`, `test` and `run`, which hand their targets to a runner through the
 `runner` module's interface; no other command reaches the engine.
 

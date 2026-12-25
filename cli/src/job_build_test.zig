@@ -4,7 +4,9 @@
 //! the job; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, dynamic steps past
 //! --dynamic-max-rounds, a dynamic step that cannot run (each step and action not run printed), a failed command (its log's digests
 //! printed) and an action with no sandbox are exit 1; a call of the store that failed is exit 3, and an object the store gave that is
-//! not one is exit 4.
+//! not one is exit 4. A download_file is fetched from a file host on loopback, stored as the blob of its SHA-256 with the action record
+//! that names it; a host the network refuses and bytes that are not the pin's are exit 1 and store nothing; and a target changed where its
+//! download is not finds the download's record and blob behind a network that refuses everything, asking it nothing.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -13,6 +15,7 @@ const job_build = @import("job_build.zig");
 const Ctx = @import("ctx.zig").Ctx;
 const job = @import("job");
 const events = @import("events");
+const fetch = @import("fetch");
 const tree = @import("query").tree;
 const t = std.testing;
 
@@ -315,8 +318,9 @@ fn runLost(h: *kit.Harness, c: *Ctx) !u8 {
     var store_dir = try h.tmp.dir.openDir("store", .{});
     defer store_dir.close();
     var forgets: Forgets = .{ .dir = store_dir, .bytes = "lost" };
+    var refusing: Network = .{};
     var counter: Counter = .{};
-    return job_build.runWith(c, (try flags(h.a(), "//p:l", &l.hex, &.{}))[1..], main.version, forgets.sandbox(), counter.clock());
+    return job_build.runWith(c, (try flags(h.a(), "//p:l", &l.hex, &.{}))[1..], main.version, forgets.sandbox(), counter.clock(), refusing.http());
 }
 
 test "job-build: a dynamic step whose file the store lost is exit 1: each step not run and what it waits for, and each action not run; with streams that fail, still exit 1" {
@@ -365,12 +369,13 @@ test "job-build: a command that fails is exit 1, and its log's digests are print
         .{ .status = .{ .signaled = 9 }, .says = "action `cc` was killed by signal 9; its log: stdout " },
         .{ .status = .timed_out, .says = "action `cc` ran out of time; its log: stdout " },
     };
+    var refusing: Network = .{};
     var counter: Counter = .{};
     for (cases) |x| {
         var ends: Ends = .{ .status = x.status };
         h.out.clearRetainingCapacity();
         h.err.clearRetainingCapacity();
-        const code = job_build.runWith(&h.ctx, argv, main.version, ends.sandbox(), counter.clock());
+        const code = job_build.runWith(&h.ctx, argv, main.version, ends.sandbox(), counter.clock(), refusing.http());
         try t.expectEqual(@as(u8, 1), code);
         const err = h.err.written();
         try t.expect(kit.contains(err, x.says));
@@ -431,4 +436,216 @@ test "job-build: an error of the store is exit 3, so a caller retries it alone" 
     const no_tree = h.run(&.{ "job-build", "--tree", "none", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "trusted", "--key", &k.hex });
     try t.expectEqual(@as(u8, 1), no_tree.code);
     try t.expect(std.mem.startsWith(u8, no_tree.err, "buildrules: job-build: cannot open the tree none: "));
+}
+
+// ---- downloads ----------------------------------------------------------------------------------------------------------------------
+
+/// `dl` downloads `url` pinned by `sha256` and `size` as `file.bin`, and, when `note` is not empty, writes it as `note.txt`: a change of
+/// the note changes the target's key and not the download's action key, which holds the pin and not the URL.
+const dl_defs =
+    \\def _dl(ctx):
+    \\    out = ctx.actions.download_file("file.bin", ctx.attrs.url, sha256 = ctx.attrs.sha256, size_bytes = ctx.attrs.size)
+    \\    if ctx.attrs.note:
+    \\        ctx.actions.write("note.txt", ctx.attrs.note)
+    \\    return [DefaultInfo(default_output = out)]
+    \\dl = rule(impl = _dl, attrs = {"url": attrs.string(), "sha256": attrs.string(), "size": attrs.int(), "note": attrs.string(default = "")})
+    \\
+;
+
+/// The bytes the file host serves, and the pin of a download of them.
+const served = "the pinned file\n";
+
+/// Writes the package `d` at the harness's repository: one `dl` target `//d:f` of `url`, pinned by `sha256` and the size of `served`,
+/// with the note `note`.
+fn putDownload(h: *kit.Harness, url: []const u8, sha256: []const u8, note: []const u8) !void {
+    try h.put("repo/d/defs.bzl", dl_defs);
+    try h.put("repo/d/RULES", try std.fmt.allocPrint(h.a(),
+        \\load("//d:defs.bzl", "dl")
+        \\dl(name = "f", url = "{s}", sha256 = "{s}", size = {d}, note = "{s}")
+        \\
+    , .{ url, sha256, served.len, note }));
+}
+
+/// A file host on the loopback interface, port 0, on a thread of the test: each connection is one GET, answered with `served` whatever
+/// its path, then closed. A connection that sends no request in 10 seconds is closed unanswered, so a client that gave up before it sent
+/// one (an allocation the replays of the harness fail) does not hold the host.
+const FileHost = struct {
+    listener: std.net.Server,
+    thread: std.Thread = undefined,
+    stopping: std.atomic.Value(bool) = .init(false),
+
+    fn start(self: *FileHost) !void {
+        const addr = try std.net.Address.parseIp4("127.0.0.1", 0);
+        self.* = .{ .listener = try addr.listen(.{ .reuse_address = true }) };
+        self.thread = try std.Thread.spawn(.{}, serve, .{self});
+    }
+
+    fn stop(self: *FileHost) void {
+        self.stopping.store(true, .release);
+        // One more connection wakes the accept; the thread sees the flag and ends.
+        if (std.net.tcpConnectToAddress(self.listener.listen_address)) |s| s.close() else |_| {}
+        self.thread.join();
+        self.listener.deinit();
+    }
+
+    fn url(self: *FileHost, a: std.mem.Allocator) ![]const u8 {
+        return std.fmt.allocPrint(a, "http://127.0.0.1:{d}/file.bin", .{self.listener.listen_address.getPort()});
+    }
+
+    fn serve(self: *FileHost) void {
+        while (true) {
+            const conn = self.listener.accept() catch return;
+            defer conn.stream.close();
+            if (self.stopping.load(.acquire)) return;
+            answer(conn.stream) catch {};
+        }
+    }
+
+    fn answer(s: std.net.Stream) !void {
+        const wait: std.posix.timeval = .{ .sec = 10, .usec = 0 };
+        try std.posix.setsockopt(s.handle, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&wait));
+        var buf: [4096]u8 = undefined;
+        var n: usize = 0;
+        while (std.mem.indexOf(u8, buf[0..n], "\r\n\r\n") == null) {
+            if (n == buf.len) return;
+            const got = try s.read(buf[n..]);
+            if (got == 0) return;
+            n += got;
+        }
+        var head: [128]u8 = undefined;
+        try s.writeAll(try std.fmt.bufPrint(&head, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {d}\r\n\r\n", .{served.len}));
+        try s.writeAll(served);
+    }
+};
+
+/// The URL of a port of the loopback interface that nothing listens on: a connection to it is refused, as the network of a job refuses
+/// one to a host it does not allow.
+fn refusedUrl(a: std.mem.Allocator) ![]const u8 {
+    const addr = try std.net.Address.parseIp4("127.0.0.1", 0);
+    var l = try addr.listen(.{ .reuse_address = true });
+    const port = l.listen_address.getPort();
+    l.deinit();
+    return std.fmt.allocPrint(a, "http://127.0.0.1:{d}/file.bin", .{port});
+}
+
+/// An `Http` that refuses every connection, as a job's network with nothing allowed does, and counts the GETs it was asked.
+const Network = struct {
+    gets: usize = 0,
+
+    fn http(n: *Network) fetch.Http {
+        return .{ .ctx = n, .vtable = &.{ .get = get } };
+    }
+
+    fn get(ctx: *anyopaque, _: []const u8, _: u64, _: fetch.Sink, _: *u16) anyerror!void {
+        const n: *Network = @ptrCast(@alignCast(ctx));
+        n.gets += 1;
+        return error.ConnectionRefused;
+    }
+};
+
+/// The names in the directory `path` of the harness, or none when it is not there.
+fn entries(h: *kit.Harness, path: []const u8) ![]const []const u8 {
+    var dir = h.tmp.dir.openDir(path, .{ .iterate = true }) catch |e| return if (e == error.FileNotFound) &.{} else e;
+    defer dir.close();
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (try it.next()) |e| try names.append(h.a(), try h.a().dupe(u8, e.name));
+    return names.items;
+}
+
+/// The SHA-256 of `bytes`, as bytes.
+fn digestOf(bytes: []const u8) [32]u8 {
+    var d: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &d, .{});
+    return d;
+}
+
+test "job-build: a download_file target fetches its pinned file, stores it as the blob of its SHA-256 and writes the action record that names it (defect: a download refused for want of a fetcher)" {
+    const h = try harness();
+    defer h.destroy();
+    var host: FileHost = undefined;
+    try host.start();
+    defer host.stop();
+    try putDownload(h, try host.url(h.a()), &sha(served), "");
+    const k = try keyOf(h, "//d:f");
+    const r = h.run(try flags(h.a(), "//d:f", &k.hex, &.{}));
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    // The one action, the download, ran.
+    try t.expect(std.mem.endsWith(u8, r.out, " shared written ran 1\n"));
+    try t.expectEqualStrings(served, h.read(try std.fmt.allocPrint(h.a(), "store/cas/l/{s}", .{&sha(served)})));
+    // One action record, and it names the blob.
+    const records = try entries(h, "store/ns/shared/ac");
+    try t.expectEqual(@as(usize, 1), records.len);
+    const ac = h.read(try std.fmt.allocPrint(h.a(), "store/ns/shared/ac/{s}", .{records[0]}));
+    try t.expect(std.mem.indexOf(u8, ac, &digestOf(served)) != null);
+    try t.expect(h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&k.hex})));
+}
+
+test "job-build: a download from a host the network refuses is exit 1, naming its URL, and stores nothing (defect: a refused connection answered as a build)" {
+    const h = try harness();
+    defer h.destroy();
+    const url = try refusedUrl(h.a());
+    try putDownload(h, url, &sha(served), "");
+    const k = try keyOf(h, "//d:f");
+    const r = h.run(try flags(h.a(), "//d:f", &k.hex, &.{}));
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("", r.out);
+    try t.expect(std.mem.startsWith(u8, r.err, "buildrules: job-build: "));
+    try t.expect(std.mem.endsWith(u8, r.err, try std.fmt.allocPrint(h.a(), "`: ConnectionRefused `{s}`\n", .{url})));
+    try t.expect(!h.has("store/cas"));
+    try t.expect(!h.has("store/ns"));
+}
+
+test "job-build: a download whose bytes are not the pin's is exit 1, says what was refused, and stores nothing (defect: bytes stored without their hash checked)" {
+    const h = try harness();
+    defer h.destroy();
+    var host: FileHost = undefined;
+    try host.start();
+    defer host.stop();
+    const url = try host.url(h.a());
+    // A pin of other bytes of the same size: only the hash tells them apart.
+    const other = "another one, too";
+    try t.expectEqual(served.len, other.len);
+    try putDownload(h, url, &sha(other), "");
+    const k = try keyOf(h, "//d:f");
+    const r = h.run(try flags(h.a(), "//d:f", &k.hex, &.{}));
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("", r.out);
+    const why = try std.fmt.allocPrint(h.a(), "`: PinMismatch `{s}`\nbuildrules: job-build: the bytes at {s} have sha256 {s}; the pin says {s}. Nothing was stored\n", .{ url, url, &sha(served), &sha(other) });
+    try t.expect(std.mem.startsWith(u8, r.err, "buildrules: job-build: "));
+    try t.expect(std.mem.endsWith(u8, r.err, why));
+    try t.expect(!h.has("store/cas"));
+    try t.expect(!h.has("store/ns"));
+}
+
+test "job-build: a target whose download is unchanged finds the download's action record and blob, and asks the network nothing (defect: a second fetch of a present pin goes to the network)" {
+    const h = try harness();
+    defer h.destroy();
+    var host: FileHost = undefined;
+    try host.start();
+    defer host.stop();
+    try putDownload(h, try host.url(h.a()), &sha(served), "one");
+    const first = try keyOf(h, "//d:f");
+    const built = h.run(try flags(h.a(), "//d:f", &first.hex, &.{}));
+    try t.expectEqualStrings("", built.err);
+    try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 2\n"));
+
+    // The note changes, so the target's key does; the download's pin does not, and its URL now names a host the network refuses, behind a
+    // network that refuses every connection.
+    try putDownload(h, try refusedUrl(h.a()), &sha(served), "two");
+    const second = try keyOf(h, "//d:f");
+    try t.expect(!std.mem.eql(u8, &first.hex, &second.hex));
+    var network: Network = .{};
+    var counter: Counter = .{};
+    var no_ctx: u8 = 0;
+    h.out.clearRetainingCapacity();
+    h.err.clearRetainingCapacity();
+    const code = job_build.runWith(&h.ctx, (try flags(h.a(), "//d:f", &second.hex, &.{}))[1..], main.version, .{ .ctx = &no_ctx, .vtable = &.{ .run = undefined } }, counter.clock(), network.http());
+    try t.expectEqualStrings("", h.err.written());
+    try t.expectEqual(@as(u8, 0), code);
+    try t.expectEqual(@as(usize, 0), network.gets);
+    // The write of the new note ran; the download was found.
+    try t.expect(std.mem.endsWith(u8, h.out.written(), " shared written ran 1\n"));
+    try t.expect(h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&second.hex})));
 }
