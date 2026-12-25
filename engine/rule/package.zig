@@ -156,6 +156,8 @@ pub const Options = struct {
     /// Whether to evaluate the package files of the package's directory and those above it only, and not its build file (engine/config
     /// reads the configuration constructor of the root package file so): the package has no target, and needs no build file.
     package_files_only: bool = false,
+    /// Whether a source of a target that the repository holds nothing at is taken as a file (engine/attrs's `Package.missing_sources`).
+    missing_sources: bool = false,
 };
 
 /// What a host gives the evaluation besides the natives of this module: the globals of the modules after it (engine/select's `select`,
@@ -239,7 +241,7 @@ pub fn begin(a: Allocator, o: Options, failure: *Failure) EvalError!*Host {
         .package = o.package,
         .repo_dir = repo_dir,
         .build_file = try (labels.CellPath{ .cell = o.package.cell, .path = try join(a, o.package.path, file_name) }).text(a),
-        .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name },
+        .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name, .missing_sources = o.missing_sources },
         .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = plugins.kindOf, .all_plugins = plugins.isAll, .selector = o.natives.selector },
         .natives = o.natives,
         .machine = o.machine,
