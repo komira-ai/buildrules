@@ -25,6 +25,14 @@ const records = [_]Record{
     .{ .category = "run", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/r", .type = .file_or_directory, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{"true"} } } },
     .{ .category = "cxx_compile", .identifier = "a.c", .inputs = &.{ .{ .base = .{ .source = .{ .cell = "root", .path = "a.c" } } }, .{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 2, .path = "out/d/t" } }, .tree = "out/d" } }, .outputs = &.{ .{ .path = "out/a.o", .type = .file_or_directory, .content_based = false }, .{ .path = "out/e", .type = .directory, .content_based = true } }, .payload = .{ .run = run_all } },
     .{ .category = "run", .identifier = "p", .inputs = &.{}, .outputs = &.{.{ .path = "out/p", .type = .file, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{}, .executor = .local_only, .weight = .{ .permits = 4 }, .allow_cache_upload = true, .expect_eligible_for_dedupe = true } } },
+    .{ .category = "npm_unpack", .identifier = "u", .inputs = &.{.{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 1, .path = "out/a.tgz" } } }}, .outputs = &.{.{ .path = "out/u", .type = .directory, .content_based = true }}, .payload = .{ .npm_unpack = .{ .name = "@s/a", .version = "1.0.0-rc.1" } } },
+    .{ .category = "npm_tree", .identifier = "t", .inputs = &.{ .{ .base = .{ .source = .{ .cell = "root", .path = "a" } } }, .{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 2, .path = "out/u" } } } }, .outputs = &.{.{ .path = "out/t", .type = .directory, .content_based = true }}, .payload = .{ .npm_tree = .{ .packages = &.{
+        .{ .path = "node_modules/a", .input = 1, .bin = &.{ .{ .key = "a", .value = "bin/a.js" }, .{ .key = "b", .value = "bin/b.js" } } },
+        .{ .path = "node_modules/a/node_modules/c", .input = null },
+        .{ .path = "x/node_modules/a", .input = 1 },
+        .{ .path = "node_modules/z", .input = 0 },
+    } } } },
+    .{ .category = "npm_tree", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/e", .type = .directory, .content_based = false }}, .payload = .{ .npm_tree = .{ .packages = &.{} } } },
     .{ .category = "copy", .identifier = "dyn", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 2, .action = null, .path = "out/d/y" } } }}, .outputs = &.{.{ .path = "out/q", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
     .{ .category = "copy", .identifier = "dyn2", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 0, .action = 300, .path = "out/d/__dynamic_0__/z" } }, .tree = "out/d/__dynamic_0__" }}, .outputs = &.{.{ .path = "out/q2", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
 };
@@ -122,6 +130,14 @@ test "record: a record whose counts do not agree with its kind is not written (d
         .{ .category = "write_macros_to_file", .identifier = "o", .inputs = &.{}, .outputs = &.{}, .payload = .{ .write_macros_to_file = .{ .contents = &.{""} } } },
         // An entry whose input is past the inputs.
         .{ .category = "symlinked_dir", .identifier = "o", .inputs = src, .outputs = out, .payload = .{ .symlinked_dir = .{ .mode = .copy, .entries = &.{.{ .path = "a", .input = 1 }} } } },
+        // An unpack of no tarball, and of two.
+        .{ .category = "npm_unpack", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .npm_unpack = .{ .name = "a", .version = "1" } } },
+        .{ .category = "npm_unpack", .identifier = "o", .inputs = &.{ src[0], src[0] }, .outputs = out, .payload = .{ .npm_unpack = .{ .name = "a", .version = "1" } } },
+        // A tree whose package's input is past the inputs, and one with a package's input and no input at all.
+        .{ .category = "npm_tree", .identifier = "o", .inputs = src, .outputs = out, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 1 }} } } },
+        .{ .category = "npm_tree", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }} } } },
+        // A tree with two outputs.
+        .{ .category = "npm_tree", .identifier = "o", .inputs = &.{}, .outputs = &.{ out[0], out[0] }, .payload = .{ .npm_tree = .{ .packages = &.{} } } },
         // A run with no output.
         .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = &.{}, .payload = .{ .run = .{ .arguments = &.{} } } },
         // A run's values `run` refuses: no permit, a percentage past 100, a timeout of 0.
@@ -229,7 +245,7 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     try expectDecodeError(error.BadMagic, "TACX\x01");
     try expectDecodeError(error.Truncated, "TAC");
     try expectDecodeError(error.UnsupportedVersion, "TACT\x02\x01");
-    try expectDecodeError(error.UnknownValue, "TACT\x01\x09");
+    try expectDecodeError(error.UnknownValue, "TACT\x01\x0b");
     try expectDecodeError(error.UnknownValue, "TACT\x01\x00");
     try expectDecodeError(error.TrailingBytes, good ++ "\x00");
     // Each strict prefix of each record's bytes ends inside a field.
@@ -314,4 +330,38 @@ test "record: writing, reading and naming records run out of memory cleanly" {
             _ = try names(a, &.{ named("run", null), named("run", null) });
         }
     }.run);
+}
+
+test "record: the bytes of an npm_unpack and an npm_tree are exactly the documented layout (defect: a package field dropped, or its bundled flag or input written out of order)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const u = try record.encode(a, npmRecord("npm_unpack"));
+    try t.expectEqualSlices(u8, "TACT\x01\x09" ++ "\x0anpm_unpack" ++ "\x01\x01u" ++ "\x01" ++ "\x02\x0eroot//:d (cfg)\x01\x09out/a.tgz" ++ "\x00" ++
+        "\x01" ++ "\x05out/u\x02\x01" ++ "\x04@s/a" ++ "\x0a1.0.0-rc.1", u);
+    const tr = try record.encode(a, npmRecord("npm_tree"));
+    try t.expectEqualSlices(u8, "TACT\x01\x0a" ++ "\x08npm_tree" ++ "\x01\x01t" ++ "\x02" ++ "\x01\x04root\x01a" ++ "\x00" ++ "\x02\x0eroot//:d (cfg)\x02\x05out/u" ++ "\x00" ++
+        "\x01" ++ "\x05out/t\x02\x01" ++ "\x04" ++
+        "\x0enode_modules/a" ++ "\x01\x01" ++ "\x02" ++ "\x01a\x08bin/a.js" ++ "\x01b\x08bin/b.js" ++
+        "\x1dnode_modules/a/node_modules/c" ++ "\x00" ++ "\x00" ++
+        "\x10x/node_modules/a" ++ "\x01\x01" ++ "\x00" ++
+        "\x0enode_modules/z" ++ "\x01\x00" ++ "\x00", tr);
+}
+
+fn npmRecord(comptime category: []const u8) Record {
+    for (records) |r| if (std.mem.eql(u8, r.category, category)) return r;
+    unreachable;
+}
+
+test "record: decode refuses an npm_unpack with no tarball and an npm_tree whose package's input is past the inputs (defect: a package that names an input the record lacks read as a record)" {
+    // Well formed, but no input.
+    try expectDecodeError(error.Inconsistent, "TACT\x01\x09\x0anpm_unpack\x00\x00\x01\x01o\x02\x01\x01a\x011");
+    // A tree of one package, whose input is 0, with no inputs; with one input, the same bytes are read.
+    try expectDecodeError(error.Inconsistent, "TACT\x01\x0a\x08npm_tree\x00\x00\x01\x01o\x02\x01\x01\x0enode_modules/a\x01\x00\x00");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const ok = try record.decode(arena.allocator(), "TACT\x01\x0a\x08npm_tree\x00\x01\x01\x01a\x01b\x00\x01\x01o\x02\x01\x01\x0enode_modules/a\x01\x00\x00");
+    try t.expectEqual(@as(?u32, 0), ok.payload.npm_tree.packages[0].input);
+    // A package's bundled flag of 2.
+    try expectDecodeError(error.BadFlag, "TACT\x01\x0a\x08npm_tree\x00\x00\x01\x01o\x02\x01\x01\x0enode_modules/a\x02");
 }

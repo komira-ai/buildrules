@@ -1249,6 +1249,7 @@ _PACKAGES = [
     "//rules/mopm:scrub_files",
     "//rules/node/tests:scrub_files",
     "//rules/node:scrub_files",
+    "//rules/npm:scrub_files",
     "//rules/pins:scrub_files",
     "//rules/postgres:scrub_files",
     "//rules/probe:scrub_files",

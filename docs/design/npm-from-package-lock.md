@@ -1,12 +1,17 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 5 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+Status: design, being built. Steps 1 to 6 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
 every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
 Platforms); `engine/fetch` reads an SRI string into a pin (`sriPin`) and hashes a download with SHA-256 and the pin's kind in one
-pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); and `npm_lock(path)`, a native of the build file in
-`engine/rule` (`npm.zig`), reads a package's lockfile through its recorded tree at load time and gives its entries. An entry gives the
-path of its tarball below the registry (`tarball`), not a URL: the URL is made from the `registry` setting where the download is
-declared (step 6). The other steps are not code yet.
+pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); `npm_lock(path)`, a native of the build file in
+`engine/rule` (`npm.zig`), reads a package's lockfile through its recorded tree at load time and gives its entries, a registry
+package's with the path of its tarball below the registry (`tarball`) and its URL at the `registry` setting (`url`); and
+`npm_modules` (`rules/npm/defs.bzl`) builds the tree of section 4 with a `download_file` per tarball and the engine's own actions
+`npm_unpack` and `npm_tree` (`engine/actions/npm.zig`, run in-process by `engine/job`'s executor, `npm.zig`). Its tree is the one
+`npm ci --ignore-scripts` makes. Not built yet, and refused by name by `npm_modules`: the platform choice of the tree (an entry with
+`os`, `cpu` or `libc`) and workspaces (step 9); no install script runs (step 8). The downloads, unpacks and tree are actions of the
+`npm_modules` target, so one tree and its downloads are shared by every build of that target, not yet by two targets: an action's
+key holds its output's path, which is the target's. The other steps are not code yet.
 
 The build engine reads `package-lock.json` directly. Each package's pin is the lockfile's own `integrity`. No tool
 computes a SHA-256 ahead of time, and no pin list is generated or checked in. The rules on this page are the
@@ -200,7 +205,7 @@ entry. All refusals of one file are reported together.
 | `os`, `cpu`, `libc` | read for the platform choice (section 4) |
 | `hasInstallScript: true` | read for the script choice (section 5) |
 | `hasShrinkwrap: true` (the package ships its own npm-shrinkwrap.json) | read like any other entry. npm 7 to 11 load a dependency's shrinkwrap into the tree under that package while they build it (`loadVirtual({ root: node })` in arborist's `build-ideal-tree.js`), so its packages are written to package-lock.json at their paths. npm 12 no longer reads a dependency's shrinkwrap and resolves its dependencies like any others. Either way the lockfile lists every package |
-| `bin` | the `.bin` links of the assembly. The files a `bin` names are made 0755, as npm does |
+| `bin` | the `.bin` links of the assembly. The files a `bin` names are made 0755, as npm does. Where two packages of one `node_modules` have a bin of one name, the first in the lockfile's order is linked, as npm links it; a bin naming a file its package does not have is not linked, as npm skips it |
 | the same `name@version` at several paths | one download and one unpack; the unpacked files are placed at each path |
 | the same `name@version` with two different integrities | refused: `<name>@<version> has two integrities (<a> at <path a>, <b> at <path b>)` |
 
@@ -232,7 +237,8 @@ The work is split in three, from cheap and shared to specific:
 1. **Download**, one per pin (section 6). Shared by every lockfile, every package and every repository that pins
    the same bytes.
 2. **Unpack**, one per tarball, as npm unpacks: strip the first path component, refuse `..` and absolute paths,
-   drop symlinks, modes 0644 or 0755. Then check that its package.json names the locked name and version. Its input
+   drop symlinks and hard links, a file 0644 with the tarball's execute bits (0644, 0744, 0755, ...), a directory 0755.
+   Then check that its package.json names the locked name and version. Its input
    is the downloaded file's SHA-256, so it is shared like the download.
 3. **Assemble**, one per tree: copy each unpacked package to each of its paths, make the links. Copying costs
    nothing in the store: files are stored by SHA-256, so a package at four paths is four folder records over the

@@ -37,7 +37,7 @@ pub const rules_src =
     \\
 ;
 
-const prelude_bzl =
+pub const prelude_bzl =
     \\def _impl(ctx):
     \\    return [DefaultInfo()]
     \\
@@ -52,7 +52,7 @@ const prelude_bzl =
     \\
 ;
 
-const cfg_build =
+pub const cfg_build =
     \\constraint_setting(name = "os")
     \\constraint_value(name = "linux_os", constraint_setting = ":os")
     \\constraint_value(name = "exec_os", constraint_setting = ":os")
@@ -138,7 +138,7 @@ fn artifactPath(ctx: *anyopaque, a: Allocator, x: *const analysis.Artifact) Allo
     };
 }
 
-const options: actions.Options = .{ .resolver = resolver, .project_root = "/project" };
+pub const options: actions.Options = .{ .resolver = resolver, .project_root = "/project" };
 
 /// A repository in memory: RULES.toml, the prelude, the platforms, `defs.bzl` and the package `RULES` (`build`) with `more` files. Its
 /// targets are configured for `//cfg:linux`. It does not move once `init` made it.

@@ -12,6 +12,7 @@
 //! | anon_results.zig | `AnonResults`: the `results` of a job's anon targets bound to a store, and `put`, an anon target's result written under its key |
 //! | executor.zig | `execute`: an action's key, the lookup of its cache record, the run, the hashing and storing of its outputs, and its record |
 //! | input_paths.zig | the paths of a target's input tree and its dependencies' output files, for engine/store's `inputTree` |
+//! | npm.zig | `unpack` and `tree`: the executor's `npm_unpack` (a tarball unpacked as npm does) and `npm_tree` (a node_modules tree laid out from unpacked directories) |
 //! | store_watch.zig | a store that passes each call on and remembers a failure of the store, so the job tells the store's errors from the executor's refusals |
 //! | target_job.zig | `run`: the probe of the result record under the expected key, else the target loaded, its dependencies' records read, its analysis, its key checked, its actions run, its dynamic steps run in rounds with the actions they register, and its result record written, in the namespace of who runs it |
 
