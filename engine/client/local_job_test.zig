@@ -512,7 +512,7 @@ const Sweep = struct {
     verb: runner.Verb = .build,
 
     /// One whole request over `store`, its results allocated from `a`, `gpa` what the runner keeps; whether a target or a test failed
-    /// with a message that names running out of memory.
+    /// with a message that names running out of memory, or the request's report holds such a message.
     fn run(w: Sweep, a: Allocator, gpa: Allocator, store: graph.ObjectStore) !bool {
         var scratch = arena();
         defer scratch.deinit();
@@ -537,13 +537,17 @@ const Sweep = struct {
             }
         }
         try r.end(a);
-        _ = try r.report(a);
+        const report = try r.report(a);
+        // A dependency no pattern names is no result: its dependent's result says `its dependency X failed`, and the report, which holds
+        // an entry for every target of the request, says why X failed.
+        if (std.mem.indexOf(u8, report, out_of_memory) != null) named = true;
         return named;
     }
 };
 
 /// How the evaluation of a package names a failed allocation: engine/rule's package evaluation renders it as the package's failure
-/// (engine/rule/package_test.zig's allocation sweep holds that), which the runner gives as a failed target.
+/// (engine/rule/package_test.zig's allocation sweep holds that), which the runner gives as a failed target, and the report as that
+/// target's message; a dependency no pattern names has no result, so only the report says it.
 const out_of_memory = "out of memory";
 
 fn namesOutOfMemory(b: runner.Batch) bool {
@@ -568,8 +572,8 @@ fn storeFails(w: Sweep) !void {
     }
 }
 
-/// Whether the request ended with no allocation failed. Fails when the allocation `index` failed and no result names it, printing where
-/// that allocation was made: the call that swallowed its out-of-memory is on that stack.
+/// Whether the request ended with no allocation failed. Fails when the allocation `index` failed and neither a result nor the report
+/// names it, printing where that allocation was made: the call that swallowed its out-of-memory is on that stack.
 fn endedWithAll(failing: *t.FailingAllocator, index: usize, named: bool) !bool {
     if (!failing.has_induced_failure) return true;
     if (named) return false;
