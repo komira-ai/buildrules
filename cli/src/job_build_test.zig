@@ -468,7 +468,7 @@ fn putDownload(h: *kit.Harness, url: []const u8, sha256: []const u8, note: []con
 
 /// A file host on the loopback interface, port 0, on a thread of the test: each connection is one GET, answered with `served` whatever
 /// its path, then closed. A connection that sends no request in 10 seconds is closed unanswered, so a client that gave up before it sent
-/// one (an allocation the replays of the harness fail) does not hold the host.
+/// one (an allocation the replays of the harness fail) does not hold the host. It bounds how long the host waits, and no test reads time.
 const FileHost = struct {
     listener: std.net.Server,
     thread: std.Thread = undefined,
@@ -631,8 +631,8 @@ test "job-build: a target whose download is unchanged finds the download's actio
     try t.expectEqualStrings("", built.err);
     try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 2\n"));
 
-    // The note changes, so the target's key does; the download's pin does not, and its URL now names a host the network refuses, behind a
-    // network that refuses every connection.
+    // The note changes, so the target's key does; the download's pin does not. Its URL now names a refused port, and the network handed in
+    // refuses every connection as well.
     try putDownload(h, try refusedUrl(h.a()), &sha(served), "two");
     const second = try keyOf(h, "//d:f");
     try t.expect(!std.mem.eql(u8, &first.hex, &second.hex));
