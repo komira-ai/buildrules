@@ -202,6 +202,14 @@ zig_module(
     visibility = ["PUBLIC"],
 )
 
+# The handle table of a C ABI, generic over the kinds of its library, welded to the C ABI's tests of it.
+zig_module(
+    name = "handles",
+    src = "handles.zig",
+    unit_tests = [":handle_use_after_close_returns_error_not_crash", ":all_unit"],
+    visibility = ["//farmrunner:"],
+)
+
 # The build graph tables from Buck2's graph and the `buildrules graph` command (it re-exports `graph`), welded to their tests.
 zig_module(
     name = "buck2_graph",

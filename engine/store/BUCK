@@ -71,4 +71,6 @@ engine_module(
         "//engine/labels:labels",
         "//engine/rules_toml:rules_toml",
     ],
+    # The farm runner's C ABI drives a build through it.
+    visibility = ["//farmrunner:"],
 )
