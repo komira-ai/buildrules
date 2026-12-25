@@ -28,6 +28,7 @@ engine_module(
         "capture_test.zig",
         "digest_cache_test.zig",
         "farm_http_test.zig",
+        "farm_ids_test.zig",
         "farm_inputs_test.zig",
         "farm_kit_test.zig",
         "farm_program_test.zig",

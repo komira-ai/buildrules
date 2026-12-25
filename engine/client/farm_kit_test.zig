@@ -228,6 +228,8 @@ pub const Job = struct {
     spec: []const u8,
     target: []const u8,
     key: Digest,
+    /// The namespace its record is stored in.
+    ns: records.Namespace,
     /// The number of this target's job, from 1.
     attempt: u32,
     submits: u32 = 1,
@@ -347,7 +349,11 @@ pub const Gateway = struct {
         const args = s.get("args").?.array.items;
         var target: []const u8 = "";
         var key: Digest = undefined;
+        var principal: []const u8 = "";
+        var untrusted = false;
         for (args, 0..) |x, i| {
+            if (std.mem.eql(u8, x.string, "--principal")) principal = args[i + 1].string;
+            if (std.mem.eql(u8, x.string, "--class")) untrusted = std.mem.eql(u8, args[i + 1].string, "untrusted");
             if (std.mem.eql(u8, x.string, "--target")) target = args[i + 1].string;
             if (std.mem.eql(u8, x.string, "--key")) _ = try std.fmt.hexToBytes(&key, args[i + 1].string);
         }
@@ -355,7 +361,7 @@ pub const Gateway = struct {
         for (g.jobs.values()) |j| if (std.mem.eql(u8, j.target, target)) {
             attempt += 1;
         };
-        try g.jobs.put(keep, try keep.dupe(u8, id), .{ .id = try keep.dupe(u8, id), .spec = try keep.dupe(u8, body), .target = target, .key = key, .attempt = attempt });
+        try g.jobs.put(keep, try keep.dupe(u8, id), .{ .id = try keep.dupe(u8, id), .spec = try keep.dupe(u8, body), .target = target, .key = key, .ns = if (untrusted) .{ .private = .{ .name = principal } } else .shared, .attempt = attempt });
         g.executions += 1;
         return .{ .status = 201, .body = try jobBody(id, "JOB_STATE_QUEUED") };
     }
@@ -377,13 +383,17 @@ pub const Gateway = struct {
         }
         var stdout = e.stdout;
         if (stdout == null and e.exit != null and e.exit.? == 0) {
-            const at = try std.fmt.allocPrint(keep, "ns/shared/tr/{s}", .{&hex(j.key)});
+            const ns = switch (j.ns) {
+                .shared => "shared",
+                .private => |p| try std.fmt.allocPrint(keep, "private/{s}", .{p.name}),
+            };
+            const at = try std.fmt.allocPrint(keep, "ns/{s}/tr/{s}", .{ ns, &hex(j.key) });
             const there = g.store.has(at);
-            const d = g.store.recordOf(j.key, .shared, g.outputs.get(j.target) orelse &.{});
+            const d = g.store.recordOf(j.key, j.ns, g.outputs.get(j.target) orelse &.{});
             stdout = if (there)
-                try std.fmt.allocPrint(keep, "hit {s} shared\n", .{&hex(d)})
+                try std.fmt.allocPrint(keep, "hit {s} {s}\n", .{ &hex(d), ns })
             else
-                try std.fmt.allocPrint(keep, "built {s} shared written ran 2\n", .{&hex(d)});
+                try std.fmt.allocPrint(keep, "built {s} {s} written ran 2\n", .{ &hex(d), ns });
         }
         var out: std.Io.Writer.Allocating = .init(keep);
         var s: std.json.Stringify = .{ .writer = &out.writer };
