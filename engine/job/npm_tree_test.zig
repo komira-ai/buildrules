@@ -362,3 +362,104 @@ test "npm_tree: no packages is an empty directory, and the same action again is 
     try t.expectEqual(stored, m.objects.count());
     try t.expectEqualStrings("", try kit.dump(a, m.store(), kit.directoryOf(first)));
 }
+
+/// The listing of the tree of `packages` and `links` over `inputs`, run in `m`.
+fn linkedListing(a: Allocator, m: *kit.MemStore, packages: []const Pkg, links: []const record.NpmLink, inputs: []const executor.Input) ![]const u8 {
+    var failure: executor.Failure = .{};
+    return kit.dump(a, m.store(), kit.directoryOf(try kit.exec(a, m.store(), try kit.linkedTreeAction(a, packages, links, inputs), &failure)));
+}
+
+test "npm_tree: each link to a workspace member is a symlink whose text is the member's directory relative to the link's, as npm writes it, scoped, below a member, to the root, and inside a package's node_modules (defect: a link to the wrong depth, or not a link)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const inputs = [_]executor.Input{
+        try kit.unpacked(a, m.store(), "a", "1.0.0", &.{}),
+        try kit.unpacked(a, m.store(), "b", "1.0.0", &.{bin_js}),
+    };
+    try t.expectEqualStrings(
+        \\node_modules/ 755
+        \\node_modules/.bin/ 755
+        \\node_modules/.bin/b -> ../b/bin/x.js
+        \\node_modules/@s/ 755
+        \\node_modules/@s/two -> ../../packages/two
+        \\node_modules/a/ 755
+        \\node_modules/a/node_modules/ 755
+        \\node_modules/a/node_modules/here -> .
+        \\node_modules/a/package.json 644 {"name":"a","version":"1.0.0"}
+        \\node_modules/b/ 755
+        \\node_modules/b/bin/ 755
+        \\node_modules/b/bin/x.js 755 #!x
+        \\node_modules/b/package.json 644 {"name":"b","version":"1.0.0"}
+        \\node_modules/one -> ../packages/one
+        \\node_modules/self -> ..
+        \\packages/ 755
+        \\packages/one/ 755
+        \\packages/one/node_modules/ 755
+        \\packages/one/node_modules/.bin/ 755
+        \\packages/one/node_modules/.bin/b -> ../b/bin/x.js
+        \\packages/one/node_modules/b/ 755
+        \\packages/one/node_modules/b/bin/ 755
+        \\packages/one/node_modules/b/bin/x.js 755 #!x
+        \\packages/one/node_modules/b/package.json 644 {"name":"b","version":"1.0.0"}
+        \\packages/one/node_modules/two -> ../../two
+        \\
+    , try linkedListing(a, &m, &.{
+        .{ .path = "node_modules/a", .input = 0 },
+        .{ .path = "node_modules/b", .input = 1, .bin = &.{pair("b", "bin/x.js")} },
+        .{ .path = "packages/one/node_modules/b", .input = 1, .bin = &.{pair("b", "bin/x.js")} },
+    }, &.{
+        .{ .path = "node_modules/one", .target = "packages/one" },
+        .{ .path = "node_modules/@s/two", .target = "packages/two" },
+        .{ .path = "packages/one/node_modules/two", .target = "packages/two" },
+        .{ .path = "node_modules/self", .target = "" },
+        .{ .path = "node_modules/a/node_modules/here", .target = "node_modules/a/node_modules" },
+    }, &inputs));
+}
+
+test "npm_tree: a link where a package is, above a package, or below a file a tarball holds is refused by its words (defect: a link written over a package's files)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const inputs = [_]executor.Input{
+        try kit.unpacked(a, m.store(), "a", "1.0.0", &.{}),
+        try kit.unpacked(a, m.store(), "f", "1.0.0", &.{.{ .path = "package/node_modules", .data = "a file" }}),
+    };
+    const cases = [_]struct { packages: []const Pkg, link: []const u8 }{
+        .{ .packages = &.{.{ .path = "node_modules/m", .input = 0 }}, .link = "node_modules/m" },
+        .{ .packages = &.{.{ .path = "node_modules/m/node_modules/a", .input = 0 }}, .link = "node_modules/m" },
+        .{ .packages = &.{.{ .path = "node_modules/f", .input = 1 }}, .link = "node_modules/f/node_modules/m" },
+    };
+    for (cases) |c| {
+        var failure: executor.Failure = .{};
+        const act = try kit.linkedTreeAction(a, c.packages, &.{.{ .path = c.link, .target = "packages/m" }}, &inputs);
+        try t.expectError(error.NpmRefused, kit.exec(a, m.store(), act, &failure));
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "npm_tree: the link at `{s}` meets a package of the tree there", .{c.link}), failure.message);
+    }
+    // Two links at one path.
+    var failure: executor.Failure = .{};
+    const twice = try kit.linkedTreeAction(a, &.{}, &.{ .{ .path = "node_modules/m", .target = "m" }, .{ .path = "node_modules/m", .target = "n" } }, &.{});
+    try t.expectError(error.NpmRefused, kit.exec(a, m.store(), twice, &failure));
+    try t.expectEqualStrings("npm_tree: the link at `node_modules/m` meets a package of the tree there", failure.message);
+}
+
+test "npm_tree: a link whose path is not below the tree, or whose directory is not the root or below it, is refused by the link's path (defect: a symlink that climbs out of the tree)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const cases = [_]record.NpmLink{
+        .{ .path = "", .target = "m" },
+        .{ .path = "node_modules/../m", .target = "m" },
+        .{ .path = "node_modules/m", .target = ".." },
+        .{ .path = "node_modules/m", .target = "../outside" },
+        .{ .path = "node_modules/m", .target = "packages//m" },
+    };
+    for (cases) |c| {
+        var failure: executor.Failure = .{};
+        try t.expectError(error.BadOutputEntry, kit.exec(a, m.store(), try kit.linkedTreeAction(a, &.{}, &.{c}, &.{}), &failure));
+        try t.expectEqualStrings(c.path, failure.path);
+    }
+}
