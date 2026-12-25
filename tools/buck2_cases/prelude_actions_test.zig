@@ -209,9 +209,11 @@ test "each argument is required and needs a value, a --fails without a value is 
 fn argvFailsAtEveryAllocation(argv: []const []const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(arena.allocator());
         try t.expectEqual(@as(u8, 1), prelude_actions.entry(failing.allocator(), argv, &err.writer));
         if (!failing.has_induced_failure) return;
@@ -276,10 +278,12 @@ test "each allocation refused in turn fails the program, and with none refused i
     defer x.tmp.cleanup();
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var run_arena = std.heap.ArenaAllocator.init(t.allocator);
         defer run_arena.deinit();
         const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "work{d}", .{i}), &.{"root//missing:"});
-        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(run_arena.allocator());
         const status = prelude_actions.entry(failing.allocator(), argv, &err.writer);
         if (!failing.has_induced_failure) {
@@ -318,6 +322,7 @@ fn scriptIsADirectory(d: std.fs.Dir) !void {
 fn refusedEverywhere(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8, fails: []const []const u8, bad_platform: bool, want: []const u8, sub: []const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -335,7 +340,8 @@ fn refusedEverywhere(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyer
             try t.expectEqual(@as(u8, 1), status);
             try t.expectStringStartsWith(err, try std.mem.replaceOwned(u8, a, want, "<path>", try x.path(a, sub)));
         }
-        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(a);
         try t.expectEqual(@as(u8, 1), prelude_actions.entry(failing.allocator(), argv, &err.writer));
         if (!failing.has_induced_failure) return;
@@ -429,10 +435,12 @@ test "a Missing line on the output and one on the error stream are written, each
     defer x.tmp.cleanup();
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var run_arena = std.heap.ArenaAllocator.init(t.allocator);
         defer run_arena.deinit();
         const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "both{d}", .{i}), &.{ "stdout:", "root//missing:" });
-        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(run_arena.allocator());
         const status = prelude_actions.entry(failing.allocator(), argv, &err.writer);
         if (!failing.has_induced_failure) {
@@ -442,4 +450,64 @@ test "a Missing line on the output and one on the error stream are written, each
         try t.expectEqual(@as(u8, 1), status);
     }
     try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "fails \"stdout:\" \"Missing in the output\"\nfails \"root//missing:\" \"Missing parameter `name`\"\n");
+}
+
+/// The program on the fixture's arguments with `more` after them, with each allocation refused in turn (and every resize, so a list that
+/// grows allocates anew), each run in a work directory of its own named `work` and the run's number: every run that hits a refused
+/// allocation fails with status 1, and the one that hits none writes `out.txt`, which is returned.
+fn writesAtEveryAllocation(a: Allocator, x: Fixture, work: []const u8, more: []const []const u8) ![]const u8 {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        betweenRuns();
+        var run_arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer run_arena.deinit();
+        const ra = run_arena.allocator();
+        const argv = try std.mem.concat(ra, []const u8, &.{ try x.args(ra, try std.fmt.allocPrint(ra, "{s}{d}", .{ work, i }), &.{}), more });
+        var failing = std.testing.FailingAllocator.init(ra, .{ .fail_index = i, .resize_fail_index = 0 });
+        var err: std.Io.Writer.Allocating = .init(ra);
+        const status = prelude_actions.entry(failing.allocator(), argv, &err.writer);
+        if (!failing.has_induced_failure) {
+            try t.expectEqualStrings("", err.written());
+            try t.expectEqual(@as(u8, 0), status);
+            return x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20);
+        }
+        try t.expectEqual(@as(u8, 1), status);
+    }
+}
+
+test "eight platforms, and six --fails patterns, each written in the order given, at every allocation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a);
+    defer x.tmp.cleanup();
+    // The fixture's two platforms and six more: the listing of the eighth is the ninth part of the output, after the header.
+    const platforms = try writesAtEveryAllocation(a, x, "platforms", &.{ "--platform", "p3", "--platform", "p4", "--platform", "p5", "--platform", "p6", "--platform", "p7", "--platform", "p8" });
+    var listed: usize = 0;
+    var it = std.mem.splitScalar(u8, platforms, '\n');
+    while (it.next()) |line| {
+        if (std.mem.startsWith(u8, line, "ARGS ")) listed += 1;
+    }
+    try t.expectEqual(@as(usize, 8), listed);
+    try t.expect(std.mem.indexOf(u8, platforms, "\nARGS --no-buckd bxl root//aquery.bxl:main --target-platforms p7 -- --platform p7 --target root//a:one --target root//b:two\n") != null);
+    try t.expect(std.mem.indexOf(u8, platforms, "\nARGS --no-buckd bxl root//aquery.bxl:main --target-platforms p8 -- --platform p8 --target root//a:one --target root//b:two\n") != null);
+    try t.expect(std.mem.indexOf(u8, platforms, "fails ") == null);
+    // Two platforms and six patterns: the line of the sixth is the ninth part.
+    const patterns = try writesAtEveryAllocation(a, x, "patterns", &.{ "--fails", "//one:", "--fails", "//two:", "--fails", "stdout:", "--fails", "//four:", "--fails", "//five:", "--fails", "//six:" });
+    try t.expectStringEndsWith(patterns,
+        \\fails "//one:" "Missing parameter `name`"
+        \\fails "//two:" "Missing parameter `name`"
+        \\fails "stdout:" "Missing in the output"
+        \\fails "//four:" "Missing parameter `name`"
+        \\fails "//five:" "Missing parameter `name`"
+        \\fails "//six:" "Missing parameter `name`"
+        \\
+    );
+}
+
+/// The coverage runner's step between the runs of a sweep (rules/coverage/README.md, `saturateCounters`): its counters are one byte each,
+/// and a block that runs once in each of the many runs must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

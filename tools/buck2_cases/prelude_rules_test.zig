@@ -187,6 +187,7 @@ fn refused(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, 
 fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -195,7 +196,8 @@ fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *con
         try prepare(x.tmp.dir);
         const argv = try x.args(a, "work");
         if (out) |o| argv[11] = try x.path(a, o);
-        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(a);
         try t.expectEqual(@as(u8, 1), prelude_rules.entry(failing.allocator(), argv, &err.writer));
         if (!failing.has_induced_failure) return;
@@ -206,9 +208,11 @@ fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *con
 fn argvFailsAtEveryAllocation(argv: []const []const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(arena.allocator());
         try t.expectEqual(@as(u8, 1), prelude_rules.entry(failing.allocator(), argv, &err.writer));
         if (!failing.has_induced_failure) return;
@@ -264,10 +268,12 @@ test "each allocation refused in turn fails the program, and with none refused i
     defer x.tmp.cleanup();
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var run_arena = std.heap.ArenaAllocator.init(t.allocator);
         defer run_arena.deinit();
         const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "work{d}", .{i}));
-        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(run_arena.allocator());
         const status = prelude_rules.entry(failing.allocator(), argv, &err.writer);
         if (!failing.has_induced_failure) {
@@ -331,12 +337,14 @@ test "a project staged with no extra file holds its cells and a link to the prel
     const buck2_run = @import("buck2_run.zig");
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const a = arena.allocator();
         var x = try Fixture.init(a, null, "");
         defer x.tmp.cleanup();
-        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i, .resize_fail_index = 0 });
         var f: buck2_run.Failure = .{};
         const in: buck2_run.Inputs = .{
             .buck2 = try x.path(a, "release.zst"),
@@ -356,4 +364,11 @@ test "a project staged with no extra file holds its cells and a link to the prel
             break;
         } else |_| try t.expect(failing.has_induced_failure);
     }
+}
+
+/// The coverage runner's step between the runs of a sweep (rules/coverage/README.md, `saturateCounters`): its counters are one byte each,
+/// and a block that runs once in each of the many runs must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

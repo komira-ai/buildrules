@@ -242,6 +242,21 @@ test "cquery: a build file loads a .bzl that declares a provider, as the rules o
     try kit.expectRun(&fs, &.{ "set(//pkg:a)", on_linux }, "exit 0\nout:\nroot//pkg:a ({L})\nerr:\n");
 }
 
+test "cquery: the globals of a build file give each name once, Select and ProviderCollection among them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const globals = (try cquery.command.buildFileNatives(arena.allocator())).globals;
+    // Sorted by name with no name twice: engine/analysis's globals also name both types, and only cquery's are kept (the test after
+    // this one writes them in annotations and calls them).
+    for (globals[1..], globals[0 .. globals.len - 1]) |g, before| try t.expect(std.mem.lessThan(u8, before.name, g.name));
+    for ([_][]const u8{ "ProviderCollection", "Select" }) |name| {
+        const g = for (globals) |g| {
+            if (std.mem.eql(u8, g.name, name)) break g;
+        } else return error.TestExpectedEqual;
+        try t.expectEqualStrings(name, g.value.builtin.name);
+    }
+}
+
 test "cquery: Select and ProviderCollection are types a .bzl file can write in an annotation, a select() is a Select, and neither is callable" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
