@@ -36,7 +36,6 @@ zig_test(
         "//engine/analysis:analysis",
         "//engine/anon:cargo_kit",
         "//engine/config:config",
-        "//engine/dynamic:dynamic",
     ],
     zig = "buildrules//rules/pins:zig_next",
     visibility = ["//engine:"],

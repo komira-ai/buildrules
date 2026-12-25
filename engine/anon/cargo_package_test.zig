@@ -59,7 +59,7 @@ const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b
 
 /// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units` and
 /// the arguments of `b`'s line.
-const Small = struct {
+pub const Small = struct {
     schema: []const u8 = "1",
     rustc: []const u8 = "1.95.0",
     refused: []const u8 = "{}",

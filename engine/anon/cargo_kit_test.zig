@@ -190,7 +190,7 @@ pub fn common(a: Allocator, files: *std.ArrayList([2][]const u8)) !void {
 pub const Sources = struct {
     f: *kit.Fixture,
 
-    fn contents(s: *Sources) dynamic.Contents {
+    pub fn contents(s: *Sources) dynamic.Contents {
         return .{ .ctx = s, .get = get };
     }
 
