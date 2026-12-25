@@ -1,11 +1,10 @@
-//! What the tests of the derived form of `cargo_package` share (cargo_package_test.zig here, and examples/cargo_examples_test.zig, which
-//! imports this file as the module `cargo_kit`): the files every repository in memory of them has, the content of what a step reads, and the
-//! compile and run actions of an analysis as text.
+//! What the tests of the derived form of `cargo_package` share (cargo_package_test.zig and cargo_test_step_test.zig here, and
+//! examples/cargo_examples_test.zig, which imports this file as the module `cargo_kit`): the files every repository in memory of them has,
+//! the content of what a step reads, the compile and run actions of an analysis as text, and the one test command of a `:test`, read.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const actions = @import("actions");
-const analysis = @import("analysis");
 const dynamic = @import("dynamic");
 pub const kit = @import("kit_test.zig");
 const record = actions.record;
@@ -50,7 +49,7 @@ const prelude_bzl = kit.prelude_bzl ++
 /// The toolchains and tools the rules name by their default labels, and units.json as a target.
 const testing_bzl =
     \\load("@buildrules//rules/rust:derived.bzl", "cargo_package_derived", "cargo_units_form")
-    \\load("@buildrules//rules/rust:providers.bzl", "RustToolchainInfo")
+    \\load("@buildrules//rules/rust:providers.bzl", "ExecIsaInfo", "RustToolchainInfo")
     \\
     \\def _tc_impl(ctx):
     \\    def w(n):
@@ -75,6 +74,11 @@ const testing_bzl =
     \\    return [DefaultInfo(default_output = out), RunInfo(args = cmd_args(out))]
     \\
     \\tool = rule(impl = _tool_impl, attrs = {})
+    \\
+    \\def _exec_isa_impl(ctx):
+    \\    return [DefaultInfo(), ExecIsaInfo(level = "x86-64")]
+    \\
+    \\exec_isa = rule(impl = _exec_isa_impl, attrs = {})
     \\
     \\def _units_file_impl(ctx):
     \\    return [DefaultInfo(default_output = ctx.attrs.src)]
@@ -120,10 +124,25 @@ const support = [_][2][]const u8{
     \\
     },
     .{ "buildrules/rules/rust/RULES",
-    \\load("@root//:testing.bzl", "tool")
+    \\load("@root//:testing.bzl", "exec_isa", "tool")
     \\
     \\tool(name = "crate_patch", visibility = ["PUBLIC"])
+    \\exec_isa(name = "exec_isa", visibility = ["PUBLIC"])
+    \\tool(name = "rust_tests", visibility = ["PUBLIC"])
     \\tool(name = "rustc_diag", visibility = ["PUBLIC"])
+    \\
+    },
+    .{ "buildrules/rules/check/RULES",
+    \\load("@root//:testing.bzl", "tool")
+    \\
+    \\tool(name = "check", visibility = ["PUBLIC"])
+    \\
+    },
+    .{ "buildrules/rules/postgres/RULES",
+    \\load("@root//:testing.bzl", "tool")
+    \\
+    \\tool(name = "pg_run", visibility = ["PUBLIC"])
+    \\tool(name = "prefix", visibility = ["PUBLIC"])
     \\
     },
     .{ "buildrules/tools/graph_index/RULES",
@@ -171,7 +190,7 @@ pub fn common(a: Allocator, files: *std.ArrayList([2][]const u8)) !void {
 pub const Sources = struct {
     f: *kit.Fixture,
 
-    pub fn contents(s: *Sources) dynamic.Contents {
+    fn contents(s: *Sources) dynamic.Contents {
         return .{ .ctx = s, .get = get };
     }
 
@@ -197,6 +216,22 @@ pub const Sources = struct {
         };
     }
 };
+
+/// The analysis of `label` and the run of its one step; a failure shows its message. The records are the step's, the anon targets'
+/// following its own.
+pub fn derived(f: *kit.Fixture, label: []const u8) !struct { done: kit.Fixture.Done, records: []const record.Record } {
+    const d = f.analyse(label) catch |e| {
+        std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
+        return e;
+    };
+    try t.expectEqual(@as(usize, 1), d.pending.len);
+    var sources: Sources = .{ .f = f };
+    const o = dynamic.step(f.a, d.pending[0], sources.contents(), &f.failure) catch |e| {
+        std.debug.print("{s}, its step: {s}\n", .{ label, f.failure.message });
+        return e;
+    };
+    return .{ .done = d, .records = try doneRecords(label, o) };
+}
 
 /// The records of the step that ran, or, for one that waits, what it waits for, shown.
 pub fn doneRecords(label: []const u8, o: dynamic.Outcome) ![]const record.Record {
@@ -293,4 +328,88 @@ pub fn inputPath(in: record.Input) []const u8 {
 
 pub fn lessStr(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
+}
+
+/// The command line of a run action, its program first.
+pub fn argvOf(a: Allocator, r: record.Record) ![]const []const u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, r.payload.run.exe);
+    try argv.appendSlice(a, r.payload.run.arguments);
+    return argv.items;
+}
+
+/// How one test binary is started, one fact a line, each path `plain`: what it runs under (the Postgres fixture, or nothing), the
+/// `check` program, the options `check` starts it with, its environment sorted, and the binary.
+pub fn startText(a: Allocator, fixture: []const []const u8, check: []const u8, start: []const []const u8, env: []const [2][]const u8, exe: []const u8) ![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    for (fixture) |x| try text.print(a, "under {s}\n", .{try plain(a, x)});
+    try text.print(a, "check {s}\n", .{try plain(a, check)});
+    for (start) |x| try text.print(a, "option {s}\n", .{try plain(a, x)});
+    var lines: std.ArrayList([]const u8) = .empty;
+    for (env) |kv| try lines.append(a, try std.fmt.allocPrint(a, "env {s}={s}\n", .{ kv[0], try plain(a, kv[1]) }));
+    std.mem.sort([]const u8, lines.items, {}, lessStr);
+    for (lines.items) |l| try text.appendSlice(a, l);
+    try text.print(a, "binary {s}\n", .{try plain(a, exe)});
+    return text.items;
+}
+
+/// Where `word` is in `argv`, after its program: the first index of it that follows the `check` program, which is the word before it.
+pub fn verbAt(argv: []const []const u8, word: []const u8) !usize {
+    for (argv, 0..) |x, i| {
+        if (i > 0 and std.mem.eql(u8, x, word) and std.mem.endsWith(u8, argv[i - 1], "/check")) return i;
+    }
+    std.debug.print("no `check {s}` in {any}\n", .{ word, argv });
+    return error.TestExpectedCheck;
+}
+
+/// The test command of a derived `:test`: the directory it writes, and of each test, in the order of the command line, its name and how it
+/// is started (`startText`).
+const Command = struct { out: []const u8, names: []const []const u8, starts: []const []const u8, inputs: []const []const u8 };
+
+/// The one `rust_test` action of `records` (a derived step's), read as `rust_tests --out DIR (--test NAME [FIXTURE...] CHECK run
+/// [OPTION...] (--env K=V)... -- BINARY)...`; null when the step has none.
+pub fn derivedCommand(a: Allocator, records: []const record.Record) !?Command {
+    var found: ?record.Record = null;
+    for (records) |r| if (std.mem.eql(u8, r.category, "rust_test")) {
+        if (found != null) return error.TestExpectedOneTestCommand;
+        found = r;
+    };
+    const r = found orelse return null;
+    const argv = try argvOf(a, r);
+    try t.expectEqualStrings("{rust_tests}/rust_tests", try plain(a, argv[0]));
+    try t.expectEqualStrings("--out", argv[1]);
+    var names: std.ArrayList([]const u8) = .empty;
+    var starts: std.ArrayList([]const u8) = .empty;
+    var i: usize = 3;
+    while (i < argv.len) {
+        try t.expectEqualStrings("--test", argv[i]);
+        var end = i + 2;
+        while (end < argv.len and !std.mem.eql(u8, argv[end], "--test")) end += 1;
+        const group = argv[i + 2 .. end];
+        const k = try verbAt(group, "run");
+        // The options, then `--env NAME=VALUE` each, then `--` and the binary, its last word.
+        var e = k + 1;
+        while (!std.mem.eql(u8, group[e], "--env") and !std.mem.eql(u8, group[e], "--")) e += 1;
+        var env: std.ArrayList([2][]const u8) = .empty;
+        var j = e;
+        while (std.mem.eql(u8, group[j], "--env")) : (j += 2) {
+            const eq = std.mem.indexOfScalar(u8, group[j + 1], '=').?;
+            try env.append(a, .{ group[j + 1][0..eq], group[j + 1][eq + 1 ..] });
+        }
+        try t.expectEqualStrings("--", group[j]);
+        try t.expectEqual(j + 2, group.len);
+        try names.append(a, argv[i + 1]);
+        try starts.append(a, try startText(a, group[0 .. k - 1], group[k - 1], group[k + 1 .. e], env.items, group[j + 1]));
+        i = end;
+    }
+    return .{ .out = argv[2], .names = names.items, .starts = starts.items, .inputs = try inputsOf(a, &.{r}) };
+}
+
+/// The inputs of `rs`, each once, `plain`, sorted.
+pub fn inputsOf(a: Allocator, rs: []const record.Record) ![]const []const u8 {
+    var set: std.StringArrayHashMapUnmanaged(void) = .empty;
+    for (rs) |r| for (r.inputs) |in| try set.put(a, try plain(a, inputPath(in)), {});
+    const keys = try a.dupe([]const u8, set.keys());
+    std.mem.sort([]const u8, keys, {}, lessStr);
+    return keys;
 }

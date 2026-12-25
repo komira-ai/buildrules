@@ -25,21 +25,26 @@ fn unitJson(comptime crate: []const u8, comptime source: []const u8, comptime ki
     return "{\"crate\": \"" ++ crate ++ "\", \"version\": \"0.1.0\", \"source\": \"" ++ source ++ "\", \"target_kind\": [\"" ++ kind ++ "\"], " ++
         "\"target_name\": \"" ++ crate ++ "\", \"crate_types\": [\"" ++ (if (std.mem.eql(u8, kind, "lib")) "lib" else "bin") ++ "\"], \"mode\": \"" ++ mode ++ "\", " ++
         "\"side\": \"" ++ (if (std.mem.eql(u8, kind, "custom-build")) "host" else "target") ++ "\", \"edition\": \"2021\", \"crate_root\": \"" ++
-        (if (std.mem.eql(u8, kind, "custom-build")) "build.rs" else if (std.mem.eql(u8, kind, "bin")) "src/main.rs" else "src/lib.rs") ++ "\", \"cfgs\": [], " ++ extra ++
+        (if (std.mem.eql(u8, kind, "custom-build")) "build.rs" else if (std.mem.eql(u8, kind, "bin")) "src/main.rs" else if (std.mem.eql(u8, kind, "test")) "tests/" ++ crate ++ ".rs" else "src/lib.rs") ++ "\", \"cfgs\": [], " ++ extra ++
         "\"profile\": {\"lto\": \"false\", \"codegen_backend\": null, \"rpath\": false, \"incremental\": false, \"strip\": \"none\", \"opt_level\": \"0\", " ++
         "\"debuginfo\": 2, \"debug_assertions\": true, \"overflow_checks\": true, \"panic\": \"unwind\", \"codegen_units\": null}}";
 }
 
 /// The units.json of a workspace of two members, `a` (crates/a) and `b` (crates/b): `a`'s library depends on `b`'s and on the registry
-/// crate `reg`, whose build script and its run an override may drop; `b` has a binary too. `{refused}`, `{overrides}`, `{schema}` and
-/// `{rustc}` are filled by each test.
+/// crate `reg`, whose build script and its run an override may drop; `b` has a binary too. `a` has two tests, of its library and an
+/// integration test, both of the name `a`; `b` has none. `{refused}`, `{overrides}`, `{schema}`, `{rustc}` and `{postgres}` (members
+/// of `a`'s row) are filled by each test.
 const small_units =
     "{\"schema\": {schema}, \"rustc\": \"{rustc}\", \"toolchain\": {}, \"workspace\": {}, " ++
     "\"packages\": {\"a\": " ++ row_a ++ ", \"b\": " ++ row_b ++ "}, " ++
-    "\"members\": {\"a\": {\"build\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}, \"release\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}}, " ++
-    "\"b\": {\"build\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\", \"b-0.1.0:cccccccccc\"], \"units\": []}, \"release\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\"], \"units\": []}}}, " ++
+    "\"members\": {\"a\": {\"build\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}, \"release\": {\"roots\": [\"a-0.1.0:aaaaaaaaaa\"], \"units\": []}, " ++
+    "\"test\": {\"roots\": [\"a-0.1.0:eeeeeeeeee\", \"a-0.1.0:dddddddddd\", \"a-0.1.0:aaaaaaaaaa\"], \"units\": []}}, " ++
+    "\"b\": {\"build\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\", \"b-0.1.0:cccccccccc\"], \"units\": []}, \"release\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\"], \"units\": []}, " ++
+    "\"test\": {\"roots\": [\"b-0.1.0:bbbbbbbbbb\"], \"units\": []}}}, " ++
     "\"units\": {" ++
     "\"a-0.1.0:aaaaaaaaaa\": " ++ unitJson("a", "path", "lib", "build", "\"path\": \"crates/a\", \"deps\": [[\"b\", \"b-0.1.0:bbbbbbbbbb\"], [\"reg\", \"reg-0.1.0:1111111111\"]], ") ++ ", " ++
+    "\"a-0.1.0:dddddddddd\": " ++ unitJson("a", "path", "lib", "test", "\"path\": \"crates/a\", \"deps\": [[\"b\", \"b-0.1.0:bbbbbbbbbb\"], [\"reg\", \"reg-0.1.0:1111111111\"]], ") ++ ", " ++
+    "\"a-0.1.0:eeeeeeeeee\": " ++ unitJson("a", "path", "test", "test", "\"path\": \"crates/a\", \"deps\": [[\"a\", \"a-0.1.0:aaaaaaaaaa\"]], ") ++ ", " ++
     "\"b-0.1.0:bbbbbbbbbb\": " ++ unitJson("b", "path", "lib", "build", "\"path\": \"crates/b\", \"deps\": [], ") ++ ", " ++
     "\"b-0.1.0:cccccccccc\": " ++ unitJson("b", "path", "bin", "build", "\"path\": \"crates/b\", \"deps\": [[\"b\", \"b-0.1.0:bbbbbbbbbb\"]], ") ++ ", " ++
     "\"reg-0.1.0:1111111111\": " ++ unitJson("reg", "registry", "lib", "build", "\"sha256\": \"" ++ ("ab" ** 32) ++ "\", \"deps\": [[\"build_script_build\", \"reg-0.1.0:3333333333\"]], ") ++ ", " ++
@@ -49,7 +54,7 @@ const small_units =
     "\"sources\": {\"reg-0.1.0\": {\"url\": \"https://example.com/reg-0.1.0.crate\", \"sha256\": \"" ++ ("ab" ** 32) ++ "\"}}, " ++
     "\"overrides\": {overrides}}\n";
 
-const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
+const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}{postgres}}";
 const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
 
 /// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units` and
@@ -59,6 +64,7 @@ const Small = struct {
     rustc: []const u8 = "1.95.0",
     refused: []const u8 = "{}",
     overrides: []const u8 = "{}",
+    postgres: []const u8 = "",
     members: []const u8 = "[\"crates/a\", \"crates/b\"]",
     form: []const u8 = "dynamic",
     b_args: []const u8 = "extra_srcs = [\"data/b.txt\"]",
@@ -73,7 +79,7 @@ const small_member =
     \\
 ;
 
-fn smallFixture(a: Allocator, f: *kit.Fixture, s: Small) !void {
+pub fn smallFixture(a: Allocator, f: *kit.Fixture, s: Small) !void {
     var files: std.ArrayList([2][]const u8) = .empty;
     try smallFiles(a, &files, s);
     try f.initRules(a, try rulesToml(a, s.form), files.items, true);
@@ -83,7 +89,7 @@ fn smallFixture(a: Allocator, f: *kit.Fixture, s: Small) !void {
 fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !void {
     try common(a, files);
     var units: []const u8 = small_units;
-    for ([_][2][]const u8{ .{ "{schema}", s.schema }, .{ "{rustc}", s.rustc }, .{ "{refused}", s.refused }, .{ "{overrides}", s.overrides } }) |r|
+    for ([_][2][]const u8{ .{ "{schema}", s.schema }, .{ "{rustc}", s.rustc }, .{ "{refused}", s.refused }, .{ "{overrides}", s.overrides }, .{ "{postgres}", s.postgres } }) |r|
         units = try std.mem.replaceOwned(u8, a, units, r[0], r[1]);
     try files.appendSlice(a, &.{
         .{ "units.json", units },
@@ -100,6 +106,7 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
         .{ "crates/a/BUCK", "" },
         .{ "crates/a/Cargo.toml", "" },
         .{ "crates/a/src/lib.rs", "" },
+        .{ "crates/a/tests/a.rs", "" },
         .{ "crates/b/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", try std.fmt.allocPrint(a, ", {s}", .{s.b_args})) },
         .{ "crates/b/BUCK", "" },
         .{ "crates/b/Cargo.toml", "" },
@@ -142,7 +149,7 @@ fn smallStep(a: Allocator, s: Small, label: []const u8) !std.StringArrayHashMapU
 }
 
 /// Expects the step of `label` in the small workspace of `s` to fail with `message`.
-fn expectStepRefused(s: Small, label: []const u8, message: []const u8) !void {
+pub fn expectStepRefused(s: Small, label: []const u8, message: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     switch (try smallCompiles(arena.allocator(), s, label)) {

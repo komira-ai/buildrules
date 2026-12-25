@@ -147,7 +147,7 @@ jobs:
       # under test, taken from this checkout: a target that needs a cell only this repository's own .buckconfig declares does not load there.
       # It is another Buck2 project, so it shares no output with the steps above and builds the command line cold, behind the tests of the engine.
       - name: Give the repository that uses buildrules as an external cell the pinned buck2
-        run: ln -s ../../buck2 tests/external_cell/buck2
+        run: ln -s "$GITHUB_WORKSPACE/buck2" tests/external_cell/buck2
       - name: The command line and the sync patch build where buildrules is an external cell
         working-directory: tests/external_cell
         run: ./buck2 build --console simple -c buildrules_re.mode=local -c external_cell_buildrules.git_origin="file://$GITHUB_WORKSPACE" -c external_cell_buildrules.commit_hash="$GITHUB_SHA" buildrules//cli:buildrules buildrules//rules/rust:sync_patch

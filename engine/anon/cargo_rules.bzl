@@ -1,4 +1,4 @@
-"""The rules the tests of this module (cargo_unit_test.zig, cargo_package_test.zig) and of its package examples load, as data of a test."""
+"""The rules the tests of this module (cargo_unit_test.zig, cargo_package_test.zig, cargo_test_step_test.zig) and of its package examples load, as data of a test."""
 
 # rules/rust/cargo_unit.bzl, rules/rust/derived.bzl and the files they load, at their paths in a cell `buildrules`.
 CARGO_RULES = {

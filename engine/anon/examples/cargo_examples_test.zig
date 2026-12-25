@@ -15,26 +15,33 @@
 //!
 //! The tests hold the compile and run actions of every unit a step of the derived form asks for equal to those of the table form's units
 //! the same step builds, unit by unit, and the outputs each step gives equal to the table form's.
+//!
+//! Every member's `:test` compiles the units the table form's `:test` compiles, each with the table form's actions, and gives one test
+//! command that names each test binary and starts each as the table form's `test_run` starts it: the same `check` options, environment,
+//! Postgres fixture and inputs.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const actions = @import("actions");
 const analysis = @import("analysis");
 const config = @import("config");
-const dynamic = @import("dynamic");
 const cargo_kit = @import("cargo_kit");
 const kit = cargo_kit.kit;
 const record = actions.record;
 const t = std.testing;
 
-const Sources = cargo_kit.Sources;
+const argvOf = cargo_kit.argvOf;
 const common = cargo_kit.common;
 const compilesOf = cargo_kit.compilesOf;
-const doneRecords = cargo_kit.doneRecords;
+const derived = cargo_kit.derived;
+const derivedCommand = cargo_kit.derivedCommand;
 const inputPath = cargo_kit.inputPath;
+const inputsOf = cargo_kit.inputsOf;
 const lessStr = cargo_kit.lessStr;
 const plain = cargo_kit.plain;
 const rulesToml = cargo_kit.rulesToml;
+const startText = cargo_kit.startText;
+const verbAt = cargo_kit.verbAt;
 const work = cargo_kit.work;
 
 /// units.json of an example workspace, written from its table and the `crate_src` calls of its glue (`GLUE`, `glueSources`) as
@@ -87,11 +94,12 @@ fn glueSources(a: Allocator, glue: []const u8) ![]const u8 {
 }
 
 /// The table form of a member's units, as `cargo_package` (rules/rust/cargo.bzl) declares them from the committed table: one `cargo_unit`
-/// per unit of the member but its tests (no step of this part builds a test), named by its id, with the line's arguments; and the roots
-/// of each step as `:table_<step>`, which writes the file name and the path of each output it gives into `outputs.json`.
+/// per unit of the member but a doctest, named by its id, with the line's arguments, and a test unit with its run's data and the row's
+/// Postgres; and the roots of each step as `:table_<step>`, which writes the file name and the path of each output it gives into
+/// `outputs.json`.
 const table_form_bzl =
     \\load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
-    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "unit_name")
+    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "unit_name")
     \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
     \\
     \\def _step_impl(ctx):
@@ -111,12 +119,15 @@ const table_form_bzl =
     \\    here = native.package_name()
     \\    name = [n for n, row in PACKAGES.items() if row["path"] == here][0]
     \\    row = PACKAGES[name]
-    \\    for uid, u in sorted(UNITS.items()):
-    \\        if u["source"] != "path" or u["crate"] != name or u["mode"] in ("doctest", "test"):
-    \\            continue
+    \\    mine = {uid: u for uid, u in UNITS.items() if u["source"] == "path" and u["crate"] == name and u["mode"] != "doctest"}
+    \\    for uid, u in sorted(mine.items()):
     \\        kw = cargo_unit_attrs(uid, u, UNITS, _label, row = row, sources = lambda g: native.glob(g, exclude = NOT_SOURCES), rustc = RUSTC)
     \\        if extra_srcs:
     \\            kw["extra_srcs"] = list(extra_srcs)
+    \\        if u["mode"] == "test":
+    \\            kw["run_data"] = native.glob(run_data_globs(mine))
+    \\            if row.get("postgres"):
+    \\                kw["postgres_url_env"] = row["postgres"]["url_env"]
     \\        if u["mode"] == "run-custom-build":
     \\            if stamp_env:
     \\                kw["stamp_env"] = dict(stamp_env)
@@ -126,7 +137,8 @@ const table_form_bzl =
     \\    build = MEMBERS[name]["build"]["roots"]
     \\    libs = [r for r in build if "lib" in UNITS[r]["target_kind"] or "proc-macro" in UNITS[r]["target_kind"]]
     \\    bins = [r for r in build if "bin" in UNITS[r]["target_kind"]]
-    \\    for step, roots in [("lib", libs), ("bin", bins), ("debug", build), ("release", MEMBERS[name]["release"]["roots"])]:
+    \\    tests = [r for r in MEMBERS[name]["test"]["roots"] if UNITS[r]["mode"] == "test"]
+    \\    for step, roots in [("lib", libs), ("bin", bins), ("debug", build), ("release", MEMBERS[name]["release"]["roots"]), ("test", tests)]:
     \\        _step(name = "table_" + step, deps = [":" + unit_name(r) for r in roots])
     \\
 ;
@@ -190,6 +202,7 @@ fn addTree(a: Allocator, into: *std.ArrayList([2][]const u8), dir: []const u8, p
         const bytes = try d.readFileAlloc(a, e.path, 64 << 20);
         try into.append(a, .{ try std.fs.path.join(a, &.{ prefix, e.path }), bytes });
     }
+}
 
 /// The repository of the example `ex` (see the file comment).
 fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
@@ -237,22 +250,6 @@ fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
         , .{ m.head, sep, m.args, m.table_args orelse m.args }) });
     }
     try f.initRules(a, try rulesToml(a, "dynamic"), files.items, true);
-}
-
-/// The analysis of `label` and the run of its one step; a failure shows its message. The records are the step's, the anon targets'
-/// following its own.
-fn derived(f: *kit.Fixture, label: []const u8) !struct { done: kit.Fixture.Done, records: []const record.Record } {
-    const d = f.analyse(label) catch |e| {
-        std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
-        return e;
-    };
-    try t.expectEqual(@as(usize, 1), d.pending.len);
-    var sources: Sources = .{ .f = f };
-    const o = dynamic.step(f.a, d.pending[0], sources.contents(), &f.failure) catch |e| {
-        std.debug.print("{s}, its step: {s}\n", .{ label, f.failure.message });
-        return e;
-    };
-    return .{ .done = d, .records = try doneRecords(label, o) };
 }
 
 /// The compile actions of every unit the table form's `:table_<step>` of `pkg` builds: the actions of each target it depends on, at any
@@ -421,3 +418,125 @@ test "cargo_package derived: every member target depends on every member's :sour
     };
 }
 
+/// The test binaries `:test` of each member of the example workspaces names, in the order it runs them: `<kind>-<target name>` of each
+/// test unit of the member in the committed table.
+const want_names = [_]struct { []const u8, []const []const u8 }{
+    .{ "crates/covdemo", &.{ "bin-covdemo", "lib-covdemo", "test-runs" } },
+    .{ "crates/hook", &.{ "bin-example_hook", "lib-hook", "test-cargo", "test-hook" } },
+    .{ "crates/linked", &.{"lib-linked"} },
+    .{ "crates/linkuser", &.{"lib-linkuser"} },
+    .{ "crates/macros", &.{ "lib-macros", "test-macros" } },
+    .{ "crates/pgdemo", &.{ "lib-pgdemo", "test-row" } },
+    .{ "crates/protos", &.{ "lib-protos", "test-protos" } },
+    .{ "crates/selfdev", &.{ "lib-selfdev", "test-pairs" } },
+    .{ "crates/stamped", &.{"lib-stamped"} },
+    .{ "crates/zdemo", &.{"lib-zdemo"} },
+    .{ "crates/gdemo", &.{"lib-gdemo"} },
+};
+
+/// The table form's `:table_test` of `path`: the compile actions of every unit it builds (into `compiles`), and its `test_run` actions,
+/// one per test, each read as `[FIXTURE...] CHECK marker --out MARKER --capture --stamp-log [OPTION...] -- BINARY` with its environment.
+fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.StringArrayHashMapUnmanaged([]const u8)) !struct { starts: []const []const u8, inputs: []const []const u8 } {
+    const label = try std.fmt.allocPrint(a, "//{s}:table_test", .{path});
+    const d = f.analyse(label) catch |e| {
+        std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
+        return e;
+    };
+    var runs: std.ArrayList(record.Record) = .empty;
+    var seen: std.AutoHashMapUnmanaged(*const config.configured.Node, void) = .empty;
+    var todo: std.ArrayList(*const config.configured.Node) = .empty;
+    try todo.append(a, d.node);
+    while (todo.pop()) |n| {
+        if ((try seen.getOrPut(a, n)).found_existing) continue;
+        for (f.done.items) |x| if (x.node == n) {
+            try compilesOf(a, x.actions.records, compiles);
+            for (x.actions.records) |r| if (std.mem.eql(u8, r.category, "rust_test")) try runs.append(a, r);
+        };
+        try todo.appendSlice(a, n.deps);
+    }
+    var starts: std.ArrayList([]const u8) = .empty;
+    for (runs.items) |r| {
+        const argv = try argvOf(a, r);
+        const k = try verbAt(argv, "marker");
+        try t.expectEqualStrings("--out", argv[k + 1]);
+        try t.expectEqualStrings("--capture", argv[k + 3]);
+        try t.expectEqualStrings("--stamp-log", argv[k + 4]);
+        try t.expectEqualStrings("--", argv[argv.len - 2]);
+        var env: std.ArrayList([2][]const u8) = .empty;
+        for (r.payload.run.env) |p| try env.append(a, .{ p.key, p.value });
+        try starts.append(a, try startText(a, argv[0 .. k - 1], argv[k - 1], argv[k + 5 .. argv.len - 2], env.items, argv[argv.len - 1]));
+    }
+    return .{ .starts = starts.items, .inputs = try inputsOf(a, runs.items) };
+}
+
+fn sortedCopy(a: Allocator, xs: []const []const u8) ![]const []const u8 {
+    const c = try a.dupe([]const u8, xs);
+    std.mem.sort([]const u8, c, {}, lessStr);
+    return c;
+}
+
+fn expectSameLines(what: []const u8, kind: []const u8, got: []const []const u8, want: []const []const u8) !void {
+    var i: usize = 0;
+    while (i < @max(got.len, want.len)) : (i += 1) {
+        const g = if (i < got.len) got[i] else "(none)\n";
+        const w = if (i < want.len) want[i] else "(none)\n";
+        if (!std.mem.eql(u8, g, w)) {
+            std.debug.print("{s}: {s} {d} differs:\nderived:\n{s}\ntable:\n{s}\n", .{ what, kind, i, g, w });
+            return error.TestExpectedEqual;
+        }
+    }
+}
+
+/// Holds `:test` of each member of `ex` to the table form's (see the file comment); returns how many test binaries were compared.
+fn expectTests(ex: Example) !usize {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try exampleFixture(a, &f, ex);
+    defer f.deinit();
+    var compared: usize = 0;
+    for (ex.members) |m| {
+        const what = try std.fmt.allocPrint(a, "{s} //{s}:test", .{ ex.cell, m.path });
+        const got = try derived(&f, try std.fmt.allocPrint(a, "//{s}:test", .{m.path}));
+        var derived_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+        try compilesOf(a, got.records, &derived_compiles);
+        try withoutExtraInputs(a, what, m, &derived_compiles);
+        var table_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+        const table = try tableTests(a, &f, m.path, &table_compiles);
+        try expectSameCompiles(a, what, derived_compiles, table_compiles);
+        // Every member of the examples has a test: one command, the step's own directory its output.
+        const cmd = (try derivedCommand(a, got.records)) orelse {
+            std.debug.print("{s}: no test command\n", .{what});
+            return error.TestExpectedTestCommand;
+        };
+        try t.expectEqualStrings("{test}/test", try plain(a, cmd.out));
+        const names = for (want_names) |w| {
+            if (std.mem.eql(u8, w[0], m.path)) break w[1];
+        } else return error.TestNoNamesForTheMember;
+        try t.expectEqual(names.len, cmd.names.len);
+        for (names, cmd.names) |w, g| try t.expectEqualStrings(w, g);
+        try expectSameLines(what, "the start of test binary", try sortedCopy(a, cmd.starts), try sortedCopy(a, table.starts));
+        // The command's inputs are the table form's runs' and the command's own program; a source of the line's `extra_srcs` that names a
+        // target is one more input of the derived form, as of its compiles (`Member`).
+        var inputs: std.ArrayList([]const u8) = .empty;
+        for (cmd.inputs) |in| {
+            if (std.mem.eql(u8, in, "{rust_tests}/rust_tests")) continue;
+            for (m.extra_inputs) |x| {
+                if (std.mem.eql(u8, in, x)) break;
+            } else try inputs.append(a, in);
+        }
+        try expectSameLines(what, "input", inputs.items, table.inputs);
+        compared += cmd.names.len;
+    }
+    return compared;
+}
+
+test "cargo_package derived: :test of every member of examples/crates compiles the table form's test units and runs every test binary in one command, each named and started as the table form's test_run starts it (defect: a binary left out, named otherwise, or run with other options, environment, fixture or inputs)" {
+    // 19 test units in the table (`grep -c '"mode": "test"'` of examples/crates/buildrules.lock.bzl).
+    try t.expectEqual(@as(usize, 19), try expectTests(crates));
+}
+
+test "cargo_package derived: :test of the member of examples/gitcrates runs its library's test binary (defect: a member whose dependencies are a git commit's packages has no test)" {
+    try t.expectEqual(@as(usize, 1), try expectTests(gitcrates));
+}

@@ -9,7 +9,8 @@ pinned, `rules/rust/tests:cargo_graphs_platforms`); and so is task 9 as far as B
 while the inputs still pick the targets they build from the table, by label, until the anonymous units of task 7. Tasks 5a, 5b, 6a and
 6b are built in the engine and `rules/rust/unit_attrs.bzl`; task 7 is built for the engine, which reads `cargo_units = dynamic` from
 RULES.toml (`rules/rust/derived.bzl`, held to the table form over both example cells by `engine/anon/examples/cargo_examples_test.zig`), while Buck2
-keeps the table form until the cutover. Nothing else is. Section 6
+keeps the table form until the cutover; so is task 8a, `:test` and its one test command, `rules/rust/rust_tests.zig`, held to the table
+form's test runs by the same file. Nothing else is. Section 6
 holds the questions that need an answer before the rest starts.
 
 The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build works those targets out from `Cargo.toml` and
