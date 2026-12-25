@@ -10,7 +10,8 @@
 # that depends on them. Every other run (the push to main that release.yml tests, a merge group) builds //ci:all, and so does a pull request whose change
 # names a shared rule file, the list of //ci:all, a file no target owns, or no file at all.
 #
-# Four jobs, each on a runner of its own. `completeness` runs the completeness check and the checks that read the graph without building the set.
+# Four jobs, each on a runner of its own. `completeness` runs the completeness check and the checks that read the graph without building the set,
+# then builds the command line and the sync patch from a repository that has buildrules as an external cell (tests/external_cell), most of its time.
 # `cli_checks` runs the rows of the completeness check that build the command line of this commit and the side-by-side check that runs it: the
 # command line waits for the tests of every engine module, one module's after another, most of two hours on a runner, so those have a job of their
 # own and the rest of the check does not wait for them (ci/cli_rows.bzl).
@@ -35,7 +36,8 @@ concurrency:
 jobs:
   completeness:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # The checks take up to 50 minutes and the command line built cold up to 155.
+    timeout-minutes: 270
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +139,19 @@ jobs:
       # is set for the root cell alone (ci/root_keys.bzl). The states with property sets (remote mode) need no farm either, and are in the header of ci/root_keys.bxl.
       - name: The root cell's keys are seen from another cell
         run: ./buck2 bxl -c buildrules_re.mode=local -c buildrules//buildrules_re.linux_arm64_enabled=true //ci:root_keys.bxl:check -- --state local
+
+      # What a repository that pins buildrules as a git external cell builds of it, built from such a repository (tests/external_cell) at the commit
+      # under test, taken from this checkout: a target that needs a cell only this repository's own .buckconfig declares does not load there.
+      # It is another Buck2 project, so it shares no output with the steps above and builds the command line cold, behind the tests of the engine.
+      - name: Give the repository that uses buildrules as an external cell the pinned buck2
+        run: ln -s ../../buck2 tests/external_cell/buck2
+      - name: The command line and the sync patch build where buildrules is an external cell
+        working-directory: tests/external_cell
+        run: ./buck2 build --console simple -c buildrules_re.mode=local -c external_cell_buildrules.git_origin="file://$GITHUB_WORKSPACE" -c external_cell_buildrules.commit_hash="$GITHUB_SHA" buildrules//cli:buildrules buildrules//rules/rust:sync_patch
+      - name: Stop the buck2 of that repository
+        if: always()
+        working-directory: tests/external_cell
+        run: ./buck2 kill
 
       - name: Stop buck2
         if: always()
