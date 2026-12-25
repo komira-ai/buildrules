@@ -26,7 +26,7 @@
 //! package's wins. Only the directories that changed have new folder records.
 //!
 //! **npm_scripts** runs the install scripts of the package at `path` of its first input, a tree, with node, its second (a directory
-//! holding `bin/node`), in the sandbox the executor was handed. Before anything runs:
+//! holding `bin/node` and `lib`, the libraries it links beyond the C library), in the sandbox the executor was handed. Before anything runs:
 //!
 //! - a `binding.gyp` in the package's directory, or a script that names `node-gyp`, is refused: `<name> builds native code with
 //!   node-gyp; that needs a pinned C toolchain and node headers, which these rules do not have` (docs/design/npm-from-package-lock.md,
@@ -40,7 +40,7 @@
 //! Then each command runs in a fresh sandbox, in order (preinstall, install, postinstall; the commands of one script in their order): its
 //! inputs the tree and node, its working directory the package's directory, which alone it may write (`Request.writable`), starting as
 //! the last command left it; its environment `PATH` (node's `bin`, then the `.bin` directories, each from the package's directory),
-//! `TZ=UTC`, then the command's own `NAME=value` words. A command that does not exit 0 ends the action: no later command runs. Once the
+//! `LD_LIBRARY_PATH` (node's `lib`, from there too), `TZ=UTC`, then the command's own `NAME=value` words. A command that does not exit 0 ends the action: no later command runs. Once the
 //! last one ran, the output is the package's directory as the commands left it (rules/npm's `npm_modules` puts it in the tree with an
 //! `npm_tree`). A package with none of the three scripts gives its directory unchanged, and nothing runs.
 
@@ -420,7 +420,7 @@ const Scripts = struct {
 
     /// The command `cmd` of the script `text` as it runs: `node` is the pinned node, and another program the first bin of its name in the
     /// `.bin` directories `bins` (below the tree, nearest first), run by node through its link. The environment is a `PATH` of node and
-    /// `bins`, `TZ=UTC`, then the command's own assignments, each replacing a variable of its name.
+    /// `bins`, `LD_LIBRARY_PATH` naming node's `lib`, `TZ=UTC`, then the command's own assignments, each replacing a variable of its name.
     fn step(c: *Scripts, root: executor.Digest, text: []const u8, cmd: script.Command, bins: []const []const u8) anyerror!Step {
         const a = c.a;
         const node = try std.fmt.allocPrint(a, "{s}/bin/node", .{c.node.path});
@@ -441,7 +441,8 @@ const Scripts = struct {
         try path.appendSlice(a, try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/bin", .{c.node.path})));
         for (bins) |bin| try path.print(a, ":{s}", .{try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/{s}", .{ c.tree.path, bin }))});
         var env: std.ArrayList(record.Pair) = .empty;
-        try env.appendSlice(a, &.{ .{ .key = "PATH", .value = path.items }, .{ .key = "TZ", .value = "UTC" } });
+        const libs = try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/lib", .{c.node.path}));
+        try env.appendSlice(a, &.{ .{ .key = "PATH", .value = path.items }, .{ .key = "LD_LIBRARY_PATH", .value = libs }, .{ .key = "TZ", .value = "UTC" } });
         for (cmd.env) |v| {
             for (env.items) |*e| {
                 if (std.mem.eql(u8, e.key, v.key)) {

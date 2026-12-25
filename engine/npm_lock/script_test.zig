@@ -52,6 +52,10 @@ test "script: quotes and backslashes pass on what a shell passes on, and a metac
     const d = try commands(a, "1X=2 node A=b");
     try t.expectEqualDeep(@as([]const []const u8, &.{ "1X=2", "node", "A=b" }), d[0].argv);
     try t.expectEqualDeep(@as([]const []const u8, &.{ "=x", "y" }), (try commands(a, "=x y"))[0].argv);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "a-b=c", "node" }), (try commands(a, "a-b=c node"))[0].argv);
+    const u = (try commands(a, "MY_VAR=1 node x"))[0];
+    try t.expectEqualStrings("MY_VAR", u.env[0].key);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "node", "x" }), u.argv);
 }
 
 test "script: what a shell would act on is refused with the words of the design and the byte it stands at (defect: a pipe, a glob or npm read as words)" {

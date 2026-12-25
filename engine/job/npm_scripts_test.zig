@@ -159,7 +159,7 @@ test "npm_scripts: a postinstall that writes a file leaves it in the package's d
     try t.expectEqualStrings("out/tree/node_modules/a", req.cwd);
     try t.expectEqualStrings("out/tree/node_modules/a", req.writable.?.at);
     try t.expectEqualSlices(u8, &try kit.digestAt(a, m.store(), tree.what.directory, "node_modules/a"), &req.writable.?.start);
-    try t.expectEqualStrings("PATH=../../../../tools/node/bin:node_modules/.bin:../.bin\nTZ=UTC\n", try envText(a, req.env));
+    try t.expectEqualStrings("PATH=../../../../tools/node/bin:node_modules/.bin:../.bin\nLD_LIBRARY_PATH=../../../../tools/node/lib\nTZ=UTC\n", try envText(a, req.env));
     // Its inputs are the tree and node; what it gives back is the package's directory; it has no timeout.
     try t.expectEqual(@as(usize, 2), req.inputs.len);
     try t.expectEqualStrings(tree_path, req.inputs[0].path);
@@ -223,8 +223,8 @@ test "npm_scripts: a program that is not node is the first bin of its name in th
     const runs = box.seen.items;
     try t.expectEqualDeep(@as([]const []const u8, &.{ node_exe, "node_modules/.bin/tool", "--go" }), runs[0].argv);
     try t.expectEqualDeep(@as([]const []const u8, &.{ node_exe, "../.bin/other", "x" }), runs[1].argv);
-    try t.expectEqualStrings("PATH=../../../../tools/node/bin:node_modules/.bin:../.bin\nTZ=UTC\nFOO=1\n", try envText(a, runs[1].env));
-    try t.expectEqualStrings("PATH=/p\nTZ=\n", try envText(a, runs[2].env));
+    try t.expectEqualStrings("PATH=../../../../tools/node/bin:node_modules/.bin:../.bin\nLD_LIBRARY_PATH=../../../../tools/node/lib\nTZ=UTC\nFOO=1\n", try envText(a, runs[1].env));
+    try t.expectEqualStrings("PATH=/p\nLD_LIBRARY_PATH=../../../../tools/node/lib\nTZ=\n", try envText(a, runs[2].env));
 }
 
 test "npm_scripts: a command that fails (a script that opens a socket, which the sandbox has no network for) fails the action with its stdout and stderr, runs no later command, and writes no record (defect: a failed script's tree kept, or the next script run on it)" {
@@ -338,8 +338,8 @@ test "npm_scripts: a tree or node that is not a directory, a path the tree has n
     var one = try scriptsAction(a, tree, node);
     one.record.inputs = one.record.inputs[0..1];
     one.inputs = one.inputs[0..1];
-    // The record itself is refused: an npm_scripts has two inputs.
-    try t.expectError(error.Inconsistent, exec(a, m.store(), &box, one, &failure));
+    // A record of one input, resolved: an npm_scripts runs over two.
+    try t.expectError(error.InputsMismatch, exec(a, m.store(), &box, one, &failure));
     // A resolution of one input for a record of two.
     var short = try scriptsAction(a, tree, node);
     short.inputs = short.inputs[0..1];

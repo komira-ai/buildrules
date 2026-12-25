@@ -330,7 +330,7 @@ npm_modules(
   choice in install_scripts: <list>; add "skip" (install without the script, as npm ci --ignore-scripts) or "run"
   for each`.
 - `"skip"` installs the package without running its scripts.
-- `"run"` runs the package's lifecycle scripts as one action per package, after the tree below it exists. The
+- `"run"` runs the package's lifecycle scripts as one action per path of the package, after the tree below it exists. The
   action runs the pinned node with the shell-free reading of section 4. It has no network, only the package's
   directory is writable, and its inputs are the tree it can see and node. Its output replaces the package's
   directory in the tree. A script that needs the network fails there.

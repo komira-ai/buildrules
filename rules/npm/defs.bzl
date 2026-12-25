@@ -15,7 +15,7 @@ npm_modules(
 ```
 
 The engine reads the lockfile when it loads the BUCK file (`npm_lock`, engine/rule/npm.zig), so an edit of it evaluates the package again.
-The tree is three kinds of actions, from cheap and shared to specific:
+With no `"run"` choice (below), the tree is three kinds of actions, from cheap and shared to specific:
 
 - one `download_file` for each tarball, pinned by the lockfile's `integrity` and fetched from the registry RULES.toml's `[npm]` names
   (the URL is not part of its key);
@@ -33,7 +33,8 @@ and the root (`"."`) and each workspace member (by its path) whose package.json 
 script, needs a choice: `"skip"` installs it as `npm ci --ignore-scripts` does; `"run"` (an installed package only) runs its
 `preinstall`, `install` and `postinstall` with the pinned node (`buildrules//rules/node:node`) as one `npm_scripts` action for each of
 its paths, over the tree without any script run, with no network and only the package's directory writable; the tree is then laid out
-again with each such directory in place of the package's. The BUCK file fails to load, every refusal one line of one message, when a
+again with each such directory in place of the package's, and what is below it taken from that directory. Packages whose scripts run
+at two paths one below the other are refused. The BUCK file fails to load, every refusal one line of one message, when a
 package needs a choice and has none (`npm_modules: <n> packages have install scripts and no choice in install_scripts: ...`), when a
 choice names a package that needs none (`npm_modules: install_scripts names <name>, which has no install script in package-lock.json`),
 or a choice is neither `"skip"` nor `"run"`, or is `"run"` for the root or a member. A package built with node-gyp (a `binding.gyp`, or
@@ -66,9 +67,18 @@ def _npm_modules_impl(ctx):
 
     # The tree without any script run; each run of a package's scripts sees it, and gives the package's directory as they leave it.
     base = ctx.actions.npm_tree("base", packages, bins = ctx.attrs.bins)
-    node = ctx.attrs.node[DefaultInfo].default_outputs[0]
+
+    # node as the scripts run it: its bin/node, and beside it the libraries it links beyond the C library.
+    dist = ctx.attrs.node[DefaultInfo].default_outputs[0]
+    libs = ctx.attrs.node_libs[DefaultInfo].default_outputs[0]
+    node = ctx.actions.copied_dir("node", {"bin": dist.project("bin"), "lib": libs.project("lib")})
     for path, name, version in ctx.attrs.runs:
         packages[path] = ctx.actions.npm_scripts("scripts/" + path, base, node, path = path, name = name, version = version)
+
+        # What is below the package is in its directory as the scripts left it: each package there is taken from it, as a bundled one is.
+        for below in list(packages):
+            if below.startswith(path + "/"):
+                packages[below] = None
     return [DefaultInfo(default_output = ctx.actions.npm_tree("tree", packages, bins = ctx.attrs.bins))]
 
 _npm_modules = rule(
@@ -82,8 +92,10 @@ _npm_modules = rule(
         "bins": attrs.dict(attrs.string(), attrs.dict(attrs.string(), attrs.string()), default = {}),
         # Each path whose package's scripts run, with its name and version, in the lockfile's order.
         "runs": attrs.list(attrs.tuple(attrs.string(), attrs.string(), attrs.string()), default = []),
-        # The node the scripts run with, a directory holding bin/node; set when `runs` is not empty.
+        # The node the scripts run with, a directory holding bin/node, and a directory whose lib/ holds the libraries it links beyond
+        # the C library; set when `runs` is not empty.
         "node": attrs.option(attrs.exec_dep(), default = None),
+        "node_libs": attrs.option(attrs.exec_dep(), default = None),
     },
 )
 
@@ -124,6 +136,10 @@ def _install_scripts(lockfile, entries, install_scripts):
             refusals.append("npm_modules: install_scripts names {}, which has no install script in {}".format(chosen, where))
         elif chosen in own and choice == "run":
             refusals.append("npm_modules: install_scripts[\"{}\"] is \"run\"; the scripts of the root or a workspace member are only skipped here (a script it needs runs as a target of its own)".format(chosen))
+    for outer in runs:
+        for inner in runs:
+            if inner[0].startswith(outer[0] + "/"):
+                refusals.append("npm_modules: install_scripts runs both {} and {}, and packages[\"{}\"] is below packages[\"{}\"]; the scripts of a package below another whose scripts run are not run yet (skip one)".format(outer[1], inner[1], inner[0], outer[0]))
     if refusals:
         fail("\n".join(refusals))
     return runs
@@ -155,5 +171,6 @@ def npm_modules(name, lockfile, install_scripts = {}, visibility = None):
         bins = bins,
         runs = runs,
         node = "buildrules//rules/node:node" if runs else None,
+        node_libs = "buildrules//rules/node:native_libs" if runs else None,
         visibility = visibility,
     )

@@ -114,20 +114,22 @@ const Repo = struct {
     }
 };
 
-/// The node of the tests, `buildrules//rules/node:node`: a directory holding `bin/node`, as rules/node's `node_dist` gives.
+/// The node of the tests, `buildrules//rules/node:node` and `:native_libs`: a directory holding `bin/node`, as rules/node's `node_dist`
+/// gives, and one holding `lib/` with a library.
 const node_bzl =
     \\def _impl(ctx):
-    \\    exe = ctx.actions.write("node.bin", "ELF", is_executable = True)
-    \\    return [DefaultInfo(default_output = ctx.actions.copied_dir("node", {"bin/node": exe}))]
+    \\    f = ctx.actions.write(ctx.attrs.file.replace("/", "_"), "ELF", is_executable = True)
+    \\    return [DefaultInfo(default_output = ctx.actions.copied_dir("out", {ctx.attrs.file: f}))]
     \\
-    \\node_fixture = rule(impl = _impl, attrs = {})
+    \\node_fixture = rule(impl = _impl, attrs = {"file": attrs.string()})
     \\
 ;
 
 const node_build =
     \\load(":fixture.bzl", "node_fixture")
     \\
-    \\node_fixture(name = "node", visibility = ["PUBLIC"])
+    \\node_fixture(name = "node", file = "bin/node", visibility = ["PUBLIC"])
+    \\node_fixture(name = "native_libs", file = "lib/libstdc++.so.6", visibility = ["PUBLIC"])
     \\
 ;
 
@@ -269,24 +271,29 @@ fn buildWith(a: Allocator, lock: []const u8, s: graph.ObjectStore, w: With) !Bui
     try r.initWith(a, lock, w.build, w.files);
     const top = try analyseNode(a, try r.node());
     var registry: Registry = .{ .a = a, .more = w.tarballs };
-    var dep_outcomes: []const executor.Outcome = &.{};
-    if (top.node.deps.len > 0) {
-        const node = try analyseNode(a, top.node.deps[0]);
-        dep_outcomes = try runAll(a, node.records, &.{}, s, w.sandbox, &registry, w.failure);
+    const ran = try a.alloc(Ran, top.node.deps.len);
+    for (top.node.deps, ran) |d, *x| {
+        const dep = try analyseNode(a, d);
+        x.* = .{ .owner = try std.fmt.allocPrint(a, "//{s}:{s} ", .{ d.label.label.package, d.label.label.name }), .outcomes = try runAll(a, dep.records, &.{}, s, w.sandbox, &registry, w.failure) };
     }
-    const outcomes = try runAll(a, top.records, dep_outcomes, s, w.sandbox, &registry, w.failure);
+    const outcomes = try runAll(a, top.records, ran, s, w.sandbox, &registry, w.failure);
     return .{ .records = top.records, .outcomes = outcomes, .requests = registry.requests.items };
 }
 
-/// Runs `recs` in order into `s`: an input made by a target of rules/node is an output of `node` (its outcomes), any other an output
-/// of an earlier one of `recs`.
-fn runAll(a: Allocator, recs: []const record.Record, node: []const executor.Outcome, s: graph.ObjectStore, sandbox: executor.Sandbox, registry: *Registry, refused: ?*executor.Failure) ![]const executor.Outcome {
+/// The outcomes of a dependency's actions, and the text its records' owner holds (`//<package>:<name> `).
+const Ran = struct { owner: []const u8, outcomes: []const executor.Outcome };
+
+/// Runs `recs` in order into `s`: an input made by one of `deps` is an output of its actions, any other an output of an earlier one
+/// of `recs`.
+fn runAll(a: Allocator, recs: []const record.Record, deps: []const Ran, s: graph.ObjectStore, sandbox: executor.Sandbox, registry: *Registry, refused: ?*executor.Failure) ![]const executor.Outcome {
     const outcomes = try a.alloc(executor.Outcome, recs.len);
     for (recs, outcomes) |rec, *outcome| {
         const inputs = try a.alloc(executor.Input, rec.inputs.len);
         for (rec.inputs, inputs) |in, *x| {
             const made = in.base.output;
-            const from = if (std.mem.indexOf(u8, made.owner, "//rules/node:") != null) node else outcomes;
+            const from = for (deps) |d| {
+                if (std.mem.indexOf(u8, made.owner, d.owner) != null) break d.outcomes;
+            } else outcomes;
             const out = for (outputsOf(from[made.action])) |o| {
                 if (std.mem.eql(u8, o.path, made.path)) break o;
             } else return error.InputNotMade;
@@ -514,10 +521,11 @@ test "npm_modules: a package marked hasInstallScript, and the root's or a member
     const a = arena.allocator();
     const x = try scripted(a, "{\"postinstall\": \"node p.js\"}", &.{});
     // The root's package.json has a prepare: the root is "."; s is named once though two paths hold it.
-    const twice = try std.mem.replaceOwned(u8, a, x.lock, "\"node_modules/plain\": {", "\"node_modules/plain/node_modules/s\": {\"version\": \"1.0.0\", \"resolved\": \"https://registry.npmjs.org/s/-/s-1.0.0.tgz\", \"integrity\": \"sha512-AA==\", \"hasInstallScript\": true},\n  \"node_modules/plain\": {");
+    const extra = try std.fmt.allocPrint(a, "\"node_modules/plain/node_modules/s\": {{\"version\": \"1.0.0\", \"resolved\": \"https://registry.npmjs.org/s/-/s-1.0.0.tgz\", \"integrity\": \"{s}\", \"hasInstallScript\": true}},\n  \"node_modules/plain\": {{", .{try sri(a, x.tarballs[0][1])});
+    const twice_lock = try std.mem.replaceOwned(u8, a, x.lock, "\"node_modules/plain\": {", extra);
     try t.expectEqualStrings(
         "npm_modules: 2 packages have install scripts and no choice in install_scripts: ., s; add \"skip\" (install without the script, as npm ci --ignore-scripts) or \"run\" for each",
-        try loadMessage(a, twice, web_build, &.{.{ "web/package.json", "{\"scripts\": {\"prepare\": \"tsc\", \"test\": \"jest\"}}" }}),
+        try loadMessage(a, twice_lock, web_build, &.{.{ "web/package.json", "{\"scripts\": {\"prepare\": \"tsc\", \"test\": \"jest\"}}" }}),
     );
     // A workspace member with a prepare: named by its path, and the refusal of workspaces not reached.
     const member =
@@ -634,4 +642,31 @@ test "npm_modules: run of a script that opens a socket fails the build at its np
     var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
     try t.expectError(error.ActionFailed, buildWith(a, x.lock, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"run\"}"), .tarballs = x.tarballs }));
     try t.expectEqual(@as(usize, 1), box.seen.items.len);
+}
+
+test "npm_modules: run of a package with a package nested below it gives the tree with the scripts' file and the nested package, taken from the package's directory as the scripts left it (defect: the nested package placed twice and refused)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const x = try scripted(a, "{\"postinstall\": \"node post.js\"}", &.{});
+    const nested = try std.mem.replaceOwned(u8, a, x.lock, "\"node_modules/plain\": {", "\"node_modules/s/node_modules/plain\": {");
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    const b = try buildWith(a, nested, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"run\"}"), .tarballs = x.tarballs });
+    const list = try listing(a, m.store(), try b.treeDigest());
+    try t.expect(lineOf(list, "node_modules/s/built.txt") != null);
+    try t.expect(lineOf(list, "node_modules/s/node_modules/plain/package.json") != null);
+    try t.expect(lineOf(list, "node_modules/plain") == null);
+}
+
+test "npm_modules: run of two packages one below the other is refused when the BUCK file loads (defect: the inner package's scripts lost under the outer's directory)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = try scripted(a, "{\"postinstall\": \"node post.js\"}", &.{});
+    const nested = try std.mem.replaceOwned(u8, a, x.lock, "\"node_modules/plain\": {", "\"node_modules/s/node_modules/plain\": {\"hasInstallScript\": true, ");
+    try t.expectEqualStrings(
+        "npm_modules: install_scripts runs both s and plain, and packages[\"node_modules/s/node_modules/plain\"] is below packages[\"node_modules/s\"]; the scripts of a package below another whose scripts run are not run yet (skip one)",
+        try loadMessage(a, nested, try withChoices(a, "{\"s\": \"run\", \"plain\": \"run\"}"), &.{}),
+    );
 }
