@@ -195,7 +195,8 @@ fn string(a: Allocator, text: []const u8, refusal: *Refusal) ParseError!struct {
     return .{ .value = value, .rest = text[i + 1 ..] };
 }
 
-/// The name Buck2's aquery gives the kind of an action (its `ActionKind`'s variant name, lowercase).
+/// The name Buck2's aquery gives the kind of an action (its `ActionKind`'s variant name, lowercase). The engine's own npm actions, which
+/// Buck2 has no kind for, are named the same way from their record kinds.
 pub fn kindName(k: record.Kind) []const u8 {
     return switch (k) {
         .write, .write_json => "write",
@@ -205,6 +206,8 @@ pub fn kindName(k: record.Kind) []const u8 {
         .download_file => "downloadfile",
         .cas_artifact => "casartifact",
         .run => "run",
+        .npm_unpack => "npmunpack",
+        .npm_tree => "npmtree",
     };
 }
 

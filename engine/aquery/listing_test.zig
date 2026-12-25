@@ -126,7 +126,7 @@ test "listing: the label of a configured label is what precedes its configuratio
     try t.expectEqualStrings("root//pkg:t", listing.unconfigured("root//pkg:t"));
 }
 
-test "listing: each kind of action has Buck2's name" {
+test "listing: each kind of action has Buck2's name, and the engine's npm actions a name made the same way" {
     const want = [_][2][]const u8{
         .{ "write", "write" },
         .{ "write_json", "write" },
@@ -136,6 +136,8 @@ test "listing: each kind of action has Buck2's name" {
         .{ "download_file", "downloadfile" },
         .{ "cas_artifact", "casartifact" },
         .{ "run", "run" },
+        .{ "npm_unpack", "npmunpack" },
+        .{ "npm_tree", "npmtree" },
     };
     for (want) |w| try t.expectEqualStrings(w[1], listing.kindName(std.meta.stringToEnum(record.Kind, w[0]).?));
 }
