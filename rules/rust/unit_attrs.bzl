@@ -211,3 +211,16 @@ def globs_for(u):
         if top not in g:
             g = g + [top]
     return g
+
+def run_data_globs(mine):
+    """The globs, relative to the member's directory, of the files the run of one of its tests reads (`run_data` of a test unit): `src/`, `tests/`
+    and `build.rs`, and the directories outside `src/` and `tests/` that hold the roots of the member's targets (`mine`: its units, by id). A build
+    script's whole package is its own input, so its unit adds no directory here."""
+    out = ["src/**", "tests/**", "build.rs"]
+    for u in mine.values():
+        if u["target_kind"] == ["custom-build"]:
+            continue
+        for g in globs_for(u):
+            if not (g.startswith("src/") or g.startswith("tests/") or g == "build.rs") and g not in out:
+                out.append(g)
+    return out

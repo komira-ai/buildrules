@@ -8,19 +8,21 @@
 //! | copy.zig | `copy_file`, `symlink_file`, `copy_dir`, `copied_dir`, `symlinked_dir` |
 //! | download.zig | `download_file`, `cas_artifact` |
 //! | run.zig | `run`, every argument Buck2 takes (docs/run-arguments.md: what each does) |
+//! | npm.zig | `npm_unpack`, `npm_tree`: the engine's own actions that lay out an npm lockfile's node_modules tree |
 //! | json.zig | the bytes `write_json` writes |
 //! | record.zig | the record of an action, its encoding, and the uniqueness of the names of the actions of one analysis |
 //! | digest_config.zig | `digest_config`, the digest configuration of the engine's store |
 //! | dep_file.zig | a run's dep files read: the inputs the action's key keeps (docs/dep-files.md) |
 //!
-//! Each method is Buck2's (at the commit analysis.zig names): its parameters, its result, its refusals word for word, and the category
-//! and identifier of the action it registers.
+//! Each method but npm.zig's is Buck2's (at the commit analysis.zig names): its parameters, its result, its refusals word for word, and
+//! the category and identifier of the action it registers.
 
 pub const registry = @import("registry.zig");
 pub const write = @import("write.zig");
 pub const copy = @import("copy.zig");
 pub const download = @import("download.zig");
 pub const run = @import("run.zig");
+pub const npm = @import("npm.zig");
 pub const json = @import("json.zig");
 pub const record = @import("record.zig");
 pub const dep_file = @import("dep_file.zig");

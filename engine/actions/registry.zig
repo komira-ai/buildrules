@@ -5,7 +5,7 @@
 //! A caller makes one `Actions` for an analysis, over the outputs the analysis declares (analysis/outputs.zig), and gives the analysis
 //! its value (`value`, as `Inputs.actions`), its outputs (`Inputs.outputs`) and its hook (`finishHook`, as `Inputs.finish`). Its methods
 //! are `declare_output` (outputs.zig), `digest_config` (digest_config.zig), `artifact_tag` (a new artifact tag, analysis/tag.zig, numbered from 0 in the analysis or the
-//! dynamic step that makes it), and the actions of write.zig, copy.zig, download.zig and run.zig.
+//! dynamic step that makes it), and the actions of write.zig, copy.zig, download.zig, run.zig and npm.zig.
 //!
 //! **An action's output** (`output`, Buck2's `get_or_declare_output`) is given as a string, which declares a new output of that name
 //! (with the type the action makes, and `has_content_based_path` as given, true when not), or as the `Artifact` or the `OutputArtifact`
@@ -43,6 +43,7 @@ const copy = @import("copy.zig");
 const download = @import("download.zig");
 const run = @import("run.zig");
 const digest_config = @import("digest_config.zig");
+const npm = @import("npm.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -127,6 +128,8 @@ pub const Work = union(enum) {
     download_file: record.Download,
     cas_artifact: record.CasArtifact,
     run: *const run.Pending,
+    npm_unpack: record.NpmUnpack,
+    npm_tree: record.NpmTree,
 };
 
 /// Registers the action `p`: binds each of its outputs to it (refused when one is bound to another action).
@@ -238,6 +241,8 @@ fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
         .symlinked_dir => |d| .{ .symlinked_dir = d },
         .download_file => |d| .{ .download_file = d },
         .cas_artifact => |c| .{ .cas_artifact = c },
+        .npm_unpack => |u| .{ .npm_unpack = u },
+        .npm_tree => |t| .{ .npm_tree = t },
         .run => |r| blk: {
             const done = try run.payload(ev, r, p.category, p.outputs, opt.resolver);
             inputs = done.inputs;
@@ -294,6 +299,8 @@ const methods = [_]eval.value.Builtin{
     .{ .name = "declare_output", .call = declareOutput },
     .{ .name = "digest_config", .call = digestConfig },
     .{ .name = "download_file", .call = download.downloadFile },
+    .{ .name = "npm_tree", .call = npm.npmTree },
+    .{ .name = "npm_unpack", .call = npm.npmUnpack },
     .{ .name = "run", .call = run.run },
     .{ .name = "symlink_file", .call = copy.symlinkFile },
     .{ .name = "symlinked_dir", .call = copy.symlinkedDir },

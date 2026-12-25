@@ -22,6 +22,10 @@
 //!                                     (each entry's path in the directory and the sandbox path of its input, in the record's order)
 //!              download_file:         count uvarint  pin*  size opt(uvarint)  is_executable bool
 //!              cas_artifact:          pin  size uvarint  is_executable bool
+//!              npm_unpack:            name str  version str
+//!              npm_tree:              count uvarint  (path str  source opt(str)  bin map)*
+//!                                     (each package's path, the sandbox path of its input, none for a bundled one, and its bin, in
+//!                                     the record's order)
 //!     pin:     kind u8 (1 sha1, 2 sha256, 3 sha512, 4 sha384)  digest str
 //!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.  Every varint in its shortest form.
@@ -75,8 +79,8 @@ pub const Resolution = struct {
 
 /// Why an action has no key.
 pub const Error = Allocator.Error || error{
-    /// The resolution has not one input for each input of the record, or a symlinked directory's entry names an input the record
-    /// does not have.
+    /// The resolution has not one input for each input of the record, or a symlinked directory's entry or an npm tree's package
+    /// names an input the record does not have.
     InputsMismatch,
     /// An input's path that is empty, absolute, or has a name that is empty, `.` or `..`: `Refusal.name`.
     BadInputPath,
@@ -164,8 +168,10 @@ pub fn encode(a: Allocator, r: record.Record, res: Resolution, refusal: *Refusal
         .run => |x| try sortedPairs(a, x.env, refusal, error.EnvNameTwice),
         else => &.{},
     };
-    if (r.payload == .symlinked_dir) {
-        for (r.payload.symlinked_dir.entries) |e| if (e.input >= res.inputs.len) return error.InputsMismatch;
+    switch (r.payload) {
+        .symlinked_dir => |x| for (x.entries) |e| if (e.input >= res.inputs.len) return error.InputsMismatch,
+        .npm_tree => |x| for (x.packages) |p| if (p.input) |i| if (i >= res.inputs.len) return error.InputsMismatch,
+        else => {},
     }
 
     const s: Sorted = .{ .inputs = inputs.items, .tools = tools[0..distinct], .platform = platform, .env = env };
@@ -277,6 +283,20 @@ fn emit(w: *Out, r: record.Record, res: Resolution, s: Sorted) void {
             w.pin(x.pin);
             w.uvarint(x.size);
             w.boolean(x.is_executable);
+        },
+        .npm_unpack => |x| {
+            w.str(x.name);
+            w.str(x.version);
+        },
+        .npm_tree => |x| {
+            w.uvarint(x.packages.len);
+            for (x.packages) |p| {
+                w.str(p.path);
+                w.boolean(p.input != null);
+                // Not a run: `encode` refused an input left out.
+                if (p.input) |i| w.str(res.inputs[i].?.path);
+                w.map(p.bin);
+            }
         },
     }
 }

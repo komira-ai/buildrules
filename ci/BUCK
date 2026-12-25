@@ -54,6 +54,9 @@ _RUST = [
 group(name = "rust_default", deps = _RUST + [
     "//rules/rust:rustc_launch_unit",
     "//rules/rust:crt_static_test",
+    # The test command of cargo_package's derived form, welded to its tests; no target of the table form reads it.
+    "//rules/rust:rust_tests",
+    "//rules/rust:rust_tests_exe_test",
     "//rules/rust:shim_killed_test",
     "//rules/rust/tests:cargo_graphs_platforms",
     "//rules/rust/tests:cargo_graphs_shape",
@@ -1247,6 +1250,7 @@ _PACKAGES = [
     "//rules/mopm:scrub_files",
     "//rules/node/tests:scrub_files",
     "//rules/node:scrub_files",
+    "//rules/npm:scrub_files",
     "//rules/pins:scrub_files",
     "//rules/postgres:scrub_files",
     "//rules/probe:scrub_files",
@@ -1460,6 +1464,7 @@ group(name = "floors", deps = [
     "//rules/rust:coverage_floor",
     "//rules/rust:coverage_cargo_shape_floor",
     "//rules/rust:coverage_crate_patch_floor",
+    "//rules/rust:coverage_rust_tests_floor",
     "//rules/rust:coverage_sync_patch_floor",
     "//rules/rust:coverage_units_check_floor",
     "//rules/toolbox:coverage_floor",

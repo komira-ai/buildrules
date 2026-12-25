@@ -19,7 +19,8 @@ manifest: lints, policy, features, profiles and dependency edges were baked into
 That is the table form, what Buck2 builds. The configuration key `cargo_units` chooses the form from the same build file (derived.bzl,
 `cargo_units_form`): `table` (the default; .buckconfig does not set the key) is what this file declares below; `dynamic` (RULES.toml's
 default, for the engine) is the derived form, which ignores the table and finds the member's units in units.json, made in the build
-(derived.bzl, `cargo_package_derived`): so far `:sources`, `:lib`, `:bin` (always, empty for a member with no binary), `:debug` and `:release`.
+(derived.bzl, `cargo_package_derived`): so far `:sources`, `:lib`, `:bin` (always, empty for a member with no binary), `:debug`, `:release`
+and `:test` (one target whose one command runs every test binary and reports each by name).
 
 Targets of a member package (all always present but `:coverage_floor`):
 
@@ -65,7 +66,7 @@ load(":refusal.bzl", "recording")
 load(":rust_analyzer.bzl", "rust_analyzer_inputs")
 load(":select.bzl", "has_llvm_tools", "llvm_tools_for", "rust_version_for", "toolchain_for")
 load(":sync.bzl", "cargo_sync")
-load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "globs_for", _join = "join", _member_dir = "member_dir", _tname = "unit_name")
+load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", _join = "join", _member_dir = "member_dir", _tname = "unit_name")
 load(":units.bzl", "cargo_units_targets")
 
 def _member_of(table, d):
@@ -100,18 +101,6 @@ def _label(did, units, ws, third_party, here):
 def _sources(globs):
     """A member unit's `srcs` (`cargo_unit_attrs`): the package's files the globs select, but those no unit reads."""
     return native.glob(globs, exclude = NOT_SOURCES)
-
-def _outside_globs(mine):
-    """Globs of the directories that hold the roots of this package's targets outside src/ and tests/."""
-    out = []
-    for u in mine.values():
-        if u["target_kind"] == ["custom-build"]:
-            # A build script's whole package is its own input; a test run reads what its targets read.
-            continue
-        for g in globs_for(u):
-            if not (g.startswith("src/") or g.startswith("tests/") or g == "build.rs") and g not in out:
-                out.append(g)
-    return out
 
 # ---- steps -----------------------------------------------------------------------
 
@@ -211,7 +200,7 @@ def _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc
             if extra_srcs:
                 kw["extra_srcs"] = list(extra_srcs)
             if u["mode"] == "test":
-                kw["run_data"] = native.glob(["src/**", "tests/**", "build.rs"] + _outside_globs(mine))
+                kw["run_data"] = native.glob(run_data_globs(mine))
                 if pg:
                     kw["postgres_url_env"] = pg["url_env"]
             kw["coverage"] = True
@@ -350,7 +339,7 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
         if extra_srcs:
             kw["extra_srcs"] = list(extra_srcs)
         if u["mode"] == "test":
-            kw["run_data"] = native.glob(["src/**", "tests/**", "build.rs"] + _outside_globs(mine))
+            kw["run_data"] = native.glob(run_data_globs(mine))
             if pg:
                 kw["postgres_url_env"] = pg["url_env"]
         if u["mode"] == "run-custom-build":
