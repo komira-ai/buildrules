@@ -17,4 +17,6 @@ engine_module(
         "roundtrip.txt",
         "roundtrip_test.zig",
     ],
+    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) read their patterns and `--platform`.
+    visibility = ["//cli/build:"],
 )

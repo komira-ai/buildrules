@@ -5,6 +5,13 @@ load("//rules/core:platform.bzl", "LINUX_X86_64")
 load("//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load(":defs.bzl", "c_exe")
 
+# Read by the tests of engine/job that build `c_check` with its dynamic step in the target job (dynamic_steps_test.zig).
+export_file(
+    name = "defs.bzl",
+    src = "defs.bzl",
+    visibility = ["//engine/job:"],
+)
+
 # zig_cc_launcher: runs `zig cc|c++|ar|ranlib` for the toolchain (toolchain.bzl): expands the nested response
 # files the prelude passes (zig refuses them) and gives zig a cache directory under the working directory.
 # Built by the pinned zig 0.12, as the Rust rules' link steps are.

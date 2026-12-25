@@ -409,9 +409,11 @@ verified byte-identical, and which pins have none.
 
 ### 2.10 Target platforms and instruction-set levels
 
-`buildrules//platforms:linux_x86_64` is the default target platform and passes rustc no CPU flag. A
-Mojo program or test is still given a fixed CPU there, `x86-64-v3`, because `mojo build` with no CPU
-compiles for the worker's own. For a CPU level, build with a platform of that level:
+`buildrules//platforms:linux_x86_64` is the default target platform and has no level of its own: Rust,
+Zig, C and Mojo all compile for one level there, `DEFAULT_X86_64_LEVEL` of `rules/isa.bzl`, now
+`x86-64-v3` (AVX2), so every machine that runs what you build, and every worker of your farm, needs a
+CPU with it. Raising it is a one-line change in that file. For another CPU level, build with a platform
+of that level:
 
 ```sh no_run
 buck2 build --target-platforms buildrules//platforms:linux_x86_64_v3 //examples/isa:audit //examples/isa:isa_lib_test
@@ -675,8 +677,9 @@ buck2 build //:hello_c
 There is no host compiler: the compiler is `zig cc` of the pinned Zig, and `nm`, `objcopy`, `strip` and
 the prelude's Python tools are refusals that name the tool. To prove a binary independent of its build
 directory, add `hermetic_check(name = "hermetic_c", exe = ":hello_c")` from
-`@buildrules//rules/cxx:defs.bzl`; to prove its glibc needs, `glibc_floor_check`. To follow the platform's
-CPU level pass `cxx_toolchains(target_cpu = zig_cpu())` with `zig_cpu` from `@buildrules//rules:isa.bzl`.
+`@buildrules//rules/cxx:defs.bzl`; to prove its glibc needs, `glibc_floor_check`. The C compiles follow the
+platform's CPU level, `DEFAULT_X86_64_LEVEL` of `@buildrules//rules:isa.bzl` on a platform with none
+(`cxx_toolchains()` passes `zig_cpu()` from that file; `target_cpu = "..."` fixes another CPU).
 
 ### 3.5 Mojo
 

@@ -75,7 +75,8 @@ member's units, a binary, `:build`, a conda package made from it). Build `:lib_u
 
 The ISA level of the target platform reaches the test and binary builds as compiler flags (rules/isa.bzl, one table for every
 toolchain) and the test runs as the platform's `exec_compatible_with`, so the farm schedules it on a worker that has the level. A platform
-with no level gives those builds the fixed CPU of its OS and CPU (x86-64-v3 on linux x86_64, apple-m1 on macOS arm64), never the worker's.
+with no level gives those builds the fixed CPU of its OS and CPU, never the worker's: on linux x86_64 the CPU of `DEFAULT_X86_64_LEVEL` (rules/isa.bzl), the level
+the Rust, Zig and C rules compile for there too, and apple-m1 on macOS arm64.
 
 The Mojo version of the target platform (`buildrules//platforms:mojo_<v>`; none: the default, `MOJO`) chooses the graph, the toolchain and the unit ids of every target
 of a package whose table holds graphs for several versions (`MOJOS`), and its dependencies are configured with it: rules/mojo/versions.bzl.

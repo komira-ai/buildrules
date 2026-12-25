@@ -1,8 +1,8 @@
 //! The order of a target's actions and the executor inputs of each (action_inputs.zig): `plan` over hand-built action records (what runs
 //! after what, what is deferred for a dynamic step, the cycle it refuses), and `resolve` over a tree in memory, a store in memory and the
-//! results of this target and of its dependencies (a source file or directory read and stored, an output of this target or of a
-//! dependency, a path below a directory output read from its folder records, and each refusal with its message), with the allocation and
-//! the store-call sweeps over both.
+//! results of this target and of its dependencies (a source file or directory read and stored, an output of this target, of a dynamic
+//! step's action or of a dependency, a path below a directory output read from its folder records, and each refusal with its message),
+//! and `content`, the bytes a dynamic step reads or why it has none yet, with the allocation and the store-call sweeps over each.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const graph = @import("buck2_graph").graph;
@@ -12,6 +12,7 @@ const labels = @import("labels");
 const rules_toml = @import("rules_toml");
 const record = @import("actions").record;
 const store = @import("store");
+const records = store.records;
 const ac = store.ac_record;
 const tstr = store.tstr;
 const action_inputs = @import("action_inputs.zig");
@@ -41,6 +42,11 @@ fn dynIn(path: []const u8) record.Input {
     return .{ .base = .{ .dynamic = .{ .owner = "o", .step = 0, .action = null, .path = path } } };
 }
 
+/// An input that reads the path `path` below the directory `below` a dynamic step's action writes.
+fn dynBelow(path: []const u8, below: []const u8) record.Input {
+    return .{ .base = .{ .dynamic = .{ .owner = "o", .step = 0, .action = 0, .path = path } }, .tree = below };
+}
+
 /// An action that writes the file `path` and reads `reads`.
 fn writer(a: Allocator, path: []const u8, reads: []const record.Input) !record.Record {
     var r = try kit.runRecord(a, "c", null, &.{"x"}, 0, &.{kit.out(path, .file)});
@@ -49,8 +55,13 @@ fn writer(a: Allocator, path: []const u8, reads: []const record.Input) !record.R
 }
 
 fn expectPlan(a: Allocator, rs: []const record.Record, order: []const u32, deferred: []const u32) !void {
+    try expectPlanWith(a, rs, &.{}, order, deferred);
+}
+
+/// `expectPlan` with `deps` the outputs of each dependency's result record.
+fn expectPlanWith(a: Allocator, rs: []const record.Record, deps: []const []const ac.Output, order: []const u32, deferred: []const u32) !void {
     var refusal: action_inputs.Refusal = .{};
-    const p = try action_inputs.plan(a, rs, &refusal);
+    const p = try action_inputs.plan(a, rs, deps, &refusal);
     try t.expectEqualSlices(u32, order, p.order);
     try t.expectEqualSlices(u32, deferred, p.deferred);
 }
@@ -124,12 +135,12 @@ test "action inputs: actions that read from each other are refused with the outp
     const a = ar.allocator();
     var refusal: action_inputs.Refusal = .{};
     const cyc = try cycleRecords(a);
-    try t.expectError(error.Cycle, action_inputs.plan(a, cyc, &refusal));
+    try t.expectError(error.Cycle, action_inputs.plan(a, cyc, &.{}, &refusal));
     try t.expectEqualStrings(cycle_message, refusal.message);
 
     // An action that reads its own output is a cycle of one.
     const own = [_]record.Record{try writer(a, "q", &.{outIn("q", null)})};
-    try t.expectError(error.Cycle, action_inputs.plan(a, &own, &refusal));
+    try t.expectError(error.Cycle, action_inputs.plan(a, &own, &.{}, &refusal));
     try t.expectEqualStrings("the actions writing `q` and what it reads read from each other", refusal.message);
 }
 
@@ -141,9 +152,25 @@ test "action inputs: an action reading a dynamic step's output, and each action 
     try expectPlan(a, rs, &.{ 2, 4 }, &.{ 0, 1, 3 });
 }
 
+test "action inputs: an action reading a dynamic step's output runs after the step's action that writes it, once the job added that action, and one reading an output a dependency's step made is not deferred (defect: a step's output deferred for ever)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    // The step ran: its action, which writes `dyn/y`, was added after the reader.
+    const ran = [_]record.Record{ try writer(a, "x", &.{dynIn("dyn/y")}), try writer(a, "w", &.{outIn("x", null)}), try writer(a, "dyn/y", &.{}) };
+    try expectPlan(a, &ran, &.{ 2, 0, 1 }, &.{});
+    // Below a directory a step's action writes.
+    const below = [_]record.Record{ try writer(a, "x", &.{dynBelow("dyn/d/f", "dyn/d")}), try writer(a, "dyn/d", &.{}) };
+    try expectPlan(a, &below, &.{ 1, 0 }, &.{});
+    // An output of a dependency's step is in that dependency's result; another output of a step is not, and waits.
+    const deps = [_][]const ac.Output{&.{fileOut("dep/y", 0o644, "Y")}};
+    const reads = [_]record.Record{ try writer(a, "x", &.{dynIn("dep/y")}), try writer(a, "z", &.{dynIn("dep/other")}) };
+    try expectPlanWith(a, &reads, &deps, &.{0}, &.{1});
+}
+
 test "action inputs: no actions, no order" {
     var refusal: action_inputs.Refusal = .{};
-    const p = try action_inputs.plan(t.allocator, &.{}, &refusal);
+    const p = try action_inputs.plan(t.allocator, &.{}, &.{}, &refusal);
     try t.expectEqual(@as(usize, 0), p.order.len);
     try t.expectEqual(@as(usize, 0), p.deferred.len);
 }
@@ -158,7 +185,7 @@ const PlanSweep = struct {
 
     pub fn run(c: *PlanSweep, a: Allocator, _: ObjectStore) !void {
         var refusal: action_inputs.Refusal = .{};
-        const p = action_inputs.plan(a, c.rs, &refusal) catch |e| {
+        const p = action_inputs.plan(a, c.rs, &.{}, &refusal) catch |e| {
             if (e == error.Cycle and c.cyclic) {
                 try t.expectEqualStrings(cycle_message, refusal.message);
                 return;
@@ -567,7 +594,7 @@ test "action inputs: a directory with an entry name a folder record cannot hold 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Outputs.
 
-test "action inputs: an output of this target is given as its action's result says, a file with its mode, a directory 0755, a link 0777 (defect: the mode of the output's kind mixed up)" {
+test "action inputs: an output of this target is given as its action's result says, a file with its mode, a directory 0755, a link 0777, and a directory read whole by the edge to itself (defect: the mode of the output's kind mixed up, or a directory refused as not below itself)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
@@ -579,6 +606,11 @@ test "action inputs: an output of this target is given as its action's result sa
     try t.expectEqualDeep(
         executor.Input{ .path = "out/d", .mode = 0o755, .what = .{ .directory = fx.l.root_d } },
         try fx.one(outIn("out/d", null)),
+    );
+    // The analysis gives a directory output read whole its own path as the tree it is (record.Input's `tree`).
+    try t.expectEqualDeep(
+        executor.Input{ .path = "out/d", .mode = 0o755, .what = .{ .directory = fx.l.root_d } },
+        try fx.one(outIn("out/d", "out/d")),
     );
     try t.expectEqualDeep(
         executor.Input{ .path = "out/l", .mode = 0o777, .what = .{ .symlink = "target" } },
@@ -617,6 +649,130 @@ test "action inputs: an input of a dynamic step's output is refused, as it has n
     const a = ar.allocator();
     const fx = try Fx.init(a, &.{});
     try fx.refused(dynIn("dyn/x"), "`dyn/x` is the output of a dynamic step, which has not run");
+}
+
+/// The context of `f` with one more action, a dynamic step's that writes `dyn/x`: it gave the file `dyn/x` ("X") when `ran`, and has not
+/// run otherwise.
+fn withStep(f: *Fx, ran: bool) !Ctx {
+    const a = f.a;
+    const acts = try std.mem.concat(a, record.Record, &.{ f.c.actions, &.{try writer(a, "dyn/x", &.{})} });
+    const done = try a.alloc(?[]const ac.Output, acts.len);
+    @memcpy(done[0..f.c.done.len], f.c.done);
+    done[acts.len - 1] = if (ran) try a.dupe(ac.Output, &.{fileOut("dyn/x", 0o644, "X")}) else null;
+    return .{ .actions = acts, .done = done, .deps = f.c.deps };
+}
+
+test "action inputs: a dynamic step's output, once the step's action ran, is what that action gave, and one a dependency's step made is in its result (defect: a step's output refused after the step ran)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const fx = try Fx.init(a, &.{});
+    var refusal: action_inputs.Refusal = .{};
+    const got = try resolveWith(a, fx.w, fx.m.store(), try withStep(fx, true), &.{ dynIn("dyn/x"), dynIn("dep/a.o") }, &refusal);
+    try t.expectEqualDeep(executor.Input{ .path = "dyn/x", .mode = 0o644, .what = .{ .file = kit.blobOf("X") } }, got[0]);
+    try t.expectEqualDeep(executor.Input{ .path = "dep/a.o", .mode = 0o644, .what = .{ .file = kit.blobOf("A") } }, got[1]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The content a dynamic step reads.
+
+fn sourcesOf(f: *Fx, c: Ctx) action_inputs.Sources {
+    return .{ .tree = f.w.odd.asTree(), .resolver = &f.w.resolver, .store = f.m.store(), .actions = c.actions, .done = c.done, .deps = c.deps };
+}
+
+fn contentIn(f: *Fx, c: Ctx, in: record.Input) !?[]const u8 {
+    var refusal: action_inputs.Refusal = .{};
+    return action_inputs.content(f.a, sourcesOf(f, c), in, &refusal);
+}
+
+fn expectContent(f: *Fx, c: Ctx, in: record.Input, want: []const u8) !void {
+    const got = try contentIn(f, c, in) orelse {
+        std.debug.print("no content for {any}\n", .{in});
+        return error.TestUnexpectedResult;
+    };
+    try t.expectEqualStrings(want, got);
+}
+
+fn contentRefused(f: *Fx, c: Ctx, in: record.Input, want: []const u8) !void {
+    var refusal: action_inputs.Refusal = .{};
+    try t.expectError(error.InputRefused, action_inputs.content(f.a, sourcesOf(f, c), in, &refusal));
+    try t.expectEqualStrings(want, refusal.message);
+}
+
+/// Stores the bytes of the files of `context` and of `withStep`, which `layout` does not.
+fn storeFiles(s: ObjectStore) !void {
+    for ([_][]const u8{ "F", "A", "B", "G", "X" }) |b| _ = try records.put_blob(s, b);
+}
+
+test "action inputs: a dynamic step reads the bytes of a source file, of an output of this target, of a step's action, of a dependency, and of a file below a directory output (defect: the bytes of another file, or of none)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const fx = try Fx.init(a, &.{.{ .path = "p/a.c", .bytes = "int a;\n" }});
+    try storeFiles(fx.m.store());
+    const c = try withStep(fx, true);
+    try expectContent(fx, c, srcIn("root", "p/a.c"), "int a;\n");
+    try expectContent(fx, c, outIn("out/f", null), "F");
+    try expectContent(fx, c, dynIn("dyn/x"), "X");
+    try expectContent(fx, c, outIn("dep/a.o", null), "A");
+    try expectContent(fx, c, dynIn("dep/b.o"), "B");
+    try expectContent(fx, c, outIn("out/d/sub/deep/g", "out/d"), "G");
+}
+
+test "action inputs: a file whose action has not run, a step's output no action writes yet, and a file whose bytes the store lacks have no content yet (defect: a step given empty bytes for a file not made)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const fx = try Fx.init(a, &.{});
+    const c = try withStep(fx, false);
+    try t.expect(try contentIn(fx, c, dynIn("dyn/x")) == null);
+    try t.expect(try contentIn(fx, c, outIn("dyn/x", null)) == null);
+    try t.expect(try contentIn(fx, c, dynIn("dyn/none")) == null);
+    // `out/f` was made, but its bytes are not in the store.
+    try t.expect(try contentIn(fx, c, outIn("out/f", null)) == null);
+}
+
+test "action inputs: a dynamic step that reads a directory, a link, a source that is not there, an output that is nowhere or a path below a step's file is refused, naming it (defect: a directory's record read as a file's bytes)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const fx = try Fx.init(a, &.{.{ .path = "d/f", .bytes = "f" }});
+    try contentRefused(fx, fx.c, outIn("out/d", null), "`out/d` is a directory, and a dynamic step reads the bytes of a file");
+    try contentRefused(fx, fx.c, outIn("out/d", "out/d"), "`out/d` is a directory, and a dynamic step reads the bytes of a file");
+    try contentRefused(fx, fx.c, srcIn("root", "d"), "`d` is a directory, and a dynamic step reads the bytes of a file");
+    try contentRefused(fx, fx.c, outIn("out/l", null), "`out/l` is a link, and a dynamic step reads the bytes of a file");
+    try contentRefused(fx, fx.c, srcIn("root", "gone"), "`gone`: `gone` does not exist in the tree");
+    try contentRefused(fx, fx.c, outIn("nowhere/x", null), "`nowhere/x` is an output of neither this target nor its dependencies' results");
+    try contentRefused(fx, try withStep(fx, true), dynBelow("dyn/x/y", "dyn/x"), "`dyn/x/y` is read below `dyn/x`, which is not a directory");
+}
+
+/// `content` of a file, of a step's output not made, and of a directory, over the world `Sweep` sets up.
+const ContentSweep = struct {
+    w: *World = undefined,
+    ctx: Ctx = undefined,
+
+    pub fn setup(c: *ContentSweep, a: Allocator, s: ObjectStore) !void {
+        c.w = try World.init(a, &.{.{ .path = "p/a.c", .bytes = "int a;\n" }});
+        const l = try layout(a);
+        try stock(s, l);
+        try storeFiles(s);
+        c.ctx = try context(a, l);
+    }
+
+    pub fn run(c: *ContentSweep, a: Allocator, s: ObjectStore) !void {
+        const src: action_inputs.Sources = .{ .tree = c.w.odd.asTree(), .resolver = &c.w.resolver, .store = s, .actions = c.ctx.actions, .done = c.ctx.done, .deps = c.ctx.deps };
+        var refusal: action_inputs.Refusal = .{};
+        try t.expectEqualStrings("int a;\n", (try action_inputs.content(a, src, srcIn("root", "p/a.c"), &refusal)).?);
+        try t.expectEqualStrings("F", (try action_inputs.content(a, src, outIn("out/f", null), &refusal)).?);
+        try t.expect(try action_inputs.content(a, src, dynIn("dyn/none"), &refusal) == null);
+        if (action_inputs.content(a, src, outIn("out/d", null), &refusal)) |_| return error.TestUnexpectedResult else |e| if (e != error.InputRefused) return e;
+    }
+};
+
+test "action inputs: content, with every allocation failing in turn and with every store call failing in turn, gives the error unchanged and then its bytes or its refusal (defect: an error taken for a file with no bytes yet)" {
+    var sweep: ContentSweep = .{};
+    try kit.everyAllocationFails(&sweep);
+    try kit.everyStoreCallFails(&sweep);
 }
 
 test "action inputs: one executor input is made for each input of the record, in the record's order (defect: inputs sorted or merged)" {
@@ -709,7 +865,6 @@ test "action inputs: a path read below an output that is not a directory, or not
     try fx.refused(outIn("out/f/x", "out/f"), "`out/f/x` is read below `out/f`, which is not a directory");
     try fx.refused(outIn("out/l/x", "out/l"), "`out/l/x` is read below `out/l`, which is not a directory");
     try fx.refused(outIn("out/e/x", "out/d"), "`out/e/x` is not below the directory `out/d`");
-    try fx.refused(outIn("out/d", "out/d"), "`out/d` is not below the directory `out/d`");
     try fx.refused(outIn("out/d/", "out/d"), "`out/d/` is not below the directory `out/d`");
     try fx.refused(outIn("out/dx/top", "out/d"), "`out/dx/top` is not below the directory `out/d`");
 }

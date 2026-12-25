@@ -4,10 +4,14 @@
 //! The command runs the actions that run in-process (writes, copies, directories of links); it has no process sandbox yet, so a target
 //! with a `run` action to run (not found in the action cache) stops with exit 1, naming the action. It reads no dependency's providers
 //! back from their stored blob yet, so a target with a dependency is refused with exit 1, naming the dependency.
+//!
+//! With `--request ID` the job writes its events (engine/events/docs/events.md) to the request's log in the store, under the job id the
+//! key's hexadecimal, stamped with this machine's clock; `buildrules log ID` reads them.
 
 const std = @import("std");
 const ctxm = @import("ctx.zig");
 const job = @import("job");
+const events = @import("events");
 const tree = @import("query").tree;
 const graph = @import("buck2_graph").graph;
 const target_job = job.target_job;
@@ -22,6 +26,7 @@ pub const usage_text =
     \\usage: buildrules job-build --tree DIR --store DIR --target LABEL --platform LABEL
     \\                            --principal NAME --class trusted|untrusted --key HEX
     \\                            [--dep 'LABEL=HEX']... [--trunk HEX] [--engine VERSION]
+    \\                            [--dynamic-max-rounds N] [--request ID]
     \\
     \\Builds the target LABEL, configured for the platform, at the tree DIR (RULES.toml at its root) into the store DIR,
     \\or finds its result there: the result record under the key HEX, which the caller made for it. Prints one line:
@@ -43,6 +48,14 @@ pub const usage_text =
     \\  --dep 'LABEL=HEX'   the key of a dependency, by its configured label; one for each dependency
     \\  --trunk HEX         the digest of the target's record at the trunk's base
     \\  --engine VERSION    the engine's version in the key (default: this program's)
+    \\  --dynamic-max-rounds N
+    \\                      the most rounds of dynamic steps the job runs (at least 1; default 1000): a round
+    \\                      runs each step whose inputs are made, and more refuse the build
+    \\  --request ID        write the job's events to the log of the request ID in the store, under the job id
+    \\                      HEX (`buildrules log ID` prints them); ID is lowercase letters, digits, - _ .
+    \\
+    \\A dynamic step that cannot run (a file it reads has no bytes in the store) stops the build: each step not run
+    \\and what it waits for, and each action not run, are printed, and no result is stored.
     \\
     \\Exit codes: 0 built or found, 1 the build failed (a failed action's log digests are printed) or was refused,
     \\2 usage (a key that is not the target's too), 3 a call of the store failed (retry), 4 any other error, such as an
@@ -60,16 +73,23 @@ const Flags = struct {
     key: ?[]const u8 = null,
     trunk: ?[]const u8 = null,
     engine: ?[]const u8 = null,
+    rounds: ?[]const u8 = null,
+    request: ?[]const u8 = null,
     deps: std.ArrayList(target_job.DepKey) = .empty,
 };
 
 pub fn run(ctx: *Ctx, argv: []const []const u8, version: []const u8) u8 {
     var no_ctx: u8 = 0;
-    return runWith(ctx, argv, version, .{ .ctx = &no_ctx, .vtable = &no_sandbox });
+    return runWith(ctx, argv, version, .{ .ctx = &no_ctx, .vtable = &no_sandbox }, .{ .ctx = &no_ctx, .now_us = now });
 }
 
-/// `run` with the sandbox `sandbox`, which the tests give.
-pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: job.executor.Sandbox) u8 {
+/// This machine's clock, in microseconds since the Unix epoch (0 before it).
+fn now(_: *anyopaque) u64 {
+    return @intCast(@max(0, std.time.microTimestamp()));
+}
+
+/// `run` with the sandbox `sandbox` and the clock of the events `clock`, which the tests give.
+pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: job.executor.Sandbox, clock: events.writer.Clock) u8 {
     var ar = std.heap.ArenaAllocator.init(ctx.a);
     defer ar.deinit();
     const a = ar.allocator();
@@ -78,6 +98,8 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         .{ "--tree", &f.tree },         .{ "--store", &f.store },         .{ "--target", &f.target },
         .{ "--platform", &f.platform }, .{ "--principal", &f.principal }, .{ "--class", &f.class },
         .{ "--key", &f.key },           .{ "--trunk", &f.trunk },         .{ "--engine", &f.engine },
+        .{ target_job.max_rounds_flag, &f.rounds },
+        .{ "--request", &f.request },
     };
     var i: usize = 0;
     args: while (i < argv.len) : (i += 1) {
@@ -104,6 +126,8 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     const principal = target_job.Principal.init(f.principal.?) catch return usage(ctx, "--principal {s}: lowercase letters, digits, -, _ and ., not first .", .{f.principal.?});
     const expected = hexKey(f.key.?) orelse return usage(ctx, "--key {s}: not 64 hexadecimal digits", .{f.key.?});
     const trunk: ?target_job.Digest = if (f.trunk) |x| hexKey(x) orelse return usage(ctx, "--trunk {s}: not 64 hexadecimal digits", .{x}) else null;
+    const rounds: u32 = if (f.rounds) |x| roundsOf(x) orelse return usage(ctx, "{s} {s}: not a number of at least 1", .{ target_job.max_rounds_flag, x }) else target_job.default_max_rounds;
+    const request: ?events.writer.Id = if (f.request) |x| events.writer.Id.init(x) catch return usage(ctx, "--request {s}: lowercase letters, digits, -, _ and ., not first .", .{x}) else null;
 
     var tree_dir = ctx.dir.openDir(f.tree.?, .{}) catch |e| return ctx.fail("job-build: cannot open the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
     defer tree_dir.close();
@@ -117,6 +141,9 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     var ds = graph.DirStore.init(a, store_dir);
     // The job's store errors are told apart from its other errors by whether a call of the store failed.
     var watch: job.store_watch.StoreWatch = .{ .inner = ds.store() };
+    // The job's id in the request is its key; the events go through the same watch, so a store error writing one is exit 3 too.
+    const job_id = std.fmt.bytesToHex(expected, .lower);
+    var stream: events.Writer = .{ .store = watch.store(), .request = request orelse .{ .name = "" }, .job = .{ .name = &job_id }, .clock = clock };
     var no_ctx: u8 = 0;
     const in: target_job.Inputs = .{
         .tree = files.tree(),
@@ -131,6 +158,8 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         .project_root = root,
         .sandbox = sandbox,
         .providers = .{ .ctx = &no_ctx, .read = noProviders },
+        .max_rounds = rounds,
+        .events = if (request != null) &stream else null,
     };
     var failure: target_job.Failure = .{};
     const outcome = target_job.run(a, in, &failure) catch |e| switch (e) {
@@ -168,15 +197,21 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
             });
         },
         .pending => |p| {
-            for (p.steps) |s| ctx.err.print("buildrules: job-build: dynamic step {d} ({s} {s}) has not run\n", .{ s.index, s.module, s.function }) catch {};
-            for (p.deferred) |x| ctx.err.print("buildrules: job-build: action `{s}` waits for a dynamic step\n", .{x}) catch {};
-            return ctx.fail("job-build: the target's dynamic steps have not run: no result was stored", .{});
+            for (p.steps) |s| ctx.err.print("buildrules: job-build: dynamic step {d} ({s} {s}) waits for {s}\n", .{ s.index, s.module, s.function, s.waits }) catch {};
+            for (p.deferred) |x| ctx.err.print("buildrules: job-build: action `{s}` has not run\n", .{x}) catch {};
+            return ctx.fail("job-build: the target's dynamic steps cannot all run: no result was stored", .{});
         },
         .refused => |r| {
             if (r.kind == .key_mismatch) return ctx.usage("job-build: {s}", .{r.message});
             return ctx.fail("job-build: {s}", .{r.message});
         },
     }
+}
+
+/// The decimal `text` as a number of rounds: at least 1, and fitting; else null.
+fn roundsOf(text: []const u8) ?u32 {
+    const n = std.fmt.parseUnsigned(u32, text, 10) catch return null;
+    return if (n == 0) null else n;
 }
 
 /// A flag that takes one value: its name, and where the value goes.
