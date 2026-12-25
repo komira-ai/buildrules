@@ -3,12 +3,13 @@
 //! pin and registry path of every package to download, or every refusal of the file, each with its message. It reads no file: the caller
 //! hands it the bytes, and whether an npm-shrinkwrap.json is beside the lockfile. `agree` holds a read lock to package.json and the package.json
 //! of each workspace member (section 7, check 1). `choose` gives the entries of a read lock that one target platform installs (section 4,
-//! Platforms).
+//! Platforms). `script` reads a package.json script without a shell, and gives the lifecycle scripts of a package.json (sections 4 and 5).
 //!
 //! - this file: what a read gives (`Lock`, `Entry`, `Download`) and `read`.
 //! - agree.zig: package.json against the root entry and the members' entries, and `overrides` against the entries.
 //! - platform.zig: `choose`, the platform choice by each entry's `os`, `cpu` and `libc`.
 //! - sri.zig: an `integrity` to its pin, the strongest of its SHA-512, SHA-384 and SHA-256 hashes.
+//! - script.zig: a script read without a shell into its commands, and the lifecycle scripts of a package.json.
 //! - source.zig: the kind of a `resolved`, the registry layout of a tarball URL, and the paths of the file.
 
 const std = @import("std");
@@ -17,6 +18,8 @@ pub const sri = @import("sri.zig");
 const source = @import("source.zig");
 const agreement = @import("agree.zig");
 const platform = @import("platform.zig");
+/// A package.json script read without a shell, and the lifecycle scripts of a package.json.
+pub const script = @import("script.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 

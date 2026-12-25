@@ -1,7 +1,8 @@
-//! The two npm actions the executor runs in-process (executor.zig): `npm_unpack` and `npm_tree`, as `ctx.actions.npm_unpack` and
-//! `ctx.actions.npm_tree` register them (engine/actions/npm.zig; docs/design/npm-from-package-lock.md, section 4). Each gives one
-//! directory output, built with the executor's `Building` and hashed with its `Hashed`; a refusal is `error.NpmRefused` with its words in
-//! `Failure.message`, each of them `<name>@<version>: ...` for a tarball and `npm_tree: ...` for a tree.
+//! The npm actions of the executor (executor.zig): `npm_unpack` and `npm_tree`, which run in-process, and `npm_scripts`, which runs its
+//! commands in the sandbox; as `ctx.actions.npm_unpack`, `ctx.actions.npm_tree` and `ctx.actions.npm_scripts` register them
+//! (engine/actions/npm.zig; docs/design/npm-from-package-lock.md, sections 4 and 5). Each gives one directory output, built with the
+//! executor's `Building` and hashed with its `Hashed`; a refusal is `error.NpmRefused` with its words in `Failure.message`, each of them
+//! `<name>@<version>: ...` for a tarball or a package's scripts and `npm_tree: ...` for a tree.
 //!
 //! **npm_unpack** unpacks its one input, a gzip tar, as npm does:
 //!
@@ -23,6 +24,25 @@
 //! order, each bin whose file is a file of the tree is made mode 0o755 and linked in the `.bin` directory of its `node_modules`
 //! (`../<path below it>/<file>`); a bin naming no file makes no link, and a name taken in `.bin` keeps the link it has, so the first
 //! package's wins. Only the directories that changed have new folder records.
+//!
+//! **npm_scripts** runs the install scripts of the package at `path` of its first input, a tree, with node, its second (a directory
+//! holding `bin/node`), in the sandbox the executor was handed. Before anything runs:
+//!
+//! - a `binding.gyp` in the package's directory, or a script that names `node-gyp`, is refused: `<name> builds native code with
+//!   node-gyp; that needs a pinned C toolchain and node headers, which these rules do not have` (docs/design/npm-from-package-lock.md,
+//!   section 5);
+//! - its package.json's `preinstall`, `install` and `postinstall` (engine/npm_lock's `script.lifecycle`: an empty one is none) are read
+//!   without a shell (`script.parse`), each refusal by its words;
+//! - each command's program is resolved: `node` is `<node>/bin/node`, another name the first `<name>` in the `.bin` directories the
+//!   package sees (its own `node_modules/.bin`, then that of each `node_modules` it is below, nearest first), run as
+//!   `<node>/bin/node <link>`, the link's path from the package's directory; a program found nowhere, or named by a path, is refused.
+//!
+//! Then each command runs in a fresh sandbox, in order (preinstall, install, postinstall; the commands of one script in their order): its
+//! inputs the tree and node, its working directory the package's directory, which alone it may write (`Request.writable`), starting as
+//! the last command left it; its environment `PATH` (node's `bin`, then the `.bin` directories, each from the package's directory),
+//! `TZ=UTC`, then the command's own `NAME=value` words. A command that does not exit 0 ends the action: no later command runs. Once the
+//! last one ran, the output is the package's directory as the commands left it (rules/npm's `npm_modules` puts it in the tree with an
+//! `npm_tree`). A package with none of the three scripts gives its directory unchanged, and nothing runs.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -31,6 +51,7 @@ const record = @import("actions").record;
 const store = @import("store");
 const tstr = store.tstr;
 const records = store.records;
+const script = @import("npm_lock").script;
 const executor = @import("executor.zig");
 const Failure = executor.Failure;
 const Hashed = executor.Hashed;
@@ -344,4 +365,199 @@ pub fn tree(a: Allocator, act: executor.Action, t: record.NpmTree, s: ObjectStor
     };
     failure.path = "";
     try h.output(a, o, .{ .dir = root }, failure);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// npm_scripts.
+
+/// What follows the package's name when npm would build it with node-gyp (docs/design/npm-from-package-lock.md, section 5).
+const node_gyp = " builds native code with node-gyp; that needs a pinned C toolchain and node headers, which these rules do not have";
+
+/// One command to run: its words, the program a path below the root, and its environment.
+const Step = struct { argv: []const []const u8, env: []const record.Pair };
+
+/// The install scripts of one package on their way: the tree and node are the action's two inputs, `dir` the package's directory below
+/// the root (the tree's path, then the package's).
+const Scripts = struct {
+    a: Allocator,
+    s: ObjectStore,
+    x: record.NpmScripts,
+    failure: *Failure,
+    tree: executor.Input,
+    node: executor.Input,
+    dir: []const u8 = "",
+
+    /// Refuses with `<name>@<version>: ` and the words `parts` make.
+    fn refuse(c: *Scripts, parts: []const []const u8) anyerror {
+        const head: []const []const u8 = &.{ c.x.name, "@", c.x.version, ": " };
+        return refuseAs(c.a, c.failure, try std.mem.concat(c.a, []const u8, &.{ head, parts }));
+    }
+
+    /// The folder record of the directory `digest`, which is at `path` below the root, for an error.
+    fn folder(c: *Scripts, digest: executor.Digest, path: []const u8) anyerror!tstr.Record {
+        const key = tstr.keyOf(digest);
+        const bytes = c.s.get(c.a, &key) catch |e| {
+            if (e != error.NotFound) return e;
+            c.failure.path = path;
+            return error.InputMissing;
+        };
+        return tstr.parse(c.a, bytes);
+    }
+
+    /// The digest of the directory at `path` below the tree, or null when a name of it is not there or is not a directory.
+    fn dirAt(c: *Scripts, root: executor.Digest, path: []const u8) anyerror!?executor.Digest {
+        var at = root;
+        var walked = c.tree.path;
+        var names = std.mem.splitScalar(u8, path, '/');
+        while (names.next()) |n| {
+            const child = (try c.folder(at, walked)).child(n) orelse return null;
+            if (child != .dir) return null;
+            at = child.dir.digest;
+            walked = try std.fmt.allocPrint(c.a, "{s}/{s}", .{ walked, n });
+        }
+        return at;
+    }
+
+    /// The command `cmd` of the script `text` as it runs: `node` is the pinned node, and another program the first bin of its name in the
+    /// `.bin` directories `bins` (below the tree, nearest first), run by node through its link. The environment is a `PATH` of node and
+    /// `bins`, `TZ=UTC`, then the command's own assignments, each replacing a variable of its name.
+    fn step(c: *Scripts, root: executor.Digest, text: []const u8, cmd: script.Command, bins: []const []const u8) anyerror!Step {
+        const a = c.a;
+        const node = try std.fmt.allocPrint(a, "{s}/bin/node", .{c.node.path});
+        const program = cmd.argv[0];
+        const argv = if (std.mem.eql(u8, program, "node")) try std.mem.concat(a, []const u8, &.{ &.{node}, cmd.argv[1..] }) else blk: {
+            // A program named by a path is not looked for on PATH, and there is no shell to run it.
+            const looked: []const []const u8 = if (std.mem.indexOfScalar(u8, program, '/') == null) bins else &.{};
+            for (looked) |bin| {
+                const d = try c.dirAt(root, bin) orelse continue;
+                const entry = (try c.folder(d, try std.fmt.allocPrint(a, "{s}/{s}", .{ c.tree.path, bin }))).child(program) orelse continue;
+                if (entry == .dir) continue;
+                const link = try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/{s}/{s}", .{ c.tree.path, bin, program }));
+                break :blk try std.mem.concat(a, []const u8, &.{ &.{ node, link }, cmd.argv[1..] });
+            }
+            return c.refuse(&.{ "the script \"", text, "\" runs `", program, "`, which is neither node nor a bin in a node_modules/.bin the package sees" });
+        };
+        var path: std.ArrayList(u8) = .empty;
+        try path.appendSlice(a, try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/bin", .{c.node.path})));
+        for (bins) |bin| try path.print(a, ":{s}", .{try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/{s}", .{ c.tree.path, bin }))});
+        var env: std.ArrayList(record.Pair) = .empty;
+        try env.appendSlice(a, &.{ .{ .key = "PATH", .value = path.items }, .{ .key = "TZ", .value = "UTC" } });
+        for (cmd.env) |v| {
+            for (env.items) |*e| {
+                if (std.mem.eql(u8, e.key, v.key)) {
+                    e.value = v.value;
+                    break;
+                }
+            } else try env.append(a, .{ .key = v.key, .value = v.value });
+        }
+        return .{ .argv = argv, .env = env.items };
+    }
+};
+
+/// The `.bin` directories the package at `path` (below the tree) sees, nearest first, as npm puts them on `PATH`: its own
+/// `node_modules/.bin`, then the `.bin` of each `node_modules` it is below, from the nearest.
+fn binDirs(a: Allocator, path: []const u8) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(a, try std.fmt.allocPrint(a, "{s}/node_modules/.bin", .{path}));
+    var ends: std.ArrayList(usize) = .empty;
+    var at: usize = 0;
+    var names = std.mem.splitScalar(u8, path, '/');
+    while (names.next()) |n| {
+        at += n.len;
+        if (std.mem.eql(u8, n, "node_modules")) try ends.append(a, at);
+        at += 1;
+    }
+    var i = ends.items.len;
+    while (i > 0) {
+        i -= 1;
+        try out.append(a, try std.fmt.allocPrint(a, "{s}/.bin", .{path[0..ends.items[i]]}));
+    }
+    return out.items;
+}
+
+/// The path of `to` from the directory `from`, both below one root: a `..` for each name of `from` past the names they share, then the
+/// rest of `to`.
+fn relative(a: Allocator, from: []const u8, to: []const u8) Allocator.Error![]const u8 {
+    var f = std.mem.splitScalar(u8, from, '/');
+    var t = std.mem.splitScalar(u8, to, '/');
+    var parts: std.ArrayList([]const u8) = .empty;
+    var ups: usize = 0;
+    var rest: std.ArrayList([]const u8) = .empty;
+    var shared = true;
+    while (true) {
+        const x = f.next();
+        const y = t.next();
+        if (x == null and y == null) break;
+        if (shared and x != null and y != null and std.mem.eql(u8, x.?, y.?)) continue;
+        shared = false;
+        if (x != null) ups += 1;
+        if (y) |name| try rest.append(a, name);
+    }
+    for (0..ups) |_| try parts.append(a, "..");
+    try parts.appendSlice(a, rest.items);
+    return std.mem.join(a, "/", parts.items);
+}
+
+/// Runs the install scripts of the package `x.path` of the tree, the action's first input, with node, its second, in `sandbox`, and gives
+/// the directory they leave as the directory output `o` (see the file comment). Gives the log of
+/// the runs: their stdout and stderr one after another, and how the last one ended; when it did not exit 0, nothing is hashed into `h`.
+pub fn scripts(a: Allocator, act: executor.Action, x: record.NpmScripts, s: ObjectStore, sandbox: executor.Sandbox, h: *Hashed, o: record.Output, failure: *Failure) anyerror!executor.Finished {
+    if (act.inputs.len != 2) return error.InputsMismatch;
+    var c: Scripts = .{ .a = a, .s = s, .x = x, .failure = failure, .tree = act.inputs[0], .node = act.inputs[1] };
+    const root = switch (c.tree.what) {
+        .directory => |d| d,
+        else => return c.refuse(&.{"the tree is not a directory"}),
+    };
+    if (c.node.what != .directory) return c.refuse(&.{"node is not a directory"});
+    c.dir = try std.fmt.allocPrint(a, "{s}/{s}", .{ c.tree.path, x.path });
+    const pkg = try c.dirAt(root, x.path) orelse return c.refuse(&.{ "the tree has no package at `", x.path, "`" });
+    const files = try c.folder(pkg, c.dir);
+    if (files.child("binding.gyp") != null) return refuseAs(a, failure, &.{ x.name, node_gyp });
+    const pj = files.child("package.json") orelse return c.refuse(&.{ "`", x.path, "` has no package.json" });
+    if (pj != .file) return c.refuse(&.{ "`", x.path, "` has no package.json" });
+    failure.path = try std.fmt.allocPrint(a, "{s}/package.json", .{c.dir});
+    const bytes = try records.get_blob(a, s, .{ .size = pj.file.size, .sha256 = pj.file.sha256 }) orelse return error.InputMissing;
+    failure.path = "";
+    const found = switch (try script.lifecycle(a, bytes, &script.install_events)) {
+        .scripts => |v| v,
+        .refused => |why| return c.refuse(&.{ "its package.json ", why }),
+    };
+    for (found) |f| if (std.mem.indexOf(u8, f.value, "node-gyp") != null) return refuseAs(a, failure, &.{ x.name, node_gyp });
+    const bins = try binDirs(a, x.path);
+    var steps: std.ArrayList(Step) = .empty;
+    for (found) |f| switch (try script.parse(a, f.value)) {
+        .refused => |r| return c.refuse(&.{try script.message(a, f.value, r)}),
+        .commands => |commands| for (commands) |cmd| try steps.append(a, try c.step(root, f.value, cmd, bins)),
+    };
+
+    // What each command may write, and gives back: the package's directory, where it is in the tree.
+    const written = try a.dupe(record.Output, &.{.{ .path = c.dir, .type = .directory, .content_based = false }});
+    var current = pkg;
+    var log: executor.Finished = .{ .status = .{ .exited = 0 }, .outputs = &.{} };
+    var stdout: std.ArrayList(u8) = .empty;
+    var stderr: std.ArrayList(u8) = .empty;
+    for (steps.items) |st| {
+        const got = try sandbox.run(a, .{
+            .argv = st.argv,
+            .env = st.env,
+            .inputs = act.inputs,
+            .tools = act.tools,
+            .outputs = written,
+            .timeout_seconds = null,
+            .cwd = c.dir,
+            .writable = .{ .at = c.dir, .start = current },
+        });
+        try stdout.appendSlice(a, got.stdout);
+        try stderr.appendSlice(a, got.stderr);
+        log.duration_us += got.duration_us;
+        log.status = got.status;
+        if (!executor.succeeded(got.status)) break;
+        var made: Hashed = .{};
+        try made.produced(a, written, got.outputs, failure);
+        current = made.outputs.items[0].what.directory;
+        try made.upload(s);
+    } else try h.output(a, o, .{ .tree = current }, failure);
+    log.stdout = stdout.items;
+    log.stderr = stderr.items;
+    return log;
 }

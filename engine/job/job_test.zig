@@ -26,6 +26,7 @@ test {
     _ = @import("input_paths_test.zig");
     _ = @import("anon_results_test.zig");
     _ = @import("npm_modules_test.zig");
+    _ = @import("npm_scripts_test.zig");
     _ = @import("npm_tree_test.zig");
     _ = @import("npm_unpack_test.zig");
 }

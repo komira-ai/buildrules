@@ -356,6 +356,7 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
             if (p.input) |n| try w.print("#{d}", .{n}) else try w.writeAll("bundled");
             if (p.bin.len != 0) try pairs(w, p.bin);
         },
+        .npm_scripts => |x| try w.print("{s} {s}@{s}", .{ x.path, x.name, x.version }),
     }
     return out.written();
 }

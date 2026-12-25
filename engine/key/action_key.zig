@@ -26,6 +26,7 @@
 //!              npm_tree:              count uvarint  (path str  source opt(str)  bin map)*
 //!                                     (each package's path, the sandbox path of its input, none for a bundled one, and its bin, in
 //!                                     the record's order)
+//!              npm_scripts:           path str  name str  version str
 //!     pin:     kind u8 (1 sha1, 2 sha256, 3 sha512, 4 sha384)  digest str
 //!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.  Every varint in its shortest form.
@@ -297,6 +298,11 @@ fn emit(w: *Out, r: record.Record, res: Resolution, s: Sorted) void {
                 if (p.input) |i| w.str(res.inputs[i].?.path);
                 w.map(p.bin);
             }
+        },
+        .npm_scripts => |x| {
+            w.str(x.path);
+            w.str(x.name);
+            w.str(x.version);
         },
     }
 }

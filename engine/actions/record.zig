@@ -17,9 +17,10 @@
 //! | `run` | as given | as given, or none | what its command, `exe` and `env` read, hidden ones too, each once | each output artifact of its command, `exe` and `env` | the command, its environment and every other argument of `run` (run.zig) |
 //! | `npm_unpack` | `npm_unpack` | the output's declared path | the tarball | the directory | the name and version its package.json must give |
 //! | `npm_tree` | `npm_tree` | the output's declared path | each unpacked package, once | the directory | each package of the tree: its path, its input (none for a bundled one) and its bins |
+//! | `npm_scripts` | `npm_scripts` | the output's declared path | the tree, then node | the directory | the package's path in the tree, its name and its version |
 //!
-//! The two `npm_` kinds are the engine's own, not Buck2's: the node_modules tree of a package-lock.json (npm.zig;
-//! docs/design/npm-from-package-lock.md, section 4).
+//! The three `npm_` kinds are the engine's own, not Buck2's: the node_modules tree of a package-lock.json and the install scripts of a
+//! package of it (npm.zig; docs/design/npm-from-package-lock.md, sections 4 and 5).
 //!
 //! A write's bytes are rendered when the analysis is done (registry.zig), so a record holds them and reads no input: a path is all a
 //! write needs of an artifact, and a path is known without the artifact being built (analysis/docs/output-paths.md).
@@ -59,6 +60,7 @@
 //!              npm_tree:              count uvarint  package*
 //!              package:               path str  input opt(uvarint)  bin map
 //!                                     (in the order of the lockfile; an input an index into the inputs, none for a bundled package)
+//!              npm_scripts:           path str  name str  version str
 //!              run:                   exe strs  arguments strs  env map  executor u8 (0 default, 1 local_only, 2 prefer_local,
 //!                                     3 prefer_remote)  low_pass_filter bool  always_print_stderr bool  weight u8 (1 permits,
 //!                                     2 percentage) uvarint  metadata opt(env_var str  path str)  no_outputs_cleanup bool
@@ -77,7 +79,7 @@
 //!
 //! Every varint is in its shortest form, every byte that holds a choice holds one of its values, every pin is in its form (above), and
 //! the counts agree with the kind (one output for each kind but `write_macros_to_file`, which has as many as its contents, and `run`,
-//! which has at least one; one input for `copy` and `npm_unpack`; none for the writes and the reads of a download or a blob; an entry's
+//! which has at least one; one input for `copy` and `npm_unpack`, two for `npm_scripts`; none for the writes and the reads of a download or a blob; an entry's
 //! input among the inputs, and a package's too; one pin at least for a download, of kinds of increasing numbers; a SHA-256 for a blob),
 //! and a run's values are the ones `run` accepts
 //! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
@@ -105,6 +107,7 @@ pub const Kind = enum(u8) {
     run = 8,
     npm_unpack = 9,
     npm_tree = 10,
+    npm_scripts = 11,
 };
 
 /// Whether an output is a file, a directory, or either (Buck2's `OutputType`).
@@ -293,6 +296,15 @@ pub const NpmPackage = struct {
     bin: []const Pair = &.{},
 };
 
+/// The install scripts of one package of a node_modules tree run (npm.zig): its first input is the tree, its second node's directory.
+pub const NpmScripts = struct {
+    /// The package's path key in the lockfile, below the tree's root.
+    path: []const u8,
+    /// Its name and version, which its refusals are named by.
+    name: []const u8,
+    version: []const u8,
+};
+
 /// Where a run asked to run (Buck2's `ExecutorPreference`): `local_only`, `prefer_local`, `prefer_remote`, or none of them.
 pub const Executor = enum(u8) {
     default = 0,
@@ -378,6 +390,7 @@ pub const Payload = union(Kind) {
     run: Run,
     npm_unpack: NpmUnpack,
     npm_tree: NpmTree,
+    npm_scripts: NpmScripts,
 };
 
 /// One action.
@@ -533,6 +546,11 @@ fn emit(w: *Out, r: Record) void {
                 w.map(p.bin);
             }
         },
+        .npm_scripts => |x| {
+            w.str(x.path);
+            w.str(x.name);
+            w.str(x.version);
+        },
     }
 }
 
@@ -599,6 +617,7 @@ fn consistent(r: Record) bool {
     if (r.outputs.len != outputs) return false;
     return switch (r.payload) {
         .copy, .npm_unpack => r.inputs.len == 1,
+        .npm_scripts => r.inputs.len == 2,
         .symlinked_dir => |x| for (x.entries) |e| {
             if (e.input >= r.inputs.len) break false;
         } else true,
@@ -794,6 +813,7 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
             for (packages) |*p| p.* = .{ .path = try r.str(), .input = if (try r.boolean()) try r.int(u32) else null, .bin = try r.map(a) };
             break :blk .{ .npm_tree = .{ .packages = packages } };
         },
+        .npm_scripts => .{ .npm_scripts = .{ .path = try r.str(), .name = try r.str(), .version = try r.str() } },
     };
     if (r.at != bytes.len) return error.TrailingBytes;
     const rec: Record = .{ .category = category, .identifier = identifier, .inputs = inputs, .outputs = outputs, .payload = payload };

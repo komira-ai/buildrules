@@ -14,6 +14,7 @@ test {
     _ = @import("source_test.zig");
     _ = @import("repo_test.zig");
     _ = @import("agree_test.zig");
+    _ = @import("script_test.zig");
 }
 
 // Integrities of real bytes: the SHA-512, SHA-384, SHA-256 and SHA-1 of "a" and of "b".
