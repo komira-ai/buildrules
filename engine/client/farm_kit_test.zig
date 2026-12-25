@@ -146,7 +146,11 @@ pub const MemStore = struct {
             .validity = .{ .package = &.{}, .reads = &.{} },
             .engine = "engine 1",
         };
-        _ = records.put_target_result(keep, m.store(), ns, .{ .digest = key, .final = true }, r) catch .existed;
+        // A record already there is the same build's; any other error is the fake's own fault, not one a test asked for.
+        _ = records.put_target_result(keep, m.store(), ns, .{ .digest = key, .final = true }, r) catch |e| switch (e) {
+            error.Exists => .existed,
+            else => std.debug.panic("the fake store did not take a record: {s}", .{@errorName(e)}),
+        };
         const bytes = tr.encode(keep, r) catch unreachable;
         return tr.digestOf(bytes);
     }
