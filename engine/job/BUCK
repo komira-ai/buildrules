@@ -55,9 +55,19 @@ engine_module(
         "target_job_sweep_test.zig",
         "target_job_test.zig",
     ],
-    # The fixture of npm_modules_test.zig: rules/npm's rule, a lockfile, the tarballs of its packages, and tree.txt, the tree
+    # What the tests of anon_results.zig and npm_modules_test.zig evaluate, configure and analyse their targets with (anon_kit_test.zig),
+    # besides the modules above.
+    test_deps = [
+        "//engine/tset:tset",
+    ],
+    # rules/core/run_check_validation.bzl, and rules/cxx/defs.bzl and the file it loads, at their paths in a cell `buildrules`: the rules
+    # whose dynamic steps dynamic_steps_test.zig builds in the target job. Sources only, so no target of the command line is a dependency.
+    # Under npm/, the fixture of npm_modules_test.zig: rules/npm's rule, a lockfile, the tarballs of its packages, and tree.txt, the tree
     # `npm ci --ignore-scripts` made for it (written once; its header says how).
     data = {
+        "buildrules/rules/core/run_check_validation.bzl": "//rules/core:run_check_validation.bzl",
+        "buildrules/rules/cxx/defs.bzl": "//rules/cxx:defs.bzl",
+        "buildrules/rules/graph/graph.bzl": "//rules/graph:graph.bzl",
         "npm/defs.bzl": "//rules/npm:defs.bzl",
         "npm/package-lock.json": "testdata/npm/package-lock.json",
         "npm/tarballs/alpha-1.0.0.tgz": "testdata/npm/tarballs/alpha-1.0.0.tgz",
@@ -68,18 +78,6 @@ engine_module(
         "npm/tarballs/epsilon-1.0.0.tgz": "testdata/npm/tarballs/epsilon-1.0.0.tgz",
         "npm/tarballs/eta-1.0.0.tgz": "testdata/npm/tarballs/eta-1.0.0.tgz",
         "npm/tree.txt": "testdata/npm/tree.txt",
-    },
-    # What the tests of anon_results.zig and npm_modules_test.zig evaluate, configure and analyse their targets with (anon_kit_test.zig),
-    # besides the modules above.
-    test_deps = [
-        "//engine/tset:tset",
-    ],
-    # rules/core/run_check_validation.bzl, and rules/cxx/defs.bzl and the file it loads, at their paths in a cell `buildrules`: the rules
-    # whose dynamic steps dynamic_steps_test.zig builds in the target job. Sources only, so no target of the command line is a dependency.
-    data = {
-        "buildrules/rules/core/run_check_validation.bzl": "//rules/core:run_check_validation.bzl",
-        "buildrules/rules/cxx/defs.bzl": "//rules/cxx:defs.bzl",
-        "buildrules/rules/graph/graph.bzl": "//rules/graph:graph.bzl",
     },
     # The `buildrules job-build` command (cli/src/job_build.zig) runs the target job.
     visibility = ["//cli:"],
