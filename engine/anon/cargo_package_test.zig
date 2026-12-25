@@ -49,6 +49,9 @@ const rules_toml_src =
     \\[config]
     \\unit_nonce = { type = "string", default = "", doc = "rules/rust/cargo_unit.bzl's nonce." }
     \\cargo_units = { type = "string", default = "{form}", doc = "The form of cargo_package." }
+    \\local_host = { type = "string", default = "", doc = "rules/core/platform.bzl's `[buildrules_re] local_host`." }
+    \\mode = { type = "string", default = "remote", doc = "rules/core/platform.bzl's `[buildrules_re] mode`." }
+    \\rerun = { type = "string", default = "", doc = "rules/core/rerun.bzl's `[buildrules] rerun`." }
     \\
 ;
 

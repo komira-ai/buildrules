@@ -257,8 +257,8 @@ def _measure(ctx, outputs, j, name, members, roots, made):
     def measure(results):
         coverage_action(
             ctx,
-            by_name["coverage.txt"].as_output(),
-            by_name["coverage.lcov"].as_output(),
+            by_name["coverage.txt"],
+            by_name["coverage.lcov"],
             a._rust_cov[RunInfo],
             a.llvm_tools.get(j["rustc"]),
             j["rustc"],

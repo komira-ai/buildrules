@@ -392,11 +392,12 @@ test "cargo_package derived: a named action of the line builds the member target
     try t.expectEqual(@as(usize, 2), ci.deps.len);
     try t.expectEqualStrings("root//crates/a:coverage_floor", ci.deps[0]);
     try t.expectEqualStrings("root//crates/a:test", ci.deps[1]);
-    try t.expect(has(ci.outputs, "{test}/test") and has(ci.outputs, "{coverage_floor}/coverage_floor.txt"));
+    // An artifact's repr names the target it is bound to (engine/analysis/artifact.zig).
+    try t.expect(has(ci.outputs, "bound to root//crates/a:test (") and has(ci.outputs, "coverage_floor.txt bound to root//crates/a:coverage_floor ("));
     const quick = try actionOf(a, s, "//crates/a:quick");
     try t.expectEqual(@as(usize, 1), quick.deps.len);
     try t.expectEqualStrings("root//crates/a:lib", quick.deps[0]);
-    try t.expect(has(quick.outputs, "{lib}/lib") and !has(quick.outputs, "{test}"));
+    try t.expect(has(quick.outputs, "bound to root//crates/a:lib (") and !has(quick.outputs, "root//crates/a:test"));
 }
 
 /// Expects the build file of `a` in the small workspace of `s` to be refused, with `message` in the refusal.
