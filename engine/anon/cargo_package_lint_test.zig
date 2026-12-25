@@ -8,8 +8,8 @@
 //! here `table_checks`), unit by unit, and give its outputs; its `:fmt` runs rustfmt with the roots, editions, config and inputs of the
 //! table form's plan (`fmt_plan` over the table's units).
 //!
-//! Over a member written here: what each target runs on the defect it is for. The engine runs no dynamic step's actions yet (cli's
-//! `job-build` refuses one), so a test here holds the command a target runs and what it reads, not its exit: a clippy warning is denied
+//! Over a member written here: what each target runs on the defect it is for. These tests analyse in a repository in memory with a fake
+//! toolchain and run no action, so a test here holds the command a target runs and what it reads, not its exit: a clippy warning is denied
 //! by `:lint` (clippy-driver under `-D warnings`) and passed by `:typecheck` (the pinned rustc alone); a type error in code only a test
 //! target compiles is checked by `:typecheck` (`--test`); a file rustfmt would change, reached by `mod`, is read by `:fmt`'s
 //! `rustfmt --check`. That those commands are red on such files is held by ci/negative.bzl's FAULTY rows (`lint_of_a_clippy_warning`,
