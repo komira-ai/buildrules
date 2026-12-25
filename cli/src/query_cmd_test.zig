@@ -507,3 +507,97 @@ test "query_commands: targets --json with no store still prints the build files'
     try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "targets", &.{ "--json", "//lib:lib" }));
     try t.expect(kit.contains(h.out.written(), "\"buck.package\":\"root//lib\""));
 }
+
+test "query_commands: an allocation that fails while the working directory's graph is loaded fails the command with out of memory, and no answer is printed from half a graph (defect: a failed allocation is swallowed into a graph that lacks a package)" {
+    const h = try withRepo();
+    defer h.destroy();
+    var said_out_of_memory = false;
+    var k: usize = 0;
+    while (k < 48) : (k += 1) {
+        var fa = t.FailingAllocator.init(h.a(), .{ .fail_index = k });
+        var c = io(h);
+        c.gpa = fa.allocator();
+        const code = query_cmd.runWith(c, envNone, "owners", &.{"lib/lib.txt"});
+        if (!fa.has_induced_failure) {
+            try t.expectEqual(@as(u8, 0), code);
+            try t.expectEqualStrings("root//lib:lib\n", h.out.written());
+            continue;
+        }
+        try t.expectEqual(@as(u8, 1), code);
+        try t.expectEqualStrings("", h.out.written());
+        try t.expect(std.mem.startsWith(u8, h.err.written(), "buildrules: owners: "));
+        if (std.mem.eql(u8, h.err.written(), "buildrules: owners: out of memory\n")) said_out_of_memory = true;
+    }
+    try t.expect(said_out_of_memory);
+}
+
+/// An allocator that refuses the `fail_at`th request (counting from 0) for `min` bytes or more, and every attempt to grow a block
+/// in place to that size, so that a block that large is always a request of its own. Everything smaller goes to `under`.
+const RefusesLarge = struct {
+    under: std.mem.Allocator,
+    min: usize,
+    fail_at: usize,
+    seen: usize = 0,
+    refused: bool = false,
+
+    fn allocator(self: *RefusesLarge) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        if (len >= self.min) {
+            self.seen += 1;
+            if (self.seen - 1 == self.fail_at) {
+                self.refused = true;
+                return null;
+            }
+        }
+        return self.under.rawAlloc(len, alignment, ra);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) bool {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        if (new_len >= self.min) return false;
+        return self.under.rawResize(memory, alignment, new_len, ra);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) ?[*]u8 {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        if (new_len >= self.min) return null;
+        return self.under.rawRemap(memory, alignment, new_len, ra);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        self.under.rawFree(memory, alignment, ra);
+    }
+};
+
+test "query_commands: a command line too large to be copied after the graph is loaded fails the command with out of memory, the error of the copy and not a crash (defect: the copy of the command line into the graph's arguments is unchecked)" {
+    const h = try withRepo();
+    defer h.destroy();
+    const n: usize = 1 << 18;
+    const argv = try h.a().alloc([]const u8, n);
+    @memset(argv, "lib/lib.txt");
+    // The first argument is a flag the command does not know, so a run that gets past the copy ends at once in its usage error.
+    argv[0] = "--no-such-flag";
+    var refused: usize = 0;
+    var k: usize = 0;
+    while (k < 16) : (k += 1) {
+        var big: RefusesLarge = .{ .under = h.a(), .min = n * @sizeOf([]const u8), .fail_at = k };
+        var c = io(h);
+        c.gpa = big.allocator();
+        const code = query_cmd.runWith(c, envNone, "owners", argv);
+        if (!big.refused) {
+            try t.expectEqual(@as(u8, 2), code);
+            try t.expect(kit.contains(h.err.written(), "unknown flag --no-such-flag"));
+            break;
+        }
+        refused += 1;
+        try t.expectEqual(@as(u8, 1), code);
+        try t.expectEqualStrings("buildrules: owners: out of memory\n", h.err.written());
+    } else return error.TestUnexpectedResult;
+    // The copy of the command line into the list the command reads, and the list of the store arguments before it, each fail it.
+    try t.expect(refused >= 2);
+}

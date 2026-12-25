@@ -997,3 +997,140 @@ test "sandbox bridge: an allocation that fails fails the run with out of memory,
     try t.expect(k > 10);
     try c.expectScratchEmpty();
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The failures of the file system, and the states a run is read in without the real sandbox.
+
+fn lockPath(out: std.fs.Dir, name: []const u8, mode: std.posix.mode_t) !void {
+    try std.posix.fchmodat(out.fd, name, mode, 0);
+}
+
+fn writeModes(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {
+    _ = c;
+    try out.writeFile(.{ .sub_path = "x", .data = "run" });
+    try lockPath(out, "x", 0o755);
+    try out.writeFile(.{ .sub_path = "p", .data = "plain" });
+    try lockPath(out, "p", 0o640);
+    try out.makeDir("t");
+    try out.writeFile(.{ .sub_path = "t/a", .data = "A" });
+    try out.symLink("x", "ln", .{});
+}
+
+test "sandbox bridge: an output the sandbox found present is read as it is, the mode of a file reduced to its executable bit (defect: a mode left as the umask made it, a present directory or link not read)" {
+    const c = try Case.create();
+    defer c.destroy();
+    c.make = writeModes;
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    const outputs = [_]Out{ file("out/x"), file("out/p"), dir("out/t"), either("out/ln") };
+    c.states = &.{ .present, .present, .present, .present };
+    const done = try c.run(c.request(&.{"tools/act"}, &.{tool}, &outputs));
+    try expectStatus(.{ .exited = 0 }, done);
+    try expectOutputs(done, 4);
+    try expectFile("run", 0o755, done.outputs[0]);
+    try expectFile("plain", 0o644, done.outputs[1]);
+    try t.expectEqual(@as(usize, 1), (try dirOf(done.outputs[2])).len);
+    try expectFile("A", 0o644, try entry(done.outputs[2], "a"));
+    try t.expectEqualStrings("x", try linkOf(done.outputs[3]));
+    try c.expectScratchEmpty();
+}
+
+test "sandbox bridge: a command that exits nonzero gives its status and logs and no output although the sandbox found them present (defect: outputs of a failed run read)" {
+    const c = try Case.create();
+    defer c.destroy();
+    c.make = writeOutputs;
+    c.status = .{ .exited = 3 };
+    c.states = &.{.present};
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    const done = try c.run(c.request(&.{"tools/act"}, &.{tool}, &.{file("out/f")}));
+    try expectStatus(.{ .exited = 3 }, done);
+    try t.expectEqualStrings("out", done.stdout);
+    try t.expectEqualStrings("err", done.stderr);
+    try expectOutputs(done, 1);
+    try expectMissing(done.outputs[0]);
+    try c.expectScratchEmpty();
+}
+
+test "sandbox bridge: an action whose environment or command line the sandbox's check refuses is refused with the reason and no name (defect: a refusal that indexes an input or an output it is not about)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    var req = c.request(&.{"tools/act"}, &.{tool}, &.{file("out/o")});
+    req.env = &[_]Pair{ .{ .key = "A", .value = "1" }, .{ .key = "A", .value = "2" } };
+    try c.expectRefused(error.SandboxRefused, "the sandbox refuses the action: env_repeated (``)", req);
+    req.env = &.{};
+    req.argv = &.{ "tools/act", "a\x00b" };
+    try c.expectRefused(error.SandboxRefused, "the sandbox refuses the action: nul_in_argv (``)", req);
+}
+
+test "sandbox bridge: a scratch directory that cannot be made, or one a run directory cannot be made in, fails the run with the file system's error and runs nothing (defect: a run that goes on with no directory)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    const req = c.request(&.{"tools/act"}, &.{tool}, &.{file("out/o")});
+    try c.tmp.dir.writeFile(.{ .sub_path = "blocker", .data = "a file" });
+    const parent = std.fs.path.dirname(c.scratch) orelse return fail("the scratch directory `{s}` has no parent", .{c.scratch});
+    c.bridge.scratch = try std.fs.path.join(c.a(), &.{ parent, "blocker", "scratch" });
+    try t.expectError(error.NotDir, c.run(req));
+    try t.expectEqual(@as(usize, 0), c.calls);
+    // A scratch directory the owner cannot write in: the run directory is the next thing made.
+    try notSuperuser();
+    c.bridge.scratch = c.scratch;
+    try c.tmp.dir.makePath("scratch");
+    try chmodPath(c.scratch, 0o500);
+    defer chmodPath(c.scratch, 0o700) catch {};
+    try t.expectError(error.AccessDenied, c.run(req));
+    try t.expectEqual(@as(usize, 0), c.calls);
+    try chmodPath(c.scratch, 0o700);
+    try c.expectScratchEmpty();
+}
+
+test "sandbox bridge: a record in the store that is its digest's but is not a folder record is refused with the parser's error, and the run directory is removed (defect: a record trusted for being the digest's)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    const garbage = "not a folder record at all";
+    const digest = tstr.digestOf(garbage);
+    const key = tstr.keyOf(digest);
+    try c.ds.store().put_create_only(&key, garbage);
+    const req = c.request(&.{"tools/act"}, &.{ tool, Case.dirIn("data/dir", digest) }, &.{file("out/o")});
+    try t.expectError(error.BadMagic, c.run(req));
+    try t.expectEqual(@as(usize, 0), c.calls);
+    try c.expectScratchEmpty();
+}
+
+fn removeOutDir(c: *Case, spec: sb.Spec, _: std.fs.Dir) anyerror!void {
+    try std.fs.cwd().deleteTree(try std.fs.path.join(c.a(), &.{ spec.dir, "out" }));
+}
+
+fn writeUnreadable(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {
+    _ = c;
+    try out.writeFile(.{ .sub_path = "nofile", .data = "x" });
+    try lockPath(out, "nofile", 0);
+    try out.makeDir("nodir");
+    try lockPath(out, "nodir", 0);
+    try out.makeDir("half");
+    try out.writeFile(.{ .sub_path = "half/bad", .data = "x" });
+    try lockPath(out, "half/bad", 0);
+}
+
+test "sandbox bridge: an output that cannot be read fails the run with the file system's error, whichever part of it, and the run directory is removed (defect: an unreadable output given as an empty one, a directory left behind)" {
+    try notSuperuser();
+    const c = try Case.create();
+    defer c.destroy();
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    c.states = &.{.present};
+    // The command exited 0 and the sandbox found the output present, but it is not there to look at.
+    try t.expectError(error.FileNotFound, c.run(c.request(&.{"tools/act"}, &.{tool}, &.{file("out/absent")})));
+    try c.expectScratchEmpty();
+    // The outputs directory itself is gone.
+    c.make = removeOutDir;
+    try t.expectError(error.FileNotFound, c.run(c.request(&.{"tools/act"}, &.{tool}, &.{file("out/f")})));
+    try c.expectScratchEmpty();
+    // A file nobody can read, a directory nobody can open, and a directory holding such a file.
+    c.make = writeUnreadable;
+    const unreadable = [_]Out{ file("out/nofile"), dir("out/nodir"), dir("out/half") };
+    for (unreadable) |o| {
+        try t.expectError(error.AccessDenied, c.run(c.request(&.{"tools/act"}, &.{tool}, &.{o})));
+        try c.expectScratchEmpty();
+    }
+}

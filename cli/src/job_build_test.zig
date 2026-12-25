@@ -533,3 +533,157 @@ test "job-build: a store directory that does not exist is exit 3 naming it, as o
     try t.expectEqualStrings("", r.out);
     try t.expectEqualStrings("buildrules: job-build: cannot open the store nowhere: FileNotFound\n", r.err);
 }
+
+/// An allocator that fails its `fail_index`th allocation (counting from 0) and never grows a block in place, so that an arena over it asks
+/// it for a new block whenever the block it has is full: the allocation that fails is the one that needs a block, in the same place every
+/// run.
+const Stingy = struct {
+    backing: std.mem.Allocator,
+    fail_index: usize,
+    asked: usize = 0,
+    failed: bool = false,
+
+    fn allocator(s: *Stingy) std.mem.Allocator {
+        return .{ .ptr = s, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const s: *Stingy = @ptrCast(@alignCast(ctx));
+        const index = s.asked;
+        s.asked += 1;
+        if (index == s.fail_index) {
+            s.failed = true;
+            return null;
+        }
+        return s.backing.rawAlloc(len, alignment, ra);
+    }
+
+    fn resize(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) bool {
+        return false;
+    }
+
+    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
+        return null;
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        const s: *Stingy = @ptrCast(@alignCast(ctx));
+        s.backing.rawFree(memory, alignment, ra);
+    }
+};
+
+const Stung = struct { code: u8, failed: bool, out: []const u8, err: []const u8 };
+
+/// The job-build `argv` (without the command's name) over the harness `h`, its allocator `Stingy` failing the `index`th time it is asked,
+/// with the store directory `store` made empty first (a run that failed leaves part of a result in it).
+fn runStingy(h: *kit.Harness, store: []const u8, argv: []const []const u8, index: usize) !Stung {
+    try h.tmp.dir.deleteTree(store[0 .. std.mem.indexOfScalar(u8, store, '/') orelse store.len]);
+    try h.tmp.dir.makePath(store);
+    h.out.clearRetainingCapacity();
+    h.err.clearRetainingCapacity();
+    var s: Stingy = .{ .backing = t.allocator, .fail_index = index };
+    var c = h.ctx;
+    c.a = s.allocator();
+    var counter: Counter = .{};
+    const code = job_build.runWith(&c, argv, main.version, null, counter.clock());
+    return .{ .code = code, .failed = s.failed, .out = h.out.written(), .err = h.err.written() };
+}
+
+test "job-build: memory that runs out at each step of a job ends it with its own message, the store's exit 3 where the store's path cannot be resolved, and a run that did not run out answers as it would (defect: an out-of-memory answered as a success, or by a crash)" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    const home = try h.tmp.dir.realpathAlloc(h.a(), ".");
+    // A store whose path is far longer than the tree's: the arena the job allocates from takes a block for it, and then a third for the
+    // path of the scratch directory joined to it, which is the allocation that is failed second.
+    const tree_len = home.len + "/repo".len;
+    var deep: std.ArrayList(u8) = .empty;
+    while (home.len + 1 + deep.items.len < 5 * tree_len + 600) {
+        if (deep.items.len > 0) try deep.append(h.a(), '/');
+        try deep.appendNTimes(h.a(), 'x', 200);
+    }
+    if (home.len + 1 + deep.items.len > 3800) {
+        std.debug.print("skipped: the scratch directory's path is too long for a store path of the length this test needs\n", .{});
+        return error.SkipZigTest;
+    }
+    // The flags of the job, without the command's name, and the store's path in place of the harness's.
+    const argv = try h.a().dupe([]const u8, (try flags(h.a(), "//p:n", &k.hex, &.{}))[1..]);
+    argv[3] = deep.items;
+
+    const whole = try runStingy(h, deep.items, argv, std.math.maxInt(usize));
+    try t.expect(!whole.failed);
+    try t.expectEqualStrings("", whole.err);
+    try t.expectEqual(@as(u8, 0), whole.code);
+    try t.expect(std.mem.startsWith(u8, whole.out, "built "));
+    const answer = try h.a().dupe(u8, whole.out);
+
+    var said_out_of_memory = false;
+    var index: usize = 0;
+    while (true) : (index += 1) {
+        if (index == 500) return error.SweepDidNotEnd;
+        const r = try runStingy(h, deep.items, argv, index);
+        if (!r.failed) {
+            try t.expectEqual(@as(u8, 0), r.code);
+            try t.expectEqualStrings(answer, r.out);
+            break;
+        }
+        switch (index) {
+            0 => {
+                try t.expectEqual(@as(u8, 1), r.code);
+                try t.expectEqualStrings("buildrules: job-build: cannot resolve the tree repo: OutOfMemory\n", r.err);
+            },
+            1 => {
+                try t.expectEqual(@as(u8, 3), r.code);
+                const says = "buildrules: job-build: cannot open the store {s}: OutOfMemory\n";
+                try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), says, .{deep.items}), r.err);
+            },
+            else => {},
+        }
+        if (r.code == 0) {
+            // An allocation that failed and was answered by another way to the same result is not a wrong answer.
+            try t.expectEqualStrings(answer, r.out);
+        } else {
+            try t.expect(r.err.len > 0);
+            try t.expectEqualStrings("", r.out);
+        }
+        if (std.mem.eql(u8, r.err, "buildrules: job-build: out of memory\n")) said_out_of_memory = true;
+    }
+    try t.expect(said_out_of_memory);
+}
+
+test "job-build: a --dep that memory cannot hold is exit 1, out of memory, and nothing is built (defect: a dependency dropped for want of memory, the target built without it)" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    const argv = (try flags(h.a(), "//p:n", &k.hex, &.{ "--dep", "root//p:x=" ++ zeros }))[1..];
+    const r = try runStingy(h, "store", argv, 0);
+    try t.expect(r.failed);
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("", r.out);
+    try t.expectEqualStrings("buildrules: job-build: out of memory\n", r.err);
+    try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&k.hex})));
+}
+
+test "main: a build, test or run whose local runner cannot be started, for want of memory, is exit 1, naming the verb and the failure (defect: a command that goes on with a runner it does not have)" {
+    const h = try harness();
+    defer h.destroy();
+    const verbs = [_][]const u8{ "build", "test", "run" };
+    for (verbs) |verb| {
+        // The first three allocations of the runner's start: the path of the directory, of the program and the request's id.
+        for (0..3) |index| {
+            var backing = std.heap.ArenaAllocator.init(t.allocator);
+            defer backing.deinit();
+            var fa = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = index });
+            var c = h.ctx;
+            c.a = fa.allocator();
+            h.out.clearRetainingCapacity();
+            h.err.clearRetainingCapacity();
+            const code = main.run(&c, &.{ verb, "//p:n", "--platform", "//cfg:linux", "--store", "store" });
+            try t.expect(fa.has_induced_failure);
+            try t.expectEqual(@as(u8, 1), code);
+            try t.expectEqualStrings("", h.out.written());
+            const says = "buildrules: {s}: cannot start the local runner: OutOfMemory\n";
+            try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), says, .{verb}), h.err.written());
+        }
+    }
+}

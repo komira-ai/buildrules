@@ -118,6 +118,34 @@ test "local_host: an allocation that fails while the store is opened is the open
     try kit.sweepOom(OpenCall{ .dir = h.tmp.dir, .root = try h.tmp.dir.realpathAlloc(h.a(), ".") }, true);
 }
 
+/// What the injected home answers in the sweep below: a copy made in the allocator it is given, as the platform's is.
+fn homeCopy(a: Allocator) Allocator.Error!?[]const u8 {
+    return try a.dupe(u8, Home.value.?);
+}
+
+const DefaultOpenCall = struct {
+    dir: std.fs.Dir,
+    root: []const u8,
+
+    pub fn call(self: DefaultOpenCall, a: Allocator) !bool {
+        var lh = LocalHost.init(a, self.dir, self.root);
+        defer lh.deinit();
+        lh.home = homeCopy;
+        _ = lh.host().open(a, null) catch return false;
+        return true;
+    }
+};
+
+test "local_host: an allocation that fails while the home is read or the default store's path is made is the open's error (defect: an open that goes on with no store path)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    defer Home.value = null;
+    const root = try h.tmp.dir.realpathAlloc(h.a(), ".");
+    Home.value = try std.fs.path.join(h.a(), &.{ root, "home" });
+    try kit.sweepOom(DefaultOpenCall{ .dir = h.tmp.dir, .root = root }, true);
+    try t.expect(h.has("home/.cache/buildrules"));
+}
+
 test "local_host: place writes a file with its parent directories, 0o644 or 0o755, and replaces what is there; nothing is left beside it (defect: an executable output that is not executable, a stale file kept)" {
     const h = try kit.Harness.create();
     defer h.destroy();
@@ -252,6 +280,58 @@ test "local_host: an allocation that fails while a file is placed is its error, 
     try t.expect(!h.has("sweep/f.buildrules-tmp"));
 }
 
+const LinkCall = struct {
+    host: local.Host,
+
+    pub fn call(self: LinkCall, a: Allocator) !bool {
+        self.host.place(a, "sweep/l", .{ .symlink = "target" }) catch return false;
+        return true;
+    }
+};
+
+test "local_host: an allocation that fails while a link is placed is its error, and leaves no temporary link (defect: a link made at the temporary name and left there)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var lh = try hostOf(h);
+    defer lh.deinit();
+    try kit.sweepOom(LinkCall{ .host = lh.host() }, true);
+    var buf: [64]u8 = undefined;
+    try t.expectEqualStrings("target", try h.tmp.dir.readLink("sweep/l", &buf));
+    try t.expect(!h.has("sweep/l.buildrules-tmp"));
+}
+
+/// Skips the test, saying why, when the user is the superuser: the permission bits the test sets do not bind it.
+fn notSuperuser() !void {
+    if (std.posix.geteuid() == 0) {
+        std.debug.print("skipped: the superuser is not held back by the permissions this test leaves on a directory ", .{});
+        return error.SkipZigTest;
+    }
+}
+
+test "local_host: what is in the way of an output and cannot be taken away is the place's error and stays as it was (defect: an output written over what could not be removed)" {
+    try notSuperuser();
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var lh = try hostOf(h);
+    defer lh.deinit();
+    const host = lh.host();
+    try h.put("ro/f", "file");
+    try h.tmp.dir.makePath("ro/d");
+    // Opened for iteration: the mode of a directory is set through a handle that is not a bare path.
+    var ro = try h.tmp.dir.openDir("ro", .{ .iterate = true });
+    defer ro.close();
+    try ro.chmod(0o500);
+    defer ro.chmod(0o755) catch {};
+    // A file where a directory is wanted: it cannot be deleted from a directory that cannot be written.
+    try expectFails(host.place(h.a(), "ro/f", .directory));
+    try t.expectEqualStrings("file", h.read("ro/f"));
+    // A directory where a file is wanted: it cannot be taken away, and the file is not written beside it.
+    try expectFails(host.place(h.a(), "ro/d", file("data")));
+    var d = try h.tmp.dir.openDir("ro/d", .{});
+    d.close();
+    try t.expect(!h.has("ro/d.buildrules-tmp"));
+}
+
 /// `act` (fixture/act.zig, copied to BUILDRULES_TEST_WORK by the BUCK file's `data`) at its absolute path, then `args`: the child every
 /// test below starts, in place of a shell and the system's utilities.
 fn act(a: Allocator, args: []const []const u8) ![]const []const u8 {
@@ -336,6 +416,43 @@ test "local_host: a child that writes more than the host keeps is ended and the 
     try t.expectError(error.StdoutStreamTooLong, host.wait(h.a()));
     try t.expectError(error.NoChildStarted, host.wait(h.a()));
     _ = try host.start(h.a(), try act(h.a(), &.{"hang"}));
+}
+
+test "local_host: a child that was ended and reaped by another is still read to the limit, and its wait is the read's error; the host's end gives its handle up without a second kill (defect: an output limit passed over because the child could not be ended again)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var lh = try hostOf(h);
+    defer lh.deinit();
+    const host = lh.host();
+    lh.max_output = 4;
+    _ = try host.start(h.a(), try act(h.a(), &.{ "echo", "0123456789", "", "0" }));
+    // The child is gone before the host looks at it: ending it again is refused, and that does not hide the output that was too long.
+    _ = std.posix.waitpid(lh.live.items[0].child.id, 0);
+    try t.expectError(error.StdoutStreamTooLong, host.wait(h.a()));
+    try t.expectError(error.NoChildStarted, host.wait(h.a()));
+
+    lh.max_output = 64 << 20;
+    _ = try host.start(h.a(), try act(h.a(), &.{ "echo", "x", "", "0" }));
+    const child = lh.live.items[0].child;
+    _ = std.posix.waitpid(child.id, 0);
+    child.stdout.?.close();
+    child.stderr.?.close();
+    // `deinit` finds no process to end, and goes on to free the child.
+}
+
+test "local_host: a child whose own wait fails is that wait's error, and no child is left in the list (defect: an error of the wait taken as an exit code)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var lh = try hostOf(h);
+    defer lh.deinit();
+    const host = lh.host();
+    _ = try host.start(h.a(), try act(h.a(), &.{ "echo", "x", "", "0" }));
+    const pid = lh.live.items[0].child.id;
+    // The child's record holds an error, which is how `Child.wait` reports one: no other state of a child that ran makes its wait fail.
+    lh.live.items[0].child.term = error.AccessDenied;
+    try t.expectError(error.AccessDenied, host.wait(h.a()));
+    try t.expectError(error.NoChildStarted, host.wait(h.a()));
+    _ = std.posix.waitpid(pid, 0);
 }
 
 const StartCall = struct {
