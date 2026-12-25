@@ -130,6 +130,7 @@ _TESTS = [
     "query_cmd",
     "rust_project",
     "sandbox_bridge",
+    "sandbox_bridge_fail",
     "sources",
     "sync_check",
     "toml",
