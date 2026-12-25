@@ -662,3 +662,66 @@ test "plan: every allocation that fails is out of memory when RULES.toml is miss
     try sweepRules(&.{.{ "RULES.toml", "[cells]\nother = \"other\"\n" }}, "RULES.toml: No cell name for the root path");
     try sweepRules(&.{.{ "RULES.toml", "cells = 3\n" }}, "");
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// A toolchain dependency refused, and a platform whose label no job can read back, each with allocations that fail.
+
+/// The files of package `x`: `exec_defs_bzl` and `exec_build`.
+const exec_files = [_][2][]const u8{
+    .{ "x/defs.bzl", exec_defs_bzl },
+    .{ "x/RULES", exec_build },
+};
+
+/// The repository of most tests and package `x`.
+fn withExec(a: Allocator) ![]const [2][]const u8 {
+    return std.mem.concat(a, [2][]const u8, &.{ &kit.files, &exec_files });
+}
+
+/// The build file of the package `cfg\x`, a directory whose name holds a backslash, which the package path of a label may not hold
+/// (labels' `pathFault`). Its platform `bs` is one the graph configures targets for, as `root//cfg\x:bs#<hash>`: a configuration whose
+/// label, read again, is refused.
+const bs_build =
+    \\platform(name = "bs", constraint_values = ["//cfg:linux_os"])
+    \\
+;
+
+/// The platform `bs` of the package `cfg\x`.
+const bs_platform: labels.Label = .{ .cell = "root", .package = "cfg\\x", .name = "bs" };
+
+test "plan: every allocation that fails is out of memory when an execution dependency is planned and a toolchain dependency is refused (defect: an allocation failure taken for a refusal)" {
+    var ar = arena();
+    defer ar.deinit();
+    const fs = try withExec(ar.allocator());
+    try sweep(fs, false, kit.linux, &.{ kit.target("x", "user"), kit.target("x", "tc_user"), kit.target("p", "a") }, 1);
+}
+
+test "plan: a platform whose label cannot be read back refuses each target configured for it, naming the configuration (defect: a job given a platform label it cannot parse)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const fs = try kit.filesWith(a, "cfg\\x/RULES", bs_build);
+    const patterns = [_]labels.Pattern{ kit.target("p", "a"), kit.target("p", "app") };
+    const p = try planFrom(try made(a, fs, bs_platform, &patterns));
+    const tail = ", which is not the label of a platform";
+    const first = try refusalAt(p, 0);
+    try expectStartsEnds(first, "`root//p:a (root//cfg\\x:bs#", tail);
+    // Another target in the same configuration: the check made once is not made again, and says the same.
+    const second = try refusalAt(p, 1);
+    try expectStartsEnds(second, "`root//p:app (root//cfg\\x:bs#", tail);
+    const cfg = try configuredAs(first);
+    try t.expectEqualStrings(cfg, try configuredAs(second));
+    try t.expect(std.mem.startsWith(u8, cfg, "root//cfg\\x:bs#"));
+    try expectEntries(p, 0);
+    // The same patterns, planned for a platform whose label reads back, are planned: it is the label that is refused.
+    const readable = try planFrom(try made(a, fs, kit.linux, &patterns));
+    try expectNamed(readable, 0, 1);
+    try expectNamed(readable, 1, 1);
+    try expectEntries(readable, 3);
+}
+
+test "plan: every allocation that fails is out of memory when a platform's label cannot be read back (defect: an allocation failure taken for a refusal)" {
+    var ar = arena();
+    defer ar.deinit();
+    const fs = try kit.filesWith(ar.allocator(), "cfg\\x/RULES", bs_build);
+    try sweep(fs, false, bs_platform, &.{ kit.target("p", "a"), kit.target("p", "app") }, 2);
+}

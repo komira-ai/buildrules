@@ -1,7 +1,10 @@
 //! What outputs.zig gives a request beyond the plain default output, and what tested.zig does with the tests a pattern selects: a command
-//! line that hides an output, one that names a sub-target's own, one the renderer refuses, one whose output no record holds, outputs
-//! whose paths start alike; a `test_suite`, a test that names a dependency's output, a test whose dependency failed, a test the runner
-//! refuses, a selection it refuses, and the failures of the store and of the allocator on those paths.
+//! line that hides an output, one that names a sub-target's own, one the renderer refuses, one whose output or hidden input no record
+//! holds, outputs whose paths start alike, a provider with no list of default outputs; a `test_suite`, a test that names a dependency's
+//! output, a test whose dependency failed or was not built, a test the runner refuses, a selection it refuses, and the failures of the
+//! store and of the allocator on those paths: the allocator's in the refusals told, in what the request keeps of the outputs it wrote,
+//! in the refusal of a sub-target the target lacks and of a command line the renderer refuses, and in the arena the request keeps the
+//! tests' view in.
 //!
 //! A test of this file never indexes a result it has not checked: a batch, a target, a test or a placed path that is not there prints what
 //! the request answered and fails the test, so the log says what the runner did.
@@ -16,9 +19,13 @@ const analysis = @import("analysis");
 const eval = @import("starlark_eval");
 const store_mod = @import("store");
 const tr = store_mod.tr_record;
+const ac = store_mod.ac_record;
+const tstr = store_mod.tstr;
 const kit = @import("local_kit_test.zig");
 const plan = @import("plan.zig");
 const outputs = @import("outputs.zig");
+const request = @import("request.zig");
+const tested_mod = @import("tested.zig");
 const t = std.testing;
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -55,11 +62,16 @@ const o_defs =
     \\    go = [DefaultInfo(default_output = out), RunInfo(args = cmd_args(out, "--go"))]
     \\    return [DefaultInfo(default_output = out, sub_targets = {"go": go}), RunInfo(args = cmd_args(out, "--whole"))]
     \\multi = rule(impl = _multi, attrs = {})
+    \\def _longpath(ctx):
+    \\    out = ctx.actions.declare_output(("n" * 200 + "/") * 12 + "out")
+    \\    ctx.actions.run(cmd_args("mk", out.as_output()), category = "mk")
+    \\    return [DefaultInfo(default_output = out), RunInfo(args = cmd_args(out, parent = 50))]
+    \\longpath = rule(impl = _longpath, attrs = {})
     \\
 ;
 
 const o_build =
-    \\load("//o:defs.bzl", "tool", "withextra", "unrenderable", "twin", "multi")
+    \\load("//o:defs.bzl", "tool", "withextra", "unrenderable", "twin", "multi", "longpath")
     \\load("//p:defs.bzl", "lib")
     \\lib(name = "a", src = "a.c")
     \\tool(name = "tool", src = "a.c", dep = ":a")
@@ -67,6 +79,7 @@ const o_build =
     \\unrenderable(name = "unrenderable")
     \\twin(name = "twin")
     \\multi(name = "multi")
+    \\longpath(name = "longpath")
     \\
 ;
 
@@ -384,6 +397,57 @@ test "outputs: an output the command line names that no result record holds is a
     try expectPlaced(s.host, "/a.o", 0);
 }
 
+test "outputs: run refuses a hidden input of the command line that no result record holds, naming it, once it wrote the output the command line names (defect: a hidden input looked for nowhere and taken for written)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const co = try kit.Checkout.memory(a, &files);
+    var m: kit.MemStore = .{ .a = a };
+    const patterns = [_]labels.Pattern{kit.target("o", "withextra")};
+    // The path the hidden output is written at, from a run that wrote it.
+    var hidden: []const u8 = "";
+    {
+        var built_once: kit.Setup = undefined;
+        try built_once.init(a, co, .{ .store = m.store() });
+        defer built_once.deinit();
+        const rq_first = kit.requestOf(.run, &patterns);
+        const bs_first = try kit.buildAll(a, built_once.rn(), &rq_first);
+        _ = try expectStatus(bs_first, 0, 0, .ran);
+        hidden = (try kit.some(kit.Place, kit.placedAt(built_once.host, "/extra"), "the write of the hidden output")).path;
+    }
+    // The record of the target, as a store that lost what it recorded of that output would hold it: the same key, without the output.
+    var edited: usize = 0;
+    for (try keysWith(a, &m, "ns/shared/tr/")) |k| {
+        const record = try tr.decode(a, m.objects.get(k) orelse return error.TestUnexpectedResult);
+        var kept: std.ArrayList(ac.Output) = .empty;
+        for (record.outputs) |o| {
+            if (!std.mem.eql(u8, o.path, hidden)) try kept.append(a, o);
+        }
+        if (kept.items.len == record.outputs.len) continue;
+        var lost = record;
+        lost.outputs = kept.items;
+        const bytes = try tr.encode(a, lost);
+        m.remove(k);
+        try m.store().put_create_only(k, bytes);
+        edited += 1;
+    }
+    try t.expect(edited != 0);
+
+    var s: kit.Setup = undefined;
+    try s.init(a, co, .{ .store = m.store(), .request = "req2" });
+    defer s.deinit();
+    const rq_run = kit.requestOf(.run, &patterns);
+    const bs = try kit.buildAll(a, s.rn(), &rq_run);
+    const x = try expectStatus(bs, 0, 0, .failed);
+    try t.expectEqualStrings("root//o:withextra", x.label);
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "the output `{s}` is in no result record", .{hidden}), x.message);
+    try t.expect(x.run == null);
+    try t.expectEqual(@as(usize, 0), x.outputs.len);
+    // What the command line names was written before the hidden input was looked for; the hidden output was not.
+    try expectPlaced(s.host, "/main", 1);
+    try expectPlaced(s.host, "/extra", 0);
+}
+
 test "outputs: an output whose path starts the path of another is written as itself, and each once (defect: an output found in the record of its namesake with a longer name)" {
     var ar = arena();
     defer ar.deinit();
@@ -466,6 +530,50 @@ test "outputs: a default output that is no artifact is left out, not trusted (de
                 return error.TestUnexpectedResult;
             },
         }
+    }
+    try t.expectEqual(@as(usize, 0), s.host.places.items.len);
+}
+
+/// The reason `got` is a refusal; when it is not one, prints that and fails.
+fn refusalOf(got: outputs.Result) ![]const u8 {
+    switch (got) {
+        .refused => |why| return why,
+        .found => |f| {
+            std.debug.print("expected a refusal, got {d} outputs\n", .{f.outputs.len});
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+test "outputs: a DefaultInfo whose provider has no field for default outputs is refused as one with no list is, and nothing is written (defect: an unchecked optional on a provider with fewer fields than DefaultInfo has)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const co = try kit.Checkout.memory(a, &files);
+    const resolver = try resolverOf(a, co);
+    var s: kit.Setup = undefined;
+    try s.init(a, co, .{});
+    defer s.deinit();
+    var placed: std.StringHashMapUnmanaged(void) = .empty;
+    const env: outputs.Env = .{
+        .a = a,
+        .request = a,
+        .store = s.host.store,
+        .host = s.host.host(),
+        .resolver = resolver,
+        .placed = &placed,
+        .records = &.{},
+    };
+    // A provider the collection finds as DefaultInfo (the same name, the same file), and which has no field at all.
+    const bare = try a.create(analysis.Provider);
+    bare.* = .{ .name = "DefaultInfo", .file = "", .fields = &.{} };
+    const info = try a.create(analysis.Instance);
+    info.* = .{ .provider = bare, .values = &.{} };
+    const providers = [_]*analysis.Instance{info};
+    const c: analysis.Collection = .{ .providers = &providers };
+    for ([_]bool{ false, true }) |want_run| {
+        const got = try outputs.collect(env, &c, &.{}, "root//o:x", want_run);
+        try t.expectEqualStrings("its DefaultInfo has no list of default outputs", try refusalOf(got));
     }
     try t.expectEqual(@as(usize, 0), s.host.places.items.len);
 }
@@ -605,6 +713,43 @@ test "tested: a selection the runner refuses is one refused result under the pat
     // What the pattern built is built: only its selection was refused.
     const one = [_]runner.Batch{got.batch};
     _ = try expectStatus(&one, 0, 0, .ran);
+    try t.expectEqual(@as(usize, 0), countWord(s.sandbox, "pass"));
+    try t.expect(!got.ok());
+}
+
+/// The entry of the plan of `req` whose target is `target`.
+fn entryOf(req: *const request.Req, target: []const u8) !u32 {
+    for (req.plan.entries, 0..) |e, i| {
+        if (std.mem.eql(u8, e.target, target)) {
+            const found: u32 = @intCast(i);
+            return found;
+        }
+    }
+    std.debug.print("the plan holds no target {s}\n", .{target});
+    return error.TestUnexpectedResult;
+}
+
+test "tested: a dependency the request did not build is left out of what the runner is shown, and the test that reads its output is refused for that input (defect: a dependency that was not built shown to the runner as built)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var s: kit.Setup = undefined;
+    try open(a, &s);
+    defer s.deinit();
+    const patterns = [_]labels.Pattern{kit.target("t", "dep_test")};
+    const rq = kit.requestOf(.@"test", &patterns);
+    const req = try begun(a, &s, &rq);
+    const batch = try req.build(a, patterns[0], false);
+    const named = try kit.some([]const plan.Named, req.last, "the targets the pattern named");
+    // The test was built; its dependency, as the request's table has it now, was not.
+    const dep = try entryOf(req, "root//t:lib_a");
+    req.slots[dep] = .{ .failed = "its build failed" };
+    const got = try tested_mod.run(req, a, patterns[0], batch, named);
+    try s.rn().end(a);
+    try expectTests(got, 1);
+    const refused = try testNamed(got, "root//t:dep_test", .refused);
+    try kit.expectContains(refused.message, ": an input of its command: ");
+    try expectEndsWith(refused.message, " is an output of neither this target nor its dependencies' results");
     try t.expectEqual(@as(usize, 0), countWord(s.sandbox, "pass"));
     try t.expect(!got.ok());
 }
@@ -795,4 +940,345 @@ test "tested: every allocation that fails is out of memory or a result that name
     const ok = [_]labels.Pattern{kit.target("t", "ok_test")};
     try runnerAllocationFails(.{ .co = co, .patterns = &ok, .verb = .@"test", .broken = true });
     try resultAllocationFails(.{ .co = co, .patterns = &ok, .verb = .@"test", .broken = true });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Failures of the allocator that a sweep of a whole request reaches only by chance: in the refusals told of an output, in what the request
+// keeps of the outputs it wrote, in the refusal of a sub-target and of a command line, and in the arena that keeps the tests' view.
+
+/// What a request holds of one target it built, as `outputs.collect` is given it: its providers, the result records of it and of what it
+/// depends on, the store they are read from, and the host and the resolver of the request.
+const Held = struct {
+    s: *kit.Setup,
+    providers: *const analysis.Collection,
+    resolver: *const labels.Resolver,
+    records: []const []const ac.Output,
+    store: graph.ObjectStore,
+    label: []const u8,
+
+    /// The environment of a call: what the call makes is made in `a`, and what the request keeps in `kept`.
+    fn env(h: Held, a: Allocator, kept: Allocator, placed: *std.StringHashMapUnmanaged(void)) outputs.Env {
+        return .{
+            .a = a,
+            .request = kept,
+            .store = h.store,
+            .host = h.s.host.host(),
+            .resolver = h.resolver,
+            .placed = placed,
+            .records = h.records,
+        };
+    }
+};
+
+/// Opens the request `rq` on `s`, and gives it.
+fn begun(a: Allocator, s: *kit.Setup, rq: *const runner.Request) !*request.Req {
+    _ = try s.rn().begin(a, rq);
+    return kit.some(*request.Req, s.l.req, "the request");
+}
+
+/// Builds `pattern` in the request `req` of `s`, and gives what the request holds of the first target the pattern named; when it holds
+/// none, prints why and fails.
+fn heldOf(a: Allocator, s: *kit.Setup, req: *request.Req, pattern: labels.Pattern) !Held {
+    _ = try req.build(a, pattern, false);
+    const named = try kit.some([]const plan.Named, req.last, "the targets the pattern named");
+    if (named.len == 0) {
+        std.debug.print("the pattern named no target\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    const done = switch (req.slots[named[0].entry]) {
+        .done => |d| d,
+        else => {
+            std.debug.print("{s} was not built\n", .{named[0].label});
+            return error.TestUnexpectedResult;
+        },
+    };
+    return .{
+        .s = s,
+        .providers = done.providers,
+        .resolver = req.plan.resolver,
+        .records = try req.recordsOf(a, named[0].entry),
+        .store = s.host.store,
+        .label = named[0].label,
+    };
+}
+
+/// Puts bytes that are no folder record in `m` under the key of each directory output of `records`; gives how many directories there are.
+fn damage(m: *kit.MemStore, records: []const []const ac.Output) !usize {
+    var n: usize = 0;
+    for (records) |outs| {
+        for (outs) |o| {
+            switch (o.what) {
+                .directory => |digest| {
+                    const key = tstr.keyOf(digest);
+                    try m.store().put_create_only(&key, "other bytes");
+                    n += 1;
+                },
+                else => {},
+            }
+        }
+    }
+    return n;
+}
+
+/// `outputs.collect` of `h` at the sub-target `sub` (with the command line too when `want_run`), each allocation of what it makes failing
+/// in turn: each failure is out of memory, and the first call that fails none is the refusal `want`. What the call makes is made in memory
+/// that cannot be made larger in place, so that what needs more room than the evaluation has left takes new memory, which can fail.
+fn refusalAllocationFails(h: Held, sub: []const []const u8, want_run: bool, want: []const u8) !void {
+    var index: usize = 0;
+    while (true) : (index += 1) {
+        defer kit.saturateCounters();
+        var scratch = arena();
+        defer scratch.deinit();
+        var fixed: Gate = .{ .backing = scratch.allocator(), .grows = false };
+        var failing = t.FailingAllocator.init(fixed.allocator(), .{ .fail_index = index });
+        var placed: std.StringHashMapUnmanaged(void) = .empty;
+        const env = h.env(failing.allocator(), scratch.allocator(), &placed);
+        const got = outputs.collect(env, h.providers, sub, h.label, want_run) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            try t.expect(failing.has_induced_failure);
+            continue;
+        };
+        try t.expect(!failing.has_induced_failure);
+        try t.expectEqualStrings(want, try refusalOf(got));
+        return;
+    }
+}
+
+/// The same with each allocation of what the request keeps failing in turn: the first call that fails none finds the target with `n`
+/// outputs, each of them kept as written.
+fn placedAllocationFails(h: Held, n: usize) !void {
+    var index: usize = 0;
+    while (true) : (index += 1) {
+        defer kit.saturateCounters();
+        var scratch = arena();
+        defer scratch.deinit();
+        var failing = t.FailingAllocator.init(scratch.allocator(), .{ .fail_index = index });
+        var placed: std.StringHashMapUnmanaged(void) = .empty;
+        const env = h.env(scratch.allocator(), failing.allocator(), &placed);
+        const got = outputs.collect(env, h.providers, &.{}, h.label, false) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            try t.expect(failing.has_induced_failure);
+            continue;
+        };
+        try t.expect(!failing.has_induced_failure);
+        switch (got) {
+            .found => |f| {
+                try t.expectEqual(n, f.outputs.len);
+                try t.expectEqual(n, @as(usize, placed.count()));
+            },
+            .refused => |why| {
+                std.debug.print("expected the target found, it was refused: {s}\n", .{why});
+                return error.TestUnexpectedResult;
+            },
+        }
+        return;
+    }
+}
+
+test "outputs: an allocation that fails while a refusal is told is out of memory, for an output no record holds, one the store lacks and a directory it holds wrong (defect: a refusal told over an allocation that failed)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const co = try kit.Checkout.memory(a, &files);
+    const x_path = try outputOf(a, co, "o", "twin");
+    const d_path = try outputOf(a, co, "p", "dirs");
+    var s: kit.Setup = undefined;
+    try s.init(a, co, .{});
+    defer s.deinit();
+    const patterns = [_]labels.Pattern{ kit.target("o", "twin"), kit.target("p", "dirs") };
+    const rq = kit.requestOf(.build, &patterns);
+    const req = try begun(a, &s, &rq);
+    const twin = try heldOf(a, &s, req, patterns[0]);
+    const dirs = try heldOf(a, &s, req, patterns[1]);
+    // No record holds the output the target names.
+    var unrecorded = twin;
+    unrecorded.records = &.{};
+    try refusalAllocationFails(unrecorded, &.{}, false, try std.fmt.allocPrint(a, "the output `{s}` is in no result record", .{x_path}));
+    // A store that holds none of the bytes the records name.
+    var empty: kit.MemStore = .{ .a = a };
+    var lacking = twin;
+    lacking.store = empty.store();
+    const missing_object = try std.fmt.allocPrint(a, "cannot write `{s}`: the store does not hold it", .{x_path});
+    try refusalAllocationFails(lacking, &.{}, false, missing_object);
+    // A store that holds bytes that are no folder record under the key of the directory the target names.
+    var damaged: kit.MemStore = .{ .a = a };
+    const directories = try damage(&damaged, dirs.records);
+    try t.expect(directories != 0);
+    var wrong = dirs;
+    wrong.store = damaged.store();
+    const bad = "cannot write `{s}`: the store holds a directory record that is not the one its digest names";
+    try refusalAllocationFails(wrong, &.{}, false, try std.fmt.allocPrint(a, bad, .{d_path}));
+}
+
+test "outputs: an allocation of what the request keeps that fails while outputs are written is out of memory, and a call that fails none keeps each output as written (defect: an output taken for written whose path was not kept)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var s: kit.Setup = undefined;
+    try open(a, &s);
+    defer s.deinit();
+    const patterns = [_]labels.Pattern{kit.target("o", "twin")};
+    const rq = kit.requestOf(.build, &patterns);
+    const req = try begun(a, &s, &rq);
+    try placedAllocationFails(try heldOf(a, &s, req, patterns[0]), 2);
+}
+
+/// What a request answers for the sub-target `name` of `target` when the target has the sub-target `go` alone.
+const lacking_sub = "requested sub target named `{s}` of target `{s}` is not available. Available subtargets are: `[\"go\"]`";
+
+test "outputs: a sub-target the target lacks is a failed target that names the sub-target, the target and the names it has, and writes nothing (defect: a missing sub-target taken for the target's own outputs)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var s: kit.Setup = undefined;
+    try open(a, &s);
+    defer s.deinit();
+    const patterns = [_]labels.Pattern{kit.targetSub("o", "multi", &.{"nothing"})};
+    const rq = kit.requestOf(.build, &patterns);
+    const bs = try kit.buildAll(a, s.rn(), &rq);
+    const x = try expectStatus(bs, 0, 0, .failed);
+    try t.expectEqualStrings("root//o:multi[nothing]", x.label);
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, lacking_sub, .{ "nothing", x.label }), x.message);
+    try t.expectEqual(@as(usize, 0), x.outputs.len);
+    try expectPlaced(s.host, "/bin", 0);
+}
+
+test "outputs: every allocation that fails while a sub-target the target lacks is refused is out of memory, and a call that fails none refuses it (defect: an allocation failure taken for the refusal of a sub-target)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var s: kit.Setup = undefined;
+    try open(a, &s);
+    defer s.deinit();
+    const patterns = [_]labels.Pattern{kit.target("o", "multi")};
+    const rq = kit.requestOf(.build, &patterns);
+    const req = try begun(a, &s, &rq);
+    const multi = try heldOf(a, &s, req, patterns[0]);
+    // A name so long that the message naming it needs more memory than the evaluation has left: an allocation the refusal makes fails.
+    const long = try a.alloc(u8, 8 * 1024);
+    @memset(long, 'n');
+    const names = [_][]const u8{long};
+    try refusalAllocationFails(multi, &names, false, try std.fmt.allocPrint(a, lacking_sub, .{ long, multi.label }));
+}
+
+test "outputs: every allocation that fails while a command line is refused is out of memory, and a call that fails none gives the renderer's refusal (defect: an allocation failure taken for the renderer's refusal)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    const co = try kit.Checkout.memory(a, &files);
+    // The path the command line writes is the path of the output, which a build of the target alone gives. It is so long that the message
+    // naming it needs more memory than the evaluation has left, so that an allocation the refusal makes fails.
+    const path = try outputOf(a, co, "o", "longpath");
+    var s: kit.Setup = undefined;
+    try s.init(a, co, .{});
+    defer s.deinit();
+    const patterns = [_]labels.Pattern{kit.target("o", "longpath")};
+    const rq = kit.requestOf(.build, &patterns);
+    const req = try begun(a, &s, &rq);
+    const held = try heldOf(a, &s, req, patterns[0]);
+    try refusalAllocationFails(held, &.{}, true, try std.fmt.allocPrint(a, "Path `{s}` does not have 50 parent(s)", .{path}));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The arena of a request: the room it has left when the tests' view is made.
+
+/// An allocator that serves what its backing allocator does until it is told to refuse, and then serves nothing new, counting what it
+/// refused. An arena over it takes a node from it only when what it holds is full: refusing leaves the arena the room it has. One that
+/// does not `grows` never makes what it served larger in place, so that an arena over it takes a new node whenever it is full.
+const Gate = struct {
+    backing: Allocator,
+    grows: bool = true,
+    refusing: bool = false,
+    refused: usize = 0,
+
+    fn allocator(g: *Gate) Allocator {
+        return .{ .ptr = g, .vtable = &vtable };
+    }
+
+    const vtable: Allocator.VTable = .{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const g: *Gate = @ptrCast(@alignCast(ctx));
+        if (g.refusing) {
+            g.refused += 1;
+            return null;
+        }
+        return g.backing.rawAlloc(len, alignment, ret_addr);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const g: *Gate = @ptrCast(@alignCast(ctx));
+        if (g.refusing or !g.grows) return false;
+        return g.backing.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const g: *Gate = @ptrCast(@alignCast(ctx));
+        if (g.refusing or !g.grows) return null;
+        return g.backing.rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const g: *Gate = @ptrCast(@alignCast(ctx));
+        g.backing.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+/// An arena over `gate` with one node that has exactly `x` bytes free, and `gate` refusing every other: the first allocation that does
+/// not fit in those `x` bytes is the one that runs out of memory.
+fn roomFor(gate: *Gate, x: usize) !std.heap.ArenaAllocator {
+    var made = std.heap.ArenaAllocator.init(gate.allocator());
+    errdefer made.deinit();
+    const ma = made.allocator();
+    // The arena takes one node for this, and has all of it free again.
+    ma.free(try ma.alloc(u8, x + 64));
+    const capacity = made.queryCapacity();
+    try t.expect(capacity >= x);
+    // What is taken from it now leaves `x` bytes.
+    _ = try ma.alloc(u8, capacity - x);
+    gate.refusing = true;
+    return made;
+}
+
+/// The most bytes of room the sweep below gives the arena: the view `tested.run` makes of one test and its dependency takes less.
+const room_max = 3072;
+
+test "tested: every allocation of the request's arena that fails while the tests' view is made is out of memory, for a test with a dependency (defect: an allocation of the view taken for made)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var s: kit.Setup = undefined;
+    try open(a, &s);
+    defer s.deinit();
+    const patterns = [_]labels.Pattern{kit.target("t", "dep_test")};
+    const rq = kit.requestOf(.@"test", &patterns);
+    const req = try begun(a, &s, &rq);
+    const batch = try req.build(a, patterns[0], false);
+    const named = try kit.some([]const plan.Named, req.last, "the targets the pattern named");
+    var x: usize = 0;
+    while (x < room_max) : (x += 1) {
+        defer kit.saturateCounters();
+        var gate: Gate = .{ .backing = t.allocator };
+        var room = try roomFor(&gate, x);
+        defer room.deinit();
+        // The request's arena is this one while the tests are viewed, and is the request's again before anything else is asked of it.
+        const kept = req.arena;
+        req.arena = room;
+        const outcome = tested_mod.run(req, a, patterns[0], batch, named);
+        room = req.arena;
+        req.arena = kept;
+        const got = outcome catch |e| {
+            if (e == error.OutOfMemory and gate.refused != 0) continue;
+            std.debug.print("{d} bytes of room: the call ended in {s}, and the arena refused {d}\n", .{ x, @errorName(e), gate.refused });
+            return error.TestUnexpectedResult;
+        };
+        // A call that ended well asked for no more than the room it had.
+        if (gate.refused != 0) {
+            std.debug.print("{d} bytes of room: the arena refused {d}, and the call ended well\n", .{ x, gate.refused });
+            return error.TestUnexpectedResult;
+        }
+        try expectTests(got, 1);
+        break;
+    }
+    try s.rn().end(a);
 }
