@@ -187,7 +187,6 @@ fn refused(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, 
 fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
-        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -207,7 +206,6 @@ fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *con
 fn argvFailsAtEveryAllocation(argv: []const []const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
-        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
@@ -266,7 +264,6 @@ test "each allocation refused in turn fails the program, and with none refused i
     defer x.tmp.cleanup();
     var i: usize = 0;
     while (true) : (i += 1) {
-        betweenRuns();
         var run_arena = std.heap.ArenaAllocator.init(t.allocator);
         defer run_arena.deinit();
         const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "work{d}", .{i}));
@@ -334,7 +331,6 @@ test "a project staged with no extra file holds its cells and a link to the prel
     const buck2_run = @import("buck2_run.zig");
     var i: usize = 0;
     while (true) : (i += 1) {
-        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -360,11 +356,4 @@ test "a project staged with no extra file holds its cells and a link to the prel
             break;
         } else |_| try t.expect(failing.has_induced_failure);
     }
-}
-
-/// The coverage runner's step between the runs of a sweep (rules/coverage/README.md, `saturateCounters`): its counters are one byte each,
-/// and a block that runs once in each of the many runs must not count round to zero. Nothing under zig's own test runner.
-fn betweenRuns() void {
-    const root = @import("root");
-    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

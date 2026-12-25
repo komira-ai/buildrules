@@ -206,7 +206,6 @@ test "cquery: each byte of a usage error can be the one that fails; the command 
     var err: std.Io.Writer.Allocating = .init(a);
     try t.expectEqual(@as(u8, 2), try kit.runIo(a, &repo, &out.writer, &err.writer, &.{}));
     for (0..err.written().len) |k| {
-        kit.betweenRuns();
         var small = std.Io.Writer.fixed(try a.alloc(u8, k));
         try t.expectEqual(@as(u8, 2), try kit.runIo(a, &repo, &out.writer, &small, &.{}));
     }
@@ -226,7 +225,6 @@ fn expectEveryCapacity(fs: []const [2][]const u8, argv: []const []const u8) !voi
         const total = if (on_out) out.written().len else err.written().len;
         var k: usize = 0;
         while (k < total) : (k += 1) {
-            kit.betweenRuns();
             const buffer = try a.alloc(u8, k);
             var small = std.Io.Writer.fixed(buffer);
             var rest: std.Io.Writer.Allocating = .init(a);
