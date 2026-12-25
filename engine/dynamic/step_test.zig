@@ -127,7 +127,7 @@ test "dynamic_output: the callback must return None, and is called with ctx, the
         \\write in.txt [] -> [{t}/in.txt]: "i"
         \\dynamic 0 f of root//defs.bzl reads [{t}/in.txt] waits [] binds [{t}/out.txt] captures [out]
         \\step 0:
-        \\  write out.txt [] -> [{t}/out.txt]: "[root//:t ({L}), \"AnalysisContext\", [\"cas_artifact\", \"copied_dir\"], {<build artifact in.txt bound to root//:t ({L})>: <build artifact in.txt bound to root//:t ({L})>}, {<build artifact out.txt bound to root//:t ({L})>: <build artifact out.txt declared at root//defs.bzl:6:11-48>}]"
+        \\  write out.txt [] -> [{t}/out.txt]: "[root//:t ({L}), \"AnalysisContext\", [\"artifact_tag\", \"cas_artifact\"], {<build artifact in.txt bound to root//:t ({L})>: <build artifact in.txt bound to root//:t ({L})>}, {<build artifact out.txt bound to root//:t ({L})>: <build artifact out.txt declared at root//defs.bzl:6:11-48>}]"
     );
 }
 
@@ -248,4 +248,20 @@ test "dynamic_output: a projection of an output is refused as a step's output, f
 test "step: the value a step's run calls its function through is written as a dynamic step" {
     var job: u8 = 0;
     try kit.expectWritten(.{ .host = .{ .kind = &dynamic.steps.job_kind, .ptr = &job } }, "<dynamic step>");
+}
+
+test "dynamic_output: a step makes artifact tags of its own through its ctx.actions, as the analysis does" {
+    try kit.expectBody("",
+        \\    out = ctx.actions.declare_output("out.txt")
+        \\    def f(ctx, artifacts, outputs):
+        \\        t = ctx.actions.artifact_tag()
+        \\        u = ctx.actions.artifact_tag()
+        \\        ctx.actions.write(outputs[out].as_output(), "%s %s" % (repr(t), t == u))
+        \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
+    , &.{},
+        \\<build artifact out.txt bound to root//:t ({L})>
+        \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [out]
+        \\step 0:
+        \\  write out.txt [] -> [{t}/out.txt]: "ArtifactTag(...) False"
+    );
 }

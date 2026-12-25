@@ -4,7 +4,10 @@
 //! type annotation `str` for argument `x`` (`for return type` for a return value, and also for an assignment, as upstream writes it).
 //!
 //! The types: `int`, `str`, `bool`, `float`, `None`, `list` and `list[T]`, `dict` and `dict[K, V]`, `tuple`, `tuple[A, B]` and
-//! `tuple[T, ...]`, `A | B` (a union; `T | None` is an optional T), `typing.Any` and `typing.Callable`. A record type and an enum type
+//! `tuple[T, ...]`, `set` and `set[T]`, `range`, `A | B` (a union; `T | None` is an optional T; also a value when the program runs,
+//! `unionValue`), `typing.Any`, `typing.Never` (no value), `typing.Iterable` and `typing.Iterable[T]` (a list, tuple, dict, set or range,
+//! of T), and `typing.Callable` (with or without its parameters and result, `typing.Callable[[A, B], R]`, which are not checked). A record
+//! type and an enum type
 //! that a global names (record.zig, enums.zig) are `Custom` types: a name, an identity and a test of a value. Only these run-time
 //! checks are made: none of starlark-rust's static type checking is (starlark/README.md, "Types").
 
@@ -21,6 +24,8 @@ const Error = interp.Error;
 
 pub const Type = union(enum) {
     any,
+    /// `typing.Never`: no value.
+    never,
     none,
     bool,
     int,
@@ -37,6 +42,10 @@ pub const Type = union(enum) {
     /// `tuple[T, ...]`: a tuple of any length, of T.
     tuple_variadic: *const Type,
     @"union": []const *const Type,
+    /// `set[T]`; the bare `set` is `set[typing.Any]`.
+    set: *const Type,
+    /// `typing.Iterable[T]`; the bare `typing.Iterable` is `typing.Iterable[typing.Any]`.
+    iterable: *const Type,
     custom: *const Custom,
 
     pub const any_type: Type = .any;
@@ -45,6 +54,7 @@ pub const Type = union(enum) {
     pub fn format(t: Type, w: *Writer) Writer.Error!void {
         switch (t) {
             .any => try w.writeAll("typing.Any"),
+            .never => try w.writeAll("typing.Never"),
             .none => try w.writeAll("None"),
             .bool => try w.writeAll("bool"),
             .int => try w.writeAll("int"),
@@ -81,14 +91,26 @@ pub const Type = union(enum) {
                 if (i != 0) try w.writeAll(" | ");
                 try x.format(w);
             },
+            .set => |x| try applied1(w, "set", x),
+            .iterable => |x| try applied1(w, "typing.Iterable", x),
             .custom => |c| try w.writeAll(c.name),
         }
+    }
+
+    /// `name`, or `name[x]` when `x` is not `typing.Any`.
+    fn applied1(w: *Writer, name: []const u8, x: *const Type) Writer.Error!void {
+        try w.writeAll(name);
+        if (x.* == .any) return;
+        try w.writeByte('[');
+        try x.format(w);
+        try w.writeByte(']');
     }
 
     /// Whether `v` is of this type.
     pub fn matches(t: Type, v: Value) bool {
         return switch (t) {
             .any => true,
+            .never => false,
             .none => v == .none,
             .bool => v == .bool,
             .int => v == .int,
@@ -110,6 +132,21 @@ pub const Type = union(enum) {
             .@"union" => |xs| for (xs) |x| {
                 if (x.matches(v)) break true;
             } else false,
+            .set => |x| v == .set and for (v.set.map.keys()) |k| {
+                if (!x.matches(k.value)) break false;
+            } else true,
+            .iterable => |x| switch (v) {
+                .list => |l| all(x, l.items.items),
+                .tuple => |items| all(x, items),
+                .dict => |d| for (d.map.keys()) |k| {
+                    if (!x.matches(k.value)) break false;
+                } else true,
+                .set => |st| for (st.map.keys()) |k| {
+                    if (!x.matches(k.value)) break false;
+                } else true,
+                .range => x.* == .any or x.* == .int,
+                else => false,
+            },
             .custom => |c| c.matches(c.id, v),
         };
     }
@@ -137,6 +174,16 @@ pub const callable: Type = .callable;
 pub const list: Type = .{ .list = &any };
 pub const dict: Type = .{ .dict = .{ &any, &any } };
 pub const tuple: Type = .tuple;
+pub const never: Type = .never;
+pub const set: Type = .{ .set = &any };
+pub const iterable: Type = .{ .iterable = &any };
+/// `range`: a range value, as upstream's `range` is declared `as_type = Range`.
+pub const range: Type = .{ .custom = &range_custom };
+const range_custom: Custom = .{ .name = "range", .id = 0, .matches = isRange };
+
+fn isRange(_: u64, v: Value) bool {
+    return v == .range;
+}
 /// `struct`: a struct (not a namespace such as `typing`), as upstream's `struct` is declared `as_type = Struct`
 /// (starlark-rust/starlark/src/values/types/structs/structs.rs).
 pub const structure: Type = .{ .custom = &struct_custom };
@@ -166,11 +213,11 @@ pub fn compile(ev: *Eval, e: *const Expr) Error!*const Type {
         .index => |x| {
             const base = try compile(ev, x.object);
             const args: []const *Expr = if (x.index.node == .tuple) x.index.node.tuple else &.{x.index};
-            return applied(ev, e, base, args);
+            return applied(ev, e, base, args, x.index.node == .tuple);
         },
         .index2 => |x| {
             const base = try compile(ev, x.object);
-            return applied(ev, e, base, &.{ x.first, x.second });
+            return applied(ev, e, base, &.{ x.first, x.second }, false);
         },
         .tuple => |xs| {
             const members = try ev.arena.alloc(*const Type, xs.len);
@@ -239,6 +286,27 @@ pub fn fromValue(ev: *Eval, v: Value) Error!*const Type {
     return invalid(ev, try value.toStr(ev, v));
 }
 
+/// `a | b` of two values that name types (`int | None`, `Artifact | None`, a record type `| None`), as starlark-rust's `|` on types
+/// makes a union when the program runs: the type value of their union. Null when either names no type, so `|` on other values is
+/// refused as before.
+pub fn unionValue(ev: *Eval, a: Value, b: Value) Error!?Value {
+    if (!namesType(a) or !namesType(b)) return null;
+    return .{ .type = try union2(ev, try fromValue(ev, a), try fromValue(ev, b)) };
+}
+
+/// Whether `fromValue` reads `v` as a type without refusing it: None, a type value, a builtin that is a type, a record or enum type a
+/// global names, or a host value whose kind names a type. A tuple or list of types is not an operand of `|`.
+fn namesType(v: Value) bool {
+    return switch (v) {
+        .none, .type => true,
+        .builtin => |b| b.as_type != null,
+        .record_type => |r| r.name != null,
+        .enum_type => |e| e.name != null,
+        .host => |h| if (h.kind.as_type) |f| f(h.ptr) != null else false,
+        else => false,
+    };
+}
+
 fn custom(ev: *Eval, name: []const u8, id: u64, matches: *const fn (id: u64, v: Value) bool) Error!*const Type {
     const c = try ev.arena.create(Custom);
     c.* = .{ .name = name, .id = id, .matches = matches };
@@ -264,15 +332,26 @@ pub fn appliedValue(ev: *Eval, base: *const Type, index: Value) Error!?*const Ty
             return try new(ev, .{ .dict = .{ try fromValue(ev, index.tuple[0]), try fromValue(ev, index.tuple[1]) } });
         },
         .tuple => return try fromValue(ev, if (index == .tuple) index else Value{ .tuple = &.{index} }),
+        .set => return try new(ev, .{ .set = try fromValue(ev, index) }),
+        .iterable => return try new(ev, .{ .iterable = try fromValue(ev, index) }),
+        // `typing.Callable[[A, B], R]`: its parameters and result are not checked (the module comment).
+        .callable => return &callable,
         else => {},
     }
     return null;
 }
 
-/// `base[args]`: `list[T]`, `dict[K, V]`, `tuple[A, B, ...]` or `tuple[T, ...]`; anything else is refused, named by its text.
-fn applied(ev: *Eval, e: *const Expr, base: *const Type, args: []const *Expr) Error!*const Type {
+/// `base[args]`: `list[T]`, `set[T]`, `typing.Iterable[T]`, `typing.Callable[[A, B], R]`, `dict[K, V]`, `tuple[A, B, ...]` or
+/// `tuple[T, ...]`; `paren`: the index is one tuple in parentheses (`list[(A, B)]`, the only way the parser reads more than two
+/// expressions). Anything else is refused, named by its text.
+fn applied(ev: *Eval, e: *const Expr, base: *const Type, args: []const *Expr, paren: bool) Error!*const Type {
     switch (base.*) {
-        .list => if (args.len == 1) return new(ev, .{ .list = try compile(ev, args[0]) }),
+        // `list[(A, B)]`: the index is one expression, a tuple, so the items are of that tuple type (as `x[a, b, c]` is `x[(a, b, c)]`).
+        .list => if (args.len == 1) return new(ev, .{ .list = try compile(ev, args[0]) }) else if (paren) return new(ev, .{ .list = try compile(ev, e.node.index.index) }),
+        .set => if (args.len == 1) return new(ev, .{ .set = try compile(ev, args[0]) }) else if (paren) return new(ev, .{ .set = try compile(ev, e.node.index.index) }),
+        .iterable => if (args.len == 1) return new(ev, .{ .iterable = try compile(ev, args[0]) }),
+        // `typing.Callable[[A, B], R]`: its parameters and result are not checked (the module comment).
+        .callable => if (args.len == 2) return &callable,
         .dict => if (args.len == 2) return new(ev, .{ .dict = .{ try compile(ev, args[0]), try compile(ev, args[1]) } }),
         .tuple => {
             const last = args[args.len - 1];

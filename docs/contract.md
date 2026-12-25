@@ -454,6 +454,7 @@ limit (section 12.8). It is not `124`, which is a killed compiler deadlock that 
 | `cargo units --graphs D... --shape D --pins F [--overrides F] [--member P...] [--sources D --work D [--third-party D]] [--host T] [--target T] --out F` | `units.json` of one host and target (each `x86_64-unknown-linux-gnu` by default) from the unit graphs in each `D` (one `<member>.<verb>.json` each), exit 1 naming the unit when a graph has a unit for another target: every unit by id (a unit compiled for another triple than `x86_64-unknown-linux-gnu` names it in its body, so its id is another), and under `refused` each unit the rules cannot build, with the reason (`docs/design/cargo-units.md`, sections 3.4 and 3.5); exit 1, naming both lists, when the `--member` entries are not those of Cargo.toml's `members`; with `--sources`, the graphs of `cargo graph`, read in a copy laid out as it lays it out; read by rules only, never committed | nothing |
 | `sync [--check] [--cargo C --rustc R --pins F] [--buck2 B] [--sources D \| --list-sources F]` | section 3 rows marked `sync`; with no tool flags builds `toolchains//:cargo_<v>`, `:sysroot_<v>` (the version of `rust-toolchain.toml`) and `buildrules//rules/rust:pins.bzl` through `buck2`; the generator is part of the program; `--sources` and `--list-sources`: "Sync without the network", section 4 | cargo (nothing with `--list-sources`) |
 | `check [--dir D]` | read-only comparison, below | nothing |
+| `check-load --cell C [--cell-dir D]` | loads every `.bzl` file of the cell `C` of RULES.toml through the build engine and prints one line per file (`ok`, or the error after the place it was raised), then `loaded N/M`, the natives the engine does not implement yet (`docs/prelude-stubs.md`) and the rules the files define; for an external cell, `D` holds its tree, checked against the pin; exit 1 when a file fails to load | nothing |
 | `rust-project develop [--dir D] [--buck2 B] [--inputs I] [--project F]` | builds `//:rust_analyzer_inputs` into an emptied `buck-out/buildrules/ra` (`buck2 build --out`; with `--inputs I`, reads `I` and builds nothing) and writes `rust-project.json` (or `F`), below | `buck2` |
 | `rust-project check [--dir D] [--buck2 B] TARGET` | builds `TARGET` (a member's `:flycheck`) into an emptied `buck-out/buildrules/flycheck` and prints its diagnostics | `buck2` |
 
@@ -524,7 +525,7 @@ diagnostic. Neither verb runs a rustc, cargo or rust-analyzer of the machine.
 | `//ci:rust_default` | `examples/hello` (library welded to its tests, binary run by `run_check`), the p4ws cargo units that build (build scripts, `links`, tests), `examples/zig` on the default zig |
 | `//ci:rust_oldest` | the same Rust targets with `RUST_OLDEST` (`rules/matrix.bzl` `rust_at`: the same sources under a configuration transition that sets the `rust_version` constraint) |
 | `//ci:zig_next` | `examples/zig` on the other pinned zig. The zig rules default to 0.12.0, which is also the oldest pinned; `zig_next` is 0.15.2 |
-| `//ci:isa_v1`, `//ci:isa_v3` | `examples/isa` at the baseline and at x86-64-v3 (`isa_at`): the machine code is audited (section 11) and the test runs on a worker of the level |
+| `//ci:isa_default`, `//ci:isa_v1`, `//ci:isa_v3` | `examples/isa` on the platform with no level (Rust and C at `DEFAULT_X86_64_LEVEL`, section 11), at the baseline and at x86-64-v3 (`isa_at`): the machine code is audited (section 11) and the test runs on a worker of the level |
 | `//ci:matrix` | all of the above |
 
 A test of these examples is a build action that writes a `.passed` marker (welded into its library), so `buck2 build` is the test.
@@ -553,10 +554,25 @@ data only (no Arm worker, no Arm exec platform: a test at an Arm level finds no 
 
 **Target platforms** (`platforms/BUCK`): the `isa_level` constraint setting (values `isa_<id>`, ids like `x86_64_v3`, `armv8_2`) and one platform per
 level, `linux_<id>` (`linux_x86_64_v3`, `linux_armv8_2`): `[linux, <family cpu>, isa_<id>]`, so an x86 level never meets an
-aarch64 cpu. A platform without a level (`linux_x86_64`) passes no flag, and its action keys are what they were before.
-The level reaches the compilers in argv (`rustc_isa_flags()` on units that run on the target; `cxx_toolchains(target_cpu = zig_cpu())`
-for C), and is in the configuration, so a v1 and a v3 build differ in output path and in key.
-A build script and a proc-macro run on the build host: they never get the flags.
+aarch64 cpu.
+
+**The level of a platform without one** is one constant, `rules/isa.bzl` `DEFAULT_X86_64_LEVEL`, now `x86-64-v3` (AVX2, BMI1/BMI2, FMA, MOVBE: every x86-64 worker
+runs it). Every language reads it and takes its spelling from that level's row of `ISA_LEVELS`: rustc (`rustc_isa_flags()`, for a unit of an x86_64 triple), `zig cc`
+(`zig_cpu()`, the default of `cxx_toolchains(target_cpu =)`), the Zig rules (`zig_x86_64_cpu()`: `zig_exe`, `zig_test`, `zig_bootstrap_exe`, `zig_c_library` and
+`zig_shared_library` compile an x86_64 `target` with its `-mcpu`) and Mojo (`MOJO_DEFAULT_CPU`). Raising the level (to `x86-64-v4` once every worker runs AVX-512) is
+the one change of that line; it changes every Rust, Zig, C and Mojo action key of linux x86_64 once. `ci/isa_literal_check.zig` (`//ci:x86_64_level_only_in_isa_bzl`)
+fails when a file of the rules writes an x86-64 level or an x86 CPU flag of its own. What stays at the x86-64 baseline on purpose (`ZIG_X86_64_BASELINE`): what runs
+on machines other than the farm's, which are a native library other people link and the executables a release ships (the `buildrules` command line, its docs
+tools and the pinned `unpack`, each given `x86_64_cpu = ZIG_X86_64_BASELINE`, so a release still runs on any x86-64 machine and `unpack` keeps its pinned bytes), and
+//ci:cpu_check, which must run on a CPU below the level to name what it lacks. A build script and a proc-macro run on the build host and never get the flags, and the
+compile of a Zig test under kcov (`zig_coverage`, which measures lines) passes no `-mcpu`. A compile for an Arm triple gets no x86-64 flag.
+Mojo's CPU is required, not only chosen: `mojo build` without `--target-cpu` compiles for the CPU of the worker that runs it, so a Mojo program or test on a platform
+without a level is given a fixed CPU of the platform's OS and CPU (`rules/mojo/target_cpu.bzl` `mojo_cpu_args()`, from `rules/isa.bzl` `MOJO_DEFAULT_CPU`): the CPU of
+`DEFAULT_X86_64_LEVEL` on linux x86_64, `apple-m1` on macOS arm64, `generic` on linux aarch64, and linux x86_64's on a platform that states neither. It is never empty:
+one action key never holds code built for two different workers' CPUs, and a binary built on a worker with AVX-512 does not stop with SIGILL on one without.
+`ci/mojo_target_cpu.bzl` holds the CPU of every program, test, coverage and bitcode compile on each platform, `ci/isa_default.bzl` the rustc flags, the Zig `-mcpu` and
+the C toolchain's CPU, and the unit rule refuses a Mojo program or test compile that names no CPU (`check_target_cpu`).
+The level reaches the compilers in argv and is in the configuration, so a v1 and a v3 build differ in output path and in key.
 
 **Execution platforms** (`platforms/exec`, `buildrules_execution_platforms(isa_platforms = ...)`): the first is ISA-agnostic
 (the configured property set, `ISA=x86-64`) and takes every compile. One more per x86 level v2..v4, `exec_<id>`, has the same
@@ -579,7 +595,8 @@ reaches, and `ISA=x86-64-v3` is served by v3 and v4 workers.
 instructions when the level is v3 or v4, and none below. A flag that never reached rustc leaves a green, cached, wrong build; this is the
 gate for it. `examples/isa` is the example: `sum` is vectorized with `vpaddd ymm` at v3, and one of its tests executes an AVX2 instruction.
 
-Limits: C compiled by a crate's build script uses the zig default CPU (no ISA flag); only x86-64 runs. Mojo: the x86-64 flags are accepted and change the test binary (section 12); the Arm spellings are data only.
+Limits: C compiled by a crate's build script uses the zig default CPU (no ISA flag); only x86-64 runs. Mojo: the x86-64 flags are accepted and change the test binary (section 12); the Arm spellings are data only. macOS arm64's default, `apple-m1`, is the first Apple silicon generation; it is not run by this repository's CI (no macOS worker runs a pull request).
+A test on a platform without a level (Rust, Zig, C, Mojo) is built for `DEFAULT_X86_64_LEVEL` and runs on any x86-64 worker (no `ISA` property): every x86-64 worker of a farm must run that level, and a farm whose workers do not builds on a platform with a level instead. A Zig test runs in its compile action, on any worker, at a platform's level too.
 
 ## 12. Mojo **[chosen]**
 
@@ -841,7 +858,7 @@ is refused, with no output written. What is pinned: the `.conda` as a whole (its
 `.buckconfig.local` is its own) changes where a download is fetched from and nothing else: the sha256 is still checked.
 
 **Tests and ISA.** `<stem>__bin` is `mopm unit build` of the test unit on the agnostic platform (the ISA flags `--target-cpu x86-64-vN` are in `toolchain.cfg`, so a v3 and a v1
-build are two keys); `<stem>` runs the binary with the compiler's `lib/` on `LD_LIBRARY_PATH` (the binary needs `libKGENCompilerRTShared.so`) and the platform's
+build are two keys; a platform without a level gives the fixed CPU of its OS and CPU, section 11, so no test binary is built for the worker's own CPU); `<stem>` runs the binary with the compiler's `lib/` on `LD_LIBRARY_PATH` (the binary needs `libKGENCompilerRTShared.so`) and the platform's
 `exec_compatible_with`, and checks at analysis that its platform has the level (as section 11). A `.mojoc` carries no ISA flag: libraries are shared by every level.
 It is also a `buck2 test` target (`ExternalRunnerTestInfo`).
 
@@ -1315,11 +1332,12 @@ A Mac that runs Buck2 itself (`[buildrules_re] mode = local` on macOS arm64). Th
 The linux arm64 switch. Linux arm64 tests are disabled until Linux arm64 farm hardware is racked, behind one setting, `[buildrules_re] linux_arm64_enabled` (`true` or `false`; absent = `false`). It is a config key and not a constant so that a repo flips it in its own `.buckconfig.local` and `ci/exec_select.bxl` can hold both states. While it is `false`: the `linux_aarch64` execution platform is not registered even when `linux_aarch64_properties` is set (`rules/platforms.bzl`), and every target of every Mojo package (and its `sync` targets) requires `//platforms:skipped_waiting_on_linux_arm64_hardware` on a linux aarch64 target platform. No platform has that value, so such a target is incompatible: `buck2 build --skip-incompatible-targets` lists it as skipped and builds nothing for it, and a dependency on it is incompatible too. The reason is `skipped: waiting on linux-arm64 hardware`; it is never reported as a pass. Nothing is deleted: with the switch `true` the targets are exactly what they were (no `target_compatible_with` is added, so no action key changes). macOS arm64 is not covered by the switch. To re-enable, add `linux_arm64_enabled = true` under `[buildrules_re]` in `.buckconfig.local` (or the committed `.buckconfig`).
 Local mode is hermetic in what it runs, not in where: the tools of every action are the pinned toolchains' (busybox, zig, rustc, cargo, the Node distribution, ...), downloaded by buck2
 and checked against their sha256, with the same command lines and inputs as on a farm. The machine supplies buck2, its kernel and its CPU. The ISA platforms are registered too and run on the machine's CPU:
-`x86-64-v3` tests need a CPU with AVX2, BMI1/BMI2, FMA and MOVBE (the CI workflow checks `/proc/cpuinfo` first). Action cache keys do not depend on the mode.
+every test, and every tool the build compiles, runs code of `DEFAULT_X86_64_LEVEL` (`x86-64-v3`: a CPU with AVX2, BMI1/BMI2, FMA and MOVBE), so the CI workflow first runs `//ci:cpu_check` on
+`rules/isa.bzl` and `/proc/cpuinfo`, which reads the level from the file and names the flags the CPU lacks. Action cache keys do not depend on the mode.
 
-The public CI (`.github/workflows/ci.yml`) builds `//ci:all` this way on `ubuntu-latest`; a pull request builds the part of it the change can affect (`ci/pr_targets.bzl`: the selector of section 15 over the closure of `//ci:all`, with `//ci:all` whole for the push to `main`, a merge group, and a change it cannot narrow). What a run builds is split into shards (`ci/shards.bzl`: the starlark evaluator, the engine with the runs of Buck2's test data, the graph store, the command line, the rules, and the rest), each a job on a runner of its own, all at once: `//ci:all` is replaced by the targets its groups name, and each target is in the shard of its package's directory, so the shards together build what `//ci:all` builds. One job, `build`, waits for the completeness check and every shard, and is the check a pull request and `release.yml` wait for. `//ci:all` is every target of the tree except the ones `ci/all.bzl` lists with a reason each: the refusal fixtures
+The public CI (`.github/workflows/ci.yml`) builds `//ci:all` this way on `ubuntu-latest`; a pull request builds the part of it the change can affect (`ci/pr_targets.bzl`: the selector of section 15 over the closure of `//ci:all`, with `//ci:all` whole for the push to `main`, a merge group, and a change it cannot narrow). What a run builds is split into shards (`ci/shards.bzl`: the starlark evaluator, the engine with the runs of Buck2's test data, the graph store, the command line, the rules, the tools, and the rest), each a job on a runner of its own, all at once: `//ci:all` is replaced by the targets its groups name, and each target is in the shard of its package's directory, so the shards together build what `//ci:all` builds. One job, `build`, waits for the completeness check, the checks of the command line and every shard, and is the check a pull request and `release.yml` wait for. `//ci:all` is every target of the tree except the ones `ci/all.bzl` lists with a reason each: the refusal fixtures
 (`probe_env`, `probe_tree`, `probe_usr`, and the `:coverage` of `cnative`, `probe_sys` and `base_sys`, which are red by design) and `ci/negative` (a known defect that a wildcard build skips; the completeness check analyses it on the platform it breaks on and fails unless it is red for the reason it carries, `ci/negative.bzl`). In a job of its own, beside the shards, the workflow runs
-`buck2 bxl //ci:completeness.bxl:check`, which fails and names every target of `//...` and `crates//...` that is in the closure of neither `//ci:all` nor `//ci:mojo` and is not excluded, so a new target cannot go unbuilt.
+`buck2 bxl //ci:completeness.bxl:check -- --part without_cli`, which fails and names every target of `//...` and `crates//...` that is in the closure of neither `//ci:all` nor `//ci:mojo` and is not excluded, so a new target cannot go unbuilt; the rows of the check whose build reaches the command line of the commit (`ci/cli_rows.bzl`: its tests take most of two hours to build on a runner) are the part `cli`, which a second job, `cli_checks`, runs beside it (`--part all`, the default, runs both).
 `//ci:all` also builds `//ci:floors`: the Zig tests of each package run again under kcov and with LLVM's block counters, and the Node tests under `jest --coverage`, and each package's lines and branches
 are held to their `coverage_floor.txt` as a minimum (a fall below it fails; above it passes with a hint that the floor may be raised); `rules/coverage/README.md` says what is measured and what is not.
 `//ci:mojo` is not built there: its packages need a package channel for `cnative` (the pinned mopm tarball is the published release, section 12.5); it is fetched

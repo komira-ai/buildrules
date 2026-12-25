@@ -15,6 +15,13 @@ const failing_defs = tf.failing_defs;
 const lambda_defs = tf.lambda_defs;
 const download_defs = tf.download_defs;
 const dynamic_defs = tf.dynamic_defs;
+const nested_defs = tf.nested_defs;
+const endless_defs = tf.endless_defs;
+const failing_step_defs = tf.failing_step_defs;
+const directory_step_defs = tf.directory_step_defs;
+const chained_defs = tf.chained_defs;
+const cycle_step_defs = tf.cycle_step_defs;
+const source_step_files = tf.source_step_files;
 const bare_build = tf.bare_build;
 const link_build = tf.link_build;
 const two_cells_rules = tf.two_cells_rules;
@@ -163,7 +170,7 @@ fn acceptable(c: Case, g: Gave) bool {
 
 /// An allocator over `under` that counts its allocations and refuses each from the `refuse_from`th on, and every resize and remap. With
 /// `stacks`, it appends there (in `stacks_a`) a hash of the call stack of each allocation it makes.
-const Refuser = struct {
+pub const Refuser = struct {
     under: Allocator,
     refuse_from: ?usize = null,
     stacks: ?*std.ArrayList(u64) = null,
@@ -172,7 +179,7 @@ const Refuser = struct {
     refused: bool = false,
     failed: bool = false,
 
-    fn allocator(r: *Refuser) Allocator {
+    pub fn allocator(r: *Refuser) Allocator {
         return .{ .ptr = r, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
     }
 
@@ -279,6 +286,14 @@ fn sweepStoreCalls(c: Case) !void {
 }
 
 const dynamic_files: []const [2][]const u8 = &.{ .{ "p/defs.bzl", dynamic_defs }, .{ "p/RULES", bare_build } };
+const nested_files: []const [2][]const u8 = &.{ .{ "p/defs.bzl", nested_defs }, .{ "p/RULES", bare_build } };
+const endless_files: []const [2][]const u8 = &.{ .{ "p/defs.bzl", endless_defs }, .{ "p/RULES", bare_build } };
+const chained_files: []const [2][]const u8 = &.{ .{ "p/defs.bzl", chained_defs }, .{ "p/RULES", bare_build } };
+const cycle_files: []const [2][]const u8 = &.{ .{ "p/defs.bzl", cycle_step_defs }, .{ "p/RULES", bare_build } };
+
+fn threeRounds(_: *rk.Repo, in: *target_job.Inputs) void {
+    in.max_rounds = 3;
+}
 
 /// The scenarios whose every allocation is refused in turn: each outcome of the job, and each refusal that does not need a command.
 const allocation_cases = [_]Case{
@@ -288,7 +303,15 @@ const allocation_cases = [_]Case{
     .{ .name = "an untrusted hit in the shared namespace", .prep = buildSelf, .who = rk.alice, .want = .hit },
     .{ .name = "a failed command", .tweak = commandsFail, .want = .failed },
     .{ .name = "a broken sandbox", .tweak = sandboxBreaks, .want = .{ .err = error.SandboxFailed } },
-    .{ .name = "a dynamic step", .extra = dynamic_files, .want = .pending },
+    .{ .name = "a dynamic step", .extra = dynamic_files, .want = .built },
+    .{ .name = "a dynamic step whose file the store lost", .extra = dynamic_files, .hide_blobs = true, .want = .pending },
+    .{ .name = "a step a step registers", .extra = nested_files, .want = .built },
+    .{ .name = "a step that waits for a step", .extra = chained_files, .hide_blobs = true, .want = .pending },
+    .{ .name = "a step that waits for its source", .extra = source_step_files, .hide_blobs = true, .want = .pending },
+    .{ .name = "actions that read from each other through a step", .extra = cycle_files, .want = .{ .refused = .input } },
+    .{ .name = "steps past the round cap", .extra = endless_files, .tweak = threeRounds, .want = .{ .refused = .dynamic_rounds } },
+    .{ .name = "a step that fails", .extra = &.{ .{ "p/defs.bzl", failing_step_defs }, .{ "p/RULES", bare_build } }, .want = .{ .refused = .analysis } },
+    .{ .name = "a step that reads a directory", .extra = &.{ .{ "p/defs.bzl", directory_step_defs }, .{ "p/RULES", bare_build } }, .want = .{ .refused = .input } },
     .{ .name = "a result record whose blob was lost", .prep = loseOutput, .want = .built },
     .{ .name = "a result record that was lost", .prep = loseRecord, .want = .built },
     .{ .name = "a key that is not the target's", .right_key = false, .want = .{ .refused = .key_mismatch } },
@@ -317,7 +340,15 @@ const store_cases = [_]Case{
     .{ .name = "an untrusted hit in the shared namespace", .prep = buildSelf, .who = rk.alice, .want = .hit },
     .{ .name = "a failed command", .tweak = commandsFail, .want = .failed },
     .{ .name = "a broken sandbox", .tweak = sandboxBreaks, .want = .{ .err = error.SandboxFailed } },
-    .{ .name = "a dynamic step", .extra = dynamic_files, .want = .pending },
+    .{ .name = "a dynamic step", .extra = dynamic_files, .want = .built },
+    .{ .name = "a dynamic step whose file the store lost", .extra = dynamic_files, .hide_blobs = true, .want = .pending },
+    .{ .name = "a step a step registers", .extra = nested_files, .want = .built },
+    .{ .name = "a step that waits for a step", .extra = chained_files, .hide_blobs = true, .want = .pending },
+    .{ .name = "a step that waits for its source", .extra = source_step_files, .hide_blobs = true, .want = .pending },
+    .{ .name = "actions that read from each other through a step", .extra = cycle_files, .want = .{ .refused = .input } },
+    .{ .name = "steps past the round cap", .extra = endless_files, .tweak = threeRounds, .want = .{ .refused = .dynamic_rounds } },
+    .{ .name = "a step that fails", .extra = &.{ .{ "p/defs.bzl", failing_step_defs }, .{ "p/RULES", bare_build } }, .want = .{ .refused = .analysis } },
+    .{ .name = "a step that reads a directory", .extra = &.{ .{ "p/defs.bzl", directory_step_defs }, .{ "p/RULES", bare_build } }, .want = .{ .refused = .input } },
     .{ .name = "a result record whose blob was lost", .prep = loseOutput, .want = .built },
     .{ .name = "a result record that was lost", .prep = loseRecord, .want = .built },
     .{ .name = "a key that is not the target's", .prep = buildDeps, .target = "//p:app", .right_key = false, .want = .{ .refused = .key_mismatch } },

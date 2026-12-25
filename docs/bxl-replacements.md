@@ -8,11 +8,13 @@ command of the client that builds it instead; none of the scripts replaced here 
 (`tools/guards`) reads Buck2's own JSON of the graph instead, into the engine's query module (`engine/query/json_graph.zig`), and
 evaluates the script's own queries there.
 
-Until a script is deleted, the CI runs it and its replacement side by side on the same commit (`.github/workflows/ci.yml`, the steps after
-"A black-box test runs the candidate a release passes"): the script's output and the program's are compared by
+Until a script is deleted, the CI runs it and its replacement side by side on the same commit (`.github/workflows/ci.yml`, the job
+`cli_checks`, which builds the command line the programs read the graph with, from "A black-box test runs its pinned package when no
+candidate is given" on): the script's output and the program's are compared by
 `query_checks side-by-side`, which fails on any difference that `tools/query_checks/exclusions.txt` does not name with its reason, and
 on a side that printed nothing. An exclusion that no longer occurs fails the step too. The coverage check of `ci/completeness.bxl` has
-steps of its own, in the job that runs that script (after "Every target of the tree is covered"): `guards completeness --old` compares
+steps of its own, in the job that runs the part of that script it belongs to (`completeness`, after "Every target of the tree is
+covered"): `guards completeness --old` compares
 the script's problem lines with the program's, as sets, and fails on any difference `tools/guards/exclusions.tsv` does not accept with
 its reason; the same run on the fixture `ci/guards_fixture` (with `ci/guards_fixture/exclusions.tsv`) also fails unless both give
 exactly the lines of `ci/guards_fixture/problems.txt`, one for each defect the check reports.

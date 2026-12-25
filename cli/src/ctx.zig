@@ -4,6 +4,7 @@
 //! runner; `main` gives the working directory, the real streams and `spawn`.
 
 const std = @import("std");
+const build_cmd = @import("build_cmd");
 
 pub const exit_ok: u8 = 0;
 /// A failed check, a refused input, a command that did not finish.
@@ -33,6 +34,8 @@ pub const Ctx = struct {
     err: *std.Io.Writer,
     runner: Runner = &spawn,
     execer: Execer = &execReal,
+    /// What `build`, `test` and `run` hand their targets to (engine/runner/runner.zig); null: the binary's, which has none yet.
+    builder: ?build_cmd.Runner = null,
 
     pub fn say(self: *Ctx, comptime fmt: []const u8, args: anytype) void {
         self.out.print(fmt ++ "\n", args) catch {};

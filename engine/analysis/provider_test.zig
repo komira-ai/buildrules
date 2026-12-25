@@ -181,6 +181,33 @@ test "provider: an instance equals one of the same provider with equal fields, a
     try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[True, False, False, False, False, True])])");
 }
 
+test "provider: Buck2's type names are globals a type annotation writes: `Provider` any provider instance, the others their host values; called, each is refused (defect: `AnalysisContext` or `Provider` not a global)" {
+    const defs =
+        \\HoldsInfo = provider(fields = {"p": Provider, "c": AnalysisContext, "a": Artifact | None})
+        \\def wrap(ctx: AnalysisContext, x: Provider, out: Artifact | None = None) -> list[Provider]:
+        \\    return [x]
+        \\def made(ctx: AnalysisContext, name: str) -> Artifact:
+        \\    out = ctx.actions.declare_output(name)
+        \\    ctx.actions.run(outputs = [out.as_output()])
+        \\    return out
+        \\
+    ;
+    try expectShows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = None)))", "1");
+    // An artifact is made by an action: `ctx.actions` is the kit's `Acting`, whose `run` binds it.
+    const with_artifact = "storable true: Providers([" ++ default_info ++ ", OutInfo(out=1)])";
+    const held = shows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = made(ctx, \"h\"))))");
+    try kit.expectOutcomeOf(&held, "//pkg:t", with_artifact, true);
+    const passed = shows(defs, "len(wrap(ctx, OutInfo(out = 1), made(ctx, \"o\")))");
+    try kit.expectOutcomeOf(&passed, "//pkg:t", with_artifact, true);
+    try expectShowsRefused(defs, "HoldsInfo(p = 1, c = ctx, a = None)", "Value for parameter `p` mismatches type `Provider`: `1`");
+    try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = 1, a = None)", "Value for parameter `c` mismatches type `AnalysisContext`: `1`");
+    try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = ctx, a = 1)", "Value for parameter `a` mismatches type `Artifact | None`: `1`");
+    // Every type name is refused by the one function, so one call is swept and each name analysed once.
+    const not_callable = "Operation `call` not supported on type `type`";
+    try expectShowsRefused(defs, "AnalysisContext()", not_callable);
+    inline for (@import("typing.zig").type_names) |n| try refusedOnce(defs, n ++ "()", not_callable);
+}
+
 test "provider: a field's type may be any type expression, a tuple type among them" {
     const defs =
         \\PairInfo = provider(fields = {"t": (int, str)})
@@ -238,4 +265,51 @@ test "provider: a named provider type is a provider attrs.dep can require; an un
     defer arena.deinit();
     const got = try kit.outcome(arena.allocator(), &unnamed, "//pkg:t", false);
     try t.expect(std.mem.indexOf(u8, got, "Type of parameter `providers` doesn't match") != null);
+}
+
+const type_defs =
+    \\MyInfo = provider(fields = ["x"])
+    \\OtherInfo = provider(fields = ["y"])
+    \\def pick(a: MyInfo, b: RunInfo | None = None, c: DefaultInfo | None = None) -> MyInfo:
+    \\    return a
+    \\def unnamed():
+    \\    p = provider(fields = [])
+    \\    return isinstance(1, p)
+    \\
+;
+
+test "provider: a provider names the type of its instances in an annotation, a builtin's and one `provider()` made once a global names it (defect: `RunInfo` or `MyInfo` refused as a type)" {
+    const defs = type_defs;
+    try expectShows(defs, "pick(MyInfo(x = 1), RunInfo(), DefaultInfo()).x", "1");
+    try expectShowsRefused(defs, "pick(MyInfo(x = 1), 1)", "Value `1` of type `int` does not match the type annotation `RunInfo | None` for argument `b`");
+    try expectShowsRefused(defs, "pick(1)", "Value `1` of type `int` does not match the type annotation `MyInfo` for argument `a`");
+}
+
+test "provider: isinstance of a provider is whether the value is an instance of it, a builtin's or one `provider()` made" {
+    try expectShows(type_defs, "[isinstance(MyInfo(x = 1), MyInfo), isinstance(OtherInfo(y = 1), MyInfo), isinstance(RunInfo(), RunInfo), isinstance(MyInfo(x = 1), RunInfo), isinstance(RunInfo(), MyInfo), isinstance(1, MyInfo), isinstance(1, RunInfo)]", "[True, False, True, False, False, False, False]");
+}
+
+test "provider: a provider no global names yet names no type" {
+    try expectShowsRefused(type_defs, "unnamed()", "Type `provider(fields={})` is not a valid type annotation");
+}
+
+test "provider: cmd_args, CommandExecutorConfig, ValidationSpec and RequiredTestLocalResource name the type of the values they make (defect: refused as types)" {
+    const defs =
+        \\def takes(c: cmd_args | None = None, e: CommandExecutorConfig | None = None, v: ValidationSpec | None = None, r: RequiredTestLocalResource | None = None):
+        \\    return 1
+        \\
+    ;
+    try expectShows(defs, "takes(cmd_args(\"a\"))", "1");
+    try expectShowsRefused(defs, "takes(c = 1)", "Value `1` of type `int` does not match the type annotation `cmd_args | None` for argument `c`");
+    try refusedOnce(defs, "takes(e = 1)", "Value `1` of type `int` does not match the type annotation `CommandExecutorConfig | None` for argument `e`");
+    try refusedOnce(defs, "takes(v = 1)", "Value `1` of type `int` does not match the type annotation `ValidationSpec | None` for argument `v`");
+    try refusedOnce(defs, "takes(r = 1)", "Value `1` of type `int` does not match the type annotation `RequiredTestLocalResource | None` for argument `r`");
+}
+
+/// `expectShowsRefused`, analysed once: for a refusal whose code a swept one shares.
+fn refusedOnce(comptime defs: []const u8, comptime expr: []const u8, comptime message: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const fs = shows(defs, expr);
+    try t.expectEqualStrings("error: " ++ message, try kit.outcome(arena.allocator(), &fs, "//pkg:t", false));
 }

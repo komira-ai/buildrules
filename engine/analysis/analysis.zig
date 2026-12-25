@@ -7,7 +7,7 @@
 //! - builtin.zig: the builtin providers of Buck2 as provider types, each with Buck2's parameters, fields, types and checks; the
 //!   providers themselves are in build_info.zig (`DefaultInfo`, `RunInfo`, ...), test_info.zig (`ExternalRunnerTestInfo`) and
 //!   config_info.zig (`ConfigurationInfo`, ...);
-//! - typing.zig: the types of their parameters, written as Buck2 writes them;
+//! - typing.zig: the types of their parameters, written as Buck2 writes them, and the names of Buck2's types a type annotation writes;
 //! - cmd_args.zig: `cmd_args`, a command line: its options, methods and refusals, and what it reads and writes;
 //! - collection.zig: the collection of providers an implementation returns, its sub-targets, and a dependency as an implementation
 //!   sees it;
@@ -20,6 +20,7 @@
 //!   `ResolvedStringWithMacros`, the query macros from the result of the query `Inputs.queries` evaluates (context.zig);
 //! - render.zig: a command line made into what an action runs: its argument list, environment, and sorted inputs, outputs and
 //!   hidden inputs;
+//! - tag.zig: artifact tags (`ctx.actions.artifact_tag()`) and the values they tag;
 //! - storable.zig: whether a provider holds only what a store can keep;
 //! - context.zig: `ctx`, where an analysis reads its dependencies' providers (`DepProviders`), and one analysis run (`run`).
 
@@ -39,6 +40,7 @@ pub const outputs = @import("outputs.zig");
 pub const out_path = @import("out_path.zig");
 pub const render = @import("render.zig");
 pub const macros = @import("macros.zig");
+pub const tag = @import("tag.zig");
 
 pub const Provider = provider.Provider;
 pub const Instance = provider.Instance;

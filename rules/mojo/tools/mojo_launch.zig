@@ -17,7 +17,7 @@
 //!     cc_target=x86_64-linux-gnu.2.34
 //!     watchdog_idle_secs=300
 //!     watchdog_sample_secs=30
-//!     build_arg=--target-cpu          (repeatable: placed right after `build`, i.e. the ISA flags of a test)
+//!     build_arg=--target-cpu          (repeatable: placed right after `build`: the CPU of a program or test, then the defines of a test)
 //!     build_arg=x86-64-v3
 //!     link_archive=link_archives/libx.a (repeatable: an archive of the toolchain directory, given as --link-tail=<dir>/<path>, before the link_tail arguments: the archives a native library
 //!                                      brings with it through its deps)

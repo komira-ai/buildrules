@@ -10,6 +10,7 @@
 //! | run.zig | `run`, every argument Buck2 takes (docs/run-arguments.md: what each does) |
 //! | json.zig | the bytes `write_json` writes |
 //! | record.zig | the record of an action, its encoding, and the uniqueness of the names of the actions of one analysis |
+//! | dep_file.zig | a run's dep files read: the inputs the action's key keeps (docs/dep-files.md) |
 //!
 //! Each method is Buck2's (at the commit analysis.zig names): its parameters, its result, its refusals word for word, and the category
 //! and identifier of the action it registers.
@@ -21,6 +22,7 @@ pub const download = @import("download.zig");
 pub const run = @import("run.zig");
 pub const json = @import("json.zig");
 pub const record = @import("record.zig");
+pub const dep_file = @import("dep_file.zig");
 
 pub const Actions = registry.Actions;
 pub const Options = registry.Options;

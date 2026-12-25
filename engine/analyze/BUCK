@@ -10,16 +10,19 @@ engine_module(
         "//engine/dynamic:dynamic",
         "//engine/labels:labels",
         "//engine/rule:rule",
+        "//engine/rules_toml:rules_toml",
         "//engine/tree:tree",
         "//engine/tset:tset",
         "//starlark/eval:starlark_eval",
     ],
     srcs = [
+        "command.zig",
         "driver.zig",
         "limits.zig",
         "validity.zig",
     ],
     test_srcs = [
+        "command_test.zig",
         "driver_test.zig",
         "kit_test.zig",
         "limits_test.zig",
@@ -27,6 +30,5 @@ engine_module(
     ],
     test_deps = [
         "//engine/attrs:attrs",
-        "//engine/rules_toml:rules_toml",
     ],
 )

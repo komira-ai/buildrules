@@ -7,7 +7,7 @@ rules/core        pinned_file (sha256 + size download), run_check
 rules/rust        pins.bzl (the Rust version table: RUST_VERSIONS, RUST_DEFAULT, RUST_OLDEST), toolchain.bzl (one toolchain per version), rust.bzl, cargo.bzl
                   (cargo_workspace, cargo_package), cargo_unit.bzl, test_run.bzl, isa_audit.bzl, rustc_launch.zig, bs_runner.zig, sync.bzl (`buildrules sync` on a farm, and `:sync_patch`, its patch), sync_patch.zig,
                   rust_analyzer.bzl (`:rust_analyzer_inputs`, what `buildrules rust-project develop` downloads for rust-analyzer)
-rules/isa.bzl     ISA_LEVELS: one table of -march flags (rustc, zig cc, Mojo) and the selects that use it; rules/matrix.bzl: CI matrix transitions
+rules/isa.bzl     ISA_LEVELS: one table of -march flags (rustc, zig cc, Mojo) and the selects that use it, and DEFAULT_X86_64_LEVEL, every language's level on a platform with none; rules/matrix.bzl: CI matrix transitions
 rules/zig, rules/gate, rules/kpin, rules/node, rules/pins
                   generic rules; kpin is pins.toml / npm only
 rules/node        node_dist, npm_tarball (one pinned tarball), npm_modules, tsc_*, jest_test, ...; npm.bzl: the front door `npm_package(path = ".")` (docs/contract.md section 13)
@@ -18,7 +18,7 @@ rules/postgres    the Postgres fixture of the Rust tests: pins.bzl (Postgres 17 
                   server for one test run, on a Unix socket in the action's TMPDIR, or /tmp when that is too long)
 rules/coverage    kcov v42 built from source and the coverage path tools, cov_run, cov_summary; branch/: the branch coverage of Mojo tests (cov_branch, the IR classifier, the LLVM pieces)
 rules/affected    the affected-target selector (README.md in it, docs/contract.md section 15): the files of a change -> the targets a pull request check builds; a consumer keeps a thin `affected.bxl`
-cli/              the `buildrules` command line (Zig): init, cargo new/init/adopt, sync, check, npm sync/check, mojo sync/check, rust-project develop/check. The unit-graph generator is part of it
+cli/              the `buildrules` command line (Zig): init, cargo new/init/adopt, sync, check, npm sync/check, mojo sync/check, rust-project develop/check, and build, test and run through a runner (cli/build). The unit-graph generator is part of it
 graphstore/       the graph table library (Zig): the KGTBL001 table format (graphstore/docs/table-format.md), its writer, range-read reader and merge iterator; the manifest, head pointer and reader of a graph in an object store (graphstore/docs/manifest-and-head.md); leveled compaction (graphstore/docs/compaction.md); the reader's and writer's C ABI, graphstore.h and libgraphstore (graphstore/docs/capi.md)
 rules/platforms.bzl   the execution platforms: remote by default (properties come from .buckconfig.local), local on request (`-c buildrules_re.mode=local`, docs/contract.md section 14)
 toolchains/       the `toolchains` cell: rust_toolchains(), cxx_toolchains(), mopm_toolchains(), mojo_toolchains() (the last from mopm's graphs)
@@ -29,7 +29,7 @@ tools/channels    the build half of the release channels (Zig): the .deb, the ap
 tools/deploy      the deploy half (Zig): the signed apt index and its upload, and the pull request that adds the formula to the tap; both do nothing until their settings are made (RELEASING.md)
 packaging/deb     the metadata of the command line's .deb (control fields, copyright, lintian overrides)
 beta/             the files and commands (STEPS) of those hello-world repositories, per language; not built by //ci:all (README.md in it)
-ci/               the CI matrix (`buck2 build //ci:matrix`): examples on the default and oldest Rust, both zigs, ISA v1 and v3, the refusals, examples/crates, examples/gitcrates;
+ci/               the CI matrix (`buck2 build //ci:matrix`): examples on the default and oldest Rust, both zigs, ISA default, v1 and v3, the refusals, examples/crates, examples/gitcrates;
                   `//ci:mojo`: the Mojo examples; ci/negative known defects; `//ci:no_shell`: the lint that keeps shells and busybox out of the rules (ci/no_shell_allow.tsv lists what is left)
 AGENTS.md         the rules every change is written and reviewed against; CLAUDE.md imports it, `//ci:agents_check` holds its shared core to ci/shared_core.md
 docs/             docs/why.md (the argument and the design) and docs/how.md (the manual);

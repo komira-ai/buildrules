@@ -1,0 +1,14 @@
+# The `runner` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
+# floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module(
+    # The events (a target's status, the summary of jobs), labels (a pattern) and RULES.toml values (a config key's value) a runner speaks in.
+    deps = [
+        "//engine/events:events",
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+    ],
+    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) hand their targets to a runner.
+    visibility = ["//cli/build:"],
+)

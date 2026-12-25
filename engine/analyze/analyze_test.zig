@@ -20,6 +20,7 @@ test "analyze: the natives are engine/analysis's with engine/tset's and engine/d
 }
 
 test {
+    _ = @import("command_test.zig");
     _ = @import("driver_test.zig");
     _ = @import("limits_test.zig");
     _ = @import("validity_test.zig");

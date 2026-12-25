@@ -2,4 +2,39 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    # The analysis's providers and command lines a test's command is rendered from, and the evaluator and dialect it is rendered in; the
+    # action records and their inputs, the action key a test key holds; the executor's sandbox and the inputs of the target job, which a
+    # test's are laid out as; the store's records and blobs and the object store they go through; the event log; the tree and cells of
+    # the repository, and RULES.toml, whose `rerun` key a test key holds.
+    deps = [
+        "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/events:events",
+        "//engine/job:job",
+        "//engine/key:key",
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+        "//engine/store:store",
+        "//engine/tree:tree",
+        "//graphstore:buck2_graph",
+        "//starlark/eval:starlark_eval",
+        "//starlark/syntax:starlark_syntax",
+    ],
+    srcs = [
+        "runner.zig",
+        "selection.zig",
+        "spec.zig",
+        "test_record.zig",
+    ],
+    test_srcs = [
+        "kit_test.zig",
+        "runner_events_test.zig",
+        "runner_failures_test.zig",
+        "runner_sweep_test.zig",
+        "runner_test.zig",
+        "selection_test.zig",
+        "spec_test.zig",
+        "test_record_test.zig",
+    ],
+)

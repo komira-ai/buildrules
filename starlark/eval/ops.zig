@@ -196,6 +196,8 @@ pub fn binary(ev: *Eval, op: ast.BinOp, lhs: Value, rhs: Value) Error!Value {
     if (lhs == .set) if (try set_methods.binary(ev, op, lhs.set, rhs)) |v| return v;
     if (lhs == .dict) if (try dict_methods.binary(ev, op, lhs.dict, rhs)) |v| return v;
     if (op == .add) if (try hostAdd(ev, lhs, rhs)) |v| return v;
+    // Two types: their union, a type value (`field(int | None)`).
+    if (op == .bit_or) if (try types.unionValue(ev, lhs, rhs)) |v| return v;
     return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = lhs }, .{ .s = std.mem.trim(u8, op.text(), " ") }, .{ .t = rhs } });
 }
 
@@ -426,6 +428,7 @@ pub fn getIndex(ev: *Eval, object: Value, index: Value) Error!Value {
         .range => |r| return Value.of(r.at(try indexOf(ev, object, index, @intCast(r.len())))),
         .enum_type => |t| return t.values[try indexOf(ev, object, index, t.values.len)],
         .builtin => |b| if (b.as_type) |t| if (try types.appliedValue(ev, t, index)) |a| return .{ .type = a },
+        .type => |t| if (try types.appliedValue(ev, t, index)) |a| return .{ .type = a },
         .dict => |d| return try d.get(ev, index) orelse ev.fail("key {} not in dict", &.{.{ .v = index }}),
         .host => |h| if (h.kind.index) |f| return f(ev, h.ptr, index),
         else => {},

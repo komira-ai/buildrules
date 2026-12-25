@@ -38,10 +38,15 @@ pub const ProviderId = struct {
     }
 };
 
-/// A plugin kind, as the host names it: its name and the file that defines it.
+/// A plugin kind, as the host names it: its name and the file that defines it. Two kinds are the same kind when both are equal (Buck2
+/// interns the pair).
 pub const PluginKind = struct {
     name: []const u8,
     file: []const u8 = "",
+
+    pub fn eql(a: PluginKind, b: PluginKind) bool {
+        return std.mem.eql(u8, a.name, b.name) and std.mem.eql(u8, a.file, b.file);
+    }
 };
 
 /// Which configuration a dependency is built in: the target's own (`attrs.dep`), the execution platform's (`attrs.exec_dep`), or the
@@ -94,9 +99,21 @@ pub const AttrType = union(enum) {
         /// The providers the dependency must give, in the order they were named.
         providers: []const ProviderId = &.{},
         /// The plugin kinds the dependency's plugins are pulled for (`pulls_plugins`), and pulled and pushed for
-        /// (`pulls_and_pushes_plugins`): recorded, not used yet.
+        /// (`pulls_and_pushes_plugins`), in the order given; engine/config reads them through `pulls`.
         pulls_plugins: []const PluginKind = &.{},
         pulls_and_pushes_plugins: []const PluginKind = &.{},
+        /// `pulls_and_pushes_plugins = plugins.All`: the plugins of every kind pulled and pushed, `pulls_plugins` not read (Buck2's
+        /// `PluginKindSet::ALL`).
+        pushes_all: bool = false,
+
+        /// Whether the dependency's plugins of the kind `want` are pulled: null when they are not, false when they are pulled only, true when they
+        /// are pulled and pushed (Buck2's `PluginKindSet::get`; a kind named by both parameters is pushed).
+        pub fn pulls(d: Dep, want: PluginKind) ?bool {
+            if (d.pushes_all) return true;
+            for (d.pulls_and_pushes_plugins) |k| if (k.eql(want)) return true;
+            for (d.pulls_plugins) |k| if (k.eql(want)) return false;
+            return null;
+        }
     };
 
     pub const TransitionDep = struct {

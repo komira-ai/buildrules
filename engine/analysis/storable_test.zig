@@ -205,3 +205,12 @@ test "storable: an artifact is storable while its associated artifacts, each a l
     try t.expect(analysis.storable.storable(x.toValue(), &.{}));
     try t.expect(!analysis.storable.storable(.{ .tuple = &.{x.toValue()} }, &.{}));
 }
+
+test "storable: an artifact is told a promise by its base, not its kind (defect: an artifact that is no promise, its kind at the address of `promise_kind` as an optimised build that merges the two alike kinds gives it, read as a promise)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = analysis.Artifact.fromValue(try analysis.artifact.source(a, .{ .package = .{ .cell = "root", .path = "" }, .path = "x" })).?;
+    const v: eval.value.Value = .{ .host = .{ .kind = &analysis.artifact.promise_kind, .ptr = x } };
+    try t.expect(analysis.storable.storable(v, &.{}));
+}

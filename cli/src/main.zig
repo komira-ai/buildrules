@@ -5,13 +5,16 @@
 
 const std = @import("std");
 const autopin = @import("autopin.zig");
+const build_cmd = @import("build_cmd");
 const cargo_cmd = @import("cargo_cmd.zig");
 const check = @import("check.zig");
+const check_load_cmd = @import("check_load_cmd.zig");
 const graph_cmd = @import("buck2_graph").cmd;
 const query_command = @import("query").command;
 const ctxm = @import("ctx.zig");
 const init = @import("init.zig");
 const job_build = @import("job_build.zig");
+const log_cmd = @import("log_cmd.zig");
 const npm_cmd = @import("npm_cmd.zig");
 const query_cmd = @import("query_cmd.zig");
 const mojo_cmd = @import("mojo_cmd.zig");
@@ -36,7 +39,13 @@ pub const usage_text =
     \\          (buildrules.bzl) and third_party/buildrules; runs the pinned cargo and the generator
     \\  npm     `npm sync [PATH...]` / `npm check [PATH...]`: package.json and package-lock.json to the generated
     \\          table (buildrules.lock.bzl) and glue (buildrules.bzl) of an npm_package; check is offline
+    \\  build   build targets with a runner, in the order given: a line for each, the summary line
+    \\          `Jobs: N (cached: N, ran: N, failed: N)`; --out copies the outputs (no daemon)
+    \\  test    build and run the tests the targets select, a line for each test
+    \\  run     build one target and run its RunInfo with the arguments after --
     \\  check   offline: exit 1 unless the generated files still match cargo's files (and, for Mojo packages, mopm's files)
+    \\  check-load  every .bzl file of a cell (Buck2's prelude, say) loaded through the build engine: one line per file,
+    \\          the count loaded, the natives not implemented yet and the rules the files define
     \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (attrs, targets, edges, edges_rev, files)
     \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers;
     \\          `graph compact`: merge one level of a graph store's tables into the next (for the compaction job, not for people)
@@ -48,6 +57,8 @@ pub const usage_text =
     \\  affected  the targets an edit of paths affects, in dependency waves with their tests, from a graph store
     \\  mojo    `mojo sync` / `mojo check`: mopm's unit graph of each Mojo package to buildrules.mojo.lock.bzl, and the offline gate
     \\  job-build  build one target at a tree into a store, or find its result there (for a runner, not for people)
+    \\  log      the events of a request from a store, its summary line `Jobs: N (cached: N, ran: N, failed: N)`,
+    \\          and with --build-report its build report
     \\  autopin  `autopin compute`: regenerate the pin tables of a Dependabot pull request from its package-lock.json (for CI, not for people)
     \\  rust-project  `rust-project develop`: build what rust-analyzer needs on the farm and write rust-project.json;
     \\          `rust-project check TARGET`: a member's diagnostics as JSON lines, rust-analyzer's check on save
@@ -78,7 +89,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
-        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (isQuery(cmd)) query_command.usage_text else null;
+        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "check-load")) check_load_cmd.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (std.mem.eql(u8, cmd, "log")) log_cmd.usage_text else if (isQuery(cmd)) query_command.usage_text else if (build_cmd.verbOf(cmd)) |v| build_cmd.usageText(v) else null;
         if (text) |t| {
             ctx.say("{s}", .{t});
             return ctxm.exit_ok;
@@ -88,6 +99,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "cargo")) return cargo_cmd.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "sync")) return sync.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "check")) return check.run(ctx, rest);
+    if (std.mem.eql(u8, cmd, "check-load")) return check_load_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "graph")) return graph_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (isQuery(cmd)) return query_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, cmd, rest);
     if (std.mem.eql(u8, cmd, "npm")) return npm_cmd.run(ctx, rest);
@@ -95,7 +107,18 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "autopin")) return autopin.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "rust-project")) return rust_project.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "job-build")) return job_build.run(ctx, rest, version);
+    if (std.mem.eql(u8, cmd, "log")) return log_cmd.run(ctx, rest);
+    if (build_cmd.verbOf(cmd)) |verb| {
+        const io: build_cmd.Io = .{ .arena = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err, .runner = ctx.builder orelse build_cmd.noRunner(), .spawn = .{ .ctx = ctx, .call = spawnFor } };
+        return build_cmd.run(io, verb, rest);
+    }
     return ctx.usage("unknown command {s}\n{s}", .{ cmd, usage_text });
+}
+
+/// `run`'s program, started through the context's seam (its `runner`), which tests give a fake.
+fn spawnFor(p: *anyopaque, argv: []const []const u8) anyerror!u8 {
+    const ctx: *Ctx = @ptrCast(@alignCast(p));
+    return ctx.runner(ctx, argv);
 }
 
 pub fn main() !void {

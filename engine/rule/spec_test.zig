@@ -39,7 +39,7 @@ test "rule: an argument of the wrong type is refused with starlark-rust's text, 
     try refused("r = rule(impl = len, attrs = {}, is_configuration_rule = \"x\")\n", load_r, "Type of parameter `is_configuration_rule` doesn't match, expected `bool`, actual `string (repr: \"x\")`");
     try refused("r = rule(impl = len, attrs = {}, is_toolchain_rule = None)\n", load_r, "Type of parameter `is_toolchain_rule` doesn't match, expected `bool`, actual `NoneType (repr: None)`");
     try refused("r = rule(impl = len, attrs = {}, uses_plugins = 1)\n", load_r, "Type of parameter `uses_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...]`, actual `int (repr: 1)`");
-    // No plugin kind exists yet: any item of the list is not one.
+    // An item that is not a plugin kind refuses the list.
     try refused("r = rule(impl = len, attrs = {}, uses_plugins = [1])\n", load_r, "Type of parameter `uses_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...]`, actual `list (repr: [1])`");
     try refused("r = rule(impl = len, attrs = {}, cfg = 1)\n", load_r, "cfg parameter is not a transition object: 1");
     // No provider exists yet: any item of `providers` is not one.

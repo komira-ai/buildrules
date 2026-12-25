@@ -19,8 +19,10 @@ ENGINE_MODULES = [
     "dynamic",
     "anon",
     "analyze",
+    "check_load",
     "key",
     "store",
+    "events",
     "job",
     "sandbox",
     "fetch",
@@ -28,5 +30,6 @@ ENGINE_MODULES = [
     "query",
     "cquery",
     "graph_use",
+    "runner",
     "client",
 ]

@@ -3,7 +3,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # Each target is green only if the rule refused as stated; make the rule fall back to a default and it stops existing (analysis fails).
 load("//rules/mojo:defs.bzl", "check_natives_used", "check_provided_native", "graph_path_in_package", "member_label", "native_wiring")
 load("//rules/mojo:versions.bzl", "check_toolchain_file_present", "check_toolchain_file_recorded")
-load("//rules/mojo:unit.bzl", "check_closure_ids", "check_closure_known", "cov_link_natives")
+load("//rules/mojo:unit.bzl", "check_closure_ids", "check_closure_known", "check_target_cpu", "cov_link_natives")
 load("//rules/rust:refusal.bzl", "accepts", "recording", "refusal_test", "refuses")
 load(":generated.bzl", "generated_member_below_the_package_is_named_by_its_manifest_directory", "generated_sibling_is_named_by_its_manifest_directory", "longest_manifest_directory_wins", "manifest_directories_are_those_of_the_recorded_manifests", "src_name_is_read_before_the_manifests")
 load(":natives.bzl", "BUILT", "BUILT_UNIT", "PREBUILT", "UNIT", "USER", "built_natives_are_the_targets_of_their_units", "native_includes_are_below_the_package_in_both_bases", "native_includes_default_to_the_header_directories_below_the_package", "native_units_are_told_by_their_id", "own_natives", "reversed_graph_is_reversed", "wiring_is_as_the_graph_says")
@@ -16,6 +16,7 @@ load(":sync.bzl", "packages_are_normalized", "stage_holds_the_workspaces_and_the
 load(":subdirs.bzl", "LINUX_64", "LINUX_AARCH64", "OSX_ARM64", "a_table_with_graphs_per_subdir_is_read_as_it_is", "a_table_with_graphs_per_subdir_refuses_the_platforms_it_has_none_for", "a_table_with_the_linux_64_graph_alone_is_refused_on_arm_only", "a_table_without_graphs_per_subdir_has_the_linux_64_graph_alone", "every_vocabulary_of_a_subdir_chooses_its_value", "graph_with_a_unit_more", "graph_with_other_dependencies", "same_units_in_every_graph", "the_graph_of_a_single_subdir_gives_the_value_itself", "toolchain_rows_are_told_by_their_key")
 load("//rules/mojo:subdirs.bzl", "table_graphs")
 load(":versions.bzl", "a_table_of_mojo_1_3_0_is_read_and_checked", "the_lld_of_mojo_1_3_0_takes_its_llvm_libraries", "a_table_of_three_versions_is_read_and_checked", "a_table_without_mojos_has_its_default_alone", "a_version_holding_the_graph_of_another", "a_version_no_platform_can_ask_for", "a_version_whose_closure_is_not_its_graphs", "a_version_with_a_unit_more", "a_version_with_other_dependencies", "a_version_with_other_subdirs", "a_version_with_other_system_libs", "edited_default", "mojos_without_the_default", "one_version_leaves_every_attribute_a_plain_value", "platforms_of_the_versions_of_a_table_are_accepted", "refusal_of_a_version", "slots_are_the_id_without_the_versions")
+load(":target_cpu.bzl", "defaults_are_the_rows_they_stand_for")
 load(":test_data_targets.bzl", "test_data_targets")
 load(":names.bzl", "a_bare_package_name_in_format_six_is_refused", "a_native_unit_not_named_for_its_package_is_refused", "a_slice_of_a_graph_of_format_five_is_as_it_was", "a_slice_of_a_graph_of_format_six_says_six_and_keeps_the_import_names", "a_unit_of_format_six_without_import_is_refused", "an_import_in_a_graph_older_than_six_is_refused", "an_import_that_is_not_the_name_of_the_package_is_refused", "import_names_are_the_name_after_the_namespace", "mopm_graph_of_format_six_says_the_import_names_mopm_prints", "the_archive_of_a_registry_package_of_format_six_is_named_by_its_import", "the_conda_name_of_a_full_name_spells_the_namespace_with_a_dot", "the_member_of_a_rooted_graph_of_format_six_is_named_by_its_import")
 load(":link.bzl", "a_graph_of_format_five_with_link_and_a_provided_native_is_accepted", "a_graph_of_format_four_with_a_provided_native_and_no_link_is_accepted", "a_graph_of_format_three_without_either_key_is_accepted", "a_link_in_a_graph_older_than_five_is_refused", "a_link_name_outside_the_list_is_refused", "a_link_name_twice_is_refused", "a_link_on_a_native_unit_is_refused", "a_provided_native_in_a_graph_older_than_four_is_refused", "a_provided_that_is_not_a_bool_is_refused", "a_provided_unit_that_is_not_native_is_refused", "a_subdir_that_provides_another_unit_is_refused", "a_subdir_whose_unit_links_other_libraries_is_refused", "a_unit_link_is_what_the_graph_says_and_none_is_empty", "an_empty_link_in_an_old_graph_is_the_same_as_none", "subdirs_with_one_link_are_accepted")
@@ -943,3 +944,31 @@ accepts(name = "slice_of_a_graph_of_format_5_is_as_it_was", check = a_slice_of_a
 accepts(name = "archive_of_a_registry_package_of_format_6_is_named_by_its_import", check = the_archive_of_a_registry_package_of_format_six_is_named_by_its_import, args = [])
 
 accepts(name = "conda_name_of_a_full_name_spells_the_namespace_with_a_dot", check = the_conda_name_of_a_full_name_spells_the_namespace_with_a_dot, args = [])
+
+# A program or a test compile names the CPU it is built for, once (rules/mojo/unit.bzl, `check_target_cpu`): without it `mojo build` compiles for the CPU of the
+# worker that runs it. A library names none.
+_CPU_REFUSED = "must name its CPU once, as `--target-cpu <cpu>`"
+
+accepts(name = "test_compile_naming_its_cpu_is_accepted", check = check_target_cpu, args = ["t", "test", ["--target-cpu", "x86-64-v3", "-D", "GREETING=hi"]])
+
+accepts(name = "bitcode_compile_naming_its_cpu_is_accepted", check = check_target_cpu, args = ["t", "test", ["--target-cpu", "x86-64-v3", "--emit", "llvm-bitcode", "--debug-level", "line-tables"]])
+
+accepts(name = "program_compile_naming_an_arm_cpu_and_its_features_is_accepted", check = check_target_cpu, args = ["t", "bin", ["--target-cpu", "generic", "--target-features", "+v8.2a"]])
+
+accepts(name = "library_compile_naming_no_cpu_is_accepted", check = check_target_cpu, args = ["t", "lib", []])
+
+refuses(name = "test_compile_naming_no_cpu_is_refused", check = check_target_cpu, args = ["t", "test", []], contains = ["t: a test compile " + _CPU_REFUSED, "is given []", "the CPU of the worker", "rules/mojo/target_cpu.bzl, `mojo_cpu_args`"])
+
+refuses(name = "program_compile_given_only_defines_is_refused", check = check_target_cpu, args = ["t", "bin", ["-D", "X=1"]], contains = ["t: a bin compile " + _CPU_REFUSED, "[\"-D\", \"X=1\"]"])
+
+refuses(name = "cpu_flag_without_a_value_is_refused", check = check_target_cpu, args = ["t", "test", ["--target-cpu"]], contains = [_CPU_REFUSED])
+
+refuses(name = "cpu_flag_followed_by_another_flag_is_refused", check = check_target_cpu, args = ["t", "test", ["--target-cpu", "-D", "X=1"]], contains = [_CPU_REFUSED])
+
+refuses(name = "native_cpu_is_refused", check = check_target_cpu, args = ["t", "test", ["--target-cpu", "native"]], contains = [_CPU_REFUSED, "is given [\"--target-cpu\", \"native\"]"])
+
+refuses(name = "cpu_named_twice_is_refused", check = check_target_cpu, args = ["t", "test", ["--target-cpu", "x86-64", "--target-cpu", "x86-64-v3"]], contains = [_CPU_REFUSED])
+
+refuses(name = "library_compile_naming_a_cpu_is_refused", check = check_target_cpu, args = ["t", "lib", ["--target-cpu", "x86-64-v3"]], contains = ["t: a library is given", "a `.mojoc` holds no machine code"])
+
+accepts(name = "mojo_default_cpus_are_the_rows_they_stand_for", check = defaults_are_the_rows_they_stand_for, args = [])

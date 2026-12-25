@@ -23,7 +23,10 @@ unpacked_archive(
     archive = ":buck2.tar.gz",
     sha256 = _SHA256,
     size_bytes = _SIZE,
-    visibility = ["//engine/tree:"],
+    visibility = [
+        "//engine/check_load:",
+        "//engine/tree:",
+    ],
 )
 
 engine_module(
@@ -45,4 +48,6 @@ engine_module(
         "RULES.toml": "//:RULES.toml",
         "buck2": ":buck2",
     },
+    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) read the config keys RULES.toml declares.
+    visibility = ["//cli/build:"],
 )
