@@ -156,8 +156,24 @@ fn keyWith(h: *kit.Harness, target: []const u8, deps: []const Keyed) !Keyed {
     for (deps) |d| try table.keep(d.label, d.providers);
     table.base.providers = table.providers();
     var failure: job.target_job.Failure = .{};
-    const k = try job.target_job.finalKey(h.a(), table.base, &failure);
-    return .{ .label = k.key.label, .hex = std.fmt.bytesToHex(k.key.digest, .lower), .digest = k.key.digest, .providers = k.key.providers };
+    const k = switch (try job.target_job.finalKey(h.a(), table.base, &failure)) {
+        .key => |x| x,
+        .refused => |r| {
+            std.debug.print("the key of `{s}` was refused: {s}\n", .{ target, r.message });
+            return error.TestUnexpectedResult;
+        },
+    };
+    return .{ .label = k.label, .hex = std.fmt.bytesToHex(k.digest, .lower), .digest = k.digest, .providers = k.providers };
+}
+
+/// Builds `k` (as `keyOf` gave it) with a job, as a caller builds a dependency before it keys what depends on it: the key of a target
+/// reads the result record of each dependency.
+fn buildDep(h: *kit.Harness, target: []const u8, k: Keyed) !void {
+    const built = h.run(try flags(h.a(), target, &k.hex, &.{}));
+    if (built.code != 0) {
+        std.debug.print("the job of the dependency `{s}` exited {d}: {s}\n", .{ target, built.code, built.err });
+        return error.TestUnexpectedResult;
+    }
 }
 
 /// The flags of a job of `target` with the key `hex`, then `more`.
@@ -278,19 +294,19 @@ test "job-build: a target the tree does not have is refused, exit 1, naming it" 
     try t.expect(kit.contains(missing.err, "Unknown target `nope` from package `root//p`."));
 }
 
-test "job-build: a target with a dependency is built, its dependency's providers read by analysing the dependency, which no job built (defect: a dependency refused for want of a stored providers reader)" {
+test "job-build: a target with a dependency is built, its dependency's providers read by analysing the dependency, as a job holds no table of them (defect: a dependency refused for want of a stored providers reader)" {
     const h = try harness();
     defer h.destroy();
     const n = try keyOf(h, "//p:n");
+    try buildDep(h, "//p:n", n);
     const u = try keyWith(h, "//p:u", &.{n});
     const dep = try std.fmt.allocPrint(h.a(), "{s}={s}", .{ n.label, &n.hex });
     const built = h.run(try flags(h.a(), "//p:u", &u.hex, &.{ "--dep", dep }));
     try t.expectEqualStrings("", built.err);
     try t.expectEqual(@as(u8, 0), built.code);
+    // Only the dependent's one write ran: the dependency was found, not built again.
     try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 1\n"));
-    // The dependency was not built: only the dependent's record is in the store.
     try t.expect(h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&u.hex})));
-    try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&n.hex})));
     // The second job finds the record.
     const hit = h.run(try flags(h.a(), "//p:u", &u.hex, &.{ "--dep", dep }));
     try t.expect(std.mem.startsWith(u8, hit.out, "hit "));
@@ -300,12 +316,17 @@ test "job-build: a dependency whose key is not the one given cannot be read and 
     const h = try harness();
     defer h.destroy();
     const n = try keyOf(h, "//p:n");
-    // The key of the dependent as a caller that believed the dependency's key was all zeros made it.
-    var wrong = n;
-    wrong.digest = [_]u8{0} ** 32;
-    @memcpy(&wrong.hex, zeros[0..64]);
-    const u = try keyWith(h, "//p:u", &.{wrong});
-    const dep = try std.fmt.allocPrint(h.a(), "{s}={s}", .{ n.label, zeros });
+    try buildDep(h, "//p:n", n);
+    // The dependent keyed as a caller that held the dependency's providers keyed it; then `n`'s rule changes, so its analysis no longer
+    // makes the key its record is under, the key the job is given.
+    const u = try keyWith(h, "//p:u", &.{n});
+    const changed = try std.mem.replaceOwned(u8, h.a(), defs_bzl, "\"note \"", "\"changed note \"");
+    if (std.mem.eql(u8, changed, defs_bzl)) {
+        std.debug.print("defs_bzl no longer holds the text of `note` this test changes\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    try h.put("repo/p/defs.bzl", changed);
+    const dep = try std.fmt.allocPrint(h.a(), "{s}={s}", .{ n.label, &n.hex });
     const r = h.run(try flags(h.a(), "//p:u", &u.hex, &.{ "--dep", dep }));
     try t.expectEqual(@as(u8, 1), r.code);
     try t.expect(kit.contains(r.err, try std.fmt.allocPrint(h.a(), ": the stored providers of its dependency `{s}` cannot be read back\n", .{n.label})));
