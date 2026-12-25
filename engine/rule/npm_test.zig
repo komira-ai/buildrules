@@ -1,7 +1,9 @@
 //! `npm_lock(path)` (npm.zig): the package-lock.json of a package read at load time through the package's recording of the tree
 //! (docs/design/npm-from-package-lock.md, sections 3 and 10, step 5). Its read is in the package's validity set, so an edit of the lockfile
 //! marks the package for evaluation again; a refusal of engine/npm_lock fails the load with the entry's message; the entries are plain
-//! values, a registry package's with the URL of its tarball at the registry RULES.toml names.
+//! values, a registry package's with the URL of its tarball at the registry RULES.toml names. `npm_script(path, script)`: the commands of a
+//! script of package.json, with its `pre` and `post` scripts, read without a shell at load time through the same recording (section 4); a
+//! script that needs a shell fails the load with its message.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -261,4 +263,63 @@ test "npm_lock: a look for npm-shrinkwrap.json that fails other than by its abse
     var failure: rule.package.Failure = .{};
     try t.expectError(error.PackageFailed, rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = broken.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure));
     try t.expectEqualStrings("npm_lock: cannot look for npm-shrinkwrap.json beside `package-lock.json`: cannot stat `pkg/npm-shrinkwrap.json`: AccessDenied", failure.message);
+}
+
+// ---- npm_script ------------------------------------------------------------------------------------------------------------------------
+
+/// A package.json with a `pretest`, a `test` of two commands and a `posttest`.
+const scripts_json =
+    \\{"name": "fixture", "scripts": {"posttest": "node report.js", "test": "A=1 B='x y' jest --ci && node check.js", "pretest": "tsc"}}
+;
+
+test "npm_script: the commands of a script are plain values, its pre script before it and its post script after it" {
+    try refused("fail(repr(npm_script(\"package.json\", \"test\")))\n", &.{.{ "pkg/package.json", scripts_json }}, "fail: [" ++
+        "struct(script=\"pretest\", env={}, argv=[\"tsc\"]), " ++
+        "struct(script=\"test\", env={\"A\": \"1\", \"B\": \"x y\"}, argv=[\"jest\", \"--ci\"]), " ++
+        "struct(script=\"test\", env={}, argv=[\"node\", \"check.js\"]), " ++
+        "struct(script=\"posttest\", env={}, argv=[\"node\", \"report.js\"])" ++
+        "]");
+    // Named, through native, and from a package.json in a subdirectory of the package.
+    try refused("fail(repr([c.argv for c in native.npm_script(path = \"web/package.json\", script = \"posttest\")]))\n", &.{.{ "pkg/web/package.json", scripts_json }}, "fail: [[\"node\", \"report.js\"]]");
+}
+
+test "npm_script: the read of package.json is in the package's recording, so an edit of it marks the package for evaluation again" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const build = "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"x\", out = \" \".join([c.script for c in npm_script(\"package.json\", \"test\")]))\n";
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", build },
+    };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    try repo.mem.addFile("pkg/package.json", scripts_json);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    try t.expectEqualStrings("pretest test test posttest", p.node("x").?.get("out").?.string);
+    try t.expect(recorded(p.validity, .read, "pkg/package.json", .{ .digest = tree.sha256(scripts_json) }));
+    try t.expect(try rule.holds(a, p.validity, repo.mem.tree()));
+    var edited = try kit.Repo.init(a, &fs, kit.rules_src);
+    try edited.mem.addFile("pkg/package.json", scripts_json ++ "\n");
+    try t.expect(!try rule.holds(a, p.validity, edited.mem.tree()));
+    // package.json removed does not hold either.
+    var removed = try kit.Repo.init(a, &fs, kit.rules_src);
+    try t.expect(!try rule.holds(a, p.validity, removed.mem.tree()));
+}
+
+test "npm_script: a script that needs a shell fails the load with its message, and so do a missing script and a package.json that is not one" {
+    const build = "npm_script(\"package.json\", \"test\")\n";
+    try refused(build, &.{.{ "pkg/package.json", "{\"scripts\": {\"pretest\": \"tsc\", \"test\": \"jest | tee log\"}}" }}, "the script \"jest | tee log\" cannot be run without a shell: a pipe at byte 5");
+    try refused(build, &.{.{ "pkg/package.json", "{\"scripts\": {\"test\": \"npm run lint\"}}" }}, "the script \"npm run lint\" cannot be run without a shell: `npm run lint` (give the script \"lint\" a target of its own) at byte 0");
+    try refused(build, &.{.{ "pkg/package.json", "{\"scripts\": {\"build\": \"tsc\"}}" }}, "package.json has no script \"test\"");
+    try refused(build, &.{.{ "pkg/package.json", "[]" }}, "package.json is not a JSON object");
+    try refused(build, &.{}, "npm_script: cannot read `package.json`: `pkg/package.json` does not exist in the tree");
+}
+
+test "npm_script: its arguments are two strings, and it is a build file's only" {
+    try refused("npm_script(\"package.json\")\n", &.{}, "npm_script: missing argument for script");
+    try refused("npm_script(1, \"test\")\n", &.{}, "Type of parameter `path` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try refused("npm_script(\"package.json\", None)\n", &.{}, "Type of parameter `script` doesn't match, expected `str`, actual `NoneType (repr: None)`");
+    try refused("load(\"//rules:b.bzl\", \"b\")\n", &.{.{ "rules/b.bzl", "npm_script(\"package.json\", \"test\")\nb = 1\n" }}, "`npm_script()` can only be called from a build file context; current file context is Bzl");
 }
