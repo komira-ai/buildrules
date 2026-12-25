@@ -11,7 +11,8 @@
 # names a shared rule file, the list of //ci:all, a file no target owns, or no file at all.
 #
 # Four jobs, each on a runner of its own. `completeness` runs the completeness check and the checks that read the graph without building the set,
-# then builds the command line and the sync patch from a repository that has buildrules as an external cell (tests/external_cell), most of its time.
+# then builds the command line and the sync patch from a repository that has buildrules as an external cell (tests/external_cell); that build is
+# most of the job's time.
 # `cli_checks` runs the rows of the completeness check that build the command line of this commit and the side-by-side check that runs it: the
 # command line waits for the tests of every engine module, one module's after another, most of two hours on a runner, so those have a job of their
 # own and the rest of the check does not wait for them (ci/cli_rows.bzl).
@@ -39,8 +40,10 @@ jobs:
     # The checks take up to 50 minutes and the command line built cold up to 155.
     timeout-minutes: 270
     steps:
+      # The whole history: the build from tests/external_cell fetches this commit from the checkout, and git does not fetch from a shallow one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       # The release pinned in tools/buck2 (the digest is the sha256 of the .zst); ci/workflow_check.zig compares both.
