@@ -161,6 +161,13 @@ pub const LocalHost = struct {
         child.stdout_behavior = .Pipe;
         child.stderr_behavior = .Pipe;
         try child.spawn();
+        // A program that cannot be run is reported by the forked child, which then exits: its error is this call's, the child reaped
+        // and its pipes closed (`Child.wait` closes them, and gives the error again, but does not reap a child that reported one).
+        child.waitForSpawn() catch |e| {
+            _ = std.posix.waitpid(child.id, 0);
+            _ = child.wait() catch {};
+            return e;
+        };
         errdefer _ = child.kill() catch {};
         const id = h.next;
         try h.live.append(h.gpa, .{ .id = id, .child = child });

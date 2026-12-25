@@ -774,7 +774,7 @@ fn writeLocked(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {
     try out.writeFile(.{ .sub_path = "ro/inner/f", .data = "f" });
     try out.makeDir("shut");
     try out.writeFile(.{ .sub_path = "shut/f", .data = "f" });
-    try out.symLink("shut", "ro/link");
+    try out.symLink("shut", "ro/link", .{});
     var inner = try out.openDir("ro/inner", .{ .iterate = true });
     defer inner.close();
     try inner.chmod(0o500);
