@@ -1,6 +1,7 @@
 //! The tests of the `client` module, one file each: the capture of a working tree (capture_test.zig), what it leaves out
 //! (ignore_test.zig), the digest cache (digest_cache_test.zig), and the local runner's plan, placement, graph, jobs and answers
-//! (plan_test.zig, place_test.zig, local_graph_test.zig, local_job_test.zig, local_run_test.zig, local_test.zig, analyses_test.zig).
+//! (plan_test.zig, place_test.zig, local_graph_test.zig, local_job_test.zig, local_run_test.zig, local_test.zig, analyses_test.zig), and
+//! the request's answers and what it gives of a target (request_test.zig, outputs_test.zig).
 const std = @import("std");
 const module = @import("client.zig");
 
@@ -12,8 +13,10 @@ test {
     _ = @import("local_job_test.zig");
     _ = @import("local_run_test.zig");
     _ = @import("local_test.zig");
+    _ = @import("outputs_test.zig");
     _ = @import("place_test.zig");
     _ = @import("plan_test.zig");
+    _ = @import("request_test.zig");
     _ = @import("digest_cache_test.zig");
 }
 

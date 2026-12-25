@@ -302,3 +302,145 @@ test "local_graph: an allocation that fails ends the load in out of memory or in
     }
     try t.expect(refusals > 0);
 }
+
+// ---- allocation failures on the refusal paths and in the write of the graph ------------------------------------------------------------
+
+/// Which allocator a sweep's `Refuser` stands for: every allocation of the load (`all`), or the sessions' alone (`sessions`), the allocator
+/// `load` writes the graph with, while the result's allocator never fails.
+const Scope = enum { all, sessions };
+
+/// How one load ended; a refusal's reason is kept past the run.
+const Ended = union(enum) { loaded, out_of_memory, refused: []const u8 };
+
+/// What a run of `load` ended in, whether an allocation was refused in it, and how many it made.
+const Run = struct { ended: Ended, refused: bool, allocs: usize };
+
+fn describe(e: Ended) []const u8 {
+    return switch (e) {
+        .loaded => "a graph",
+        .out_of_memory => "out of memory",
+        .refused => |why| why,
+    };
+}
+
+fn failWith(comptime fmt: []const u8, args: anytype) error{TestUnexpectedResult} {
+    std.debug.print(fmt ++ "\n", args);
+    return error.TestUnexpectedResult;
+}
+
+/// One load of `files` in which the allocation from the `from`th on is refused (none with null), its reason copied to `keep`; with
+/// `stacks`, a hash of the call stack of each allocation is appended there (to `keep`).
+fn runOnce(keep: Allocator, files: tree.Tree, scope: Scope, from: ?usize, stacks: ?*std.ArrayList(u64)) !Run {
+    betweenRuns();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var r: Refuser = .{ .under = arena.allocator(), .refuse_from = from, .stacks = stacks, .stacks_a = keep };
+    const refuser = r.allocator();
+    const a = if (scope == .all) refuser else arena.allocator();
+    var why: []const u8 = "";
+    const ended: Ended = if (local_graph.load(a, refuser, files, &why)) |_| .loaded else |e| switch (e) {
+        error.OutOfMemory => .out_of_memory,
+        error.Refused => .{ .refused = try keep.dupe(u8, why) },
+    };
+    if (from != null and std.meta.activeTag(ended) != .loaded and !r.refused) {
+        return failWith("the load ended in {s} with no allocation refused (from {d} on)", .{ describe(ended), from.? });
+    }
+    return .{ .ended = ended, .refused = r.refused, .allocs = r.count };
+}
+
+/// The runs of a sweep: the load with nothing refused, then one for each distinct call stack of its allocations and one for each of its
+/// last sixteen (the last first), each with that allocation and all after it refused.
+const Sweep = struct { unlimited: Run, tail: []const Run, runs: []const Run };
+
+fn sweep(keep: Allocator, files: tree.Tree, scope: Scope) !Sweep {
+    var stacks: std.ArrayList(u64) = .empty;
+    const unlimited = try runOnce(keep, files, scope, null, &stacks);
+    const n = stacks.items.len;
+    if (n == 0) return failWith("the load with nothing refused made no allocation", .{});
+    var runs: std.ArrayList(Run) = .empty;
+    var seen: std.AutoHashMapUnmanaged(u64, void) = .empty;
+    for (stacks.items, 0..) |stack, i| {
+        if ((try seen.getOrPut(keep, stack)).found_existing) continue;
+        try runs.append(keep, try runOnce(keep, files, scope, i, null));
+    }
+    var tail: std.ArrayList(Run) = .empty;
+    var k: usize = 1;
+    while (k <= 16 and k <= n) : (k += 1) try tail.append(keep, try runOnce(keep, files, scope, n - k, null));
+    try runs.appendSlice(keep, tail.items);
+    return .{ .unlimited = unlimited, .tail = tail.items, .runs = runs.items };
+}
+
+test "local_graph: a refusal that has no memory for its own text ends in out of memory, and any allocation that fails on the way to a refusal ends in out of memory or in a refusal that gives a reason (defect: a refusal is answered with an empty reason or with a graph)" {
+    var plan = std.heap.ArenaAllocator.init(t.allocator);
+    defer plan.deinit();
+    const keep = plan.allocator();
+    const Case = struct { name: []const u8, files: []const [2][]const u8, why: []const u8, join_before_last: bool = false };
+    const cases = [_]Case{
+        .{ .name = "no RULES.toml", .files = &.{.{ "lib/RULES", lib_build }}, .why = "cannot read RULES.toml: " },
+        .{ .name = "invalid RULES.toml", .files = &.{.{ "RULES.toml", "[cells\n" }}, .why = "RULES.toml:" },
+        .{
+            .name = "no root cell",
+            .files = &.{.{ "RULES.toml", "[cells]\nother = \"other\"\n" }},
+            .why = "No cell name for the root path",
+        },
+        .{
+            .name = "a package that fails",
+            .files = &(repo ++ [_][2][]const u8{.{ "bad/RULES", "fail(\"boom\")\n" }}),
+            .why = "Error evaluating build file: ",
+            .join_before_last = true,
+        },
+    };
+    for (cases) |c| {
+        const mem = try memTree(keep, c.files);
+        const s = try sweep(keep, mem.tree(), .all);
+        switch (s.unlimited.ended) {
+            .refused => |why| try expectStartsWith(why, c.why),
+            .loaded, .out_of_memory => {
+                const got = describe(s.unlimited.ended);
+                return failWith("{s}: the load with nothing refused ended in {s}, not in a refusal", .{ c.name, got });
+            },
+        }
+        // The last allocation of a refused load is the refusal's own text.
+        if (std.meta.activeTag(s.tail[0].ended) != .out_of_memory) {
+            return failWith("{s}: with the last allocation refused the load ended in {s}", .{ c.name, describe(s.tail[0].ended) });
+        }
+        // The one before it, in a package that fails, is the failure's message joined from its chain.
+        if (c.join_before_last and (s.tail.len < 2 or std.meta.activeTag(s.tail[1].ended) != .out_of_memory)) {
+            return failWith("{s}: with the allocation of the failure's message refused the load did not end in out of memory", .{c.name});
+        }
+        for (s.runs) |r| {
+            switch (r.ended) {
+                .out_of_memory => {},
+                .refused => |why| if (why.len == 0) return failWith("{s}: a refusal gave no reason", .{c.name}),
+                .loaded => return failWith("{s}: the load gave a graph though an allocation was refused", .{c.name}),
+            }
+        }
+    }
+}
+
+test "local_graph: a graph that cannot be written for want of memory is refused as `cannot write the graph: OutOfMemory`, not as a load that gave a graph or as a bare out of memory (defect: a failed write of the graph is answered with no reason)" {
+    var plan = std.heap.ArenaAllocator.init(t.allocator);
+    defer plan.deinit();
+    const keep = plan.allocator();
+    const mem = try memTree(keep, &repo);
+    const s = try sweep(keep, mem.tree(), .sessions);
+    switch (s.unlimited.ended) {
+        .loaded => {},
+        .out_of_memory, .refused => return failWith("the load with nothing refused ended in {s}", .{describe(s.unlimited.ended)}),
+    }
+    var write_refused = false;
+    for (s.runs) |r| {
+        switch (r.ended) {
+            .loaded, .out_of_memory => {},
+            .refused => |why| {
+                if (why.len == 0) return failWith("a refusal gave no reason", .{});
+                if (std.mem.eql(u8, why, "cannot write the graph: OutOfMemory")) write_refused = true;
+            },
+        }
+    }
+    if (!write_refused) {
+        std.debug.print("no run with a session allocation refused was refused as the write of the graph failing; they ended in:\n", .{});
+        for (s.runs) |r| std.debug.print("  {s}\n", .{describe(r.ended)});
+        return error.TestUnexpectedResult;
+    }
+}

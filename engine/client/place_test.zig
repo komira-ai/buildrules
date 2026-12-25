@@ -8,6 +8,7 @@ const ac = store_mod.ac_record;
 const records = store_mod.records;
 const tstr = store_mod.tstr;
 const kit = @import("local_kit_test.zig");
+const local = @import("local.zig");
 const place = @import("place.zig");
 const t = std.testing;
 
@@ -260,5 +261,174 @@ test "place: every allocation that fails is out of memory (defect: an allocation
         };
         try t.expect(!failing.has_induced_failure);
         return;
+    }
+}
+
+/// A host that writes through the kit's host until its `fail_at`th write (from 0), and that write and every one after it fail with
+/// `error.DiskFull`; it opens and starts nothing.
+const FailingHost = struct {
+    inner: *kit.Host,
+    fail_at: usize,
+    calls: usize = 0,
+
+    fn host(f: *FailingHost) local.Host {
+        return .{ .ctx = f, .vtable = &vtable };
+    }
+
+    const vtable = local.Host.VTable{ .open = noOpen, .place = write, .start = noStart, .wait = noWait };
+
+    fn noOpen(_: *anyopaque, _: Allocator, _: ?[]const u8) anyerror!local.Opened {
+        return error.Unsupported;
+    }
+
+    fn write(ctx: *anyopaque, a: Allocator, path: []const u8, what: local.Placed) anyerror!void {
+        const f: *FailingHost = @ptrCast(@alignCast(ctx));
+        defer f.calls += 1;
+        if (f.calls >= f.fail_at) return error.DiskFull;
+        return f.inner.host().place(a, path, what);
+    }
+
+    fn noStart(_: *anyopaque, _: Allocator, _: []const []const u8) anyerror!u32 {
+        return error.Unsupported;
+    }
+
+    fn noWait(_: *anyopaque, _: Allocator) anyerror!local.Ended {
+        return error.Unsupported;
+    }
+};
+
+fn fileChild(name: []const u8, mode: tstr.Mode, b: ac.Blob) tstr.Child {
+    return .{ .file = .{ .name = name, .mode = mode, .size = b.size, .sha256 = b.sha256 } };
+}
+
+fn dirChild(name: []const u8, digest: tstr.Digest) tstr.Child {
+    return .{ .dir = .{ .name = name, .digest = digest } };
+}
+
+/// Places the directory of the folder record `root` at `path` through `h`.
+fn placeDir(a: Allocator, m: *kit.MemStore, h: local.Host, path: []const u8, root: tstr.Digest, f: *place.Failure) anyerror!void {
+    return place.output(a, m.store(), h, .{ .path = path, .what = .{ .directory = root } }, f);
+}
+
+test "place: a host that fails to write a file, a link or a directory, at the top or below, gives its error and what was written before stays (defect: a failed write below a directory swallowed)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var s: kit.Setup = undefined;
+    try setup(a, &s, &m);
+    defer s.deinit();
+    const inner = try blobOf(&m, "inner bytes");
+    const sub = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{fileChild("inner", 0o755, inner)} });
+    const top = try blobOf(&m, "top");
+    const root = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{
+        .{ .symlink = .{ .name = "a_link", .target = "top" } },
+        dirChild("b_dir", sub),
+        fileChild("c_top", 0o644, top),
+    } });
+    const order = [_][]const u8{ "out/d", "out/d/a_link", "out/d/b_dir", "out/d/b_dir/inner", "out/d/c_top" };
+    // Each write in turn is the one that fails: the directory, the link, the child directory, the file in it, the file after it.
+    for (0..order.len + 1) |fail_at| {
+        s.host.places.clearRetainingCapacity();
+        var failing: FailingHost = .{ .inner = s.host, .fail_at = fail_at };
+        var f: place.Failure = .{};
+        if (fail_at == order.len) {
+            try placeDir(a, &m, failing.host(), "out/d", root, &f);
+        } else {
+            placeDir(a, &m, failing.host(), "out/d", root, &f) catch |e| {
+                try t.expectEqual(error.DiskFull, e);
+                try expectPlaces(s.host, fail_at);
+                for (order[0..fail_at], 0..) |want, i| try t.expectEqualStrings(want, (try placeAt(s.host, i)).path);
+                continue;
+            };
+            std.debug.print("the write number {d} failed and the output was placed all the same\n", .{fail_at});
+            return error.TestUnexpectedResult;
+        }
+        try expectPlaces(s.host, order.len);
+    }
+
+    // A file at the top of an output.
+    s.host.places.clearRetainingCapacity();
+    var file_host: FailingHost = .{ .inner = s.host, .fail_at = 0 };
+    var file_failure: place.Failure = .{};
+    const file_out: ac.Output = .{ .path = "out/f", .what = .{ .file = .{ .mode = 0o644, .blob = try blobOf(&m, "bytes") } } };
+    try t.expectError(error.DiskFull, place.output(a, m.store(), file_host.host(), file_out, &file_failure));
+    try expectPlaces(s.host, 0);
+}
+
+test "place: a folder record or a blob below a directory that the store lacks or holds wrong is an error at the path of that child (defect: a damaged child written as an empty one)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var s: kit.Setup = undefined;
+    try setup(a, &s, &m);
+    defer s.deinit();
+    const h = s.host.host();
+    const have_file = fileChild("a", 0o644, try blobOf(&m, "have"));
+    var f: place.Failure = .{};
+
+    // A child directory whose folder record is not in the store.
+    const lost_dir = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{ have_file, dirChild("b_dir", kit.sha("no such record")) } });
+    try t.expectError(error.MissingObject, placeDir(a, &m, h, "out/n", lost_dir, &f));
+    try t.expectEqualStrings("out/n/b_dir", f.path);
+    try expectPlaces(s.host, 2);
+
+    // A child directory whose record is other bytes than its digest names.
+    const named = kit.sha("what the child names");
+    try m.store().put_create_only(&tstr.keyOf(named), "other bytes");
+    const wrong_dir = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{ have_file, dirChild("c_dir", named) } });
+    try t.expectError(error.BadFolderRecord, placeDir(a, &m, h, "out/w", wrong_dir, &f));
+    try t.expectEqualStrings("out/w/c_dir", f.path);
+    try expectPlaces(s.host, 4);
+
+    // A child directory whose record is its own digest's bytes, which are not a record.
+    const junk = "not a folder record";
+    const junk_digest = tstr.digestOf(junk);
+    try m.store().put_create_only(&tstr.keyOf(junk_digest), junk);
+    const junk_dir = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{dirChild("d_dir", junk_digest)} });
+    try t.expectError(error.BadFolderRecord, placeDir(a, &m, h, "out/j", junk_dir, &f));
+    try t.expectEqualStrings("out/j/d_dir", f.path);
+    try expectPlaces(s.host, 5);
+
+    // A file two directories down, whose blob is lost, and one whose bytes are not its digest's.
+    const lost = ac.Blob{ .size = 4, .sha256 = kit.sha("lost") };
+    const deep_lost = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{fileChild("x", 0o644, lost)} });
+    const mid_lost = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{dirChild("deep", deep_lost)} });
+    try t.expectError(error.MissingObject, placeDir(a, &m, h, "out/m", mid_lost, &f));
+    try t.expectEqualStrings("out/m/deep/x", f.path);
+    try expectPlaces(s.host, 7);
+
+    const claimed = ac.Blob{ .size = 13, .sha256 = kit.sha("claimed below") };
+    try m.store().put_create_only(&ac.blobKey(claimed.sha256), "something else");
+    const deep_wrong = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{fileChild("y", 0o644, claimed)} });
+    const mid_wrong = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{dirChild("deep", deep_wrong)} });
+    try t.expectError(error.BlobWrongDigest, placeDir(a, &m, h, "out/q", mid_wrong, &f));
+    try expectPlaces(s.host, 9);
+}
+
+test "place: a store that fails at any call of a walk through nested directories gives its own error (defect: a failing store taken for a missing object below a directory)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var s: kit.Setup = undefined;
+    try setup(a, &s, &m);
+    defer s.deinit();
+    const have = try blobOf(&m, "have");
+    const sub = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{fileChild("x", 0o644, have)} });
+    const root = try putFolder(a, &m, .{ .mode = 0o755, .children = &.{ fileChild("a", 0o644, have), dirChild("sub", sub) } });
+    // The walk reads the root's record, the blob of `a`, the record of `sub` and the blob of `x`: four calls.
+    const reads = 4;
+    for (0..reads + 1) |after| {
+        s.host.places.clearRetainingCapacity();
+        m.fail_at = m.calls + after;
+        var f: place.Failure = .{};
+        if (after == reads) {
+            try placeDir(a, &m, s.host.host(), "out/d", root, &f);
+            try expectPlaces(s.host, 4);
+        } else {
+            try t.expectError(error.Transport, placeDir(a, &m, s.host.host(), "out/d", root, &f));
+        }
     }
 }

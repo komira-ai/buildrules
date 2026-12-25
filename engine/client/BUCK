@@ -47,8 +47,10 @@ engine_module(
         "local_kit_test.zig",
         "local_run_test.zig",
         "local_test.zig",
+        "outputs_test.zig",
         "place_test.zig",
         "plan_test.zig",
+        "request_test.zig",
     ],
     # The scratch directory, outside the checkout, of the test of a name that is not UTF-8; the fetcher the tests of a pinned download build with.
     test_deps = ["//engine/fetch:fetch", "//tools/testkit:outside_scratch"],
