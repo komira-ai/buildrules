@@ -66,7 +66,7 @@ uses, an override may drop: section 2.11 of `docs/how.md`); a registry crate's s
 dropped run is simply absent. It carries `:check` as a validation. For a table whose Rust version does not pin both components it is
 a target that fails naming why when built, and that a wildcard skips. `buildrules rust-project develop` (section 8) builds it.
 
-### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True)` **[p7]**
+### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {})` **[p7]**
 Called once per member, in the member's own package. `path` is the member directory relative to the BUCK
 file (`.`). `table` is the generated table as a dict; `third_party` is the package holding registry
 units; `check` overrides the label of the workspace `:check` (default `//:check`); `extra_srcs` are files or directories that its sources (`#[path]`,
@@ -77,7 +77,10 @@ file's trimmed text, `stamp_rustc_env` replaces the value the script prints for 
 of `git rev-parse`, which a build script cannot run here (its `PATH` is an empty directory). `coverage_branches = False` builds the member's
 `:coverage` without branch counters (lines only; its floor is then `lines NN.NN` alone), for a member whose branch records the pinned llvm-cov
 cannot read: `examples/crates/crates/protos` is one, and its BUCK file says why. `refuse` is what a refused table calls with the reason (default `fail`, which stops the load; the tests of the refusal pass a recorder,
-`rules/rust/refusal.bzl`). Through `//:buildrules.bzl` the table and the third-party package are bound and the call is `cargo_package(path = ".")`. Every
+`rules/rust/refusal.bzl`). `actions` names actions for the derived form only (the key `cargo_units = dynamic`,
+`docs/design/cargo-units.md`, question 5): an action name maps to the member's targets it builds (`{"ci": ["test", "coverage_floor"]}`), a name
+that is not a target of the member, or an action named as one, is refused when the build file is read; the table form takes its actions from
+the policy and does not read the argument. Through `//:buildrules.bzl` the table and the third-party package are bound and the call is `cargo_package(path = ".")`. Every
 member package also has `:sources`, a `filegroup` of its files (a glob of the root package cannot cross into a member's package), and the generated
 `third_party/buildrules` has `:files` (its `BUCK`, `crate_sizes.tsv`, and `git_archives.tsv` and `overrides.json` when there is one); `cargo_sync` (`rules/rust/sync.bzl`) stages a
 workspace from them.

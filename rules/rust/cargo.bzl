@@ -19,8 +19,9 @@ manifest: lints, policy, features, profiles and dependency edges were baked into
 That is the table form, what Buck2 builds. The configuration key `cargo_units` chooses the form from the same build file (derived.bzl,
 `cargo_units_form`): `table` (the default; .buckconfig does not set the key) is what this file declares below; `dynamic` (RULES.toml's
 default, for the engine) is the derived form, which ignores the table and finds the member's units in units.json, made in the build
-(derived.bzl, `cargo_package_derived`): so far `:sources`, `:lib`, `:bin` (always, empty for a member with no binary), `:debug`, `:release`
-and `:test` (one target whose one command runs every test binary and reports each by name).
+(derived.bzl, `cargo_package_derived`): so far `:sources`, `:lib`, `:bin` (always, empty for a member with no binary), `:debug`, `:release`,
+`:test` (one target whose one command runs every test binary and reports each by name), `:coverage`, `:coverage_floor` (with a
+`coverage_floor.txt`, as below) and one target per action the line's `actions` names.
 
 Targets of a member package (all always present but `:coverage_floor`):
 
@@ -58,13 +59,13 @@ changed and then says, once, that the table alone is stale: the compile errors o
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage_floor_rule")
 load("//rules/core:platform.bzl", "LINUX_X86_64")
 load(":cargo_unit.bzl", "cargo_unit", "unit_group")
-load(":coverage.bzl", "rust_coverage")
+load(":coverage.bzl", "check_coverage_toolchain", "instrumented", "nested_members", "rust_coverage")
 load(":derived.bzl", "cargo_members", "cargo_package_derived", "cargo_units_form")
 load(":fmt.bzl", "AUTO_ROOTS", "CONFIG_NAMES", "fmt_plan", "rustfmt_check", "rustfmt_config", "workspace_config_candidates", "workspace_fmt_config")
 load(":pins.bzl", "RUST_VERSIONS")
 load(":refusal.bzl", "recording")
 load(":rust_analyzer.bzl", "rust_analyzer_inputs")
-load(":select.bzl", "has_llvm_tools", "llvm_tools_for", "rust_version_for", "toolchain_for")
+load(":select.bzl", "llvm_tools_for", "rust_version_for", "toolchain_for")
 load(":sync.bzl", "cargo_sync")
 load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", _join = "join", _member_dir = "member_dir", _tname = "unit_name")
 load(":units.bzl", "cargo_units_targets")
@@ -162,21 +163,6 @@ def _closure_ids(roots, units):
             todo.append(d)
     return seen
 
-def instrumented(u):
-    """True for a unit that a member's `:coverage` builds with coverage counters (`<unit>_cov`): a library or binary of a workspace member compiled
-    for the target. Registry and git crates, build scripts and proc-macros (which run on the build host) stay the plain build's."""
-    return (u["source"] == "path" and u["mode"] == "build" and u["side"] == "target" and
-            u["target_kind"] != ["custom-build"] and "proc-macro" not in u["crate_types"])
-
-def check_coverage_toolchain(rustc, refuse = fail):
-    """True when a member compiled by rustc `rustc` (the table's `RUSTC`) can have a `:coverage`: buildrules pins the llvm-tools component of
-    that release (rules/rust/pins.bzl), whose llvm-profdata and llvm-cov read that rustc's profiles. Otherwise `refuse` is called with the
-    reason and False is returned; `fail`, the default, stops the load (a test passes a recorder, rules/rust/refusal.bzl)."""
-    if has_llvm_tools(rustc):
-        return True
-    refuse("coverage needs the llvm-tools component (llvm-profdata, llvm-cov) of rustc {}, which rules/rust/pins.bzl does not pin".format(rustc))
-    return False
-
 def _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc, extra_srcs, pg, chk, branches):
     """The `_cov` units of a member, its `:coverage` and, with a `coverage_floor.txt` beside the BUCK file, its `:coverage_floor`. For a
     release without pinned llvm-tools, `:coverage` refuses by name when built, and a wildcard build skips it."""
@@ -208,22 +194,12 @@ def _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc
                 kw["coverage_branches"] = False
             cargo_unit(name = _tname(uid) + "_cov", visibility = ["PUBLIC"], **kw)
 
-        # Members whose directory is inside this one's (the workspace root as a member holds the others): their sources are theirs.
-        mine_path = row["path"]
-        nested = []
-        for other, orow in table["PACKAGES"].items():
-            p = orow["path"]
-            if other == name or p == mine_path:
-                continue
-            if mine_path in ("", "."):
-                nested.append(p)
-            elif p.startswith(mine_path + "/"):
-                nested.append(p[len(mine_path) + 1:])
         rust_coverage(
             name = "coverage",
             anchor = "Cargo.toml",
             runs = [":" + _tname(r) + "_cov" for r in tests],
-            exclude = sorted(nested),
+            # Members whose directory is inside this one's (the workspace root as a member holds the others): their sources are theirs.
+            exclude = nested_members(table["PACKAGES"], name),
             extra = list(extra_srcs),
             llvm_tools = llvm_tools_for(rustc),
             rustc = rust_version_for(rustc),
@@ -232,7 +208,7 @@ def _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc
             visibility = ["PUBLIC"],
         )
     if floor:
-        # The floor mechanism of every package (rules/coverage/README.md): no file, no target.
+        # The floor mechanism of every package (rules/coverage/README.md): no file, no target. The derived form declares the same (derived.bzl).
         zig_coverage_floor_rule(
             name = "coverage_floor",
             coverage = ":coverage",
@@ -263,7 +239,7 @@ def check_toolchain(table, refuse = fail):
         return None
     return v
 
-def cargo_package(path = ".", table = None, third_party = None, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True):
+def cargo_package(path = ".", table = None, third_party = None, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {}):
     """Declares the targets of one cargo package (see the module comment).
 
     Args:
@@ -286,15 +262,17 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
             beside it. It applies to the member's own tests and to the instrumented twins of its library and binaries.
         refuse: what a refused table calls with the reason; `fail` (the default) stops the load. Only the tests of the refusal
             pass anything else (rules/rust/refusal.bzl): a package that was refused declares nothing.
+        actions: the derived form's named actions, action name -> the member's targets it builds (`{"ci": ["test", "coverage_floor"]}`;
+            docs/design/cargo-units.md, question 5 (a)). The table form does not read it: its actions are the policy's, in the table.
 
     With the key `cargo_units` = `dynamic` the targets are the derived form's (derived.bzl, `cargo_package_derived`): `table` is not read,
-    and `check`, `refuse` and `coverage_branches` are not used.
+    and `check` and `refuse` are not used.
     """
     if table == None or third_party == None:
         fail("cargo_package: `table` and `third_party` are required (they are written by the generator)")
     if cargo_units_form() == "dynamic":
         # The derived form (derived.bzl): the units come from units.json, made in the build; the table is not read.
-        cargo_package_derived(path, third_party, extra_srcs = extra_srcs, stamp_env = stamp_env, stamp_rustc_env = stamp_rustc_env)
+        cargo_package_derived(path, third_party, extra_srcs = extra_srcs, stamp_env = stamp_env, stamp_rustc_env = stamp_rustc_env, coverage_branches = coverage_branches, actions = actions)
         return
     rustc = check_toolchain(table, refuse)
     if rustc == None:

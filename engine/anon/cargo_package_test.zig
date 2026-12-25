@@ -11,7 +11,7 @@
 //!   `<cell>//:units_check` holds; units.json itself is not data, since making it needs the command line, which no target of engine/
 //!   may depend on;
 //! - the table form: the glue's package is the committed BUCK file of third_party/buildrules, evaluated as it is, and each member's
-//!   package declares its units from the table as `cargo_package` does (`table_form_bzl`), with `:table_<step>` holding the roots of each
+//!   package declares its units from the table as `cargo_package` does (cargo_table_form_test.zig), with `:table_<step>` holding the roots of each
 //!   step.
 //!
 //! The tests hold the compile and run actions of every unit a step of the derived form asks for equal to those of the table form's units
@@ -26,12 +26,14 @@ const analysis = @import("analysis");
 const config = @import("config");
 const dynamic = @import("dynamic");
 const kit = @import("kit_test.zig");
+const table = @import("cargo_table_form_test.zig");
 const record = actions.record;
 const t = std.testing;
 
-/// The repository's RULES.toml: the cells the rules name, and the keys they read. `{form}` is the value of `cargo_units`.
+/// The repository's RULES.toml: the cells the rules name, and the keys they read. `{form}` is the value of `cargo_units`. A target that
+/// states `exec_compatible_with = LINUX_X86_64` (rules/core/platform.bzl), as `:coverage_floor` does, runs on `exec_linux`.
 const rules_toml_src =
-    \\execution_platforms = ["exec"]
+    \\execution_platforms = ["exec", "exec_linux"]
     \\globals = "testing/prelude.bzl"
     \\
     \\[cells]
@@ -41,6 +43,7 @@ const rules_toml_src =
     \\
     \\[platforms]
     \\exec = "root//cfg:exec"
+    \\exec_linux = "buildrules//platforms:linux_x86_64"
     \\linux = "root//cfg:linux"
     \\
     \\[config]
@@ -167,7 +170,8 @@ fn glueSources(a: Allocator, glue: []const u8) ![]const u8 {
 }
 
 /// The packages of the labels the rules name by default: the constraints of the Rust release and the ISA level a `select` of
-/// rules/rust/select.bzl and rules/isa.bzl reads, each pinned release's toolchain, and the tools.
+/// rules/rust/select.bzl and rules/isa.bzl reads, and those of `LINUX_X86_64` with the execution platform that has them; each pinned
+/// release's toolchain and the llvm-tools of each release that pins them; and the tools.
 const support = [_][2][]const u8{
     .{ "testing/RULES", "" },
     .{ "buildrules/platforms/RULES",
@@ -181,14 +185,22 @@ const support = [_][2][]const u8{
     \\
     \\[constraint_value(name = "isa_is_" + l["id"], constraint_setting = ":isa_level", visibility = ["PUBLIC"]) for l in ISA_LEVELS.values()]
     \\
+    \\constraint_setting(name = "os")
+    \\constraint_value(name = "linux", constraint_setting = ":os", visibility = ["PUBLIC"])
+    \\constraint_setting(name = "cpu")
+    \\constraint_value(name = "x86_64", constraint_setting = ":cpu", visibility = ["PUBLIC"])
+    \\platform(name = "linux_x86_64", constraint_values = [":linux", ":x86_64"], visibility = ["PUBLIC"])
+    \\
     },
     .{ "toolchains_cell/RULES",
     \\load("@buildrules//rules/rust:pins.bzl", "RUST_VERSIONS", "vname")
-    \\load("@root//:testing.bzl", "tc")
+    \\load("@root//:testing.bzl", "tc", "tool")
     \\
     \\tc(name = "rust", visibility = ["PUBLIC"])
     \\
     \\[tc(name = "rust_" + vname(v), visibility = ["PUBLIC"]) for v in RUST_VERSIONS]
+    \\
+    \\[tool(name = "llvm_tools_" + vname(v), visibility = ["PUBLIC"]) for v in RUST_VERSIONS if "llvm_tools" in RUST_VERSIONS[v]]
     \\
     },
     .{ "buildrules/rules/rust/RULES",
@@ -196,8 +208,15 @@ const support = [_][2][]const u8{
     \\
     \\tool(name = "crate_patch", visibility = ["PUBLIC"])
     \\exec_isa(name = "exec_isa", visibility = ["PUBLIC"])
+    \\tool(name = "rust_cov", visibility = ["PUBLIC"])
     \\tool(name = "rust_tests", visibility = ["PUBLIC"])
     \\tool(name = "rustc_diag", visibility = ["PUBLIC"])
+    \\
+    },
+    .{ "buildrules/rules/coverage/RULES",
+    \\load("@root//:testing.bzl", "tool")
+    \\
+    \\tool(name = "cov_floor", visibility = ["PUBLIC"])
     \\
     },
     .{ "buildrules/rules/check/RULES",
@@ -225,66 +244,26 @@ const support = [_][2][]const u8{
 
 /// The rules and what they load, at their paths below the data directory and in the cell `buildrules`.
 const staged = [_][]const u8{
+    "buildrules/rules/core/hang_limit.bzl",
+    "buildrules/rules/core/platform.bzl",
+    "buildrules/rules/core/rerun.bzl",
+    "buildrules/rules/core/test_runtime.bzl",
+    "buildrules/rules/core/unpack.bzl",
+    "buildrules/rules/coverage/checks.bzl",
+    "buildrules/rules/coverage/zig_cover.bzl",
     "buildrules/rules/graph/graph.bzl",
     "buildrules/rules/isa.bzl",
     "buildrules/rules/rust/cargo_unit.bzl",
+    "buildrules/rules/rust/coverage.bzl",
     "buildrules/rules/rust/derived.bzl",
     "buildrules/rules/rust/pins.bzl",
     "buildrules/rules/rust/providers.bzl",
     "buildrules/rules/rust/select.bzl",
     "buildrules/rules/rust/test_run.bzl",
     "buildrules/rules/rust/unit_attrs.bzl",
+    "buildrules/rules/zig/checks.bzl",
+    "buildrules/rules/zig/zig.bzl",
 };
-
-/// The table form of a member's units, as `cargo_package` (rules/rust/cargo.bzl) declares them from the committed table: one `cargo_unit`
-/// per unit of the member but a doctest, named by its id, with the line's arguments, and a test unit with its run's data and the row's
-/// Postgres; and the roots of each step as `:table_<step>`, which writes the file name and the path of each output it gives into
-/// `outputs.json`.
-const table_form_bzl =
-    \\load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
-    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "unit_name")
-    \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
-    \\
-    \\def _step_impl(ctx):
-    \\    outs = []
-    \\    for d in ctx.attrs.deps:
-    \\        outs += d[DefaultInfo].default_outputs
-    \\    ctx.actions.write_json("outputs.json", {o.basename: o for o in outs})
-    \\    return [DefaultInfo(default_outputs = outs)]
-    \\
-    \\_step = rule(impl = _step_impl, attrs = {"deps": attrs.list(attrs.dep())})
-    \\
-    \\def _label(did):
-    \\    d = UNITS[did]
-    \\    return ("//third_party/buildrules:" if d["source"] != "path" else "//" + d["path"] + ":") + unit_name(did)
-    \\
-    \\def table_form(extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}):
-    \\    here = native.package_name()
-    \\    name = [n for n, row in PACKAGES.items() if row["path"] == here][0]
-    \\    row = PACKAGES[name]
-    \\    mine = {uid: u for uid, u in UNITS.items() if u["source"] == "path" and u["crate"] == name and u["mode"] != "doctest"}
-    \\    for uid, u in sorted(mine.items()):
-    \\        kw = cargo_unit_attrs(uid, u, UNITS, _label, row = row, sources = lambda g: native.glob(g, exclude = NOT_SOURCES), rustc = RUSTC)
-    \\        if extra_srcs:
-    \\            kw["extra_srcs"] = list(extra_srcs)
-    \\        if u["mode"] == "test":
-    \\            kw["run_data"] = native.glob(run_data_globs(mine))
-    \\            if row.get("postgres"):
-    \\                kw["postgres_url_env"] = row["postgres"]["url_env"]
-    \\        if u["mode"] == "run-custom-build":
-    \\            if stamp_env:
-    \\                kw["stamp_env"] = dict(stamp_env)
-    \\            if stamp_rustc_env:
-    \\                kw["stamp_rustc_env"] = dict(stamp_rustc_env)
-    \\        cargo_unit(name = unit_name(uid), visibility = ["PUBLIC"], **kw)
-    \\    build = MEMBERS[name]["build"]["roots"]
-    \\    libs = [r for r in build if "lib" in UNITS[r]["target_kind"] or "proc-macro" in UNITS[r]["target_kind"]]
-    \\    bins = [r for r in build if "bin" in UNITS[r]["target_kind"]]
-    \\    tests = [r for r in MEMBERS[name]["test"]["roots"] if UNITS[r]["mode"] == "test"]
-    \\    for step, roots in [("lib", libs), ("bin", bins), ("debug", build), ("release", MEMBERS[name]["release"]["roots"]), ("test", tests)]:
-    \\        _step(name = "table_" + step, deps = [":" + unit_name(r) for r in roots])
-    \\
-;
 
 /// One member of an example workspace: its directory, and the arguments of its `cargo_package()` line in its BUCK file (Starlark), with
 /// what else that file declares that the line names.
@@ -314,7 +293,7 @@ pub const crates: Example = .{
         .{ .path = "crates/linkuser" },
         .{ .path = "crates/macros" },
         .{ .path = "crates/pgdemo" },
-        .{ .path = "crates/protos", .args = "extra_srcs = [\"//shared:proto\"]", .table_args = "", .extra_inputs = &.{"shared/proto"} },
+        .{ .path = "crates/protos", .args = "extra_srcs = [\"//shared:proto\"], coverage_branches = False", .table_args = "coverage_branches = False", .extra_inputs = &.{"shared/proto"} },
         .{ .path = "crates/selfdev" },
         .{
             .path = "crates/stamped",
@@ -386,7 +365,8 @@ pub fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
         .{ "third_party/buildrules/RULES", glue },
         .{ "glue_sources.bzl", try glueSources(a, glue) },
         .{ "units.bzl", units_bzl },
-        .{ "table_form.bzl", table_form_bzl },
+        .{ "table_form.bzl", table.table_form_bzl },
+        .{ "table_coverage.bzl", table.table_coverage_bzl },
     });
     var paths: std.ArrayList(u8) = .empty;
     for (ex.members) |m| try paths.print(a, "\"{s}\", ", .{m.path});
@@ -763,8 +743,8 @@ const small_units =
 const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}{postgres}}";
 const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
 
-/// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units` and
-/// the arguments of `b`'s line.
+/// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units`, the
+/// arguments of each member's line (each argument followed by a comma) and the files `a` has besides its sources.
 pub const Small = struct {
     schema: []const u8 = "1",
     rustc: []const u8 = "1.95.0",
@@ -773,7 +753,9 @@ pub const Small = struct {
     postgres: []const u8 = "",
     members: []const u8 = "[\"crates/a\", \"crates/b\"]",
     form: []const u8 = "dynamic",
-    b_args: []const u8 = "extra_srcs = [\"data/b.txt\"]",
+    a_args: []const u8 = "",
+    b_args: []const u8 = "extra_srcs = [\"data/b.txt\"], ",
+    a_files: []const [2][]const u8 = &.{},
 };
 
 /// A member's build file of the small workspace: `small_member` of testing.bzl (a build file has no `if`), which declares the derived
@@ -781,7 +763,7 @@ pub const Small = struct {
 const small_member =
     \\load("//:testing.bzl", "small_member")
     \\
-    \\small_member(third_party = "//third_party/buildrules"{args})
+    \\small_member({args}third_party = "//third_party/buildrules")
     \\
 ;
 
@@ -808,12 +790,12 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
             \\cargo_members(name = "cargo_members", ws = "", members = {s})
             \\
         , .{s.members}) },
-        .{ "crates/a/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", "") },
+        .{ "crates/a/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", s.a_args) },
         .{ "crates/a/BUCK", "" },
         .{ "crates/a/Cargo.toml", "" },
         .{ "crates/a/src/lib.rs", "" },
         .{ "crates/a/tests/a.rs", "" },
-        .{ "crates/b/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", try std.fmt.allocPrint(a, ", {s}", .{s.b_args})) },
+        .{ "crates/b/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", s.b_args) },
         .{ "crates/b/BUCK", "" },
         .{ "crates/b/Cargo.toml", "" },
         .{ "crates/b/src/lib.rs", "" },
@@ -821,6 +803,7 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
         .{ "crates/b/data/b.txt", "" },
         .{ "crates/b/target/debug/stale.rlib", "" },
     });
+    try files.appendSlice(a, s.a_files);
 }
 
 /// The compile and run actions of the step of `label` in the small workspace of `s`, or the step's failure, `error: <message>`.
@@ -993,5 +976,5 @@ test "cargo_package derived: a workspace that does not list its members is refus
 }
 
 test "cargo_package derived: an extra source that names a target with other than one output is refused by name, from any member's target (defect: the first output taken, or the target passed on)" {
-    try expectStepRefused(.{ .b_args = "extra_srcs = [\"//:two\"]" }, "//crates/a:lib", "fail: root//crates/b:sources: extra_srcs names root//:two, which has 2 default outputs; an extra source is one file or directory");
+    try expectStepRefused(.{ .b_args = "extra_srcs = [\"//:two\"], " }, "//crates/a:lib", "fail: root//crates/b:sources: extra_srcs names root//:two, which has 2 default outputs; an extra source is one file or directory");
 }

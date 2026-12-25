@@ -7,4 +7,36 @@ export_file(
     visibility = ["//engine/job:"],
 )
 
+# What rules/coverage/zig_cover.bzl loads of this package, read by the tests of engine/anon that build the derived form of cargo_package,
+# whose `:coverage_floor` is zig_cover.bzl's (engine/anon/cargo_coverage_step_test.zig).
+export_file(
+    name = "hang_limit.bzl",
+    src = "hang_limit.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
+    name = "platform.bzl",
+    src = "platform.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
+    name = "rerun.bzl",
+    src = "rerun.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
+    name = "test_runtime.bzl",
+    src = "test_runtime.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
+    name = "unpack.bzl",
+    src = "unpack.bzl",
+    visibility = ["//engine/anon:"],
+)
+
 scrub_files()

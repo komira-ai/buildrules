@@ -309,6 +309,12 @@ export_file(
 )
 
 export_file(
+    name = "coverage.bzl",
+    src = "coverage.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
     name = "providers.bzl",
     src = "providers.bzl",
     visibility = ["//engine/anon:"],
