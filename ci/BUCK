@@ -1110,6 +1110,7 @@ _PACKAGES = [
     "//engine/actions:scrub_files",
     "//engine/analysis:scrub_files",
     "//engine/analyze:scrub_files",
+    "//engine/anon/examples:scrub_files",
     "//engine/anon:scrub_files",
     "//engine/attrs:scrub_files",
     "//engine/check_load:scrub_files",

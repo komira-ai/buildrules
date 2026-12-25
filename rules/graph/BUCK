@@ -9,7 +9,7 @@ export_file(
     name = "graph.bzl",
     src = "graph.bzl",
     visibility = [
-        "//engine/anon:",
+        "//engine/anon/...",
         "//engine/job:",
     ],
 )

@@ -1,0 +1,45 @@
+# The tests of the `anon` module that read the example workspaces (cargo_examples_test.zig), a package of their own: the workspaces are the cells
+# `crates` and `gitcrates`, which only this repository's .buckconfig declares, so this package does not load in a repository that has buildrules
+# as an external cell. //engine/anon, which the command line is built with, does (tests/external_cell).
+load("@buildrules//engine/anon:cargo_rules.bzl", "CARGO_RULES")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+zig_test(
+    name = "unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cargo_examples_test.zig",
+    # The rules, and of each example workspace the committed table and glue, each member's files and the files outside its members that a
+    # member's line names: sources only, so no target of the command line is a dependency.
+    data = dict(CARGO_RULES, **{
+        "crates/buildrules.lock.bzl": "crates//:buildrules.lock.bzl",
+        "crates/crates/covdemo": "crates//crates/covdemo:sources",
+        "crates/crates/hook": "crates//crates/hook:sources",
+        "crates/crates/linked": "crates//crates/linked:sources",
+        "crates/crates/linkuser": "crates//crates/linkuser:sources",
+        "crates/crates/macros": "crates//crates/macros:sources",
+        "crates/crates/pgdemo": "crates//crates/pgdemo:sources",
+        "crates/crates/protos": "crates//crates/protos:sources",
+        "crates/crates/selfdev": "crates//crates/selfdev:sources",
+        "crates/crates/stamped": "crates//crates/stamped:sources",
+        "crates/crates/zdemo": "crates//crates/zdemo:sources",
+        "crates/shared/proto": "crates//shared:proto",
+        "crates/shared/stamp.rs": "crates//shared:stamp.rs",
+        "crates/third_party/buildrules": "crates//third_party/buildrules:files",
+        "gitcrates/buildrules.lock.bzl": "gitcrates//:buildrules.lock.bzl",
+        "gitcrates/crates/gdemo": "gitcrates//crates/gdemo:sources",
+        "gitcrates/third_party/buildrules": "gitcrates//third_party/buildrules:files",
+    }),
+    deps = [
+        "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/anon:cargo_kit",
+        "//engine/config:config",
+        "//engine/dynamic:dynamic",
+    ],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//engine:"],
+)
+
+scrub_files()

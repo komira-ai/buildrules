@@ -1,0 +1,423 @@
+//! The derived form of `cargo_package` (rules/rust/derived.bzl) over the example workspaces, `examples/crates` and `examples/gitcrates`: each
+//! step of each member held to the table form's. The rest of that form's tests are engine/anon/cargo_package_test.zig.
+//!
+//! The workspaces are the tests' data (BUCK): of each, the committed table (buildrules.lock.bzl), the glue's package
+//! third_party/buildrules and every member's files, all sources. Over them, in one repository in memory:
+//!
+//! - the derived form: each member's package calls `cargo_package_derived` with the arguments of its `cargo_package()` line, the root
+//!   package declares `:cargo_members` and a `:units` that writes units.json from the table and the glue's `crate_src` records
+//!   (`units_bzl`). The units, packages and roots of the table are those of the units.json `<cell>//:units` makes in the build, which
+//!   `<cell>//:units_check` holds; units.json itself is not data, since making it needs the command line, which no target of engine/
+//!   may depend on;
+//! - the table form: the glue's package is the committed BUCK file of third_party/buildrules, evaluated as it is, and each member's
+//!   package declares its units from the table as `cargo_package` does (`table_form_bzl`), with `:table_<step>` holding the roots of each
+//!   step.
+//!
+//! The tests hold the compile and run actions of every unit a step of the derived form asks for equal to those of the table form's units
+//! the same step builds, unit by unit, and the outputs each step gives equal to the table form's.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const actions = @import("actions");
+const analysis = @import("analysis");
+const config = @import("config");
+const dynamic = @import("dynamic");
+const cargo_kit = @import("cargo_kit");
+const kit = cargo_kit.kit;
+const record = actions.record;
+const t = std.testing;
+
+const Sources = cargo_kit.Sources;
+const common = cargo_kit.common;
+const compilesOf = cargo_kit.compilesOf;
+const doneRecords = cargo_kit.doneRecords;
+const inputPath = cargo_kit.inputPath;
+const lessStr = cargo_kit.lessStr;
+const plain = cargo_kit.plain;
+const rulesToml = cargo_kit.rulesToml;
+const work = cargo_kit.work;
+
+/// units.json of an example workspace, written from its table and the `crate_src` calls of its glue (`GLUE`, `glueSources`) as
+/// `buildrules cargo units` writes it (cli/src/cargo_units.zig): a registry crate's source by `<crate>-<version>`, a git commit's by
+/// `<repo>@<rev>` with its archive's size and top directory.
+const units_bzl =
+    \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
+    \\load("//:glue_sources.bzl", "GLUE")
+    \\
+    \\def _units_impl(ctx):
+    \\    glue = {g["name"]: g for g in GLUE}
+    \\    sources = {}
+    \\    for u in UNITS.values():
+    \\        if u["source"] == "registry":
+    \\            g = glue["src-{}-{}".format(u["crate"], u["version"])]
+    \\            sources[u["crate"] + "-" + u["version"]] = {"url": g["url"], "sha256": g["sha256"]}
+    \\        elif u["source"] == "git":
+    \\            parts = u["repo"].split("/")
+    \\            g = glue["git-{}_{}-{}".format(parts[-2], parts[-1], u["rev"])]
+    \\            sources[u["repo"] + "@" + u["rev"]] = {"url": g["url"], "sha256": g["sha256"], "size": g["size_bytes"], "top": g["top"]}
+    \\    members = {m: {v: {"roots": r["roots"]} for v, r in verbs.items()} for m, verbs in MEMBERS.items()}
+    \\    out = ctx.actions.write_json("units.json", {
+    \\        "schema": 1,
+    \\        "rustc": RUSTC,
+    \\        "packages": PACKAGES,
+    \\        "members": members,
+    \\        "units": UNITS,
+    \\        "refused": {},
+    \\        "sources": sources,
+    \\        "overrides": {},
+    \\    })
+    \\    return [DefaultInfo(default_output = out)]
+    \\
+    \\table_units = rule(impl = _units_impl, attrs = {})
+    \\
+;
+
+/// `GLUE = [dict(...), ...]`: each `crate_src(...)` call of the glue's build file `glue`, as the dict of its arguments.
+fn glueSources(a: Allocator, glue: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "GLUE = [\n");
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, glue, i, "\ncrate_src(\n")) |at| {
+        const end = std.mem.indexOfPos(u8, glue, at, "\n)\n") orelse return error.TestExpectedTheCallsEnd;
+        try out.print(a, "    dict(\n{s}\n    ),\n", .{glue[at + "\ncrate_src(\n".len .. end]});
+        i = end;
+    }
+    try out.appendSlice(a, "]\n");
+    return out.items;
+}
+
+/// The table form of a member's units, as `cargo_package` (rules/rust/cargo.bzl) declares them from the committed table: one `cargo_unit`
+/// per unit of the member but its tests (no step of this part builds a test), named by its id, with the line's arguments; and the roots
+/// of each step as `:table_<step>`, which writes the file name and the path of each output it gives into `outputs.json`.
+const table_form_bzl =
+    \\load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
+    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "unit_name")
+    \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
+    \\
+    \\def _step_impl(ctx):
+    \\    outs = []
+    \\    for d in ctx.attrs.deps:
+    \\        outs += d[DefaultInfo].default_outputs
+    \\    ctx.actions.write_json("outputs.json", {o.basename: o for o in outs})
+    \\    return [DefaultInfo(default_outputs = outs)]
+    \\
+    \\_step = rule(impl = _step_impl, attrs = {"deps": attrs.list(attrs.dep())})
+    \\
+    \\def _label(did):
+    \\    d = UNITS[did]
+    \\    return ("//third_party/buildrules:" if d["source"] != "path" else "//" + d["path"] + ":") + unit_name(did)
+    \\
+    \\def table_form(extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}):
+    \\    here = native.package_name()
+    \\    name = [n for n, row in PACKAGES.items() if row["path"] == here][0]
+    \\    row = PACKAGES[name]
+    \\    for uid, u in sorted(UNITS.items()):
+    \\        if u["source"] != "path" or u["crate"] != name or u["mode"] in ("doctest", "test"):
+    \\            continue
+    \\        kw = cargo_unit_attrs(uid, u, UNITS, _label, row = row, sources = lambda g: native.glob(g, exclude = NOT_SOURCES), rustc = RUSTC)
+    \\        if extra_srcs:
+    \\            kw["extra_srcs"] = list(extra_srcs)
+    \\        if u["mode"] == "run-custom-build":
+    \\            if stamp_env:
+    \\                kw["stamp_env"] = dict(stamp_env)
+    \\            if stamp_rustc_env:
+    \\                kw["stamp_rustc_env"] = dict(stamp_rustc_env)
+    \\        cargo_unit(name = unit_name(uid), visibility = ["PUBLIC"], **kw)
+    \\    build = MEMBERS[name]["build"]["roots"]
+    \\    libs = [r for r in build if "lib" in UNITS[r]["target_kind"] or "proc-macro" in UNITS[r]["target_kind"]]
+    \\    bins = [r for r in build if "bin" in UNITS[r]["target_kind"]]
+    \\    for step, roots in [("lib", libs), ("bin", bins), ("debug", build), ("release", MEMBERS[name]["release"]["roots"])]:
+    \\        _step(name = "table_" + step, deps = [":" + unit_name(r) for r in roots])
+    \\
+;
+
+/// One member of an example workspace: its directory, and the arguments of its `cargo_package()` line in its BUCK file (Starlark), with
+/// what else that file declares that the line names.
+///
+/// `table_args` are the arguments the table form is given when they are not `args`: the engine does not resolve an `attrs.source` that
+/// names a target (engine/analysis/context.zig), so the table form's units, whose `extra_srcs` is one, are declared without the entries
+/// of `extra_srcs` that name a target. `extra_inputs` are the paths of those sources: each compile and run of the member's own units in
+/// the derived form has each as one more input than the table form's, and nothing else differs.
+const Member = struct {
+    path: []const u8,
+    args: []const u8 = "",
+    head: []const u8 = "",
+    table_args: ?[]const u8 = null,
+    extra_inputs: []const []const u8 = &.{},
+};
+
+/// An example workspace: its cell, its members as its root BUCK file lists them (`_PATHS`), and the files of the cell outside the members
+/// that a line names (`extra_srcs`), with the build file that exports them.
+const Example = struct { cell: []const u8, members: []const Member, outside: []const []const u8 = &.{}, outside_build: [2][]const u8 = .{ "", "" } };
+
+const crates: Example = .{
+    .cell = "crates",
+    .members = &.{
+        .{ .path = "crates/covdemo" },
+        .{ .path = "crates/hook", .args = "extra_srcs = [\"tests/fixtures/usage.txt\"]" },
+        .{ .path = "crates/linked" },
+        .{ .path = "crates/linkuser" },
+        .{ .path = "crates/macros" },
+        .{ .path = "crates/pgdemo" },
+        .{ .path = "crates/protos", .args = "extra_srcs = [\"//shared:proto\"]", .table_args = "", .extra_inputs = &.{"shared/proto"} },
+        .{ .path = "crates/selfdev" },
+        .{
+            .path = "crates/stamped",
+            .head = "load(\"@buildrules//rules/rust:cargo_unit.bzl\", \"stamp_file\")\n\nstamp_file(name = \"build_commit\", src = \"build_commit.txt\")\n",
+            .args = "extra_srcs = [\"//shared:stamp.rs\"], stamp_env = {\"FIXTURE_BUILD_COMMIT_OVERRIDE\": \":build_commit\"}, stamp_rustc_env = {\"FIXTURE_BUILD_COMMIT\": \":build_commit\"}",
+            .table_args = "stamp_env = {\"FIXTURE_BUILD_COMMIT_OVERRIDE\": \":build_commit\"}, stamp_rustc_env = {\"FIXTURE_BUILD_COMMIT\": \":build_commit\"}",
+            .extra_inputs = &.{"shared/stamp.rs"},
+        },
+        .{ .path = "crates/zdemo" },
+    },
+    .outside = &.{ "shared/proto", "shared/stamp.rs" },
+    .outside_build = .{ "shared/RULES", "export_file(name = \"stamp.rs\", src = \"stamp.rs\", mode = \"reference\", visibility = [\"PUBLIC\"])\nexport_file(name = \"proto\", src = \"proto\", mode = \"reference\", visibility = [\"PUBLIC\"])\n" },
+};
+
+const gitcrates: Example = .{ .cell = "gitcrates", .members = &.{.{ .path = "crates/gdemo" }} };
+
+/// The steps of this part, as the derived form names its targets.
+const steps = [_][]const u8{ "bin", "debug", "lib", "release" };
+
+/// Adds each file below the directory `dir` to `into`, at its path below `dir` after `prefix`.
+fn addTree(a: Allocator, into: *std.ArrayList([2][]const u8), dir: []const u8, prefix: []const u8) !void {
+    var d = try std.fs.cwd().openDir(dir, .{ .iterate = true });
+    defer d.close();
+    var walker = try d.walk(a);
+    defer walker.deinit();
+    while (try walker.next()) |e| {
+        if (e.kind != .file and e.kind != .sym_link) continue;
+        const bytes = try d.readFileAlloc(a, e.path, 64 << 20);
+        try into.append(a, .{ try std.fs.path.join(a, &.{ prefix, e.path }), bytes });
+    }
+
+/// The repository of the example `ex` (see the file comment).
+fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
+    const w = try work(a);
+    var files: std.ArrayList([2][]const u8) = .empty;
+    try common(a, &files);
+    const lock = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ w, ex.cell, "buildrules.lock.bzl" }), 16 << 20);
+    try files.append(a, .{ "buildrules.lock.bzl", lock });
+    for (ex.members) |m| try addTree(a, &files, try std.fs.path.join(a, &.{ w, ex.cell, m.path }), m.path);
+    try addTree(a, &files, try std.fs.path.join(a, &.{ w, ex.cell, "third_party/buildrules" }), "third_party/buildrules");
+    for (ex.outside) |p| {
+        const at = try std.fs.path.join(a, &.{ w, ex.cell, p });
+        if ((try std.fs.cwd().statFile(at)).kind == .directory) {
+            try addTree(a, &files, at, p);
+        } else try files.append(a, .{ p, try std.fs.cwd().readFileAlloc(a, at, 1 << 20) });
+    }
+    if (ex.outside_build[0].len != 0) try files.append(a, ex.outside_build);
+    // The glue's package, as Buck2 reads it, and its sources for units.json.
+    const glue = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ w, ex.cell, "third_party/buildrules/BUCK" }), 16 << 20);
+    try files.appendSlice(a, &.{
+        .{ "third_party/buildrules/RULES", glue },
+        .{ "glue_sources.bzl", try glueSources(a, glue) },
+        .{ "units.bzl", units_bzl },
+        .{ "table_form.bzl", table_form_bzl },
+    });
+    var paths: std.ArrayList(u8) = .empty;
+    for (ex.members) |m| try paths.print(a, "\"{s}\", ", .{m.path});
+    try files.append(a, .{ "RULES", try std.fmt.allocPrint(a,
+        \\load("@buildrules//rules/rust:derived.bzl", "cargo_members")
+        \\load("//:units.bzl", "table_units")
+        \\
+        \\table_units(name = "units", visibility = ["PUBLIC"])
+        \\cargo_members(name = "cargo_members", ws = "", members = [{s}])
+        \\
+    , .{paths.items}) });
+    for (ex.members) |m| {
+        const sep = if (m.args.len == 0) "" else ", ";
+        try files.append(a, .{ try std.fmt.allocPrint(a, "{s}/RULES", .{m.path}), try std.fmt.allocPrint(a,
+            \\load("@buildrules//rules/rust:derived.bzl", "cargo_package_derived")
+            \\load("//:table_form.bzl", "table_form")
+            \\{s}
+            \\cargo_package_derived(path = ".", third_party = "//third_party/buildrules"{s}{s})
+            \\table_form({s})
+            \\
+        , .{ m.head, sep, m.args, m.table_args orelse m.args }) });
+    }
+    try f.initRules(a, try rulesToml(a, "dynamic"), files.items, true);
+}
+
+/// The analysis of `label` and the run of its one step; a failure shows its message. The records are the step's, the anon targets'
+/// following its own.
+fn derived(f: *kit.Fixture, label: []const u8) !struct { done: kit.Fixture.Done, records: []const record.Record } {
+    const d = f.analyse(label) catch |e| {
+        std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
+        return e;
+    };
+    try t.expectEqual(@as(usize, 1), d.pending.len);
+    var sources: Sources = .{ .f = f };
+    const o = dynamic.step(f.a, d.pending[0], sources.contents(), &f.failure) catch |e| {
+        std.debug.print("{s}, its step: {s}\n", .{ label, f.failure.message });
+        return e;
+    };
+    return .{ .done = d, .records = try doneRecords(label, o) };
+}
+
+/// The compile actions of every unit the table form's `:table_<step>` of `pkg` builds: the actions of each target it depends on, at any
+/// depth; and the outputs it gives, `name path` a line, each path `plain`.
+fn tableForm(a: Allocator, f: *kit.Fixture, pkg: []const u8, step: []const u8, into: *std.StringArrayHashMapUnmanaged([]const u8)) ![]const u8 {
+    const label = try std.fmt.allocPrint(a, "//{s}:table_{s}", .{ pkg, step });
+    const d = f.analyse(label) catch |e| {
+        std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
+        return e;
+    };
+    var seen: std.AutoHashMapUnmanaged(*const config.configured.Node, void) = .empty;
+    var todo: std.ArrayList(*const config.configured.Node) = .empty;
+    try todo.append(a, d.node);
+    while (todo.pop()) |n| {
+        if ((try seen.getOrPut(a, n)).found_existing) continue;
+        for (f.done.items) |x| if (x.node == n) try compilesOf(a, x.actions.records, into);
+        try todo.appendSlice(a, n.deps);
+    }
+    for (d.actions.records) |r| if (r.payload == .write_json) return outputsText(a, r.payload.write_json.content);
+    return error.TestExpectedOutputsJson;
+}
+
+/// `{"name": "path", ...}` as `name path` lines, sorted by name.
+fn outputsText(a: Allocator, json: []const u8) ![]const u8 {
+    const v = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
+    const keys = try a.dupe([]const u8, v.object.keys());
+    std.mem.sort([]const u8, keys, {}, lessStr);
+    var out: std.ArrayList(u8) = .empty;
+    for (keys) |k| try out.print(a, "{s} {s}\n", .{ k, try plain(a, v.object.get(k).?.string) });
+    return out.items;
+}
+
+/// The entries of the directory a derived step fills: `name path` a line, in the order the directory lays them out, each path `plain`.
+fn entriesOf(a: Allocator, d: kit.Fixture.Done, step: []const u8, records: []const record.Record) ![]const u8 {
+    const path = try analysis.out_path.output(a, d.node.label, step);
+    for (records) |r| {
+        if (r.payload != .symlinked_dir or !std.mem.eql(u8, r.outputs[0].path, path)) continue;
+        var out: std.ArrayList(u8) = .empty;
+        for (r.payload.symlinked_dir.entries) |e| try out.print(a, "{s} {s}\n", .{ e.path, try plain(a, inputPath(r.inputs[e.input])) });
+        return out.items;
+    }
+    return error.TestExpectedTheStepsDirectory;
+}
+
+/// The keys of `m`, sorted.
+fn sortedKeys(a: Allocator, m: std.StringArrayHashMapUnmanaged([]const u8)) ![]const []const u8 {
+    const keys = try a.dupe([]const u8, m.keys());
+    std.mem.sort([]const u8, keys, {}, lessStr);
+    return keys;
+}
+
+/// Expects the actions of `got` (the derived form's) to be those of `want` (the table form's), action by action; shows the first that
+/// differs.
+fn expectSameCompiles(a: Allocator, what: []const u8, got: std.StringArrayHashMapUnmanaged([]const u8), want: std.StringArrayHashMapUnmanaged([]const u8)) !void {
+    const g = try sortedKeys(a, got);
+    const w = try sortedKeys(a, want);
+    var i: usize = 0;
+    while (i < @max(g.len, w.len)) : (i += 1) {
+        const gk = if (i < g.len) g[i] else "(none)";
+        const wk = if (i < w.len) w[i] else "(none)";
+        if (!std.mem.eql(u8, gk, wk)) {
+            std.debug.print("{s}: the derived form has the action `{s}` where the table form has `{s}`\n", .{ what, gk, wk });
+            return error.TestExpectedEqual;
+        }
+        if (!std.mem.eql(u8, got.get(gk).?, want.get(wk).?)) {
+            std.debug.print("{s}: `{s}` differs:\nderived:\n{s}\ntable:\n{s}\n", .{ what, gk, got.get(gk).?, want.get(wk).? });
+            return error.TestExpectedEqual;
+        }
+    }
+}
+
+/// What holding every member and step of `ex` to the table form saw: how many steps had no output, how many had some, and the number
+/// of actions compared.
+const Seen = struct { empty: usize = 0, filled: usize = 0, compiles: usize = 0 };
+
+/// Holds each step of each member of `ex` in the derived form to the same step in the table form (see the file comment).
+/// `into` (the derived form's compiles) with each of `m.extra_inputs` taken out of the inputs of the compiles and runs of `m`'s own units
+/// (`rustc` and `build_script`, identified `<crate>-<version>_<hash>`, the crate the member directory's name); each of those actions
+/// must have each, and no other action any.
+fn withoutExtraInputs(a: Allocator, what: []const u8, m: Member, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
+    if (m.extra_inputs.len == 0) return;
+    const crate = std.fs.path.basename(m.path);
+    var it = into.iterator();
+    while (it.next()) |e| {
+        const key = e.key_ptr.*;
+        const own = for ([_][]const u8{ "rustc ", "build_script " }) |c| {
+            if (std.mem.startsWith(u8, key, c) and std.mem.startsWith(u8, key[c.len..], crate) and key.len > c.len + crate.len and key[c.len + crate.len] == '-') break true;
+        } else false;
+        for (m.extra_inputs) |p| {
+            const line = try std.fmt.allocPrint(a, "in {s}\n", .{p});
+            const at = std.mem.indexOf(u8, e.value_ptr.*, line);
+            if (own != (at != null)) {
+                std.debug.print("{s}: `{s}` {s} the input {s}\n", .{ what, key, if (own) "lacks" else "has", p });
+                return error.TestExpectedEqual;
+            }
+            if (at) |i| e.value_ptr.* = try std.mem.concat(a, u8, &.{ e.value_ptr.*[0..i], e.value_ptr.*[i + line.len ..] });
+        }
+    }
+}
+
+fn expectExample(ex: Example) !Seen {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try exampleFixture(a, &f, ex);
+    defer f.deinit();
+    var seen: Seen = .{};
+    for (ex.members) |m| for (steps) |step| {
+        const what = try std.fmt.allocPrint(a, "{s} //{s}:{s}", .{ ex.cell, m.path, step });
+        const got = try derived(&f, try std.fmt.allocPrint(a, "//{s}:{s}", .{ m.path, step }));
+        var derived_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+        try compilesOf(a, got.records, &derived_compiles);
+        try withoutExtraInputs(a, what, m, &derived_compiles);
+        var table_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+        const want_outputs = try tableForm(a, &f, m.path, step, &table_compiles);
+        try expectSameCompiles(a, what, derived_compiles, table_compiles);
+        const got_outputs = try entriesOf(a, got.done, step, got.records);
+        if (!std.mem.eql(u8, want_outputs, got_outputs)) {
+            std.debug.print("{s}: the outputs differ:\nderived:\n{s}\ntable:\n{s}\n", .{ what, got_outputs, want_outputs });
+            return error.TestExpectedEqual;
+        }
+        if (got_outputs.len == 0) seen.empty += 1 else seen.filled += 1;
+        seen.compiles += derived_compiles.count();
+    };
+    return seen;
+}
+
+test "cargo_package derived: every step of every member of examples/crates asks for the table form's units, each unit's actions the table form's, and gives the table form's outputs (defect: a unit, an edge, a flag, a source or an output that is not the table's)" {
+    const seen = try expectExample(crates);
+    // `:bin` of a member with no binary is empty, and of one with binaries is not; `:lib`, `:debug` and `:release` are never empty.
+    try t.expect(seen.empty > 0);
+    try t.expect(seen.filled >= 3 * crates.members.len);
+    try t.expect(seen.compiles > 0);
+}
+
+test "cargo_package derived: the member of examples/gitcrates, whose dependencies are a git commit's packages, builds the table form's units and outputs (defect: a git source named, laid out or pinned otherwise)" {
+    const seen = try expectExample(gitcrates);
+    try t.expect(seen.compiles > 0);
+}
+
+test "cargo_package derived: every member target depends on every member's :sources, through the workspace's :cargo_members (defect: a member's files missing from another member's target)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try exampleFixture(a, &f, crates);
+    defer f.deinit();
+    for (crates.members) |m| for (steps) |step| {
+        const d = try f.analyse(try std.fmt.allocPrint(a, "//{s}:{s}", .{ m.path, step }));
+        var reached: std.StringHashMapUnmanaged(void) = .empty;
+        var todo: std.ArrayList(*const config.configured.Node) = .empty;
+        try todo.append(a, d.node);
+        while (todo.pop()) |n| {
+            const l = n.label.label;
+            if ((try reached.getOrPut(a, try std.fmt.allocPrint(a, "{s}//{s}:{s}", .{ l.cell, l.package, l.name }))).found_existing) continue;
+            try todo.appendSlice(a, n.deps);
+        }
+        for (crates.members) |other| {
+            const want = try std.fmt.allocPrint(a, "root//{s}:sources", .{other.path});
+            if (!reached.contains(want)) {
+                std.debug.print("//{s}:{s} does not depend on {s}\n", .{ m.path, step, want });
+                return error.TestExpectedDependency;
+            }
+        }
+    };
+}
+
