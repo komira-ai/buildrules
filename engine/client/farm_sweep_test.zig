@@ -152,7 +152,7 @@ test "farm sweep: the store failing at each call of a request's start is the req
         var c: kit.Client = undefined;
         c.init(w, named(kit.config(), "store"), null);
         if (c.farm.runner().begin(a, &.{ .verb = .build, .tree = w.tree })) |_| {
-            // Each call of the start passed, and there were some: the tree's record was read and its input list stored.
+            // Each call of the start passed, and there were some: the tree's record was read.
             try t.expect(pass > 0);
             return;
         } else |e| {

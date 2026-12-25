@@ -147,3 +147,116 @@ test "farm inputs: the job of each target of a request is mounted its own declar
     try expectPaths(&.{ "RULES.toml", "cfg/RULES", a_output, "p/RULES", "p/b.txt", "p/defs.bzl", "prelude/prelude.bzl" }, of_b);
     try t.expectEqual(kit.sha(a_bytes), of_b[2].sha256);
 }
+
+const lone = "root//p:a";
+
+fn read(path: []const u8) std.meta.Elem(@FieldType(@FieldType(target_job.Reads, "validity"), "reads")) {
+    return .{ .path = path, .seen = .{ .file = kit.sha(path) } };
+}
+
+/// A request for one target whose job reads `reads`, at the tree `root` (the world's own with none).
+fn begun(a: Allocator, c: *kit.Client, reads: target_job.Reads, root: ?farm.Digest) !kit.World {
+    const w = try kit.World.init(&.{.{ .label = lone }});
+    try w.keyer.reads.put(kit.keep, lone, reads);
+    c.init(w, kit.config(), null);
+    _ = try c.farm.runner().begin(a, &.{ .verb = .build, .tree = root orelse w.tree });
+    return w;
+}
+
+fn buildLone(a: Allocator, c: *kit.Client) !runner.Batch {
+    return c.farm.runner().build(a, .{ .target = kit.label(lone) });
+}
+
+const link_out = [_]ac.Output{.{ .path = "out/l", .what = .{ .symlink = "x" } }};
+
+test "farm inputs: a target whose dependency's output is a link fails saying so, with no job sent, and the request goes on" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: kit.Client = undefined;
+    const w = try begun(a, &c, .{ .outputs = &.{&link_out} }, null);
+    const b = try buildLone(a, &c);
+    try t.expectEqual(runner.Status.failed, b.targets[0].status);
+    try t.expectEqualStrings("root//p:a: `out/l`, an output of a dependency, is a link, which an input tree's extra file cannot be", b.targets[0].message);
+    try t.expectEqual(@as(usize, 0), w.gateway.count(.submit));
+}
+
+test "farm inputs: a file the tree lacks, and a folder record the store lacks, are the request's error naming the target, the tree and what is missing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: kit.Client = undefined;
+    const w = try begun(a, &c, .{ .validity = .{ .package = &.{}, .reads = &.{read("p/gone.c")} } }, null);
+    try t.expectError(error.FarmTreeUnreadable, buildLone(a, &c));
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "the input list of root//p:a at the tree {s} cannot be made: PathMissing p/gone.c", .{&kit.hex(w.tree)}), c.farm.message);
+
+    // The root's record is there and `p`'s is not: `begin` passes, for it reads the root's alone.
+    const absent = kit.sha("absent");
+    const file: engine_store.tstr.Child = .{ .file = .{ .name = "RULES.toml", .mode = 0o644, .size = 0, .sha256 = kit.sha("") } };
+    var fault: engine_store.tstr.Fault = .{};
+    const root = try engine_store.tstr.encode(a, .{ .mode = 0o755, .children = &.{ file, .{ .dir = .{ .name = "p", .digest = absent } } } }, &fault);
+    const digest = engine_store.tstr.digestOf(root);
+    const w2 = try kit.World.init(&.{.{ .label = lone }});
+    w2.store.put(&engine_store.tstr.keyOf(digest), root);
+    try w2.keyer.reads.put(kit.keep, lone, .{ .validity = .{ .package = &.{}, .reads = &.{read("p/a.c")} } });
+    c.init(w2, kit.config(), null);
+    _ = try c.farm.runner().begin(a, &.{ .verb = .build, .tree = digest });
+    try t.expectError(error.FarmTreeUnreadable, buildLone(a, &c));
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "the input list of root//p:a at the tree {s} cannot be made: RecordMissing {s}", .{ &kit.hex(digest), &engine_store.tstr.keyOf(absent) }), c.farm.message);
+}
+
+test "farm inputs: the store failing at each call of a request whose dependency gives a directory is the request's error, the store's own" {
+    var pass: usize = 0;
+    while (true) : (pass += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const w = try kit.World.init(&.{.{ .label = lone }});
+        const dir = w.store.tree(&.{ "x.h", "y.h" });
+        const outs = [_]ac.Output{.{ .path = "out/d", .what = .{ .directory = dir } }};
+        try w.keyer.reads.put(kit.keep, lone, .{ .outputs = &.{&outs} });
+        // The job fails, so that no job of the fake writes to the store.
+        w.gateway.end(lone, &.{.{ .state = "JOB_STATE_FAILED", .exit = 1 }});
+        var cfg = kit.config();
+        cfg.request = "store";
+        var c: kit.Client = undefined;
+        c.init(w, cfg, null);
+        w.store.fail = error.StoreBroke;
+        w.store.pass = pass;
+        if (c.farm.runner().begin(a, &.{ .verb = .build, .tree = w.tree })) |_| {} else |e| {
+            try t.expectEqual(error.StoreBroke, e);
+            continue;
+        }
+        const b = buildLone(a, &c) catch |e| {
+            try t.expectEqual(error.StoreBroke, e);
+            continue;
+        };
+        try t.expectEqual(runner.Status.failed, b.targets[0].status);
+        w.store.fail = null;
+        try expectPaths(&.{ "RULES.toml", "out/d/x.h", "out/d/y.h" }, try mounted(a, w, 0));
+        return;
+    }
+}
+
+test "farm inputs: every allocation failing in turn while a list is made, refused or not made is the request's OutOfMemory" {
+    const reads = [_]target_job.Reads{
+        .{ .validity = .{ .package = &.{}, .reads = &.{read("src")} } },
+        .{ .outputs = &.{&link_out} },
+        .{ .validity = .{ .package = &.{}, .reads = &.{read("p/gone.c")} } },
+    };
+    for (reads) |x| {
+        var i: usize = 0;
+        while (true) : (i += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var fa = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+            var c: kit.Client = undefined;
+            const got: anyerror!void = blk: {
+                _ = begun(fa.allocator(), &c, x, null) catch |e| break :blk e;
+                _ = buildLone(fa.allocator(), &c) catch |e| break :blk e;
+            };
+            if (!fa.has_induced_failure) break;
+            try t.expectError(error.OutOfMemory, got);
+        }
+    }
+}

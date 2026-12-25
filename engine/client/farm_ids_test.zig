@@ -57,3 +57,26 @@ test "farm ids: one key in the namespaces of two principals is two jobs, each it
     try t.expectEqualStrings(ann, both[0]);
     try t.expectEqualStrings(bob, both[1]);
 }
+
+test "farm ids: the first job is `<key>-<namespace>`, a later one adds the request's tag and the attempt, and the longest is within the farm's 100 bytes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const key = kit.hex(kit.fakeKey(label, &.{}));
+    const tag = kit.hex(kit.sha("one"))[0..8].*;
+    const shared = try idsOf(a, .{ .principal = .{ .name = "ci" }, .class = .trusted }, "one", true);
+    try t.expectEqual(@as(usize, 2), shared.len);
+    try t.expectEqualStrings(&(key ++ "-shared".*), shared[0]);
+    try t.expectEqualStrings(&(key ++ "-shared-".* ++ tag ++ "-2".*), shared[1]);
+
+    // A principal whose name is longer than an id: its part of the id has the same length as any other's.
+    const long = try idsOf(a, private("n" ** 128), "one", true);
+    var text: [43]u8 = undefined;
+    _ = std.base64.url_safe_no_pad.Encoder.encode(&text, &kit.sha("n" ** 128));
+    const first = key ++ "-p".* ++ text[0..14].*;
+    try t.expectEqualStrings(&first, long[0]);
+    try t.expectEqualStrings(&(first ++ "-".* ++ tag ++ "-2".*), long[1]);
+    for (long) |id| for (id) |c| try t.expect(std.ascii.isAlphanumeric(c) or c == '-' or c == '_');
+    // The attempt of the longest id has the 10 digits of the largest there is.
+    try t.expectEqual(@as(usize, 100), long[1].len - 1 + std.fmt.count("{d}", .{std.math.maxInt(u32)}));
+}

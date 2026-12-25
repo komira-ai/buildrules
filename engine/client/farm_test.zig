@@ -49,8 +49,9 @@ fn exampleKeys(a: Allocator) !Keys {
     return .{ .base = base, .lib = lib, .app = app };
 }
 
-fn leaf(text: []const u8) [64]u8 {
-    return kit.hex(kit.fakeKey(text, &.{}));
+/// The id of the job of a target with no dependency.
+fn leaf(text: []const u8) [71]u8 {
+    return kit.sharedId(kit.fakeKey(text, &.{}));
 }
 
 fn begin(c: *kit.Client, a: Allocator, w: kit.World, keep_going: bool) ![]const u8 {
@@ -83,10 +84,10 @@ fn resultOf(a: Allocator, id: []const u8) ![]const u8 {
 
 const submit = "POST /v1/jobs";
 
-/// The id of the second and later jobs of a key in the request `request`.
-fn retryId(a: Allocator, key: []const u8, request: []const u8, attempt: u32) ![]const u8 {
+/// The id of the second and later jobs of a target whose first is `first`, in the request `request`.
+fn retryId(a: Allocator, first: []const u8, request: []const u8, attempt: u32) ![]const u8 {
     const tag = kit.hex(kit.sha(request));
-    return std.fmt.allocPrint(a, "{s}-{s}-{d}", .{ key, tag[0..8], attempt });
+    return std.fmt.allocPrint(a, "{s}-{s}-{d}", .{ first, tag[0..8], attempt });
 }
 
 /// The events of the request `id`, read back.
@@ -115,9 +116,9 @@ test "farm: the worked example's three packages are sent in three waves, each af
     try t.expectEqual(runner.Status.ran, find(b, "root//app:app").?.status);
     try t.expectEqual(runner.Summary{ .jobs = 3, .ran = 3 }, b.jobs);
     try expectLog(a, w, &.{
-        submit, try resultOf(a, &kit.hex(k.base)),
-        submit, try resultOf(a, &kit.hex(k.lib)),
-        submit, try resultOf(a, &kit.hex(k.app)),
+        submit, try resultOf(a, &kit.sharedId(k.base)),
+        submit, try resultOf(a, &kit.sharedId(k.lib)),
+        submit, try resultOf(a, &kit.sharedId(k.app)),
     });
     // Each job is given the key of each of its dependencies, by its configured label.
     const specs = try w.gateway.specs(a);
@@ -170,7 +171,7 @@ test "farm: a duplicate request for one key submits one job and both clients get
     try t.expectEqual(@as(u32, 2), w.gateway.job(&leaf("root//base:base")).?.submits);
 }
 
-test "farm: an id the farm holds with another spec (another tree, the same key) is the same build (defect: a job-id-conflict answered as a failure or as a second job)" {
+test "farm: an id the farm holds with another spec (another input list, the same key) is the same build (defect: a job-id-conflict answered as a failure or as a second job)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -325,8 +326,8 @@ test "farm: a client killed and started again with the same request id goes on w
     try t.expectEqual(runner.Status.ran, b.targets[0].status);
     try t.expectEqual(runner.Summary{ .jobs = 3, .cached = 1, .ran = 2 }, b.jobs);
     try t.expectEqual(@as(usize, 3), w.gateway.executions);
-    try t.expectEqual(@as(u32, 1), w.gateway.job(&kit.hex(k.base)).?.submits);
-    try t.expectEqual(@as(u32, 2), w.gateway.job(&kit.hex(k.lib)).?.submits);
+    try t.expectEqual(@as(u32, 1), w.gateway.job(&kit.sharedId(k.base)).?.submits);
+    try t.expectEqual(@as(u32, 2), w.gateway.job(&kit.sharedId(k.lib)).?.submits);
     // One log: the streams of both clients under the one request.
     const f = try follow(a, w, "again");
     try t.expectEqual(@as(u64, 3), f.summary().jobs);
@@ -344,7 +345,7 @@ test "farm: a key whose record the store holds is answered by the probe and no j
     const b = try c.farm.runner().build(a, target("root//app:app"));
     try t.expectEqual(runner.Status.ran, b.targets[0].status);
     try t.expectEqual(runner.Summary{ .jobs = 3, .cached = 1, .ran = 2 }, b.jobs);
-    try expectLog(a, w, &.{ submit, try resultOf(a, &kit.hex(k.lib)), submit, try resultOf(a, &kit.hex(k.app)) });
+    try expectLog(a, w, &.{ submit, try resultOf(a, &kit.sharedId(k.lib)), submit, try resultOf(a, &kit.sharedId(k.app)) });
     const named_base = try c.farm.runner().build(a, target("root//base:base"));
     try t.expectEqual(runner.Status.hit, named_base.targets[0].status);
 }
@@ -363,7 +364,7 @@ test "farm: a job's resources come from the target's weight, and with none the f
     try client(&c, a, w, cfg, true);
     _ = try c.farm.runner().build(a, target("root//lib:lib"));
     var refusal: engine_store.input_tree.Refusal = .{};
-    const list = try engine_store.inputTree(a, w.store.store(), w.tree, &.{ "RULES.toml", "src" }, &.{}, &refusal);
+    const list = try engine_store.inputTree(a, w.store.store(), w.tree, &.{"RULES.toml"}, &.{}, &refusal);
     const base = kit.hex(k.base);
     const want = try std.fmt.allocPrint(a, "{{\"spec\":{{\"jobId\":\"{s}\",\"image\":\"registry/buildrules@sha256:{s}\",\"command\":\"/usr/bin/buildrules\"," ++
         "\"args\":[\"job-build\",\"--tree\",\"/work/tree\",\"--store\",\"/store\",\"--target\",\"root//base:base\",\"--platform\",\"root//cfg:linux\"," ++
@@ -372,13 +373,13 @@ test "farm: a job's resources come from the target's weight, and with none the f
         "\"constraints\":{{\"os\":\"linux\",\"arch\":\"x86_64\",\"isaLevel\":\"x86-64-v3\"}},\"wallLimitSeconds\":\"3600\"," ++
         "\"labels\":{{\"class\":\"target\"}},\"historyKey\":\"root//base:base job-build\"," ++
         "\"mounts\":[{{\"provider\":{{\"provider\":\"tree\",\"ref\":\"{s}\"}},\"target\":\"/work/tree\",\"mode\":\"MOUNT_MODE_READ_ONLY\"}}," ++
-        "{{\"hostPath\":\"/srv/store\",\"target\":\"/store\",\"mode\":\"MOUNT_MODE_READ_WRITE\"}}]}}}}", .{ &base, "ab" ** 32, &base, &list.key });
+        "{{\"hostPath\":\"/srv/store\",\"target\":\"/store\",\"mode\":\"MOUNT_MODE_READ_WRITE\"}}]}}}}", .{ &leaf("root//base:base"), "ab" ** 32, &base, &list.key });
     const specs = try w.gateway.specs(a);
     try t.expectEqualStrings(want, specs[0]);
     // lib has no weight: no needs, so the farm sizes it from the history of `root//lib:lib job-build`.
     try t.expect(std.mem.indexOf(u8, specs[1], "\"needs\"") == null);
     try t.expect(std.mem.indexOf(u8, specs[1], "\"historyKey\":\"root//lib:lib job-build\"") != null);
-    // The tree's input list is in the store: the mount's ref names it.
+    // The job's input list is in the store: the mount's ref names it.
     try t.expect(w.store.has(&list.key));
 }
 
@@ -664,22 +665,14 @@ test "farm: begin refuses what the farm cannot run, naming it (defect: a request
     try t.expectError(error.FarmBadRequest, bad.farm.runner().begin(a, &.{ .verb = .build, .tree = w.tree }));
     try t.expectError(error.FarmTreeMissing, r.begin(a, &.{ .verb = .build, .tree = kit.sha("no tree") }));
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "the store holds no tree {s}", .{&kit.hex(kit.sha("no tree"))}), c.farm.message);
-    // A root that is not a folder record, and one that names a directory whose record the store lacks.
+    // A root that is not a folder record.
     const junk = kit.sha("junk");
     w.store.put(&engine_store.tstr.keyOf(junk), "junk");
     try t.expectError(error.FarmTreeUnreadable, r.begin(a, &.{ .verb = .build, .tree = junk }));
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "the root record of the tree {s} cannot be read: BadMagic", .{&kit.hex(junk)}), c.farm.message);
-    var fault: engine_store.tstr.Fault = .{};
-    const dir_only = try engine_store.tstr.encode(a, .{ .mode = 0o755, .children = &.{.{ .dir = .{ .name = "sub", .digest = kit.sha("absent") } }} }, &fault);
-    const dir_root = engine_store.tstr.digestOf(dir_only);
-    w.store.put(&engine_store.tstr.keyOf(dir_root), dir_only);
-    try t.expectError(error.FarmTreeUnreadable, r.begin(a, &.{ .verb = .build, .tree = dir_root }));
-    try t.expectEqualStrings(try std.fmt.allocPrint(a, "the input list of the tree {s} cannot be made: RecordMissing", .{&kit.hex(dir_root)}), c.farm.message);
-    // An error of the store is the store's: at the root, and at a record below it.
+    // An error of the store is the store's.
     w.store.fail = error.ConnectionRefused;
     try t.expectError(error.ConnectionRefused, r.begin(a, &.{ .verb = .build, .tree = w.tree }));
-    w.store.pass = 1;
-    try t.expectError(error.ConnectionRefused, r.begin(a, &.{ .verb = .build, .tree = dir_root }));
     w.store.fail = null;
     // testPattern, and a build or a report before begin.
     var e: kit.Client = undefined;
@@ -787,7 +780,7 @@ test "farm: at most width jobs of a request are on the farm at once (defect: a w
     try expectLog(a, w, &.{
         submit, try resultOf(a, &leaf("root//p:a")),
         submit, try resultOf(a, &leaf("root//p:b")),
-        submit, try resultOf(a, &kit.hex(try kit.chainKey(a, &.{ "root//p:a", "root//p:c" }))),
+        submit, try resultOf(a, &kit.sharedId(try kit.chainKey(a, &.{ "root//p:a", "root//p:c" }))),
     });
 }
 

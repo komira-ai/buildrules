@@ -12,6 +12,7 @@ const labels = @import("labels");
 const query = @import("query");
 const events = @import("events");
 const engine_store = @import("store");
+const target_job = @import("job").target_job;
 const farm = @import("farm.zig");
 const http = farm.http;
 
@@ -484,12 +485,14 @@ pub fn listed(a: Allocator, bytes: []const u8) ![]const Listed {
 // The keyer.
 
 /// A key made from the label and each dependency's label and key; the configured label is the label and ` (cfg)`. A target in
-/// `refused` is refused with its message, in `fails` fails with its error; `cores` gives a target's cores.
+/// `refused` is refused with its message, in `fails` fails with its error; `cores` gives a target's cores, `reads` what its job reads.
 pub const Keyer = struct {
     mutex: std.Thread.Mutex = .{},
     refused: std.StringHashMapUnmanaged([]const u8) = .empty,
     fails: std.StringHashMapUnmanaged(anyerror) = .empty,
     cores: std.StringHashMapUnmanaged(u32) = .empty,
+    /// What the job of a target reads; of the tree RULES.toml alone for a target it does not name.
+    reads: std.StringHashMapUnmanaged(target_job.Reads) = .empty,
     /// The targets keyed, in order.
     asked: std.ArrayList([]const u8) = .empty,
 
@@ -504,12 +507,17 @@ pub const Keyer = struct {
         try k.asked.append(keep, try keep.dupe(u8, target));
         if (k.fails.get(target)) |e| return e;
         if (k.refused.get(target)) |m| return .{ .refused = try a.dupe(u8, m) };
-        return .{ .key = .{ .label = try configured(a, target), .digest = fakeKey(target, deps), .cores = k.cores.get(target) } };
+        return .{ .key = .{ .label = try configured(a, target), .digest = fakeKey(target, deps), .cores = k.cores.get(target), .reads = k.reads.get(target) orelse .{} } };
     }
 };
 
 pub fn configured(a: Allocator, target: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "{s} (cfg)", .{target});
+}
+
+/// The id of the first job of the key `d` in the shared namespace.
+pub fn sharedId(d: Digest) [71]u8 {
+    return hex(d) ++ "-shared".*;
 }
 
 /// The key the fake keyer makes for `target` with `deps`.
