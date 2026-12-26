@@ -9,8 +9,8 @@
 //!
 //! Every file the evaluation reads goes through one `Recording` of the repository's tree: the build file, each module a `load` names
 //! (the loader below, over engine/tree's `Loader`, reads `load` bytes with `Tree.read`), the `globals` file of RULES.toml, the listings of
-//! `glob()`, the stats of each source an attribute names, each package file read or looked for, and each lockfile `npm_lock()` reads
-//! and the npm-shrinkwrap.json it looks for beside it. Those records are the package's validity set (`Package.validity`): the package
+//! `glob()`, the stats of each source an attribute names, each package file read or looked for, each lockfile `npm_lock()` reads
+//! and the npm-shrinkwrap.json it looks for beside it, and each package.json `npm_script()` reads. Those records are the package's validity set (`Package.validity`): the package
 //! holds at another tree when each call, made again there, sees what it saw (rule.zig, `holds`). A package of an external cell is read
 //! through engine/tree's `Overlay` over the repository and `Options.external`, which mounts the tree of each external cell at its
 //! project path (`.external/<cell>`): its build file, `glob()` listings and sources are recorded there. The files a `load` of an external
@@ -51,6 +51,7 @@
 //! | `read_root_config(section, key, default=None)` | `read_config`: Buck2 reads the root cell's configuration, and RULES.toml is the one configuration |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds, and names the value as an assignment of a global does (a rule takes its key as its name) |
 //! | `npm_lock(path)` | the entries of the package-lock.json at `path` in the package, read through the recording (npm.zig); build file only |
+//! | `npm_script(path, script)` | the commands of the script `script` of the package.json at `path` in the package, with its `pre` and `post` scripts, read without a shell through the recording (npm.zig); build file only |
 //! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
 //!
 //! A rule call (`call`) checks, in Buck2's order: that the rule's file was loaded (`The output of rule() may only be called after the
@@ -167,6 +168,8 @@ pub const Options = struct {
     /// Whether to evaluate the package files of the package's directory and those above it only, and not its build file (engine/config
     /// reads the configuration constructor of the root package file so): the package has no target, and needs no build file.
     package_files_only: bool = false,
+    /// Whether a source of a target that the repository holds nothing at is taken as a file (engine/attrs's `Package.missing_sources`).
+    missing_sources: bool = false,
 };
 
 /// What a host gives the evaluation besides the natives of this module: the globals of the modules after it (engine/select's `select`,
@@ -287,7 +290,7 @@ pub fn begin(a: Allocator, o: Options, failure: *Failure) EvalError!*Host {
         .package = o.package,
         .repo_dir = repo_dir,
         .build_file = try (labels.CellPath{ .cell = o.package.cell, .path = try join(a, o.package.path, file_name) }).text(a),
-        .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name },
+        .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name, .missing_sources = o.missing_sources },
         .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = plugins.kindOf, .all_plugins = plugins.isAll, .selector = o.natives.selector },
         .natives = o.natives,
         .machine = o.machine,
@@ -637,6 +640,7 @@ const native_builtins = [_]eval.value.Builtin{
     .{ .name = "implicit_package_symbol", .call = implicitPackageSymbolFn },
     .{ .name = "load_symbols", .call = loadSymbolsFn },
     .{ .name = "npm_lock", .call = @import("npm.zig").npmLockFn },
+    .{ .name = "npm_script", .call = @import("npm.zig").npmScriptFn },
     .{ .name = "oncall", .call = oncallFn },
     .{ .name = "package", .call = package_file.packageFn },
     .{ .name = "package_name", .call = packageNameFn },

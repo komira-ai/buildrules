@@ -28,6 +28,8 @@ engine_module(
         "capture_test.zig",
         "digest_cache_test.zig",
         "farm_http_test.zig",
+        "farm_ids_test.zig",
+        "farm_inputs_test.zig",
         "farm_kit_test.zig",
         "farm_program_test.zig",
         "farm_sweep_test.zig",
@@ -38,4 +40,6 @@ engine_module(
     ],
     # The scratch directory, outside the checkout, of the test of a name that is not UTF-8.
     test_deps = ["//tools/testkit:outside_scratch"],
+    # The farm runner's C ABI drives a build through it.
+    visibility = ["//farmrunner:"],
 )

@@ -1,11 +1,59 @@
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 # The npm rules of the build engine (docs/design/npm-from-package-lock.md): Buck2 does not load them; the tests of engine/job
-# (npm_modules_test.zig) evaluate them in the engine.
+# (npm_modules_test.zig) and of engine/test (npm_rules_test.zig) evaluate them in the engine.
 export_file(
     name = "defs.bzl",
     src = "defs.bzl",
-    visibility = ["//engine/job:"],
+    visibility = [
+        "//engine/job:",
+        "//engine/test:",
+    ],
+)
+
+# npm_run (run.zig): what the action of an npm_test or npm_build runs, the commands of a package.json script, already read by the engine,
+# in a copy of the target's sources with the tree beside package.json. Built with zig 0.15 (`:zig_next`) behind its unit tests.
+_ZIG = "buildrules//rules/pins:zig_next"
+_ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
+
+# run.zig is tested with a stand-in for node: node_stub, which the test starts by its absolute path (NODE_STUB).
+zig_test(
+    name = "run_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "run_test.zig",
+    imports = ["run.zig"],
+    exec_tools = {"NODE_STUB": ":node_stub"},
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "node_stub",
+    exec_compatible_with = LINUX_X86_64,
+    src = "node_stub.zig",
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "npm_run",
+    exec_compatible_with = LINUX_X86_64,
+    src = "main.zig",
+    imports = ["run.zig"],
+    unit_tests = [
+        ":run_unit",
+        _ZIG_VERSION,
+    ],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The coverage of run.zig and its floor (rules/coverage/README.md, "Zig coverage"). main.zig only hands its arguments, TMPDIR and its working
+# directory to run.main, and node_stub.zig is the test's stand-in: no unit test compiles either.
+zig_coverage(
+    test_targets = [":run_unit"],
+    expect = ["rules/npm/run.zig"],
 )
 
 scrub_files()

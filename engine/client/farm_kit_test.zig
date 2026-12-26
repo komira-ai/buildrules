@@ -12,10 +12,12 @@ const labels = @import("labels");
 const query = @import("query");
 const events = @import("events");
 const engine_store = @import("store");
+const target_job = @import("job").target_job;
 const farm = @import("farm.zig");
 const http = farm.http;
 
 const records = engine_store.records;
+const ac = engine_store.ac_record;
 const tr = engine_store.tr_record;
 const tstr = engine_store.tstr;
 
@@ -129,18 +131,57 @@ pub const MemStore = struct {
         return d;
     }
 
+    /// Stores the folder records and the blobs of the files `files` (each its path and its bytes), directories within directories: the
+    /// tree T's root.
+    pub fn repository(m: *MemStore, files: []const [2][]const u8) Digest {
+        return m.folder(files, "");
+    }
+
+    /// The folder record of the files of `files` whose path begins with `at` (empty, or a directory's path and a `/`).
+    fn folder(m: *MemStore, files: []const [2][]const u8, at: []const u8) Digest {
+        var children: std.ArrayList(tstr.Child) = .empty;
+        files: for (files) |f| {
+            if (!std.mem.startsWith(u8, f[0], at)) continue;
+            const rest = f[0][at.len..];
+            const slash = std.mem.indexOfScalar(u8, rest, '/') orelse {
+                m.blob(f[1]);
+                children.append(keep, .{ .file = .{ .name = rest, .mode = 0o644, .size = f[1].len, .sha256 = sha(f[1]) } }) catch unreachable;
+                continue;
+            };
+            const name = rest[0..slash];
+            for (children.items) |c| if (std.mem.eql(u8, c.name(), name)) continue :files;
+            const below = std.fmt.allocPrint(keep, "{s}{s}/", .{ at, name }) catch unreachable;
+            children.append(keep, .{ .dir = .{ .name = name, .digest = m.folder(files, below) } }) catch unreachable;
+        }
+        std.mem.sort(tstr.Child, children.items, {}, struct {
+            fn less(_: void, x: tstr.Child, y: tstr.Child) bool {
+                return std.mem.order(u8, x.name(), y.name()) == .lt;
+            }
+        }.less);
+        var fault: tstr.Fault = .{};
+        const bytes = tstr.encode(keep, .{ .mode = tstr.dir_mode, .children = children.items }, &fault) catch unreachable;
+        const d = tstr.digestOf(bytes);
+        m.put(&tstr.keyOf(d), bytes);
+        return d;
+    }
+
     /// Stores a target result record under `key` in the shared namespace, as a job that built it would; the record's digest.
     pub fn record(m: *MemStore, key: Digest) Digest {
-        return m.recordIn(key, .shared);
+        return m.recordOf(key, .shared, &.{});
     }
 
     /// Stores a target result record under `key` in the namespace `ns`; the record's digest.
     pub fn recordIn(m: *MemStore, key: Digest, ns: records.Namespace) Digest {
+        return m.recordOf(key, ns, &.{});
+    }
+
+    /// Stores a target result record with the outputs `outputs` (whose blobs the store holds) under `key` in `ns`; the record's digest.
+    pub fn recordOf(m: *MemStore, key: Digest, ns: records.Namespace, outputs: []const ac.Output) Digest {
         const providers = records.put_blob(m.store(), "providers") catch unreachable;
         const r: tr.Record = .{
             .key = key,
             .providers = providers,
-            .outputs = &.{},
+            .outputs = outputs,
             .actions = &.{},
             .tests = &.{},
             .validity = .{ .package = &.{}, .reads = &.{} },
@@ -188,6 +229,8 @@ pub const Job = struct {
     spec: []const u8,
     target: []const u8,
     key: Digest,
+    /// The namespace its record is stored in.
+    ns: records.Namespace,
     /// The number of this target's job, from 1.
     attempt: u32,
     submits: u32 = 1,
@@ -207,6 +250,8 @@ pub const Gateway = struct {
     calls: std.ArrayList(Call) = .empty,
     faults: std.ArrayList(Fault) = .empty,
     ends: std.StringHashMapUnmanaged([]const End) = .empty,
+    /// The outputs of the record a target's job stores, by the target; none for a target it does not name.
+    outputs: std.StringHashMapUnmanaged([]const ac.Output) = .empty,
     asks: u32 = 1,
     submits: u32 = 1,
     /// Jobs made: a second submit of an id makes none.
@@ -305,7 +350,11 @@ pub const Gateway = struct {
         const args = s.get("args").?.array.items;
         var target: []const u8 = "";
         var key: Digest = undefined;
+        var principal: []const u8 = "";
+        var untrusted = false;
         for (args, 0..) |x, i| {
+            if (std.mem.eql(u8, x.string, "--principal")) principal = args[i + 1].string;
+            if (std.mem.eql(u8, x.string, "--class")) untrusted = std.mem.eql(u8, args[i + 1].string, "untrusted");
             if (std.mem.eql(u8, x.string, "--target")) target = args[i + 1].string;
             if (std.mem.eql(u8, x.string, "--key")) _ = try std.fmt.hexToBytes(&key, args[i + 1].string);
         }
@@ -313,7 +362,7 @@ pub const Gateway = struct {
         for (g.jobs.values()) |j| if (std.mem.eql(u8, j.target, target)) {
             attempt += 1;
         };
-        try g.jobs.put(keep, try keep.dupe(u8, id), .{ .id = try keep.dupe(u8, id), .spec = try keep.dupe(u8, body), .target = target, .key = key, .attempt = attempt });
+        try g.jobs.put(keep, try keep.dupe(u8, id), .{ .id = try keep.dupe(u8, id), .spec = try keep.dupe(u8, body), .target = target, .key = key, .ns = if (untrusted) .{ .private = .{ .name = principal } } else .shared, .attempt = attempt });
         g.executions += 1;
         return .{ .status = 201, .body = try jobBody(id, "JOB_STATE_QUEUED") };
     }
@@ -335,13 +384,17 @@ pub const Gateway = struct {
         }
         var stdout = e.stdout;
         if (stdout == null and e.exit != null and e.exit.? == 0) {
-            const at = try std.fmt.allocPrint(keep, "ns/shared/tr/{s}", .{&hex(j.key)});
+            const ns = switch (j.ns) {
+                .shared => "shared",
+                .private => |p| try std.fmt.allocPrint(keep, "private/{s}", .{p.name}),
+            };
+            const at = try std.fmt.allocPrint(keep, "ns/{s}/tr/{s}", .{ ns, &hex(j.key) });
             const there = g.store.has(at);
-            const d = g.store.record(j.key);
+            const d = g.store.recordOf(j.key, j.ns, g.outputs.get(j.target) orelse &.{});
             stdout = if (there)
-                try std.fmt.allocPrint(keep, "hit {s} shared\n", .{&hex(d)})
+                try std.fmt.allocPrint(keep, "hit {s} {s}\n", .{ &hex(d), ns })
             else
-                try std.fmt.allocPrint(keep, "built {s} shared written ran 2\n", .{&hex(d)});
+                try std.fmt.allocPrint(keep, "built {s} {s} written ran 2\n", .{ &hex(d), ns });
         }
         var out: std.Io.Writer.Allocating = .init(keep);
         var s: std.json.Stringify = .{ .writer = &out.writer };
@@ -395,16 +448,51 @@ pub fn base64(bytes: []const u8) ![]const u8 {
     return e.encode(out, bytes);
 }
 
+/// An entry of a tree list that is not a directory: its path and the digest of its bytes.
+pub const Listed = struct { path: []const u8, sha256: Digest };
+
+/// The files of the tree list `bytes` (engine/store's tstree.zig says its layout), sorted by path.
+pub fn listed(a: Allocator, bytes: []const u8) ![]const Listed {
+    const at = struct {
+        fn word(b: []const u8, i: usize) usize {
+            return std.mem.readInt(u32, b[i..][0..4], .little);
+        }
+    }.word;
+    const entries = at(bytes, 16);
+    const count = at(bytes, 20);
+    const digests = at(bytes, 24);
+    const names = at(bytes, 48);
+    const paths = try a.alloc([]const u8, count);
+    paths[0] = "";
+    var out: std.ArrayList(Listed) = .empty;
+    for (1..count) |i| {
+        const e = bytes[entries + 32 * i ..][0..32];
+        const name = bytes[names + at(e, 4) ..][0..e[14]];
+        const parent = paths[at(e, 0)];
+        paths[i] = if (parent.len == 0) name else try std.fmt.allocPrint(a, "{s}/{s}", .{ parent, name });
+        if (std.mem.readInt(u16, e[12..14], .little) >> 12 == 1) continue;
+        try out.append(a, .{ .path = paths[i], .sha256 = bytes[digests + 32 * i ..][0..32].* });
+    }
+    std.mem.sort(Listed, out.items, {}, struct {
+        fn less(_: void, x: Listed, y: Listed) bool {
+            return std.mem.order(u8, x.path, y.path) == .lt;
+        }
+    }.less);
+    return out.items;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The keyer.
 
 /// A key made from the label and each dependency's label and key; the configured label is the label and ` (cfg)`. A target in
-/// `refused` is refused with its message, in `fails` fails with its error; `cores` gives a target's cores.
+/// `refused` is refused with its message, in `fails` fails with its error; `cores` gives a target's cores, `reads` what its job reads.
 pub const Keyer = struct {
     mutex: std.Thread.Mutex = .{},
     refused: std.StringHashMapUnmanaged([]const u8) = .empty,
     fails: std.StringHashMapUnmanaged(anyerror) = .empty,
     cores: std.StringHashMapUnmanaged(u32) = .empty,
+    /// What the job of a target reads; of the tree RULES.toml alone for a target it does not name.
+    reads: std.StringHashMapUnmanaged(target_job.Reads) = .empty,
     /// The targets keyed, in order.
     asked: std.ArrayList([]const u8) = .empty,
 
@@ -419,12 +507,17 @@ pub const Keyer = struct {
         try k.asked.append(keep, try keep.dupe(u8, target));
         if (k.fails.get(target)) |e| return e;
         if (k.refused.get(target)) |m| return .{ .refused = try a.dupe(u8, m) };
-        return .{ .key = .{ .label = try configured(a, target), .digest = fakeKey(target, deps), .cores = k.cores.get(target) } };
+        return .{ .key = .{ .label = try configured(a, target), .digest = fakeKey(target, deps), .cores = k.cores.get(target), .reads = k.reads.get(target) orelse .{} } };
     }
 };
 
 pub fn configured(a: Allocator, target: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "{s} (cfg)", .{target});
+}
+
+/// The id of the first job of the key `d` in the shared namespace.
+pub fn sharedId(d: Digest) [71]u8 {
+    return hex(d) ++ "-shared".*;
 }
 
 /// The key the fake keyer makes for `target` with `deps`.

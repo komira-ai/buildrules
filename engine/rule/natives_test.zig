@@ -205,7 +205,7 @@ test "natives: native holds the natives and fail, and a build file sees each nat
     try refused("native.fail(\"a\", \"b\")\n", &.{}, "fail: a b");
     // The natives are methods of the package being evaluated.
     try refused("fail(repr(native.glob))\n", &.{}, "fail: <built-in method glob of package value>");
-    try expectOut("fail get_base_path get_cell_name get_parent_modifiers glob implicit_package_symbol load_symbols npm_lock oncall package package_name read_config read_oncall read_package_value read_parent_package_value read_root_config repository_name rule_exists set_cfg_constructor set_modifiers write_package_value", "\" \".join(dir(native))", &.{}, .{});
+    try expectOut("fail get_base_path get_cell_name get_parent_modifiers glob implicit_package_symbol load_symbols npm_lock npm_script oncall package package_name read_config read_oncall read_package_value read_parent_package_value read_root_config repository_name rule_exists set_cfg_constructor set_modifiers write_package_value", "\" \".join(dir(native))", &.{}, .{});
 }
 
 test "natives: oncall gives the package its contact, read_oncall reads it, None when none was given" {

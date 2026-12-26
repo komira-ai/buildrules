@@ -11,7 +11,7 @@ rules/isa.bzl     ISA_LEVELS: one table of -march flags (rustc, zig cc, Mojo) an
 rules/zig, rules/gate, rules/kpin, rules/node, rules/pins
                   generic rules; kpin is pins.toml / npm only
 rules/node        node_dist, npm_tarball (one pinned tarball), npm_modules, tsc_*, jest_test, ...; npm.bzl: the front door `npm_package(path = ".")` (docs/contract.md section 13)
-rules/npm         the build engine's npm rules (docs/design/npm-from-package-lock.md), which Buck2 does not load: npm_modules, the node_modules tree of a package-lock.json
+rules/npm         the build engine's npm rules (docs/design/npm-from-package-lock.md), which Buck2 does not load: npm_modules, the node_modules tree of a package-lock.json; npm_test and npm_build, a package.json script run in that tree by npm_run (run.zig) without a shell
 rules/cxx, third_party/aws-lc   hermetic C/C++ on the pinned zig (binaries carry no debug info and no build path); AWS-LC 1.39.0 (crypto[static-pic]) with prefix, symbol and glibc-floor gates
 rules/mojo        mojo_package (docs/contract.md section 12): one `mopm unit build` action per unit of mopm's graph, tests, coverage, `:check`; mojo_launch, prebuilt_unpack
 rules/mopm        the pinned mopm (pins.bzl, toolchain.bzl)
@@ -20,6 +20,7 @@ rules/postgres    the Postgres fixture of the Rust tests: pins.bzl (Postgres 17 
 rules/coverage    kcov v42 built from source and the coverage path tools, cov_run, cov_summary; branch/: the branch coverage of Mojo tests (cov_branch, the IR classifier, the LLVM pieces)
 rules/affected    the affected-target selector (README.md in it, docs/contract.md section 15): the files of a change -> the targets a pull request check builds; a consumer keeps a thin `affected.bxl`
 cli/              the `buildrules` command line (Zig): init, cargo new/init/adopt, sync, check, npm sync/check, mojo sync/check, rust-project develop/check, and build, test and run through a runner (cli/build). The unit-graph generator is part of it
+farmrunner/       the farm runner of the build engine (engine/client) and its input tree encoder behind a C ABI, farmrunner.h and libfarmrunner (farmrunner/README.md)
 graphstore/       the graph table library (Zig): the KGTBL001 table format (graphstore/docs/table-format.md), its writer, range-read reader and merge iterator; the manifest, head pointer and reader of a graph in an object store (graphstore/docs/manifest-and-head.md); leveled compaction (graphstore/docs/compaction.md); the reader's and writer's C ABI, graphstore.h and libgraphstore (graphstore/docs/capi.md)
 rules/platforms.bzl   the execution platforms: remote by default (properties come from .buckconfig.local), local on request (`-c buildrules_re.mode=local`, docs/contract.md section 14)
 toolchains/       the `toolchains` cell: rust_toolchains(), cxx_toolchains(), mopm_toolchains(), mojo_toolchains() (the last from mopm's graphs)
