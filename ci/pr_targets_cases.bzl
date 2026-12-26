@@ -193,6 +193,12 @@ def _real_problems(ctx):
     if "gitcrates//:sync" not in cli.labels:
         problems.append("a change to the command line builds gitcrates//:sync whole, which //ci:gitcrates lists: it is not built ({})".format(cli.why))
 
+    # A change to the package of the cargo rules reaches the targets of the glue, whose labels hold a crate's version, `+` included
+    # (`src-zstd-sys-2.0.9+zstd.1.5.5`): how the check set names each is asked with each label quoted, so the selection answers.
+    rust = pr_targets(ctx, "pull_request", ["rules/rust/BUCK"])
+    if "buildrules//engine/anon:unit" not in rust.labels:
+        problems.append("a change to rules/rust/BUCK builds the tests that read its exports: buildrules//engine/anon:unit is not built ({})".format(rust.why))
+
     query = pr_targets(ctx, "pull_request", ["engine/query/query.zig"])
     for want in [
         "buildrules//cli:all_unit",
