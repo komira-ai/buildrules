@@ -351,10 +351,13 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
         },
         .run => |x| try describeRun(w, x),
         .npm_unpack => |x| try w.print("{s}@{s}", .{ x.name, x.version }),
-        .npm_tree => |x| for (x.packages, 0..) |p, i| {
-            try w.print("{s}{s}=", .{ if (i == 0) "" else " ", p.path });
-            if (p.input) |n| try w.print("#{d}", .{n}) else try w.writeAll("bundled");
-            if (p.bin.len != 0) try pairs(w, p.bin);
+        .npm_tree => |x| {
+            for (x.packages, 0..) |p, i| {
+                try w.print("{s}{s}=", .{ if (i == 0) "" else " ", p.path });
+                if (p.input) |n| try w.print("#{d}", .{n}) else try w.writeAll("bundled");
+                if (p.bin.len != 0) try pairs(w, p.bin);
+            }
+            for (x.links) |l| try w.print(" {s}->{s}", .{ l.path, l.target });
         },
         .npm_scripts => |x| try w.print("{s} {s}@{s}", .{ x.path, x.name, x.version }),
     }

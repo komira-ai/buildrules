@@ -20,7 +20,10 @@
 //! **npm_tree** lays out the tree as `npm ci --ignore-scripts` does, and reads no file's bytes. Each package with an input is placed as
 //! that input's directory, by its digest, in the order of its path's depth (a package nested below another is placed after it, and a
 //! directory below a placed one is read from its folder record, `trees/<digest>`, only when the tree needs an entry in it). A bundled
-//! package (no input) is a directory the tarball above it shipped, and must hold a package.json. Then, for each package in the record's
+//! package (no input) is a directory the tarball above it shipped, and must hold a package.json. Each link to a workspace member is a
+//! symbolic link at its path whose text is the member's directory relative to the link's directory, as npm writes it
+//! (`node_modules/@s/m` to `packages/m` is `../../packages/m`); it is made after the packages, so nothing may be at its path, and the
+//! member's files are not in the tree (the link resolves where the tree is placed beside them). Then, for each package in the record's
 //! order, each bin whose file is a file of the tree is made mode 0o755 and linked in the `.bin` directory of its `node_modules`
 //! (`../<path below it>/<file>`); a bin naming no file makes no link, and a name taken in `.bin` keeps the link it has, so the first
 //! package's wins. Only the directories that changed have new folder records.
@@ -225,6 +228,17 @@ const Tree = struct {
         return t.refuse(&.{ "the package at `", path, "` meets what the tarball of a package above it holds there" });
     }
 
+    /// Makes the link at `path` to the directory `target` (see the file comment): nothing may be there, and no file or link on the way.
+    fn link(t: *Tree, path: []const u8, target: []const u8) anyerror!void {
+        const at = (try t.spot(path, true)) orelse return t.linkCollision(path);
+        if (at.dir.find(at.name) != null) return t.linkCollision(path);
+        try at.dir.slots.append(t.a, .{ .name = at.name, .node = .{ .symlink = try relative(t.a, path, target) } });
+    }
+
+    fn linkCollision(t: *Tree, path: []const u8) anyerror {
+        return t.refuse(&.{ "the link at `", path, "` meets a package of the tree there" });
+    }
+
     /// The directory `digest` as a `Building`, read from its folder record; `path` is where it is, for an error.
     fn expand(t: *Tree, digest: executor.Digest, path: []const u8) anyerror!*Building {
         const key = tstr.keyOf(digest);
@@ -324,6 +338,27 @@ fn nodeModulesEnd(path: []const u8) ?usize {
     return end;
 }
 
+/// The text of a link at `path` to the directory `target`, both below the tree's root (`target` `""` for the root): the names of the
+/// link's directory that `target` does not share climbed with `..`, then the rest of `target`; `.` when nothing is left.
+fn relative(a: Allocator, path: []const u8, target: []const u8) Allocator.Error![]const u8 {
+    var from: std.ArrayList([]const u8) = .empty;
+    var to: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, path, '/');
+    while (it.next()) |n| try from.append(a, n);
+    _ = from.pop();
+    if (target.len != 0) {
+        it = std.mem.splitScalar(u8, target, '/');
+        while (it.next()) |n| try to.append(a, n);
+    }
+    var common: usize = 0;
+    while (common < from.items.len and common < to.items.len and std.mem.eql(u8, from.items[common], to.items[common])) common += 1;
+    var parts: std.ArrayList([]const u8) = .empty;
+    for (from.items[common..]) |_| try parts.append(a, "..");
+    try parts.appendSlice(a, to.items[common..]);
+    if (parts.items.len == 0) return ".";
+    return std.mem.join(a, "/", parts.items);
+}
+
 /// A package to place: its path, its input and the number of names above its last.
 const Placed = struct { path: []const u8, input: u32, depth: usize };
 
@@ -342,6 +377,10 @@ pub fn tree(a: Allocator, act: executor.Action, t: record.NpmTree, s: ObjectStor
         if (!executor.belowRoot(p.path)) return error.BadOutputEntry;
         if (p.input) |i| try placed.append(a, .{ .path = p.path, .input = i, .depth = std.mem.count(u8, p.path, "/") });
     }
+    for (t.links) |l| {
+        failure.path = l.path;
+        if (!executor.belowRoot(l.path) or (l.target.len != 0 and !executor.belowRoot(l.target))) return error.BadOutputEntry;
+    }
     // Stable: packages of one depth are placed in the record's order.
     std.mem.sort(Placed, placed.items, {}, shallower);
     for (placed.items) |p| {
@@ -351,6 +390,7 @@ pub fn tree(a: Allocator, act: executor.Action, t: record.NpmTree, s: ObjectStor
             else => return tr.refuse(&.{ "the package at `", p.path, "` is not a directory" }),
         }
     }
+    for (t.links) |l| try tr.link(l.path, l.target);
     for (t.packages) |p| {
         if (p.input != null) continue;
         const at = try std.fmt.allocPrint(a, "{s}/package.json", .{p.path});
@@ -432,16 +472,16 @@ const Scripts = struct {
                 const d = try c.dirAt(root, bin) orelse continue;
                 const entry = (try c.folder(d, try std.fmt.allocPrint(a, "{s}/{s}", .{ c.tree.path, bin }))).child(program) orelse continue;
                 if (entry == .dir) continue;
-                const link = try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/{s}/{s}", .{ c.tree.path, bin, program }));
+                const link = try pathFrom(a, c.dir, try std.fmt.allocPrint(a, "{s}/{s}/{s}", .{ c.tree.path, bin, program }));
                 break :blk try std.mem.concat(a, []const u8, &.{ &.{ node, link }, cmd.argv[1..] });
             }
             return c.refuse(&.{ "the script \"", text, "\" runs `", program, "`, which is neither node nor a bin in a node_modules/.bin the package sees" });
         };
         var path: std.ArrayList(u8) = .empty;
-        try path.appendSlice(a, try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/bin", .{c.node.path})));
-        for (bins) |bin| try path.print(a, ":{s}", .{try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/{s}", .{ c.tree.path, bin }))});
+        try path.appendSlice(a, try pathFrom(a, c.dir, try std.fmt.allocPrint(a, "{s}/bin", .{c.node.path})));
+        for (bins) |bin| try path.print(a, ":{s}", .{try pathFrom(a, c.dir, try std.fmt.allocPrint(a, "{s}/{s}", .{ c.tree.path, bin }))});
         var env: std.ArrayList(record.Pair) = .empty;
-        const libs = try relative(a, c.dir, try std.fmt.allocPrint(a, "{s}/lib", .{c.node.path}));
+        const libs = try pathFrom(a, c.dir, try std.fmt.allocPrint(a, "{s}/lib", .{c.node.path}));
         try env.appendSlice(a, &.{ .{ .key = "PATH", .value = path.items }, .{ .key = "LD_LIBRARY_PATH", .value = libs }, .{ .key = "TZ", .value = "UTC" } });
         for (cmd.env) |v| {
             for (env.items) |*e| {
@@ -478,7 +518,7 @@ fn binDirs(a: Allocator, path: []const u8) Allocator.Error![]const []const u8 {
 
 /// The path of `to` from the directory `from`, both below one root: a `..` for each name of `from` past the names they share, then the
 /// rest of `to`.
-fn relative(a: Allocator, from: []const u8, to: []const u8) Allocator.Error![]const u8 {
+fn pathFrom(a: Allocator, from: []const u8, to: []const u8) Allocator.Error![]const u8 {
     var f = std.mem.splitScalar(u8, from, '/');
     var t = std.mem.splitScalar(u8, to, '/');
     var parts: std.ArrayList([]const u8) = .empty;

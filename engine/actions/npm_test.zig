@@ -1,6 +1,6 @@
 //! `ctx.actions.npm_unpack`, `ctx.actions.npm_tree` and `ctx.actions.npm_scripts` (npm.zig): their records, what their results carry,
 //! and their refusals. A tree's record is described as its packages, each `<path>=#<input>` or `<path>=bundled`, then its bins as
-//! `{name=file, ...}`; a scripts record as `<path> <name>@<version>`.
+//! `{name=file, ...}`, then its links, each `<path>-><directory>`; a scripts record as `<path> <name>@<version>`.
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
@@ -101,6 +101,41 @@ test "npm: npm_tree refuses a bin's file that is not a path below the package (d
     }
 }
 
+test "npm: npm_tree registers each link to a workspace member, in the order of the dict, after the packages: its path and the member's directory, the root as `\"\"` (defect: a link lost, or its directory changed on the way)" {
+    try kit.expectBody(
+        \\    v = ctx.actions.npm_unpack("v", test_artifact("b.tgz"), name = "b", version = "2.0.0")
+        \\    ctx.actions.npm_tree("tree", {"packages/one/node_modules/b": v}, links = {
+        \\        "node_modules/one": "packages/one",
+        \\        "node_modules/@s/two": "packages/two",
+        \\        "node_modules/self": "",
+        \\    })
+        \\    ctx.actions.npm_tree("e", {}, links = {})
+    , "ok" ++
+        "\nnpm_unpack v [src root//b.tgz] -> [{t}/v directory]: b@2.0.0" ++
+        "\nnpm_tree tree [out {t}/v #0 tree {t}/v] -> [{t}/tree directory]: " ++
+        "packages/one/node_modules/b=#0 node_modules/one->packages/one node_modules/@s/two->packages/two node_modules/self->" ++
+        "\nnpm_tree e [] -> [{t}/e directory]: ");
+}
+
+test "npm: npm_tree refuses a link whose path is not below the tree or not in a node_modules directory, by the words of a package's path (defect: a link made above the tree or outside node_modules)" {
+    try kit.expectBodyRefused(tree("ctx.actions.npm_tree(\"t\", {}, links = {\"../node_modules/m\": \"m\"})"), "npm_tree: the path `../node_modules/m` is not below the tree");
+    try kit.expectBodyRefused(tree("ctx.actions.npm_tree(\"t\", {}, links = {\"\": \"m\"})"), "npm_tree: the path `` is not below the tree");
+    try kit.expectBodyRefused(tree("ctx.actions.npm_tree(\"t\", {}, links = {\"m\": \"m\"})"), "npm_tree: the path `m` is not in a node_modules directory");
+}
+
+test "npm: npm_tree refuses a link at a path `packages` has too (defect: a package and a link at one path, one of them silently lost)" {
+    try kit.expectBodyRefused(tree("ctx.actions.npm_tree(\"t\", {\"node_modules/a\": u}, links = {\"node_modules/a\": \"packages/a\"})"), "npm_tree: the path `node_modules/a` is in `packages` and in `links`");
+    try kit.expectBodyRefused(tree("ctx.actions.npm_tree(\"t\", {\"node_modules/a\": None}, links = {\"node_modules/a\": \"packages/a\"})"), "npm_tree: the path `node_modules/a` is in `packages` and in `links`");
+}
+
+test "npm: npm_tree refuses a link to a directory that is not below the tree, as a link outside the directory of the lockfile is (defect: a symlink out of the tree)" {
+    const m = "npm_tree: the link `node_modules/m` points to `";
+    const tail = "`, which is not a directory below the tree";
+    inline for (.{ "..", "../other", "/abs", "packages/../..", "packages//m", "./m", "packages/m/" }) |d| {
+        try kit.expectBodyRefused(tree("ctx.actions.npm_tree(\"t\", {}, links = {\"node_modules/m\": \"" ++ d ++ "\"})"), m ++ d ++ tail);
+    }
+}
+
 test "npm: npm_scripts registers one record: the output's path as its identifier, the tree and node as its two inputs in that order, a directory output, the package's path, name and version; its result carries nothing" {
     try kit.expectBody(
         \\    u = ctx.actions.npm_unpack("u", test_artifact("a.tgz"), name = "a", version = "1.0.0")
@@ -139,6 +174,8 @@ test "npm: each parameter's type is checked with Buck2's words, and a required o
     try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {\"node_modules/a\": \"x\"})\n", "Type of parameter `packages` doesn't match, expected `dict[str, Artifact | None]`, actual `dict (repr: {\"node_modules/a\": \"x\"})`");
     try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, bins = 1)\n", "Type of parameter `bins` doesn't match, expected `dict[str, dict[str, str]]`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, bins = {\"a\": {\"b\": 1}})\n", "Type of parameter `bins` doesn't match, expected `dict[str, dict[str, str]]`, actual `dict (repr: {\"a\": {\"b\": 1}})`");
+    try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, links = [])\n", "Type of parameter `links` doesn't match, expected `dict[str, str]`, actual `list (repr: [])`");
+    try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, links = {\"node_modules/m\": None})\n", "Type of parameter `links` doesn't match, expected `dict[str, str]`, actual `dict (repr: {\"node_modules/m\": None})`");
     try kit.expectBodyRefused("    ctx.actions.npm_scripts(None, test_artifact(\"t\"), test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\", version = \"1\")\n", o);
     try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", \"t\", test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\", version = \"1\")\n", "Type of parameter `tree` doesn't match, expected `Artifact`, actual `string (repr: \"t\")`");
     try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", test_artifact(\"t\"), None, path = \"node_modules/a\", name = \"a\", version = \"1\")\n", "Type of parameter `node` doesn't match, expected `Artifact`, actual `NoneType (repr: None)`");

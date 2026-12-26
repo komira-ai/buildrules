@@ -94,7 +94,7 @@ by kind:
 | `download_file` | count, each pin (kind byte: 1 sha1, 2 sha256, 3 sha512, 4 sha384; digest string), size (optional varint), executable (bool) |
 | `cas_artifact` | pin, size (varint), executable (bool) |
 | `npm_unpack` | the name and the version its package.json must give (strings) |
-| `npm_tree` | count, then each package: its path (string), its input's sandbox path (optional string: none for a bundled package), its bins (a map: count, then each name and file) |
+| `npm_tree` | count, then each package: its path (string), its input's sandbox path (optional string: none for a bundled package), its bins (a map: count, then each name and file); then, only when the tree has a link to a workspace member, count, then each link: its path and the member's directory (strings), so a tree with no link has the key it had before links |
 | `npm_scripts` | the package's path in the tree, its name and its version (strings); the tree and node are its two inputs |
 
 A bool is a byte 0 or 1; an optional is a byte 0, or 1 and the value.

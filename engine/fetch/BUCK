@@ -21,4 +21,6 @@ engine_module(
         "kit_test.zig",
         "sri_test.zig",
     ],
+    # The `buildrules job-build` command (cli/src/job_build.zig) fetches the downloads of the target job through `Client`.
+    visibility = ["//cli:"],
 )

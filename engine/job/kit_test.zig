@@ -414,8 +414,13 @@ pub fn unpacked(a: Allocator, s: graph.ObjectStore, name: []const u8, version: [
 
 /// An `npm_tree` of `packages` over `inputs` (the record's inputs, in its order), its output the directory `out/tree`.
 pub fn treeAction(a: Allocator, packages: []const record.NpmPackage, inputs: []const executor.Input) !executor.Action {
+    return linkedTreeAction(a, packages, &.{}, inputs);
+}
+
+/// An `npm_tree` action of `packages` and the links `links` over `inputs`.
+pub fn linkedTreeAction(a: Allocator, packages: []const record.NpmPackage, links: []const record.NpmLink, inputs: []const executor.Input) !executor.Action {
     return .{
-        .record = try kindRecord(a, .{ .npm_tree = .{ .packages = packages } }, inputs.len, &.{out("out/tree", .directory)}),
+        .record = try kindRecord(a, .{ .npm_tree = .{ .packages = packages, .links = links } }, inputs.len, &.{out("out/tree", .directory)}),
         .inputs = inputs,
     };
 }

@@ -16,7 +16,7 @@
 //! | `cas_artifact` | `cas_artifact` | the output's declared path | none | the file | the blob's pin (its SHA-256), its size, whether the file is executable |
 //! | `run` | as given | as given, or none | what its command, `exe` and `env` read, hidden ones too, each once | each output artifact of its command, `exe` and `env` | the command, its environment and every other argument of `run` (run.zig) |
 //! | `npm_unpack` | `npm_unpack` | the output's declared path | the tarball | the directory | the name and version its package.json must give |
-//! | `npm_tree` | `npm_tree` | the output's declared path | each unpacked package, once | the directory | each package of the tree: its path, its input (none for a bundled one) and its bins |
+//! | `npm_tree` | `npm_tree` | the output's declared path | each unpacked package, once | the directory | each package of the tree: its path, its input (none for a bundled one) and its bins; each link to a workspace member: its path and the member's directory |
 //! | `npm_scripts` | `npm_scripts` | the output's declared path | the tree, then node | the directory | the package's path in the tree, its name and its version |
 //!
 //! The three `npm_` kinds are the engine's own, not Buck2's: the node_modules tree of a package-lock.json and the install scripts of a
@@ -57,9 +57,12 @@
 //!              download_file:         url str  count uvarint  pin*  size opt(uvarint)  is_executable bool
 //!              cas_artifact:          pin  size uvarint  is_executable bool
 //!              npm_unpack:            name str  version str
-//!              npm_tree:              count uvarint  package*
+//!              npm_tree:              count uvarint  package*  [links count uvarint (1 at least) link*]
 //!              package:               path str  input opt(uvarint)  bin map
 //!                                     (in the order of the lockfile; an input an index into the inputs, none for a bundled package)
+//!              link:                  path str  target str     (a link to a workspace member, in the order of the lockfile: its
+//!                                                                  path and the member's directory, both below the tree's root, the
+//!                                                                  directory `""` for the root)
 //!              npm_scripts:           path str  name str  version str
 //!              run:                   exe strs  arguments strs  env map  executor u8 (0 default, 1 local_only, 2 prefer_local,
 //!                                     3 prefer_remote)  low_pass_filter bool  always_print_stderr bool  weight u8 (1 permits,
@@ -85,7 +88,8 @@
 //! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
 //! each name once, each output for the error handler an output of the action, given once; each dep file's key given once, its output
 //! an output of the action and its inputs inputs of it, increasing), so one record has one encoding. A run with no dep file ends at
-//! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md). `decode`
+//! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md); a tree with no link
+//! ends at its last package, as the records written before links did. `decode`
 //! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
 //! back equal.
 
@@ -283,6 +287,16 @@ pub const NpmUnpack = struct {
 pub const NpmTree = struct {
     /// In the order of the lockfile, each path once: an earlier package's bin takes a name of one `.bin` directory first.
     packages: []const NpmPackage,
+    /// The links to workspace members, in the order of the lockfile.
+    links: []const NpmLink = &.{},
+};
+
+/// A link of an `NpmTree` to a workspace member.
+pub const NpmLink = struct {
+    /// Its path key in the lockfile, below the tree's root.
+    path: []const u8,
+    /// The member's directory, below the tree's root; `""` for the root itself.
+    target: []const u8,
 };
 
 /// One package of an `NpmTree`.
@@ -544,6 +558,14 @@ fn emit(w: *Out, r: Record) void {
                 w.boolean(p.input != null);
                 if (p.input) |i| w.uvarint(i);
                 w.map(p.bin);
+            }
+            // A tree with no link ends at its last package (see the file comment).
+            if (x.links.len != 0) {
+                w.uvarint(x.links.len);
+                for (x.links) |l| {
+                    w.str(l.path);
+                    w.str(l.target);
+                }
             }
         },
         .npm_scripts => |x| {
@@ -811,7 +833,12 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
         .npm_tree => blk: {
             const packages = try a.alloc(NpmPackage, try r.count());
             for (packages) |*p| p.* = .{ .path = try r.str(), .input = if (try r.boolean()) try r.int(u32) else null, .bin = try r.map(a) };
-            break :blk .{ .npm_tree = .{ .packages = packages } };
+            // A tree with no link ends here (see the file comment).
+            if (r.at == r.bytes.len) break :blk .{ .npm_tree = .{ .packages = packages } };
+            const links = try a.alloc(NpmLink, try r.count());
+            if (links.len == 0) return error.Inconsistent;
+            for (links) |*l| l.* = .{ .path = try r.str(), .target = try r.str() };
+            break :blk .{ .npm_tree = .{ .packages = packages, .links = links } };
         },
         .npm_scripts => .{ .npm_scripts = .{ .path = try r.str(), .name = try r.str(), .version = try r.str() } },
     };

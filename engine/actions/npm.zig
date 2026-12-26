@@ -7,7 +7,7 @@
 //! | method | output | action |
 //! |---|---|---|
 //! | `npm_unpack(output, tarball, /, *, name, version)` | a directory | `npm_unpack`: the tarball unpacked as npm unpacks it, its package.json holding `name` and `version` |
-//! | `npm_tree(output, packages, /, *, bins = {})` | a directory | `npm_tree`: each package at its path, its bins linked in `.bin` |
+//! | `npm_tree(output, packages, /, *, bins = {}, links = {})` | a directory | `npm_tree`: each package at its path, its bins linked in `.bin`, each link to a workspace member at its path |
 //! | `npm_scripts(output, tree, node, /, *, path, name, version)` | a directory | `npm_scripts`: the directory of the package at `path` of `tree` once its install scripts ran |
 //!
 //! Each action is identified by the path its output was declared with, and gives the artifact of its output, which carries nothing.
@@ -16,19 +16,23 @@
 //! package installed there (an `npm_unpack` output), or to None for a bundled package, whose files come from the tarball of the package
 //! it is below. Its order is the lockfile's, and it is kept: where two packages of one directory have a bin of one name, the earlier
 //! one's is linked, as npm links it. `bins` maps a path of `packages` to that package's `bin`: each command's name and the file of the
-//! package it runs. The refusals, before anything is registered, each with its value:
+//! package it runs. `links` maps the path key of each link to a workspace member (a `link: true` entry) to the member's directory, both
+//! relative to the lockfile's directory, `""` for that directory itself; its order is the lockfile's. The refusals, before anything is
+//! registered, each with its value:
 //!
 //! | case | message |
 //! |---|---|
-//! | a path that is empty, absolute, or has a name that is empty, `.` or `..` | ``npm_tree: the path `<path>` is not below the tree`` |
-//! | a path with no `node_modules` name above its last name | ``npm_tree: the path `<path>` is not in a node_modules directory`` |
+//! | a path of `packages` or `links` that is empty, absolute, or has a name that is empty, `.` or `..` | ``npm_tree: the path `<path>` is not below the tree`` |
+//! | a path of `packages` or `links` with no `node_modules` name above its last name | ``npm_tree: the path `<path>` is not in a node_modules directory`` |
+//! | a path of `links` that `packages` has too | ``npm_tree: the path `<path>` is in `packages` and in `links` `` |
+//! | a link's directory that is not `""` or a path below the tree (as a path above) | ``npm_tree: the link `<path>` points to `<directory>`, which is not a directory below the tree`` |
 //! | a path of `bins` that `packages` does not have | ``npm_tree: `bins` names `<path>`, which is not a path of `packages` `` |
 //! | a bin's name that is empty, `.` or `..`, or has a `/`, a `\` or a NUL | ``npm_tree: `<path>` has the bin `<name>`, which is not a name`` |
 //! | a bin's file that is not a path below the package (as a path above) | ``npm_tree: `<path>` has the bin `<name>` at `<file>`, which is not a path below the package`` |
 //!
-//! A path cannot be given twice: `packages` is a dict. One unpacked directory at several paths is one input of the action.
+//! A path cannot be given twice in one dict. One unpacked directory at several paths is one input of the action.
 //!
-//! **npm_scripts.** `tree` is a tree `npm_tree` laid out, `node` the directory of the pinned node (its program is `bin/node`), and `path`
+//! **npm_scripts.** `tree` is a tree `npm_tree` laid out, `node` the directory of the pinned node (its program is `bin/node`, the libraries it links beyond the C library in `lib`), and `path`
 //! the path key of a package of the tree; `name` and `version` are the package's, which its refusals name. Its inputs are the tree, then
 //! node. A path is refused as `npm_tree` refuses one, with `npm_scripts: ` in front of the same words.
 
@@ -47,6 +51,7 @@ const checkParam = analysis.builtin.checkParam;
 
 const packages_type = typing.dictOf(&typing.str, &typing.orNone(&typing.artifact));
 const bins_type = typing.dictOf(&typing.str, &typing.dict_str_str);
+const links_type = typing.dict_str_str;
 
 const unpack_params = [_]eval.args.Param{
     .{ .name = "output", .required = true, .positional_only = true },
@@ -81,6 +86,7 @@ const tree_params = [_]eval.args.Param{
     .{ .name = "output", .required = true, .positional_only = true },
     .{ .name = "packages", .required = true, .positional_only = true },
     .{ .name = "bins", .named_only = true },
+    .{ .name = "links", .named_only = true },
 };
 
 /// `ctx.actions.npm_tree` (see the file comment).
@@ -92,13 +98,13 @@ pub fn npmTree(ev: *Eval, this: ?Value, args: Args) Error!Value {
     try checkParam(ev, "output", &typing.output, given[0].?);
     try checkParam(ev, "packages", &packages_type, given[1].?);
     if (given[2]) |v| try checkParam(ev, "bins", &bins_type, v);
+    if (given[3]) |v| try checkParam(ev, "links", &links_type, v);
     const d = given[1].?.dict;
     var inputs: std.ArrayList(*const Artifact) = .empty;
     const packages = try a.alloc(record.NpmPackage, d.map.count());
     for (d.map.keys(), d.map.values(), packages) |k, v, *p| {
         const path = k.value.string;
-        if (!below(path)) return ev.fail("npm_tree: the path `{}` is not below the tree", &.{.{ .s = path }});
-        if (!inNodeModules(path)) return ev.fail("npm_tree: the path `{}` is not in a node_modules directory", &.{.{ .s = path }});
+        try checkPath(ev, path);
         const input: ?u32 = if (try analysis.artifact.input(ev, v)) |art| try indexOf(a, &inputs, art) else null;
         p.* = .{ .path = path, .input = input };
     }
@@ -120,6 +126,17 @@ pub fn npmTree(ev: *Eval, this: ?Value, args: Args) Error!Value {
         }
         packages[at].bin = bin;
     };
+    const links: []record.NpmLink = if (given[3]) |l| try a.alloc(record.NpmLink, l.dict.map.count()) else &.{};
+    if (given[3]) |l| for (l.dict.map.keys(), l.dict.map.values(), links) |k, v, *link| {
+        const path = k.value.string;
+        const target = v.string;
+        try checkPath(ev, path);
+        if (d.map.contains(k)) return ev.fail("npm_tree: the path `{}` is in `packages` and in `links`", &.{.{ .s = path }});
+        if (target.len != 0 and !below(target)) {
+            return ev.fail("npm_tree: the link `{}` points to `{}`, which is not a directory below the tree", &.{ .{ .s = path }, .{ .s = target } });
+        }
+        link.* = .{ .path = path, .target = target };
+    };
     const out = try registry.output(ev, x, given[0].?, .directory, null);
     const o = out.output().?;
     try registry.register(ev, x, .{
@@ -127,9 +144,15 @@ pub fn npmTree(ev: *Eval, this: ?Value, args: Args) Error!Value {
         .identifier = o.path,
         .inputs = inputs.items,
         .outputs = try a.dupe(registry.Produced, &.{.{ .artifact = out, .type = registry.typeOf(o) }}),
-        .work = .{ .npm_tree = .{ .packages = packages } },
+        .work = .{ .npm_tree = .{ .packages = packages, .links = links } },
     });
     return (try analysis.artifact.withAssociated(a, out, &.{})).toValue();
+}
+
+/// Refuses `path`, a path of `packages` or `links`, unless it is below the tree and in a node_modules directory.
+fn checkPath(ev: *Eval, path: []const u8) Error!void {
+    if (!below(path)) return ev.fail("npm_tree: the path `{}` is not below the tree", &.{.{ .s = path }});
+    if (!inNodeModules(path)) return ev.fail("npm_tree: the path `{}` is not in a node_modules directory", &.{.{ .s = path }});
 }
 
 const scripts_params = [_]eval.args.Param{

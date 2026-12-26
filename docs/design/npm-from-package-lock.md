@@ -1,18 +1,20 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 6 and 8 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+Status: design, being built. Steps 1 to 6, 8 and 9 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
 every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
 Platforms); `engine/fetch` reads an SRI string into a pin (`sriPin`) and hashes a download with SHA-256 and the pin's kind in one
 pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); `npm_lock(path)`, a native of the build file in
 `engine/rule` (`npm.zig`), reads a package's lockfile through its recorded tree at load time and gives its entries, a registry
 package's with the path of its tarball below the registry (`tarball`) and its URL at the `registry` setting (`url`); and
 `npm_modules` (`rules/npm/defs.bzl`) builds the tree of section 4 with a `download_file` per tarball and the engine's own actions
-`npm_unpack` and `npm_tree` (`engine/actions/npm.zig`, run in-process by `engine/job`'s executor, `npm.zig`). Its tree is the one
-`npm ci --ignore-scripts` makes. Install scripts (step 8, section 5) need a choice in `npm_modules`' `install_scripts`, checked
-when the BUCK file loads: `"skip"`, or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the pinned
-node, read without a shell by `engine/npm_lock`'s `script` (section 4's reading, step 7's runner not yet built), a node-gyp package
-refused by that action. Not built yet, and refused by name by `npm_modules`: the platform choice of the tree (an entry with
-`os`, `cpu` or `libc`) and workspaces (step 9). The downloads, unpacks and tree are actions of the
+`npm_unpack` and `npm_tree` (`engine/actions/npm.zig`, run in-process by `engine/job`'s executor, `npm.zig`), a workspace's links
+to its members and the members' own nested entries included (section 4, Workspaces). Its tree is the one
+`npm ci --ignore-scripts` makes. Not built yet, and refused by name by `npm_modules`: the platform choice of the tree (an entry with
+`os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
+Install scripts (step 8, section 5) need a choice in `npm_modules`' `install_scripts`, checked when the BUCK file loads: `"skip"`,
+or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the pinned node, read without a shell by
+`engine/npm_lock`'s `script` (section 4's reading; step 7's runner is not built yet), a node-gyp package refused by that action.
+The downloads, unpacks and tree are actions of the
 `npm_modules` target, so one tree and its downloads are shared by every build of that target, not yet by two targets: an action's
 key holds its output's path, which is the target's. The other steps are not code yet.
 

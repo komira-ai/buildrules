@@ -3,7 +3,9 @@
 //! a download fetched from the fixture's tarballs (testdata/npm/tarballs) by a fetcher that checks its pin. The fixture lockfile
 //! (testdata/npm/package-lock.json) has nested paths, an alias, a bundled package, a scoped package, one version at two paths, bins of
 //! one name in one directory, a bin naming a file its package lacks, and files of modes 0644, 0600, 0700 and 0755; testdata/npm/tree.txt
-//! is the tree `npm ci --ignore-scripts` made for it (docs/design/npm-from-package-lock.md, section 10, step 6).
+//! is the tree `npm ci --ignore-scripts` made for it (docs/design/npm-from-package-lock.md, section 10, step 6). The workspace fixture
+//! (testdata/npm/workspace) has two members, one scoped, each linked at `node_modules/<name>`, and a member's own nested package; its
+//! tree.txt is the tree `npm ci --ignore-scripts` made for it, below node_modules directories (step 9).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -339,10 +341,10 @@ fn walk(a: Allocator, s: graph.ObjectStore, d: executor.Digest, prefix: []const 
     }
 }
 
-/// tree.txt's lines, its comments left out.
-fn golden(a: Allocator) ![]const u8 {
+/// The lines of the listing `name` (a tree.txt), its comments left out.
+fn golden(a: Allocator, name: []const u8) ![]const u8 {
     var lines: std.ArrayList([]const u8) = .empty;
-    var it = std.mem.splitScalar(u8, try data(a, "tree.txt"), '\n');
+    var it = std.mem.splitScalar(u8, try data(a, name), '\n');
     while (it.next()) |line| {
         if (line.len == 0 or line[0] == '#') continue;
         try lines.append(a, line);
@@ -365,7 +367,7 @@ test "npm_modules: the tree of the fixture lockfile is, path for path and file f
     const a = arena.allocator();
     var m: kit.MemStore = .{ .a = a };
     const b = try build(a, try data(a, "package-lock.json"), m.store());
-    try t.expectEqualStrings(try golden(a), try listing(a, m.store(), try b.treeDigest()));
+    try t.expectEqualStrings(try golden(a, "tree.txt"), try listing(a, m.store(), try b.treeDigest()));
 }
 
 test "npm_modules: nested paths, an alias, a bundled package, .bin links (the first package of a name wins) and their files 0755 are each in the tree (defect: one of npm's layout rules lost)" {
@@ -453,18 +455,64 @@ fn loadRefusalWith(a: Allocator, lock: []const u8, build_text: []const u8, more:
     return r.graph.message;
 }
 
-test "npm_modules: a workspace member or link, and an entry with os, cpu or libc, are refused by name when the BUCK file loads (defect: a tree that is not the one npm ci makes, built without a word)" {
+test "npm_modules: an entry with os, cpu or libc is refused by name when the BUCK file loads (defect: a tree that is not the one npm ci makes, built without a word)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const link =
-        \\{"name": "w", "lockfileVersion": 3, "packages": {"": {"name": "w"}, "node_modules/m": {"resolved": "m", "link": true}, "m": {"name": "m", "version": "1.0.0"}}}
-    ;
-    try t.expect(std.mem.indexOf(u8, try loadRefusal(a, link), "npm_modules: package-lock.json: packages[\"node_modules/m\"] is a workspace link; workspaces are not built yet") != null);
     const fsevents =
         \\{"name": "w", "lockfileVersion": 3, "packages": {"": {"name": "w"}, "node_modules/f": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/f/-/f-1.0.0.tgz", "integrity": "sha512-EkfEqOAAguSauCUo8xVrmMpeYgt/kF0QduWsXsUocWGGiPM2fpksqw8Vx0TpH03blVzl0a/QYxv6O2HPwXRsDQ==", "optional": true, "os": ["darwin"]}}}
     ;
     try t.expect(std.mem.indexOf(u8, try loadRefusal(a, fsevents), "npm_modules: package-lock.json: packages[\"node_modules/f\"] has os, cpu or libc; choosing a target platform's packages is not built yet") != null);
+}
+
+/// The lines of the listing `list` whose path has a `node_modules` name (`in` true), or has none (`in` false).
+fn linesIn(a: Allocator, list: []const u8, in: bool) ![]const u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, list, '\n');
+    while (it.next()) |line| {
+        const path = line[0..std.mem.indexOfScalar(u8, line, ' ').?];
+        var names = std.mem.splitScalar(u8, path, '/');
+        const has = while (names.next()) |n| {
+            if (std.mem.eql(u8, n, "node_modules")) break true;
+        } else false;
+        if (has == in) try lines.append(a, line);
+    }
+    return std.mem.join(a, "\n", lines.items);
+}
+
+test "npm_modules: the tree of a two-member workspace is, path for path, the tree npm ci --ignore-scripts made for it: a link to each member, a member's own nested package below the member, the members' dependencies hoisted (defect: a link missing or to the wrong depth, or a member's package at the root)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const b = try build(a, try data(a, "workspace/package-lock.json"), m.store());
+    const list = try listing(a, m.store(), try b.treeDigest());
+    try t.expectEqualStrings(try golden(a, "workspace/tree.txt"), try linesIn(a, list, true));
+    // The rest of the tree is the directories the member's node_modules is in; the members' own files are not in it.
+    try t.expectEqualStrings("packages dir 755\npackages/one dir 755", try linesIn(a, list, false));
+    // The members install nothing: one download for each version of the registry.
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "tarballs/alpha-1.0.0.tgz", "tarballs/beta-2.0.0.tgz", "tarballs/beta-1.0.0.tgz" }), try b.identifiers(a, "download_file"));
+}
+
+test "npm_modules: a link to a directory outside the lockfile's, by a climbing or an absolute path, is refused by name when the BUCK file loads (defect: a symlink out of the tree)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{ "../other", "/abs/m", "packages/../../m" }) |to| {
+        const lock = "{\"name\": \"w\", \"lockfileVersion\": 3, \"packages\": {\"\": {\"name\": \"w\"}, \"node_modules/m\": {\"resolved\": \"" ++ to ++ "\", \"link\": true}}}";
+        const words = "package-lock.json: packages[\"node_modules/m\"]: links to " ++ to ++ ", outside the directory of package-lock.json; make it a workspace member or publish it";
+        try t.expect(std.mem.indexOf(u8, try loadRefusal(a, lock), words) != null);
+    }
+}
+
+test "npm_modules: a workspace member with a bin is refused by name when the BUCK file loads (defect: a tree without the member's .bin link npm ci makes, built without a word)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lock =
+        \\{"name": "w", "lockfileVersion": 3, "packages": {"": {"name": "w"}, "node_modules/one": {"resolved": "packages/one", "link": true}, "packages/one": {"version": "1.0.0", "bin": {"one": "cli.js"}}}}
+    ;
+    try t.expect(std.mem.indexOf(u8, try loadRefusal(a, lock), "npm_modules: package-lock.json: packages[\"packages/one\"] is a workspace member with a bin; linking a member's bins is not built yet") != null);
 }
 
 // ---- Install scripts (section 5) -------------------------------------------------------------------------------------------------
@@ -515,7 +563,7 @@ fn scriptRun(req: executor.Request) scripts_kit.Act {
     return .{ .write = .{ "built.txt", req.argv[req.argv.len - 1] } };
 }
 
-test "npm_modules: a package marked hasInstallScript, and the root's or a member's lifecycle script, with no choice in install_scripts fail the load, each package named once; a member is named before it is refused as a workspace (defect: a tree that is not npm ci's, built without a word)" {
+test "npm_modules: a package marked hasInstallScript, and the root's or a member's lifecycle script, with no choice in install_scripts fail the load, each package named once, and with skip the workspace loads (defect: a tree that is not npm ci's, built without a word)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -527,7 +575,7 @@ test "npm_modules: a package marked hasInstallScript, and the root's or a member
         "npm_modules: 2 packages have install scripts and no choice in install_scripts: ., s; add \"skip\" (install without the script, as npm ci --ignore-scripts) or \"run\" for each",
         try loadMessage(a, twice_lock, web_build, &.{.{ "web/package.json", "{\"scripts\": {\"prepare\": \"tsc\", \"test\": \"jest\"}}" }}),
     );
-    // A workspace member with a prepare: named by its path, and the refusal of workspaces not reached.
+    // A workspace member with a prepare: named by its path.
     const member =
         \\{"name": "w", "lockfileVersion": 3, "packages": {"": {"name": "w"}, "node_modules/m": {"resolved": "m", "link": true}, "m": {"name": "m", "version": "1.0.0"}}}
     ;
@@ -535,8 +583,8 @@ test "npm_modules: a package marked hasInstallScript, and the root's or a member
         "npm_modules: 1 package has install scripts and no choice in install_scripts: m; add \"skip\" (install without the script, as npm ci --ignore-scripts) or \"run\" for each",
         try loadMessage(a, member, web_build, &.{.{ "web/m/package.json", "{\"scripts\": {\"prepare\": \"tsc\"}}" }}),
     );
-    // Skipped, the member is refused as a workspace, as before.
-    try t.expect(std.mem.indexOf(u8, try loadMessage(a, member, try withChoices(a, "{\"m\": \"skip\"}"), &.{.{ "web/m/package.json", "{\"scripts\": {\"prepare\": \"tsc\"}}" }}), "is a workspace link; workspaces are not built yet") != null);
+    // Skipped, the workspace loads.
+    try t.expectError(error.Loaded, loadRefusalWith(a, member, try withChoices(a, "{\"m\": \"skip\"}"), &.{.{ "web/m/package.json", "{\"scripts\": {\"prepare\": \"tsc\"}}" }}));
 }
 
 /// The message the load of `//web:modules` fails with, its Starlark frames left out: the text from the first `npm_modules: `.
