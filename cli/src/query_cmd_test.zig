@@ -1,8 +1,9 @@
 //! query_commands: `buildrules deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected` (query_cmd.zig) read the graph from the store the
 //! command line names: a directory store (`--store DIR`, under the context's directory) or an S3 front (`--endpoint URL --bucket NAME`, here a front faked in
-//! this process on loopback, port 0, that answers 404 to every request). Exactly one store is named; a request to the front is signed when the
+//! this process on loopback, port 0, that answers 404 to every request). At most one store is named; a request to the front is signed when the
 //! injected environment holds both a key id and a secret, and anonymous otherwise. The queries themselves are held by the engine's tests; here
 //! each command is run on a graph written by `buildrules graph from-buck2`. `affected` asks the context's directory whether each path is in it.
+//! With no store named, each command is run on the packages of the context's directory, all evaluated first, with `--cell` the root cell.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -198,13 +199,11 @@ test "query_commands: a store that holds no graph says so" {
     try t.expectEqualStrings("buildrules: targets: main has no head: no graph was written to it\n", h.err.written());
 }
 
-test "query_commands: exactly one store is named, and each store flag has a value, once" {
+test "query_commands: at most one store is named, and each store flag has a value, once" {
     const h = try withGraph();
     defer h.destroy();
     const cell = [_][]const u8{ "--cell", "buildrules", "//..." };
-    const give = "give the store: --store DIR, or --endpoint URL --bucket NAME";
-    try expectUsage(h, &cell, give);
-    try expectUsage(h, &([_][]const u8{ "--bucket", "graphs" } ++ cell), give);
+    try expectUsage(h, &([_][]const u8{ "--bucket", "graphs" } ++ cell), "--bucket needs --endpoint");
     try expectUsage(h, &([_][]const u8{ "--endpoint", "http://127.0.0.1:1" } ++ cell), "--endpoint needs --bucket");
     try expectUsage(h, &([_][]const u8{ "--store", "o", "--endpoint", "http://127.0.0.1:1" } ++ cell), "--store and --endpoint name two stores: give one");
     try expectUsage(h, &([_][]const u8{ "--store", "o", "--bucket", "graphs" } ++ cell), "--store and --endpoint name two stores: give one");
@@ -227,8 +226,8 @@ test "query_commands: the whole run reads the process environment and a usage er
     const h = try withGraph();
     defer h.destroy();
     try t.expectEqual(@as(?[]const u8, null), query_cmd.processEnv("BUILDRULES_QUERY_CMD_TEST_UNSET_VARIABLE"));
-    try t.expectEqual(@as(u8, 2), query_cmd.run(io(h), "targets", &.{ "--cell", "buildrules", "//..." }));
-    try t.expect(std.mem.startsWith(u8, h.err.written(), "buildrules: targets: give the store"));
+    try t.expectEqual(@as(u8, 2), query_cmd.run(io(h), "targets", &.{ "--bucket", "graphs", "--cell", "buildrules", "//..." }));
+    try t.expect(std.mem.startsWith(u8, h.err.written(), "buildrules: targets: --bucket needs --endpoint"));
 }
 
 test "query_commands: an S3 front that holds no head is a failure of the graph, and the request is unsigned without both keys" {
@@ -297,7 +296,7 @@ test "query_commands: an allocation that fails before the command starts is a fa
     }
 }
 
-test "query_commands: the program lists the commands, prints the command's usage for each, and a command without a store is a usage error" {
+test "query_commands: the program lists the commands and prints the command's usage for each, which names the working directory as the graph with no store (defect: the usage still says a store is required)" {
     const h = try kit.Harness.create();
     defer h.destroy();
     // The next run writes over the harness's buffers, so the program's usage is copied first.
@@ -308,11 +307,27 @@ test "query_commands: the program lists the commands, prints the command's usage
         const help = h.run(&.{ verb, "--help" });
         try t.expectEqual(@as(u8, 0), help.code);
         try t.expectEqualStrings(command.usage_text ++ "\n", help.out);
+        try t.expect(kit.contains(help.out, "With no STORE, every\npackage of the working directory"));
+        try t.expect(kit.contains(help.out, "slow in a big repository"));
     }
-    const none = h.run(&.{"deps"});
-    try t.expectEqual(@as(u8, 2), none.code);
+    try t.expect(kit.contains(top, "from the packages of the working directory, all evaluated first (slow in a big repository)"));
+    try t.expect(!kit.contains(top, "from a graph store\n"));
+}
+
+test "query_commands: a command with no store evaluates the working directory, so with no RULES.toml it fails naming it, and with one a command line it cannot take is a usage error (defect: a command without a store is refused as a usage error)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const none = h.run(&.{ "deps", "//a:a" });
+    try t.expectEqual(@as(u8, 1), none.code);
     try t.expectEqualStrings("", none.out);
-    try t.expectEqualStrings("buildrules: deps: give the store: --store DIR, or --endpoint URL --bucket NAME\n" ++ command.usage_text, none.err);
+    try t.expect(std.mem.startsWith(u8, none.err, "buildrules: deps: cannot read RULES.toml: "));
+    try h.put("RULES.toml", local_rules);
+    try h.put("rules/defs.bzl", local_defs);
+    try h.put("p/RULES", "load(\"//rules:defs.bzl\", \"node\")\nnode(name = \"p\")\n");
+    const bad = h.run(&.{"deps"});
+    try t.expectEqual(@as(u8, 2), bad.code);
+    try t.expectEqualStrings("", bad.out);
+    try t.expectEqualStrings("buildrules: deps: takes one target, given 0\n" ++ command.usage_text, bad.err);
 }
 
 test "query_commands: the program runs a query on the graph of a directory store" {
@@ -375,4 +390,214 @@ test "query_commands: targets --json with no store evaluates the build files of 
     // With a store, --json is the query's own flag.
     try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), envNone, "targets", &.{ "--json", "--store", "missing", "//..." }));
     try t.expect(kit.contains(h.err.written(), "cannot open the store missing"));
+}
+
+const local_rules = "[cells]\nroot = \".\"\n";
+const local_defs = "node = rule(impl = len, attrs = {\"deps\": attrs.list(attrs.dep(), default = []), \"srcs\": attrs.list(attrs.source(), default = [])})\n";
+
+/// A harness whose directory holds a repository: package `app` (`app:app`, which depends on `lib:lib`) and package `lib` (`lib:lib`, and
+/// `lib:extra`, which depends on it), with no graph store.
+fn withRepo() !*kit.Harness {
+    const h = try kit.Harness.create();
+    errdefer h.destroy();
+    try h.put("RULES.toml", local_rules);
+    try h.put("rules/defs.bzl", local_defs);
+    try h.put("app/RULES", "load(\"//rules:defs.bzl\", \"node\")\nnode(name = \"app\", deps = [\"//lib:lib\"], srcs = [\"main.txt\"])\n");
+    try h.put("app/main.txt", "main");
+    try h.put("lib/RULES", "load(\"//rules:defs.bzl\", \"node\")\nnode(name = \"lib\", srcs = [\"lib.txt\"])\nnode(name = \"extra\", deps = [\":lib\"])\n");
+    try h.put("lib/lib.txt", "lib");
+    return h;
+}
+
+/// `main.run` on `argv` and what it printed, with none of the replays of `Harness.run`: a command that prints its answer ends 1 when its
+/// output stream fails, where the replays expect the exit code it ended with when the streams worked.
+fn direct(h: *kit.Harness, argv: []const []const u8) kit.Run {
+    h.out.clearRetainingCapacity();
+    h.err.clearRetainingCapacity();
+    const code = main.run(&h.ctx, argv);
+    return .{ .code = code, .out = h.out.written(), .err = h.err.written() };
+}
+
+/// The lines of `text`, sorted and joined, for an answer whose order the test does not pin.
+fn sortedLines(h: *kit.Harness, text: []const u8) ![]const u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |l| if (l.len > 0) try lines.append(h.a(), l);
+    std.mem.sort([]const u8, lines.items, {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.less);
+    return std.mem.join(h.a(), "\n", lines.items);
+}
+
+test "query_commands: with no store each command answers from every package of the working directory, its cell the root cell (defect: a command with no store needs a graph store, or sees only the packages its pattern names)" {
+    const h = try withRepo();
+    defer h.destroy();
+    const targets = direct(h, &.{ "targets", "//..." });
+    try t.expectEqual(@as(u8, 0), targets.code);
+    try t.expectEqualStrings("", targets.err);
+    try t.expectEqualStrings("root//app:app\nroot//lib:extra\nroot//lib:lib", try sortedLines(h, targets.out));
+    // `app:app`, in another package than `lib:lib`, and `lib:extra` depend on it: neither package is named.
+    const rdeps = direct(h, &.{ "rdeps", "//lib:lib" });
+    try t.expectEqual(@as(u8, 0), rdeps.code);
+    try t.expectEqualStrings("root//app:app\nroot//lib:extra\nroot//lib:lib", try sortedLines(h, rdeps.out));
+    const deps = direct(h, &.{ "deps", "//app:app" });
+    try t.expectEqual(@as(u8, 0), deps.code);
+    try t.expectEqualStrings("root//app:app\nroot//lib:lib", try sortedLines(h, deps.out));
+    const owners = direct(h, &.{ "owners", "lib/lib.txt" });
+    try t.expectEqual(@as(u8, 0), owners.code);
+    try t.expectEqualStrings("root//lib:lib\n", owners.out);
+    const uquery = direct(h, &.{ "uquery", "deps(//app:app, 0)", "--json" });
+    try t.expectEqual(@as(u8, 0), uquery.code);
+    try t.expect(kit.contains(uquery.out, "root//app:app"));
+    try t.expect(!kit.contains(uquery.out, "root//lib:lib"));
+    // A command that prints nothing is also run as the harness replays it, with its output streams and its allocations failing.
+    const unowned = h.run(&.{ "owners", "app/other.txt" });
+    try t.expectEqual(@as(u8, 0), unowned.code);
+    try t.expectEqualStrings("", unowned.out);
+}
+
+test "query_commands: affected with no store marks the owners of an edited file of the working directory and what depends on them, in waves (defect: affected needs a graph store)" {
+    const h = try withRepo();
+    defer h.destroy();
+    const edited = direct(h, &.{ "affected", "--paths", "lib/lib.txt" });
+    try t.expectEqual(@as(u8, 0), edited.code);
+    try t.expectEqualStrings("0 root//lib:lib node\n1 root//app:app node\n1 root//lib:extra node\n", edited.out);
+    try t.expect(kit.contains(edited.err, "rule files: unrecorded"));
+}
+
+test "query_commands: with no store --cell may be the root cell and no other, and --space, --trunk and --at, which name a stored graph, are refused (defect: a cell the graph does not hold answers an empty graph)" {
+    const h = try withRepo();
+    defer h.destroy();
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "owners", &.{ "--cell", "root", "lib/lib.txt" }));
+    try t.expectEqualStrings("root//lib:lib\n", h.out.written());
+    try t.expectEqual(@as(u8, 2), query_cmd.runWith(io(h), envNone, "owners", &.{ "lib/lib.txt", "--cell", "other" }));
+    try t.expectEqualStrings("buildrules: owners: --cell other is not the root cell of this directory, root\n" ++ command.usage_text, h.err.written());
+    try t.expectEqual(@as(u8, 2), query_cmd.runWith(io(h), envNone, "owners", &.{ "lib/lib.txt", "--cell" }));
+    try t.expectEqualStrings("buildrules: owners: --cell needs a value\n" ++ command.usage_text, h.err.written());
+    for ([_][]const u8{ "--space", "--trunk", "--at" }) |flag| {
+        try t.expectEqual(@as(u8, 2), query_cmd.runWith(io(h), envNone, "targets", &.{ flag, "1", "//..." }));
+        const says = try std.fmt.allocPrint(h.a(), "buildrules: targets: {s} names a stored graph: give --store DIR, or --endpoint URL --bucket NAME\n", .{flag});
+        try t.expectEqualStrings(try std.mem.concat(h.a(), u8, &.{ says, command.usage_text }), h.err.written());
+    }
+}
+
+test "query_commands: with a store --cell is still required (defect: --cell defaults for a store, whose cell is not the working directory's)" {
+    const h = try withGraph();
+    defer h.destroy();
+    try t.expectEqual(@as(u8, 2), query_cmd.runWith(io(h), envNone, "targets", &.{ "--store", "o", "//..." }));
+    try t.expectEqualStrings("buildrules: targets: --cell is required\n" ++ command.usage_text, h.err.written());
+}
+
+test "query_commands: a package that fails to evaluate fails a command with no store, with the evaluator's message and nothing printed (defect: the failing package is left out and rdeps answers without it)" {
+    const h = try withRepo();
+    defer h.destroy();
+    try h.put("bad/RULES", "fail(\"boom\")\n");
+    const r = h.run(&.{ "rdeps", "//lib:lib" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("", r.out);
+    try t.expect(std.mem.startsWith(u8, r.err, "buildrules: rdeps: Error evaluating build file: "));
+    try t.expect(kit.contains(r.err, "boom"));
+}
+
+test "query_commands: targets --json with no store still prints the build files' targets as Buck2 does, not the graph's rows (defect: the local graph takes over targets --json)" {
+    const h = try withRepo();
+    defer h.destroy();
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "targets", &.{ "--json", "//lib:lib" }));
+    try t.expect(kit.contains(h.out.written(), "\"buck.package\":\"root//lib\""));
+}
+
+test "query_commands: an allocation that fails while the working directory's graph is loaded fails the command with out of memory, and no answer is printed from half a graph (defect: a failed allocation is swallowed into a graph that lacks a package)" {
+    const h = try withRepo();
+    defer h.destroy();
+    var said_out_of_memory = false;
+    var k: usize = 0;
+    while (k < 48) : (k += 1) {
+        var fa = t.FailingAllocator.init(h.a(), .{ .fail_index = k });
+        var c = io(h);
+        c.gpa = fa.allocator();
+        const code = query_cmd.runWith(c, envNone, "owners", &.{"lib/lib.txt"});
+        if (!fa.has_induced_failure) {
+            try t.expectEqual(@as(u8, 0), code);
+            try t.expectEqualStrings("root//lib:lib\n", h.out.written());
+            continue;
+        }
+        try t.expectEqual(@as(u8, 1), code);
+        try t.expectEqualStrings("", h.out.written());
+        try t.expect(std.mem.startsWith(u8, h.err.written(), "buildrules: owners: "));
+        if (std.mem.eql(u8, h.err.written(), "buildrules: owners: out of memory\n")) said_out_of_memory = true;
+    }
+    try t.expect(said_out_of_memory);
+}
+
+/// An allocator that refuses the `fail_at`th request (counting from 0) for `min` bytes or more, and every attempt to grow a block
+/// in place to that size, so that a block that large is always a request of its own. Everything smaller goes to `under`.
+const RefusesLarge = struct {
+    under: std.mem.Allocator,
+    min: usize,
+    fail_at: usize,
+    seen: usize = 0,
+    refused: bool = false,
+
+    fn allocator(self: *RefusesLarge) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        if (len >= self.min) {
+            self.seen += 1;
+            if (self.seen - 1 == self.fail_at) {
+                self.refused = true;
+                return null;
+            }
+        }
+        return self.under.rawAlloc(len, alignment, ra);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) bool {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        if (new_len >= self.min) return false;
+        return self.under.rawResize(memory, alignment, new_len, ra);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) ?[*]u8 {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        if (new_len >= self.min) return null;
+        return self.under.rawRemap(memory, alignment, new_len, ra);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        const self: *RefusesLarge = @ptrCast(@alignCast(ctx));
+        self.under.rawFree(memory, alignment, ra);
+    }
+};
+
+test "query_commands: a command line too large to be copied after the graph is loaded fails the command with out of memory, the error of the copy and not a crash (defect: the copy of the command line into the graph's arguments is unchecked)" {
+    const h = try withRepo();
+    defer h.destroy();
+    const n: usize = 1 << 18;
+    const argv = try h.a().alloc([]const u8, n);
+    @memset(argv, "lib/lib.txt");
+    // The first argument is a flag the command does not know, so a run that gets past the copy ends at once in its usage error.
+    argv[0] = "--no-such-flag";
+    var refused: usize = 0;
+    var k: usize = 0;
+    while (k < 16) : (k += 1) {
+        var big: RefusesLarge = .{ .under = h.a(), .min = n * @sizeOf([]const u8), .fail_at = k };
+        var c = io(h);
+        c.gpa = big.allocator();
+        const code = query_cmd.runWith(c, envNone, "owners", argv);
+        if (!big.refused) {
+            try t.expectEqual(@as(u8, 2), code);
+            try t.expect(kit.contains(h.err.written(), "unknown flag --no-such-flag"));
+            break;
+        }
+        refused += 1;
+        try t.expectEqual(@as(u8, 1), code);
+        try t.expectEqualStrings("buildrules: owners: out of memory\n", h.err.written());
+    } else return error.TestUnexpectedResult;
+    // The copy of the command line into the list the command reads, and the list of the store arguments before it, each fail it.
+    try t.expect(refused >= 2);
 }

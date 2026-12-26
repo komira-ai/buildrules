@@ -21,23 +21,23 @@ test "build: each flag is read and handed to the runner, the report written as t
     try t.expectEqualStrings("", r.err);
     try t.expectEqual(@as(u8, 0), r.code);
     try t.expectEqualStrings("Request: req-1\nran root//a:b\nJobs: 1 (cached: 0, ran: 1, failed: 0)\n", r.out);
-    const b = h.fake.begun.?;
+    const b = try h.fake.expectBegun();
     try t.expectEqual(runner.Verb.build, b.verb);
-    try t.expectEqualStrings("root//cfg:linux", b.platform.?);
+    try t.expectEqualStrings("root//cfg:linux", (try kit.present("platform", b.platform)));
     try t.expectEqual(@as(usize, 4), b.config.len);
     try t.expectEqualStrings("jobs=int:8", b.config[0]);
     try t.expectEqualStrings("strip=bool:false", b.config[1]);
     try t.expectEqualStrings("opt_level=string:O3", b.config[2]);
     try t.expectEqualStrings("features=list:a|b", b.config[3]);
-    try t.expectEqual(@as(u8, 0x01), b.tree.?[0]);
-    try t.expectEqual(@as(u8, 0xef), b.tree.?[31]);
+    try t.expectEqual(@as(u8, 0x01), (try kit.present("tree", b.tree))[0]);
+    try t.expectEqual(@as(u8, 0xef), (try kit.present("tree", b.tree))[31]);
     try t.expectEqual(false, b.keep_going);
     try t.expectEqual(@as(usize, 1), h.fake.reports);
     try t.expectEqualStrings(h.fake.report_text, try h.read("report.json"));
     // With no flag: no platform, no config, the working directory, keep going, no report asked for.
     h.fake.reports = 0;
     _ = try h.run(.build, &.{"//a:b"});
-    const d = h.fake.begun.?;
+    const d = try h.fake.expectBegun();
     try t.expectEqual(@as(?[]const u8, null), d.platform);
     try t.expectEqual(@as(usize, 0), d.config.len);
     try t.expectEqual(@as(?[32]u8, null), d.tree);
@@ -52,11 +52,11 @@ test "build: a sub-target label reaches the runner as the target and its sub-tar
     try t.expectEqual(@as(u8, 0), r.code);
     try t.expectEqual(@as(usize, 2), h.fake.handed.items.len);
     const first = h.fake.handed.items[0];
-    try t.expectEqualStrings("root//pkg:bin", first.label.?);
+    try t.expectEqualStrings("root//pkg:bin", (try kit.present("label", first.label)));
     try t.expectEqual(@as(usize, 1), first.sub.len);
     try t.expectEqualStrings("shared", first.sub[0]);
     const second = h.fake.handed.items[1];
-    try t.expectEqualStrings("other//x:y", second.label.?);
+    try t.expectEqualStrings("other//x:y", (try kit.present("label", second.label)));
     try t.expectEqual(@as(usize, 2), second.sub.len);
     try t.expectEqualStrings("a", second.sub[0]);
     try t.expectEqualStrings("b", second.sub[1]);
@@ -194,11 +194,108 @@ test "build: the runner that is none fails every call with NoRunner (defect: a b
     try t.expectError(error.NoRunner, none.begin(t.allocator, &.{ .verb = .build }));
     try t.expectError(error.NoRunner, none.build(t.allocator, .{ .recursive = .{ .cell = "root", .path = "" } }));
     try t.expectError(error.NoRunner, none.testPattern(t.allocator, .{ .recursive = .{ .cell = "root", .path = "" } }));
+    try t.expectError(error.NoRunner, none.end(t.allocator));
     try t.expectError(error.NoRunner, none.report(t.allocator));
-    try t.expectEqual(build_cmd.Verb.@"test", build_cmd.verbOf("test").?);
-    try t.expectEqual(build_cmd.Verb.run, build_cmd.verbOf("run").?);
+    try t.expectEqual(@as(?build_cmd.Verb, .@"test"), build_cmd.verbOf("test"));
+    try t.expectEqual(@as(?build_cmd.Verb, .run), build_cmd.verbOf("run"));
     try t.expectEqual(@as(?build_cmd.Verb, null), build_cmd.verbOf("log"));
     try t.expect(std.mem.startsWith(u8, build_cmd.usageText(.build), "usage: buildrules build TARGET..."));
     try t.expect(std.mem.startsWith(u8, build_cmd.usageText(.@"test"), "usage: buildrules test TARGET..."));
     try t.expect(std.mem.startsWith(u8, build_cmd.usageText(.run), "usage: buildrules run TARGET"));
+}
+
+test "build: the request carries --jobs, --store and the resolved patterns, and without the flags one job and no store (defect: a flag parsed but not handed to the runner, or a default other than 1)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    for ([_]build_cmd.Verb{ .build, .@"test", .run }) |verb| {
+        const r = try h.run(verb, &.{ "//a:b", "--jobs", "8", "--store", "cache/dir" });
+        try t.expectEqualStrings("", if (verb == .run) "" else r.err);
+        const b = try h.fake.expectBegun();
+        try t.expectEqual(@as(u32, 8), b.jobs);
+        try t.expectEqualStrings("cache/dir", (try kit.present("store", b.store)));
+        try t.expectEqual(@as(usize, 1), b.patterns.len);
+        try t.expectEqualStrings("root//a:b", b.patterns[0]);
+        _ = try h.run(verb, &.{"//a:b"});
+        try t.expectEqual(@as(u32, 1), (try h.fake.expectBegun()).jobs);
+        try t.expectEqual(@as(?[]const u8, null), (try h.fake.expectBegun()).store);
+    }
+    _ = try h.run(.build, &.{ "other//x:y[s]", "//p/...", "//q:" });
+    const p = (try h.fake.expectBegun()).patterns;
+    try t.expectEqual(@as(usize, 3), p.len);
+    try t.expectEqualStrings("other//x:y[s]", p[0]);
+    try t.expectEqualStrings("root//p/...", p[1]);
+    try t.expectEqualStrings("root//q:", p[2]);
+}
+
+test "build: --jobs that is not a number from 1 to 1024, or given twice, is a usage error that names the flag, and no request is opened (defect: 0, a negative, text or a huge count reaching the runner)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    for ([_][]const u8{ "0", "-1", "many", "", "1025", "4294967296", "1.5" }) |bad| {
+        const r = try h.run(.build, &.{ "//a:b", "--jobs", bad });
+        try t.expectEqual(@as(u8, 2), r.code);
+        try t.expectEqualStrings(try usageErr(h, .build, try std.fmt.allocPrint(h.a(), "--jobs takes a number from 1 to 1024, not {s}", .{bad})), r.err);
+    }
+    const twice = try h.run(.@"test", &.{ "//a:b", "--jobs", "2", "--jobs", "3" });
+    try t.expectEqual(@as(u8, 2), twice.code);
+    try t.expectEqualStrings(try usageErr(h, .@"test", "--jobs given twice"), twice.err);
+    const store = try h.run(.run, &.{ "//a:b", "--store", "x", "--store", "y" });
+    try t.expectEqual(@as(u8, 2), store.code);
+    try t.expectEqualStrings(try usageErr(h, .run, "--store given twice"), store.err);
+    try t.expect(h.fake.begun == null);
+    const top = try h.run(.build, &.{ "//a:b", "--jobs", "1024" });
+    try t.expectEqual(@as(u8, 0), top.code);
+    try t.expectEqual(@as(u32, 1024), (try h.fake.expectBegun()).jobs);
+}
+
+fn expectCalls(h: *kit.Harness, want: []const []const u8) !void {
+    try t.expectEqual(want.len, h.fake.calls.items.len);
+    for (want, h.fake.calls.items) |w, got| try t.expectEqualStrings(w, got);
+}
+
+test "build: the runner is opened, given each pattern, ended once, and only then asked for the report (defect: end missing, called per pattern, or after the report)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const r = try h.run(.build, &.{ "//a:b", "//a:c", "--build-report", "r.json" });
+    try t.expectEqual(@as(u8, 0), r.code);
+    try expectCalls(h, &.{ "begin", "build", "build", "end", "report" });
+    try t.expectEqual(@as(usize, 1), h.fake.ends);
+    h.fake.calls.clearRetainingCapacity();
+    _ = try h.run(.@"test", &.{"//a:b"});
+    try expectCalls(h, &.{ "begin", "testPattern", "end" });
+    h.fake.calls.clearRetainingCapacity();
+    _ = try h.run(.run, &.{ "//a:b", "--build-report", "r2.json" });
+    try expectCalls(h, &.{ "begin", "build", "end", "report" });
+}
+
+test "build: a failed pattern with --no-keep-going still ends the request after the skipped ones (defect: a stopped request never ended, so a reader waits for it)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    h.fake.answers = &failing_answer;
+    const r = try h.run(.build, &.{ "//a:fail", "//a:later", "--no-keep-going", "--build-report", "r.json" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    try expectCalls(h, &.{ "begin", "build", "end", "report" });
+}
+
+test "build: an error of end is the runner failing, exit 3, and no report or output is written (defect: the failure of closing the request ignored)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    h.fake.fail_end = error.StoreUnavailable;
+    const r = try h.run(.build, &.{ "//a:b", "--build-report", "r.json" });
+    try t.expectEqual(@as(u8, 3), r.code);
+    try t.expectEqualStrings("buildrules: build: the runner failed (StoreUnavailable)\n", r.err);
+    try t.expectEqualStrings("", r.out);
+    try t.expect(!h.has("r.json"));
+    h.fake.fail_end = error.NoRunner;
+    const none = try h.run(.@"test", &.{"//a:b"});
+    try t.expectEqual(@as(u8, 1), none.code);
+    try t.expectEqualStrings("buildrules: test: this buildrules has no runner to build with\n", none.err);
+}
+
+test "build: the usage of build, test and run names --jobs and --store (defect: a flag the command takes that its usage does not say)" {
+    for ([_]build_cmd.Verb{ .build, .@"test", .run }) |verb| {
+        const text = build_cmd.usageText(verb);
+        try t.expect(kit.contains(text, "[--jobs N] [--store DIR]"));
+        try t.expect(kit.contains(text, "\n  --jobs N             how many target jobs run at once, each its own process above 1"));
+        try t.expect(kit.contains(text, "\n  --store DIR          the directory the runner keeps its results in (default ~/.cache/buildrules for the local runner)\n"));
+    }
 }

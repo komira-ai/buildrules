@@ -33,7 +33,9 @@ test {
     _ = @import("graph_test.zig");
     _ = @import("growth_test.zig");
     _ = @import("init_test.zig");
+    _ = @import("job_build_more_test.zig");
     _ = @import("job_build_test.zig");
+    _ = @import("local_host_test.zig");
     _ = @import("lockreaders_test.zig");
     _ = @import("log_cmd_test.zig");
     _ = @import("mojo_cmd_test.zig");
@@ -51,6 +53,9 @@ test {
     _ = @import("pins_toml_test.zig");
     _ = @import("query_cmd_test.zig");
     _ = @import("rust_project_test.zig");
+    _ = @import("sandbox_bridge_fail_test.zig");
+    _ = @import("sandbox_bridge_more_test.zig");
+    _ = @import("sandbox_bridge_test.zig");
     _ = @import("sources_test.zig");
     _ = @import("sync_check_test.zig");
     _ = @import("toml_test.zig");

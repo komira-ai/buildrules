@@ -14,6 +14,7 @@ const query_command = @import("query").command;
 const ctxm = @import("ctx.zig");
 const init = @import("init.zig");
 const job_build = @import("job_build.zig");
+const local_host = @import("local_host.zig");
 const log_cmd = @import("log_cmd.zig");
 const npm_cmd = @import("npm_cmd.zig");
 const query_cmd = @import("query_cmd.zig");
@@ -49,12 +50,14 @@ pub const usage_text =
     \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (attrs, targets, edges, edges_rev, files)
     \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers;
     \\          `graph compact`: merge one level of a graph store's tables into the next (for the compaction job, not for people)
-    \\  deps     TARGET and every target it depends on, from a graph store (`graph from-buck2`'s tables)
-    \\  rdeps    TARGET and every target of a pattern that depends on it, from a graph store
-    \\  owners   the targets whose sources hold each path, from a graph store
-    \\  targets  the targets of each pattern, from a graph store
-    \\  uquery   any expression of the uquery language over a graph store
-    \\  affected  the targets an edit of paths affects, in dependency waves with their tests, from a graph store
+    \\  deps     TARGET and every target it depends on, from a graph store (`graph from-buck2`'s tables), or with none
+    \\          from the packages of the working directory, all evaluated first (slow in a big repository)
+    \\  rdeps    TARGET and every target of a pattern that depends on it, from a graph store or the working directory
+    \\  owners   the targets whose sources hold each path, from a graph store or the working directory
+    \\  targets  the targets of each pattern, from a graph store or the working directory
+    \\  uquery   any expression of the uquery language over a graph store or the working directory
+    \\  affected  the targets an edit of paths affects, in dependency waves with their tests, from a graph store or
+    \\          the working directory
     \\  mojo    `mojo sync` / `mojo check`: mopm's unit graph of each Mojo package to buildrules.mojo.lock.bzl, and the offline gate
     \\  job-build  build one target at a tree into a store, or find its result there (for a runner, not for people)
     \\  log      the events of a request from a store, its summary line `Jobs: N (cached: N, ran: N, failed: N)`,
@@ -108,11 +111,19 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "rust-project")) return rust_project.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "job-build")) return job_build.run(ctx, rest, version);
     if (std.mem.eql(u8, cmd, "log")) return log_cmd.run(ctx, rest);
-    if (build_cmd.verbOf(cmd)) |verb| {
-        const io: build_cmd.Io = .{ .arena = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err, .runner = ctx.builder orelse build_cmd.noRunner(), .spawn = .{ .ctx = ctx, .call = spawnFor } };
-        return build_cmd.run(io, verb, rest);
-    }
+    if (build_cmd.verbOf(cmd)) |verb| return buildVerb(ctx, verb, rest);
     return ctx.usage("unknown command {s}\n{s}", .{ cmd, usage_text });
+}
+
+/// `build`, `test` and `run`: their targets go to the runner the context gives; with none, to the local runner (engine/client/local.zig)
+/// over this machine (local_host.zig).
+fn buildVerb(ctx: *Ctx, verb: build_cmd.Verb, rest: []const []const u8) u8 {
+    var session: local_host.Session = undefined;
+    const given = ctx.builder;
+    if (given == null) session.open(ctx, version) catch |e| return ctx.fail("{s}: cannot start the local runner: {s}", .{ @tagName(verb), @errorName(e) });
+    defer if (given == null) session.close();
+    const io: build_cmd.Io = .{ .arena = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err, .runner = given orelse session.runner(), .spawn = .{ .ctx = ctx, .call = spawnFor } };
+    return build_cmd.run(io, verb, rest);
 }
 
 /// `run`'s program, started through the context's seam (its `runner`), which tests give a fake.

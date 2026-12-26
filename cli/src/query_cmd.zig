@@ -1,15 +1,21 @@
 //! The query commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected` (the engine's `query` module, engine/query/command.zig):
-//! this file opens the object store the graph is read from, and hands it to the command with the context's directory as the tree `affected`
-//! asks whether each path is in. The store is named by `--store DIR` (a directory store,
-//! opened under the context's directory) or by `--endpoint URL --bucket NAME` (an S3 front, over HTTP); exactly one of the two is given.
-//! Requests to the front are signed when `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are both set (with `AWS_REGION` when it is set),
-//! and go anonymous otherwise. Every other argument is the command's own.
+//! this file finds the object store the graph is read from, and hands it to the command with the context's directory as the tree `affected`
+//! asks whether each path is in. The store is named by `--store DIR` (a directory store, opened under the context's directory) or by
+//! `--endpoint URL --bucket NAME` (an S3 front, over HTTP); at most one of the two is given. Requests to the front are signed when
+//! `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are both set (with `AWS_REGION` when it is set), and go anonymous otherwise. Every other
+//! argument is the command's own.
+//!
+//! With neither, the graph is the context's directory: every package of its root cell is evaluated first (engine/client's `local_graph`:
+//! RULES.toml at the root of the directory) and written to a store in memory, which the command reads as it reads any other. That is slow in
+//! a big repository. `--cell` then defaults to the root cell of RULES.toml, and names no other cell; `--space`, `--trunk` and `--at` name a
+//! stored graph and are refused. A package that fails to evaluate fails the command (exit 1) with the evaluator's message.
 //!
 //! `targets --json` with no store is the engine's `rule` module instead (engine/rule/targets.zig): the build files of the context's
 //! directory are evaluated, and each target of the patterns is printed as `buck2 targets --json --output-all-attributes` prints it.
 
 const std = @import("std");
 const bg = @import("buck2_graph");
+const client = @import("client");
 const query = @import("query");
 const rule = @import("rule");
 const command = query.command;
@@ -110,12 +116,48 @@ pub fn runWith(io: Io, env: Env, verb: []const u8, argv: []const []const u8) u8 
         var ds = bg.graph.DirStore.init(io.gpa, dir);
         return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = ds.store(), .project_root = root, .tree = files.tree() }, verb, split.rest.items);
     }
-    const endpoint = split.endpoint orelse return usage(io, verb, &.{"give the store: --store DIR, or --endpoint URL --bucket NAME"});
+    const endpoint = split.endpoint orelse {
+        if (split.bucket != null) return usage(io, verb, &.{"--bucket needs --endpoint"});
+        return runLocal(io, verb, split.rest.items, root, files.tree());
+    };
     const bucket = split.bucket orelse return usage(io, verb, &.{"--endpoint needs --bucket"});
     var http = bg.graph.HttpStore.init(io.gpa, .{ .endpoint = endpoint, .bucket = bucket, .credentials = credentials(env) }) catch |e|
         return fail(io, verb, &.{ "cannot use the store ", endpoint, ": ", @errorName(e) });
     defer http.deinit();
     return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = http.store(), .project_root = root, .tree = files.tree() }, verb, split.rest.items);
+}
+
+/// The flags of the command that name a stored graph, which a graph evaluated from the directory is not.
+const stored_flags = [_][]const u8{ "--space", "--trunk", "--at" };
+
+/// The command with no store: the graph of `files`, every package evaluated, `--cell` the root cell of RULES.toml unless the command line
+/// names it (and then it must be that cell).
+fn runLocal(io: Io, verb: []const u8, argv: []const []const u8, root: []const u8, files: query.tree.Tree) u8 {
+    for (argv) |arg| {
+        for (stored_flags) |f| {
+            if (std.mem.eql(u8, arg, f)) return usage(io, verb, &.{ f, " names a stored graph: give --store DIR, or --endpoint URL --bucket NAME" });
+        }
+    }
+    var arena = std.heap.ArenaAllocator.init(io.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    const loaded = client.local_graph.load(a, io.gpa, files, &why) catch |e| switch (e) {
+        error.OutOfMemory => return fail(io, verb, &.{"out of memory"}),
+        error.Refused => return fail(io, verb, &.{why}),
+    };
+    const flagged = for (argv, 0..) |arg, i| {
+        if (std.mem.eql(u8, arg, "--cell")) break i;
+    } else null;
+    var args: std.ArrayList([]const u8) = .empty;
+    if (flagged) |i| {
+        if (i + 1 < argv.len and !std.mem.eql(u8, argv[i + 1], loaded.cell))
+            return usage(io, verb, &.{ "--cell ", argv[i + 1], " is not the root cell of this directory, ", loaded.cell });
+    } else {
+        args.appendSlice(a, &.{ "--cell", loaded.cell }) catch return fail(io, verb, &.{"out of memory"});
+    }
+    args.appendSlice(a, argv) catch return fail(io, verb, &.{"out of memory"});
+    return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = loaded.store(), .project_root = root, .tree = files }, verb, args.items);
 }
 
 /// The credentials of the environment: null unless both the key id and the secret are set.

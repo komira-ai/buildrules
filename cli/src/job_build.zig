@@ -1,9 +1,11 @@
 //! `buildrules job-build`: the target job (engine/job/target_job.zig) as a command. It builds one configured target at a tree into a
 //! store, or finds its result there, and says which on stdout; a caller (a runner here, or the farm's job service) runs one per target.
 //!
-//! The command runs the actions that run in-process (writes, copies, directories of links); it has no process sandbox yet, so a target
-//! with a `run` action to run (not found in the action cache) stops with exit 1, naming the action. It reads no dependency's providers
-//! back from their stored blob yet, so a target with a dependency is refused with exit 1, naming the dependency.
+//! The command runs the actions that run in-process (writes, copies, directories of links) itself, and a `run` action not found in the
+//! action cache in the sandbox (engine/sandbox, through the bridge of sandbox_bridge.zig, whose scratch directory is `.run` in the store).
+//! It holds no table of providers: it reads the providers of each dependency by analysing the dependency itself, with the key `--dep`
+//! gives for it (engine/client/analyses.zig), and a dependency that cannot be analysed so, or whose key is not the one given, is refused
+//! with exit 1, naming it.
 //!
 //! A `download_file` action is fetched by the engine's `fetch` module (engine/fetch/fetch.zig) through its `Client`: its action record found
 //! in the store with its blob is the answer and no request is made; else one GET, the bytes checked against every pin and stored as the
@@ -16,6 +18,9 @@
 
 const std = @import("std");
 const ctxm = @import("ctx.zig");
+const local_host = @import("local_host.zig");
+const sandbox_bridge = @import("sandbox_bridge.zig");
+const client = @import("client");
 const job = @import("job");
 const events = @import("events");
 const fetch = @import("fetch");
@@ -86,19 +91,14 @@ const Flags = struct {
 };
 
 pub fn run(ctx: *Ctx, argv: []const []const u8, version: []const u8) u8 {
-    var no_ctx: u8 = 0;
-    var client = fetch.Client.init(ctx.a);
-    defer client.deinit();
-    return runWith(ctx, argv, version, .{ .ctx = &no_ctx, .vtable = &no_sandbox }, .{ .ctx = &no_ctx, .now_us = now }, client.interface());
+    var network = fetch.Client.init(ctx.a);
+    defer network.deinit();
+    return runWith(ctx, argv, version, null, local_host.systemClock(), network.interface());
 }
 
-/// This machine's clock, in microseconds since the Unix epoch (0 before it).
-fn now(_: *anyopaque) u64 {
-    return @intCast(@max(0, std.time.microTimestamp()));
-}
-
-/// `run` with the sandbox `sandbox`, the clock of the events `clock` and the network of the downloads `http`, which the tests give.
-pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: job.executor.Sandbox, clock: events.writer.Clock, http: fetch.Http) u8 {
+/// `run` with the sandbox `sandbox` (null: the bridge to the process sandbox over the store), the clock of the events `clock` and the
+/// network of the downloads `http`, which the tests give.
+pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: ?job.executor.Sandbox, clock: events.writer.Clock, http: fetch.Http) u8 {
     var ar = std.heap.ArenaAllocator.init(ctx.a);
     defer ar.deinit();
     const a = ar.allocator();
@@ -141,21 +141,25 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     var tree_dir = ctx.dir.openDir(f.tree.?, .{}) catch |e| return ctx.fail("job-build: cannot open the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
     defer tree_dir.close();
     const root = tree_dir.realpathAlloc(a, ".") catch |e| return ctx.fail("job-build: cannot resolve the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
-    var store_dir = ctx.dir.openDir(f.store.?, .{}) catch |e| {
+    // The store is resolved to an absolute path first and opened by it, so one failure path covers a store that is missing and one that is not a directory.
+    const opened = openStore(a, ctx.dir, f.store.?) catch |e| {
         ctx.err.print("buildrules: job-build: cannot open the store {s}: {s}\n", .{ f.store.?, @errorName(e) }) catch {};
         return exit_store;
     };
+    var store_dir = opened.dir;
     defer store_dir.close();
+    const store_root = opened.root;
     var files = tree.DirTree.init(tree_dir);
     var ds = graph.DirStore.init(a, store_dir);
     // The job's store errors are told apart from its other errors by whether a call of the store failed.
     var watch: job.store_watch.StoreWatch = .{ .inner = ds.store() };
+    const scratch = std.fs.path.join(a, &.{ store_root, local_host.scratch_name }) catch return outOfMemory(ctx);
+    var bridge: sandbox_bridge.Bridge = .{ .store = watch.store(), .scratch = scratch, .project_root = root };
     // The job's id in the request is its key; the events go through the same watch, so a store error writing one is exit 3 too.
     const job_id = std.fmt.bytesToHex(expected, .lower);
     var stream: events.Writer = .{ .store = watch.store(), .request = request orelse .{ .name = "" }, .job = .{ .name = &job_id }, .clock = clock };
-    var no_ctx: u8 = 0;
     var fetcher: fetch.Fetch = .{ .http = http };
-    const in: target_job.Inputs = .{
+    var in: target_job.Inputs = .{
         .tree = files.tree(),
         .store = watch.store(),
         .target = f.target.?,
@@ -166,16 +170,24 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         .trunk = trunk,
         .engine = f.engine orelse version,
         .project_root = root,
-        .sandbox = sandbox,
-        .providers = .{ .ctx = &no_ctx, .read = noProviders },
+        .sandbox = sandbox orelse bridge.sandbox(),
+        .providers = undefined,
         .max_rounds = rounds,
         .events = if (request != null) &stream else null,
         .executor = .{ .fetcher = fetcher.fetcher() },
     };
+    // The providers of a dependency are those its analysis gives; analysing it takes the same inputs, and the providers of its own.
+    var analyses = client.analyses.Analyses.init(a, in);
+    analyses.base.providers = analyses.providers();
+    in.providers = analyses.providers();
     var failure: target_job.Failure = .{};
     const outcome = target_job.run(a, in, &failure) catch |e| switch (e) {
         error.OutOfMemory => return outOfMemory(ctx),
-        error.SandboxFailed => return ctx.fail("job-build: action `{s}` runs a process, and this command has no sandbox to run it in", .{failure.action}),
+        error.SandboxFailed => {
+            const why = bridge.why();
+            if (why.len == 0) return ctx.fail("job-build: action `{s}` could not run its process in the sandbox", .{failure.action});
+            return ctx.fail("job-build: action `{s}` could not run its process in the sandbox: {s}", .{ failure.action, why });
+        },
         else => {
             if (watch.err != null) {
                 ctx.err.print("buildrules: job-build: the store failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
@@ -230,6 +242,13 @@ fn roundsOf(text: []const u8) ?u32 {
 /// A flag that takes one value: its name, and where the value goes.
 const Slot = struct { []const u8, *?[]const u8 };
 
+const OpenedStore = struct { dir: std.fs.Dir, root: []const u8 };
+
+fn openStore(a: std.mem.Allocator, base: std.fs.Dir, path: []const u8) !OpenedStore {
+    const root = try base.realpathAlloc(a, path);
+    return .{ .dir = try base.openDir(root, .{}), .root = root };
+}
+
 fn known(slots: []const Slot, arg: []const u8) bool {
     for (slots) |s| if (std.mem.eql(u8, arg, s[0])) return true;
     return false;
@@ -263,17 +282,4 @@ fn hexKey(text: []const u8) ?target_job.Digest {
     if (text.len != 2 * d.len) return null;
     _ = std.fmt.hexToBytes(&d, text) catch return null;
     return d;
-}
-
-/// The sandbox this command has: none. A `run` action that must run fails with `error.NoSandbox`, which the job gives as
-/// `error.SandboxFailed`.
-const no_sandbox = job.executor.Sandbox.VTable{ .run = noRun };
-
-fn noRun(_: *anyopaque, _: std.mem.Allocator, _: job.executor.Request) anyerror!job.executor.Finished {
-    return error.NoSandbox;
-}
-
-/// This command reads no stored providers back yet: a dependency's are refused by name.
-fn noProviders(_: *anyopaque, _: std.mem.Allocator, _: target_job.ConfiguredLabel, _: []const u8) std.mem.Allocator.Error!?*const target_job.Collection {
-    return null;
 }

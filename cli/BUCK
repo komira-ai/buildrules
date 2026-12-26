@@ -2,6 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The buildrules command line, in Zig, built by the pinned zig behind its unit tests.
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
 load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load(":release.bzl", "release_binaries")
 load("@buildrules//tools/docs:release.bzl", "DOCS_BROWSER", "docs_release_binaries")
 load(":version.bzl", "cli_version", "version_stamp")
@@ -35,17 +36,20 @@ zig_module(
 # over the build files of the working directory (the engine's `rule` module), and the
 # committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes and the `:table` check of the rules compares.
 # The engine's `job` module is the target job that `buildrules job-build` runs; its `events` module the events a job writes and
-# `buildrules log` reads. `buildrules build`, `test` and `run` are cli/build's module, which hands their targets to a runner. The engine's
-# `fetch` module fetches the pinned downloads of a target job.
+# `buildrules log` reads. `buildrules build`, `test` and `run` are cli/build's module, which hands their targets to a runner: the local runner
+# of the engine's `client` module. The engine's `fetch` module fetches the pinned downloads, of the local runner and of a target job.
 _DEPS = [
     ":buildrules_version",
     "//cli/build:build_cmd",
     "//engine/check_load:check_load",
+    "//engine/client:client",
     "//engine/events:events",
     "//engine/fetch:fetch",
     "//engine/job:job",
     "//engine/query:query",
     "//engine/rule:rule",
+    "//engine/sandbox:sandbox",
+    "//engine/store:store",
     "//graphstore:buck2_graph",
     "//rules/mojo:mojo_graph_norm",
 ]
@@ -107,6 +111,8 @@ _TESTS = [
     "growth",
     "init",
     "job_build",
+    "job_build_more",
+    "local_host",
     "lockreaders",
     "log_cmd",
     "failclosed",
@@ -124,6 +130,9 @@ _TESTS = [
     "npm_oom",
     "query_cmd",
     "rust_project",
+    "sandbox_bridge",
+    "sandbox_bridge_fail",
+    "sandbox_bridge_more",
     "sources",
     "sync_check",
     "toml",
@@ -133,16 +142,31 @@ _TESTS = [
     "valid",
 ]
 
+# What the tests of the sandbox bridge, of the local host and of the context read from BUILDRULES_TEST_WORK: the program they run inside the
+# sandbox, and start as a child (`:act` below).
+_ACT = {"act": ":act"}
+
 [
     zig_test(
         name = name + "_unit",
         src = "src/" + name + "_test.zig",
         imports = _SRCS,
         deps = _DEPS,
+        data = _ACT if name in ["ctx", "local_host", "sandbox_bridge"] else {},
         zig = _ZIG,
     )
     for name in _TESTS
 ]
+
+# act (src/fixture/act.zig): the program the tests of the sandbox bridge run inside the sandbox, and those of the local host and of the context
+# start as a child, at BUILDRULES_TEST_WORK/act. Built static, so the sandbox needs nothing but it; it decides nothing (the tests hold what it
+# writes). It is not in the package's coverage `expect`, which is src/*.zig.
+zig_exe(
+    name = "act",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fixture/act.zig",
+    zig = _ZIG,
+)
 
 # All of the above in one program: the coverage of the package is measured on it (see src/all_test.zig for why one program).
 zig_test(
@@ -150,6 +174,7 @@ zig_test(
     src = "src/all_test.zig",
     imports = _SRCS,
     deps = _DEPS,
+    data = _ACT,
     zig = _ZIG,
 )
 

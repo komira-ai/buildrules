@@ -3,28 +3,46 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through; and,
-    # for the farm runner, the runner interface it answers, the events it writes, the build graph its waves are read from, the target job
-    # whose keys it makes, and the labels of its patterns.
+    # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through; for
+    # the farm runner, the runner interface it answers, the events it writes, the build graph its waves are read from, the target job whose
+    # keys it makes, and the labels of its patterns; and what the local runner plans, keys, builds and tests with (the rules, the
+    # configuration, the queries, the analysis, the target job and the test runner, and the events it writes).
     deps = [
+        "//engine/analysis:analysis",
+        "//engine/analyze:analyze",
+        "//engine/config:config",
+        "//engine/cquery:cquery",
         "//engine/events:events",
         "//engine/job:job",
         "//engine/labels:labels",
         "//engine/query:query",
+        "//engine/rule:rule",
+        "//engine/rules_toml:rules_toml",
         "//engine/runner:runner",
         "//engine/store:store",
+        "//engine/test:test",
         "//engine/tree:tree",
         "//graphstore:buck2_graph",
+        "//starlark/eval:starlark_eval",
     ],
     srcs = [
+        "analyses.zig",
         "capture.zig",
         "digest_cache.zig",
         "farm.zig",
         "farm_http.zig",
         "ignore.zig",
+        "local.zig",
+        "local_graph.zig",
+        "outputs.zig",
+        "place.zig",
+        "plan.zig",
+        "request.zig",
+        "tested.zig",
         "waves.zig",
     ],
     test_srcs = [
+        "analyses_test.zig",
         "capture_test.zig",
         "digest_cache_test.zig",
         "farm_http_test.zig",
@@ -36,10 +54,24 @@ engine_module(
         "farm_test.zig",
         "ignore_test.zig",
         "kit_test.zig",
+        "local_graph_test.zig",
+        "local_job_test.zig",
+        "local_kit_test.zig",
+        "local_run_test.zig",
+        "local_test.zig",
+        "outputs_fail_test.zig",
+        "outputs_kit_test.zig",
+        "outputs_test.zig",
+        "place_test.zig",
+        "plan_test.zig",
+        "request_arena_test.zig",
+        "request_kit_test.zig",
+        "request_test.zig",
         "waves_test.zig",
     ],
-    # The scratch directory, outside the checkout, of the test of a name that is not UTF-8.
-    test_deps = ["//tools/testkit:outside_scratch"],
-    # The farm runner's C ABI drives a build through it.
-    visibility = ["//farmrunner:"],
+    # The scratch directory, outside the checkout, of the test of a name that is not UTF-8; the fetcher the tests of a pinned download build with.
+    test_deps = ["//engine/fetch:fetch", "//tools/testkit:outside_scratch"],
+    # The `buildrules` command builds with the local runner, and its command `job-build` reads its dependencies' providers through the
+    # table of analyses; the farm runner's C ABI drives a build through it.
+    visibility = ["//cli:", "//farmrunner:"],
 )

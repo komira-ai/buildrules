@@ -299,8 +299,9 @@ fn eventAction(r: record.Record) evt.Action {
 }
 
 /// The target's final key at the tree, as the job makes it (steps 2 to 5 of the file comment): what a caller hands the job as
-/// `Inputs.expected`, and what it read (`Reads`). Nothing runs and nothing is written; `Inputs.expected` and `Inputs.trunk` are not read, nor
-/// the sandbox. The tree is the whole repository: a source any target of an evaluated build file names must be in it.
+/// `Inputs.expected`, the providers of the analysis that made it, which a caller that keys the target's dependents hands back to their
+/// jobs (`Providers`), and what it read (`Reads`). Nothing runs and nothing is written; `Inputs.expected` and `Inputs.trunk` are not read,
+/// nor the sandbox. The tree is the whole repository: a source any target of an evaluated build file names must be in it.
 pub fn finalKey(a: Allocator, in: Inputs, failure: *Failure) anyerror!Keyed {
     var j: Job = .{ .a = a, .in = in, .ns = in.who.namespace(), .failure = failure };
     failure.* = .{};
@@ -308,7 +309,7 @@ pub fn finalKey(a: Allocator, in: Inputs, failure: *Failure) anyerror!Keyed {
         error.JobRefused => return .{ .refused = j.refused },
         else => return e,
     };
-    return .{ .key = .{ .label = j.target, .digest = p.gathered.key.digest, .reads = try j.keyReads(p.gathered.validity) } };
+    return .{ .key = .{ .label = j.target, .digest = p.gathered.key.digest, .providers = p.res.providers, .reads = try j.keyReads(p.gathered.validity) } };
 }
 
 /// What the job of a target reads of the tree and of its dependencies: input_paths.zig makes the paths of its input tree from it, and in
@@ -328,6 +329,8 @@ pub const Keyed = union(enum) {
         /// The configured label of the target: the label its dependents name it by (`DepKey.label`).
         label: []const u8,
         digest: Digest,
+        /// The target's providers, as its analysis at the tree gave them: those a job that builds it gives (`Built.providers`).
+        providers: *const analysis.Collection,
         reads: Reads,
     },
     refused: Refused,

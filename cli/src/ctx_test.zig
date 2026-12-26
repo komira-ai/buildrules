@@ -1,11 +1,19 @@
 //! ctx.zig: what every command runs in. The real child-process seams (`spawn`, `execReal`) are run here against the pinned busybox's applets, which the test
-//! action puts on PATH; every other test gives the commands a fake. A seam that runs the child in the wrong directory, loses its output or reports
+//! action puts on PATH, and against the test program `act` (src/fixture/act.zig, at BUILDRULES_TEST_WORK/act) for a child that a signal ends; every other
+//! test gives the commands a fake. A seam that runs the child in the wrong directory, loses its output or reports
 //! its exit code wrong makes `sync` run cargo somewhere else or call a failed cargo a success.
 
 const std = @import("std");
 const ctxm = @import("ctx.zig");
 const kit = @import("testkit.zig");
 const t = std.testing;
+
+/// The command line of the test program `act` with `args`.
+fn act(a: std.mem.Allocator, args: []const []const u8) ![]const []const u8 {
+    const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
+    const path = try std.fs.cwd().realpathAlloc(a, try std.fs.path.join(a, &.{ work, "act" }));
+    return std.mem.concat(a, []const u8, &.{ &.{path}, args });
+}
 
 test "execReal: the child runs in the context's directory, with the added variables on top of the inherited ones, and its stdout is captured whole" {
     const h = try kit.Harness.create();
@@ -104,4 +112,37 @@ test "write: a parent that is a file, a temporary name that is a directory and a
     if (h.ctx.write("full", "data")) |_| return error.WroteOverADirectory else |_| {}
     // The directory is as it was.
     try t.expectEqualStrings("x", h.read("full/dir/file"));
+}
+
+test "spawn and execReal: a child that a signal ends is exit 1, not a success and not an error (defect: a killed cargo called a success)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const argv = try act(h.a(), &.{"kill"});
+    try t.expectEqual(@as(u8, 1), try ctxm.spawn(&h.ctx, argv));
+    const killed = try ctxm.execReal(&h.ctx, .{ .argv = argv, .capture = true });
+    try t.expectEqual(@as(u8, 1), killed.code);
+    try t.expectEqualStrings("", killed.stdout);
+}
+
+test "execReal: an allocation that fails while the environment is copied, a variable added or the output read is the error OutOfMemory, and no result (defect: a child's output cut short called whole)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var failures: usize = 0;
+    var i: usize = 0;
+    while (i < 10_000) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var fa = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        var c = h.ctx;
+        c.a = fa.allocator();
+        const got = ctxm.execReal(&c, .{ .argv = &.{ "echo", "captured" }, .env = &.{.{ "BUILDRULES_CTX_PROBE", "1" }}, .capture = true });
+        if (!fa.has_induced_failure) {
+            try t.expectEqualStrings("captured\n", (try got).stdout);
+            break;
+        }
+        failures += 1;
+        try t.expectError(error.OutOfMemory, got);
+    } else return error.SweepDidNotEnd;
+    // The environment's copy, the added variable, the child's argument list and the capture each allocate.
+    try t.expect(failures >= 3);
 }

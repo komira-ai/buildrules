@@ -41,17 +41,23 @@ pub const Io = struct {
 
 const flags_text =
     \\  --tree T             build the captured tree whose SHA-256 digest is T (64 lowercase hexadecimal digits), not the
-    \\                       working directory
+    \\                       working directory; the local runner refuses it, as it builds the working directory
     \\  --platform LABEL     the target platform (default: the platform RULES.toml's detectors give)
     \\  --config KEY=VALUE   set a config key that RULES.toml declares in [config], VALUE read as the key's type (an int in
     \\                       decimal, a bool true or false, a list its items between commas); a key it does not declare is
-    \\                       refused with the keys it declares
+    \\                       refused with the keys it declares; the local runner takes the key rerun alone
     \\
 ;
 
 const many_text =
     \\  --keep-going         go on past a target that failed (the default)
     \\  --no-keep-going      stop at the first pattern with a target that failed; the patterns after it are skipped
+    \\
+;
+
+const run_flags_text =
+    \\  --jobs N             how many target jobs run at once, each its own process above 1 (1 to 1024; default 1)
+    \\  --store DIR          the directory the runner keeps its results in (default ~/.cache/buildrules for the local runner)
     \\
 ;
 
@@ -70,14 +76,14 @@ const labels_text =
 
 pub const build_usage =
     \\usage: buildrules build TARGET... [--tree T] [--platform LABEL] [--config KEY=VALUE]... [--keep-going | --no-keep-going]
-    \\                        [--out DIR] [--json] [--build-report FILE]
+    \\                        [--out DIR] [--json] [--jobs N] [--store DIR] [--build-report FILE]
     \\
     \\Builds each TARGET with the runner, in the order given, and prints `Request: ID` (`buildrules log ID` prints the request's
     \\events), a line for each target the patterns name: `hit LABEL` (its result was found), `ran LABEL` (built), `failed LABEL: WHY`,
     \\`skipped LABEL` (not built: an earlier pattern failed and --no-keep-going was given); then the summary line
     \\  Jobs: N (cached: N, ran: N, failed: N)
     \\
-++ labels_text ++ "\n" ++ flags_text ++ many_text ++
+++ labels_text ++ "\n" ++ flags_text ++ run_flags_text ++ many_text ++
     \\  --out DIR            copy the outputs to DIR and print `LABEL PATH` for each: one output is copied to DIR itself (a
     \\                       directory's tree into DIR), several each into DIR under its name; `-` writes the one output, a
     \\                       file, to standard output (the lines then go to standard error)
@@ -92,7 +98,7 @@ pub const build_usage =
 
 pub const test_usage =
     \\usage: buildrules test TARGET... [--tree T] [--platform LABEL] [--config KEY=VALUE]... [--keep-going | --no-keep-going]
-    \\                       [--json] [--build-report FILE]
+    \\                       [--json] [--jobs N] [--store DIR] [--build-report FILE]
     \\
     \\Builds and runs the tests each TARGET selects (a test, the members of a test_suite), in the order given, and prints
     \\`Request: ID`, a line for each target built as `build` does, a line for each test (`pass LABEL`, `fail LABEL: WHY`, `timeout
@@ -100,7 +106,7 @@ pub const test_usage =
     \\the summary line `Jobs: N (cached: N, ran: N, failed: N)`. The config key `rerun`, when RULES.toml declares it, runs every test
     \\again under a new value (--config rerun=VALUE).
     \\
-++ labels_text ++ "\n" ++ flags_text ++ many_text ++
+++ labels_text ++ "\n" ++ flags_text ++ run_flags_text ++ many_text ++
     \\  --json               print one JSON object (success, request, targets, tests, jobs) instead of the lines
     \\
 ++ report_text ++
@@ -110,13 +116,14 @@ pub const test_usage =
 ;
 
 pub const run_usage =
-    \\usage: buildrules run TARGET [--tree T] [--platform LABEL] [--config KEY=VALUE]... [--build-report FILE] [-- ARGS...]
+    \\usage: buildrules run TARGET [--tree T] [--platform LABEL] [--config KEY=VALUE]... [--jobs N] [--store DIR]
+    \\                       [--build-report FILE] [-- ARGS...]
     \\
     \\Builds TARGET, then runs the command line of its RunInfo, its artifacts at the paths the runner put them, with ARGS after it,
     \\verbatim, in the working directory. `Request: ID`, the target's line and the summary line `Jobs: N (cached: N, ran: N, failed:
     \\N)` go to standard error; standard output is the program's.
     \\
-++ labels_text ++ "\n" ++ flags_text ++ report_text ++
+++ labels_text ++ "\n" ++ flags_text ++ run_flags_text ++ report_text ++
     \\
     \\Exit codes: the program's; before it runs, 1 the target failed or has no RunInfo, a label or RULES.toml was refused, or the
     \\report was not written, 2 usage, 3 the runner failed (retry).
@@ -141,7 +148,7 @@ pub fn noRunner() runner.Runner {
 }
 
 var none_ctx: u8 = 0;
-const none_vtable = runner.Runner.VTable{ .begin = noneBegin, .build = noneBuild, .testPattern = noneTest, .report = noneReport };
+const none_vtable = runner.Runner.VTable{ .begin = noneBegin, .build = noneBuild, .testPattern = noneTest, .end = noneEnd, .report = noneReport };
 
 fn noneBegin(_: *anyopaque, _: Allocator, _: *const runner.Request) anyerror![]const u8 {
     return error.NoRunner;
@@ -152,6 +159,10 @@ fn noneBuild(_: *anyopaque, _: Allocator, _: runner.Pattern) anyerror!runner.Bat
 }
 
 fn noneTest(_: *anyopaque, _: Allocator, _: runner.Pattern) anyerror!runner.Tested {
+    return error.NoRunner;
+}
+
+fn noneEnd(_: *anyopaque, _: Allocator) anyerror!void {
     return error.NoRunner;
 }
 
@@ -184,6 +195,7 @@ fn runIn(a: Allocator, io: Io, verb: Verb, argv: []const []const u8) Error!u8 {
     const id = io.runner.begin(a, &resolved.request) catch |e| return failed(io, verb, e);
     var r: Results = .{};
     if (try gather(a, io, verb, resolved, &r)) |code| return code;
+    io.runner.end(a) catch |e| return try failed(io, verb, e);
     var code: u8 = if (r.ok) exit_ok else exit_fail;
     var copies: []const out.Copy = &.{};
     if (parsed.out) |dest| {

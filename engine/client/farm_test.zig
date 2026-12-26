@@ -784,6 +784,32 @@ test "farm: at most width jobs of a request are on the farm at once (defect: a w
     });
 }
 
+test "farm: the runner interface's end closes the request's log once, with no report asked for, and before begin does nothing (defect: a farm request whose log never ends)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const w = try kit.World.init(&siblings);
+    var idle: kit.Client = undefined;
+    idle.init(w, kit.config(), null);
+    try idle.farm.runner().end(a);
+    var c: kit.Client = undefined;
+    try client(&c, a, w, named(kit.config(), "ended"), true);
+    _ = try c.farm.runner().build(a, package("root", "p"));
+    const open = try follow(a, w, "ended");
+    try t.expect(!open.done());
+    try c.farm.runner().end(a);
+    try c.farm.runner().end(a);
+    const f = try follow(a, w, "ended");
+    try t.expect(f.done());
+    var ends: usize = 0;
+    for (f.streams.items) |st| {
+        for (st.events.items) |ev| {
+            if (ev.body == .request_end) ends += 1;
+        }
+    }
+    try t.expectEqual(@as(usize, 1), ends);
+}
+
 test "farm: the request's log reads back as any other: its summary, a skip, and the build report (defect: a farm request `buildrules log` cannot read)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

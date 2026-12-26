@@ -27,19 +27,19 @@ test "args: each flag of build lands in its own field, the patterns in their ord
     try t.expectEqual(@as(usize, 2), p.patterns.len);
     try t.expectEqualStrings("//a:b", p.patterns[0]);
     try t.expectEqualStrings("other//c:d[s]", p.patterns[1]);
-    try t.expectEqual(@as(u8, 0x00), p.tree.?[0]);
-    try t.expectEqual(@as(u8, 0xff), p.tree.?[1]);
-    try t.expectEqual(@as(u8, 0x0b), p.tree.?[31]);
-    try t.expectEqualStrings("//cfg:linux", p.platform.?);
+    try t.expectEqual(@as(u8, 0x00), (try kit.present("p.tree", p.tree))[0]);
+    try t.expectEqual(@as(u8, 0xff), (try kit.present("p.tree", p.tree))[1]);
+    try t.expectEqual(@as(u8, 0x0b), (try kit.present("p.tree", p.tree))[31]);
+    try t.expectEqualStrings("//cfg:linux", (try kit.present("p.platform", p.platform)));
     try t.expectEqual(@as(usize, 2), p.config.len);
     try t.expectEqualStrings("jobs", p.config[0].key);
     try t.expectEqualStrings("8", p.config[0].value);
     try t.expectEqualStrings("features", p.config[1].key);
     try t.expectEqualStrings("", p.config[1].value);
     try t.expectEqual(false, p.keep_going);
-    try t.expectEqualStrings("dist", p.out.?);
+    try t.expectEqualStrings("dist", (try kit.present("p.out", p.out)));
     try t.expect(p.json);
-    try t.expectEqualStrings("report.json", p.report.?);
+    try t.expectEqualStrings("report.json", (try kit.present("p.report", p.report)));
     try t.expectEqual(@as(usize, 0), p.args.len);
 }
 
@@ -74,8 +74,8 @@ test "args: a --tree of 64 lowercase hexadecimal digits is its digest, and any o
     const a = ar.allocator();
     const all = "0123456789abcdef" ** 4;
     const p = try parse(a, .build, &.{ "//a:b", "--tree", all });
-    try t.expectEqual(@as(u8, 0x01), p.tree.?[0]);
-    try t.expectEqual(@as(u8, 0xef), p.tree.?[31]);
+    try t.expectEqual(@as(u8, 0x01), (try kit.present("p.tree", p.tree))[0]);
+    try t.expectEqual(@as(u8, 0xef), (try kit.present("p.tree", p.tree))[31]);
     const bad = [_][]const u8{ all[0..63], all ++ "0", "0123456789ABCDEF" ** 4, "g" ++ all[1..], all[0..63] ++ "/", all[0..63] ++ ":", all[0..63] ++ "`", all[0..63] ++ "G" };
     for (bad) |text| {
         var refusal: args.Refusal = .{};
@@ -157,4 +157,35 @@ fn refusedWhereverMemoryRunsOut(verb: args.Verb, argv: []const []const u8, says:
         try t.expectEqualStrings(says, refusal.message);
         break;
     }
+}
+
+test "args: --jobs and --store land in their fields for every verb, and are null when not given (defect: a flag of one verb refused, or a default that is not null)" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    for ([_]args.Verb{ .build, .@"test", .run }) |verb| {
+        const p = try parse(a, verb, &.{ "//a:b", "--jobs", "16", "--store", "dir/x" });
+        try t.expectEqual(@as(?u32, 16), p.jobs);
+        try t.expectEqualStrings("dir/x", (try kit.present("p.store", p.store)));
+        const none = try parse(a, verb, &.{"//a:b"});
+        try t.expectEqual(@as(?u32, null), none.jobs);
+        try t.expectEqual(@as(?[]const u8, null), none.store);
+    }
+    const edges = try parse(a, .build, &.{ "--jobs", "1", "//a:b" });
+    try t.expectEqual(@as(?u32, 1), edges.jobs);
+    const top = try parse(a, .build, &.{ "--jobs", "1024", "//a:b" });
+    try t.expectEqual(@as(?u32, 1024), top.jobs);
+}
+
+test "args: --jobs outside 1 to 1024 or not a decimal number, a repeat, and a missing value are refused naming the flag (defect: 0, a sign, text or a count too large for the runner taken)" {
+    const bad = [_][]const u8{ "0", "-1", "+1", "1025", "99999999999", "x", "", "0x10", "1_0" };
+    for (bad) |text| {
+        const says = try std.fmt.allocPrint(t.allocator, "--jobs takes a number from 1 to 1024, not {s}", .{text});
+        defer t.allocator.free(says);
+        try refusedWhereverMemoryRunsOut(.build, &.{ "//a:b", "--jobs", text }, says);
+    }
+    try refusedWhereverMemoryRunsOut(.run, &.{ "//a:b", "--jobs", "2", "--jobs", "2" }, "--jobs given twice");
+    try refusedWhereverMemoryRunsOut(.@"test", &.{ "//a:b", "--store", "a", "--store", "b" }, "--store given twice");
+    try refusedWhereverMemoryRunsOut(.build, &.{ "//a:b", "--jobs" }, "--jobs needs a value");
+    try refusedWhereverMemoryRunsOut(.build, &.{ "//a:b", "--store" }, "--store needs a value");
 }
