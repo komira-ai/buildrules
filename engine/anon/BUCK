@@ -1,31 +1,43 @@
 # The `anon` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/zig:zig.bzl", "zig_module")
+load(":cargo_rules.bzl", "CARGO_RULES")
+
+_DEPS = [
+    "//engine/actions:actions",
+    "//engine/analysis:analysis",
+    "//engine/attrs:attrs",
+    "//engine/dynamic:dynamic",
+    "//engine/labels:labels",
+    "//engine/rule:rule",
+    "//engine/tset:tset",
+    "//starlark/eval:starlark_eval",
+]
+
+_SRCS = [
+    "attr.zig",
+    "cache.zig",
+    "promise.zig",
+    "registry.zig",
+]
+
+_TEST_DEPS = [
+    "//engine/config:config",
+    "//engine/rules_toml:rules_toml",
+    "//engine/tree:tree",
+]
 
 engine_module(
-    deps = [
-        "//engine/actions:actions",
-        "//engine/analysis:analysis",
-        "//engine/attrs:attrs",
-        "//engine/dynamic:dynamic",
-        "//engine/labels:labels",
-        "//engine/rule:rule",
-        "//engine/tset:tset",
-        "//starlark/eval:starlark_eval",
-    ],
-    srcs = [
-        "attr.zig",
-        "cache.zig",
-        "promise.zig",
-        "registry.zig",
-    ],
+    deps = _DEPS,
+    srcs = _SRCS,
     test_srcs = [
         "anon_target_test.zig",
         "attr_test.zig",
         "cargo_coverage_step_test.zig",
+        "cargo_kit_test.zig",
         "cargo_package_lint_test.zig",
         "cargo_package_test.zig",
-        "cargo_table_form_test.zig",
         "cargo_test_step_test.zig",
         "cargo_unit_test.zig",
         "kit_test.zig",
@@ -34,56 +46,22 @@ engine_module(
         "step_request_test.zig",
         "stored_test.zig",
     ],
-    # rules/rust/cargo_unit.bzl, rules/rust/derived.bzl and the files they load, at their paths in a cell `buildrules` (cargo_unit_test.zig,
-    # cargo_package_test.zig, cargo_package_lint_test.zig, cargo_test_step_test.zig, cargo_coverage_step_test.zig); of each example workspace,
-    # the committed table and glue, each member's files, the files outside its members that a member's line names and the root's rustfmt
-    # config (cargo_package_test.zig): sources only, so no target of the command line is a dependency; and cov_floor, which
-    # cargo_coverage_step_test.zig runs as a member's `:coverage_floor` does.
-    data = {
-        "buildrules/rules/core/hang_limit.bzl": "//rules/core:hang_limit.bzl",
-        "buildrules/rules/core/platform.bzl": "//rules/core:platform.bzl",
-        "buildrules/rules/core/rerun.bzl": "//rules/core:rerun.bzl",
-        "buildrules/rules/core/test_runtime.bzl": "//rules/core:test_runtime.bzl",
-        "buildrules/rules/core/unpack.bzl": "//rules/core:unpack.bzl",
-        "buildrules/rules/coverage/checks.bzl": "//rules/coverage:checks.bzl",
-        "buildrules/rules/coverage/zig_cover.bzl": "//rules/coverage:zig_cover.bzl",
-        "buildrules/rules/graph/graph.bzl": "//rules/graph:graph.bzl",
-        "buildrules/rules/isa.bzl": "//rules:isa.bzl",
-        "buildrules/rules/rust/cargo_unit.bzl": "//rules/rust:cargo_unit.bzl",
-        "buildrules/rules/rust/coverage.bzl": "//rules/rust:coverage.bzl",
-        "buildrules/rules/rust/derived.bzl": "//rules/rust:derived.bzl",
-        "buildrules/rules/rust/fmt.bzl": "//rules/rust:fmt.bzl",
-        "buildrules/rules/rust/pins.bzl": "//rules/rust:pins.bzl",
-        "buildrules/rules/rust/providers.bzl": "//rules/rust:providers.bzl",
-        "buildrules/rules/rust/refusal.bzl": "//rules/rust:refusal.bzl",
-        "buildrules/rules/rust/select.bzl": "//rules/rust:select.bzl",
-        "buildrules/rules/rust/test_run.bzl": "//rules/rust:test_run.bzl",
-        "buildrules/rules/rust/unit_attrs.bzl": "//rules/rust:unit_attrs.bzl",
-        "buildrules/rules/zig/checks.bzl": "//rules/zig:checks.bzl",
-        "buildrules/rules/zig/zig.bzl": "//rules/zig:zig.bzl",
-        "cov_floor": "//rules/coverage:cov_floor",
-        "crates/buildrules.lock.bzl": "crates//:buildrules.lock.bzl",
-        "crates/crates/covdemo": "crates//crates/covdemo:sources",
-        "crates/crates/hook": "crates//crates/hook:sources",
-        "crates/crates/linked": "crates//crates/linked:sources",
-        "crates/crates/linkuser": "crates//crates/linkuser:sources",
-        "crates/crates/macros": "crates//crates/macros:sources",
-        "crates/crates/pgdemo": "crates//crates/pgdemo:sources",
-        "crates/crates/protos": "crates//crates/protos:sources",
-        "crates/crates/selfdev": "crates//crates/selfdev:sources",
-        "crates/crates/stamped": "crates//crates/stamped:sources",
-        "crates/crates/zdemo": "crates//crates/zdemo:sources",
-        "crates/rustfmt.toml": "crates//:rustfmt_config",
-        "crates/shared/proto": "crates//shared:proto",
-        "crates/shared/stamp.rs": "crates//shared:stamp.rs",
-        "crates/third_party/buildrules": "crates//third_party/buildrules:files",
-        "gitcrates/buildrules.lock.bzl": "gitcrates//:buildrules.lock.bzl",
-        "gitcrates/crates/gdemo": "gitcrates//crates/gdemo:sources",
-        "gitcrates/third_party/buildrules": "gitcrates//third_party/buildrules:files",
-    },
-    test_deps = [
-        "//engine/config:config",
-        "//engine/rules_toml:rules_toml",
-        "//engine/tree:tree",
-    ],
+    # The rules the tests of cargo_unit and of the derived form (the cargo_*_test.zig above) load. No label here may be of a cell that only this
+    # repository's .buckconfig declares: the command line is built with this module, and a repository that has buildrules as an external cell
+    # builds it (tests/external_cell).
+    data = CARGO_RULES,
+    test_deps = _TEST_DEPS,
+)
+
+# What the tests of the package examples share with this module's own (cargo_kit_test.zig): the module's files again, as a test's root has them.
+zig_module(
+    name = "cargo_kit",
+    src = "cargo_kit_test.zig",
+    imports = [
+        "anon.zig",
+        "kit_test.zig",
+    ] + _SRCS,
+    deps = _DEPS + _TEST_DEPS,
+    unit_tests = [":unit"],
+    visibility = ["//engine/anon/examples:"],
 )
