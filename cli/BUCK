@@ -50,6 +50,11 @@ _DEPS = [
     "//rules/mojo:mojo_graph_norm",
 ]
 
+# What the tests import besides: the S3 front, faked on loopback, that `job-build` keeps a store in.
+_TEST_DEPS = [
+    "//graphstore:fake_s3_front",
+]
+
 # The bytes of version.zig for a VERSION file (cli/version.bzl `version_stamp`), pinned as analysis tests (rules/rust/refusal.bzl): what the sed this replaced
 # accepted gives its exact bytes (a final newline or none, a lone matching line among others), and what it could not turn into a compiling program is refused.
 # The stamp is also held end to end by :version_unit below, on the real VERSION file.
@@ -107,6 +112,7 @@ _TESTS = [
     "growth",
     "init",
     "job_build",
+    "job_store",
     "lockreaders",
     "log_cmd",
     "failclosed",
@@ -138,7 +144,7 @@ _TESTS = [
         name = name + "_unit",
         src = "src/" + name + "_test.zig",
         imports = _SRCS,
-        deps = _DEPS,
+        deps = _DEPS + _TEST_DEPS,
         zig = _ZIG,
     )
     for name in _TESTS
@@ -149,7 +155,7 @@ zig_test(
     name = "all_unit",
     src = "src/all_test.zig",
     imports = _SRCS,
-    deps = _DEPS,
+    deps = _DEPS + _TEST_DEPS,
     zig = _ZIG,
 )
 
