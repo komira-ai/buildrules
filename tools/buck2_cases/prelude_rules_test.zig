@@ -187,6 +187,7 @@ fn refused(release: ?[]const u8, prepare: *const fn (std.fs.Dir) anyerror!void, 
 fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *const fn (std.fs.Dir) anyerror!void, out: ?[]const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -195,7 +196,8 @@ fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *con
         try prepare(x.tmp.dir);
         const argv = try x.args(a, "work");
         if (out) |o| argv[11] = try x.path(a, o);
-        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(a);
         try t.expectEqual(@as(u8, 1), prelude_rules.entry(failing.allocator(), argv, &err.writer));
         if (!failing.has_induced_failure) return;
@@ -206,9 +208,11 @@ fn failsAtEveryAllocation(release: ?[]const u8, probe: []const u8, prepare: *con
 fn argvFailsAtEveryAllocation(argv: []const []const u8) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(arena.allocator());
         try t.expectEqual(@as(u8, 1), prelude_rules.entry(failing.allocator(), argv, &err.writer));
         if (!failing.has_induced_failure) return;
@@ -264,10 +268,12 @@ test "each allocation refused in turn fails the program, and with none refused i
     defer x.tmp.cleanup();
     var i: usize = 0;
     while (true) : (i += 1) {
+        betweenRuns();
         var run_arena = std.heap.ArenaAllocator.init(t.allocator);
         defer run_arena.deinit();
         const argv = try x.args(run_arena.allocator(), try std.fmt.allocPrint(run_arena.allocator(), "work{d}", .{i}));
-        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i });
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(run_arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
         var err: std.Io.Writer.Allocating = .init(run_arena.allocator());
         const status = prelude_rules.entry(failing.allocator(), argv, &err.writer);
         if (!failing.has_induced_failure) {
@@ -278,4 +284,91 @@ test "each allocation refused in turn fails the program, and with none refused i
         try t.expectEqual(@as(u8, 1), status);
     }
     try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "buck2 stand-in\nalpha\n");
+}
+
+fn noProbe(d: std.fs.Dir) !void {
+    try d.deleteFile("probe.star");
+}
+fn releaseFileIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/buck2");
+}
+fn buckconfigIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/project/.buckconfig");
+}
+fn buckrootIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/project/.buckroot");
+}
+fn trustStoreCopyIsADirectory(d: std.fs.Dir) !void {
+    try d.makePath("work/roots.pem");
+}
+
+test "a missing build file is refused, naming it, at every allocation" {
+    try refused(null, noProbe, null, "prelude_rules: cannot read {s}: FileNotFound\n", "probe.star");
+}
+
+test "an unpacked release, a .buckconfig, a .buckroot and a trust store copy that cannot be written are each refused, naming the path, at every allocation" {
+    try refused(null, releaseFileIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/buck2");
+    try refused(null, buckconfigIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/project/.buckconfig");
+    try refused(null, buckrootIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/project/.buckroot");
+    try refused(null, trustStoreCopyIsADirectory, null, "prelude_rules: cannot write {s}: IsDir\n", "work/roots.pem");
+}
+
+fn noRoots(d: std.fs.Dir) !void {
+    try d.deleteFile("roots.pem");
+}
+
+test "a missing trust store is refused, naming it, at every allocation" {
+    try refused(null, noRoots, null, "prelude_rules: cannot read {s}: FileNotFound\n", "roots.pem");
+}
+
+test "a rule named by an empty name and a rule after a time are both listed, in the order printed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a, null, "RULE \n[t] RULE b\nRULE\n");
+    defer x.tmp.cleanup();
+    const status, const err = try outcome(a, try x.args(a, "work"));
+    try t.expectEqualStrings("", err);
+    try t.expectEqual(@as(u8, 0), status);
+    try t.expectStringEndsWith(try x.tmp.dir.readFileAlloc(a, "out.txt", 1 << 20), "buck2 stand-in\n\nb\n");
+}
+
+test "a project staged with no extra file holds its cells and a link to the prelude, runs Buck2 whatever its status, and is refused at every allocation" {
+    const buck2_run = @import("buck2_run.zig");
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        betweenRuns();
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var x = try Fixture.init(a, null, "");
+        defer x.tmp.cleanup();
+        // Every resize is refused too, so a list that grows allocates anew, and that allocation is one the sweep refuses.
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i, .resize_fail_index = 0 });
+        var f: buck2_run.Failure = .{};
+        const in: buck2_run.Inputs = .{
+            .buck2 = try x.path(a, "release.zst"),
+            .prelude = try x.path(a, "prelude"),
+            .roots = try x.path(a, "roots.pem"),
+            .work = try x.path(a, "work"),
+        };
+        if (buck2_run.stage(failing.allocator(), &f, in, prelude_rules.buckconfig, &.{})) |staged| {
+            try t.expect(!failing.has_induced_failure);
+            var s = staged;
+            try t.expectEqualStrings("buck2 stand-in", s.version);
+            try t.expectEqualStrings(try x.path(a, "work/project"), s.project);
+            const r = try s.run(a, &f, &.{"--version"});
+            try t.expectEqualStrings("buck2 stand-in\n", r.stdout);
+            try t.expectEqual(std.process.Child.Term{ .Exited = 0 }, r.term);
+            try t.expectError(error.FileNotFound, x.tmp.dir.access("work/project/BUCK", .{}));
+            break;
+        } else |_| try t.expect(failing.has_induced_failure);
+    }
+}
+
+/// The coverage runner's step between the runs of a sweep (rules/coverage/README.md, `saturateCounters`): its counters are one byte each,
+/// and a block that runs once in each of the many runs must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

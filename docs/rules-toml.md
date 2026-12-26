@@ -19,7 +19,7 @@ The file has these keys at the top level. All of them are optional. The engine r
 | key | TOML type | what it holds |
 |---|---|---|
 | `build_file_name` | string | the name of the build file of a package: `RULES` (the default) or `BUCK` |
-| `globals` | string | the path of one `.bzl` file; each build file can use what it exports |
+| `globals` | string | the path of one `.bzl` file, or `cell//path` for a file of a cell; each build file can use what it exports |
 | `ignore` | array of strings | the paths that the engine does not read |
 | `execution_platforms` | array of strings | the platforms that can run actions, by their names in `[platforms]` |
 | `cells` | table | each cell: its name and its path |
@@ -120,6 +120,22 @@ build_file_name = "BUCK"
 
 ```toml
 globals = "rules/globals.bzl"
+```
+
+The value can also be `cell//path`: a cell name or an alias, then `//`, then the path of the file in that cell. Buck2 calls such a file the
+prelude import. Each build file of every cell, the build files of an external cell included, can use the symbols the file exports. When the
+file exports a struct named `native`, each member of that struct is a symbol of the build files too, as Buck2 gives the members of the
+prelude's `native` to its build files; a member wins over an exported symbol of the same name. A `native` that is not a struct is refused
+when a package is evaluated.
+
+```toml
+globals = "prelude//prelude.bzl"
+
+[external_cells.prelude]
+git = "https://github.com/facebook/buck2.git"
+commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
+sha256 = "43f050d388ea0dd33ab162c974bba72a94d49f1e19fa0b4ec3cc4f455f99d0f7"
+subdir = "prelude"
 ```
 
 ## ignore

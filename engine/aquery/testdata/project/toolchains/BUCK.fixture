@@ -1,0 +1,44 @@
+# The toolchains cell of the project: the toolchains the prelude's generic rules read, each over a fake tool (toolchains.bzl) that no
+# action of these fixtures runs.
+load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain")
+load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load(":toolchains.bzl", "fake_tool", "fake_zip_file_toolchain")
+
+fake_tool(
+    name = "fake_create_zip",
+    tool = "fake-create-zip",
+)
+
+fake_tool(
+    name = "fake_python",
+    tool = "fake-python",
+)
+
+system_genrule_toolchain(
+    name = "genrule",
+    visibility = ["PUBLIC"],
+)
+
+python_bootstrap_toolchain(
+    name = "python_bootstrap",
+    interpreter = ":fake_python",
+    visibility = ["PUBLIC"],
+)
+
+remote_test_execution_toolchain(
+    name = "remote_test_execution",
+    visibility = ["PUBLIC"],
+)
+
+noop_test_toolchain(
+    name = "test",
+    visibility = ["PUBLIC"],
+)
+
+fake_zip_file_toolchain(
+    name = "zip_file",
+    create_zip = ":fake_create_zip",
+    visibility = ["PUBLIC"],
+)

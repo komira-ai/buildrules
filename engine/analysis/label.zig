@@ -9,6 +9,14 @@
 //! | `TargetLabel` | `cell//pkg:name` | `name`, `package`, `cell`, `path` | |
 //! | `ProvidersLabel` (`ConstraintValueInfo.label`) | `cell//pkg:name[sub]` | `name`, `package`, `cell`, `sub_target`, `path` | `raw_target()` |
 //! | `CellPath` (`path`) | `cell//pkg` | | |
+//! | `CellRoot` (`cell_root`) | `cell//` | | |
+//! | `ProjectRoot` (`project_root`) | `StarlarkProjectRoot` | | |
+//!
+//! A `Label`'s `cell_root` is the root of the cell of its target (Buck2's `CellRoot::new`, written as the `CellPath` of an empty path)
+//! and its `project_root` the root of the project (`StarlarkProjectRoot`, whose derived `Display` is its name). Neither has an
+//! attribute or a method, neither is hashable or written to JSON as a value, and each equals only itself: Buck2 gives a `CellRoot` a
+//! new value at each read of `cell_root`, and one `ProjectRoot` value to every read of `project_root`. Each is an argument of a
+//! command line (it writes the path of the root, `.` for the project's root: render.zig) and an origin of `relative_to`.
 //!
 //! A `Label` does not print the execution configuration of a toolchain (Buck2's `ConfiguredProvidersLabel`); its
 //! `configured_target()` does.
@@ -47,6 +55,45 @@ pub const Label = struct {
         return null;
     }
 };
+
+/// The root of a cell (Buck2's `CellRoot`): `ctx.label.cell_root`.
+pub const CellRoot = struct {
+    cell: []const u8,
+    /// `cell//`.
+    text: []const u8,
+
+    /// The cell root `v` is, or null.
+    pub fn fromValue(v: Value) ?*const CellRoot {
+        if (v != .host or v.host.kind != &cell_root_kind) return null;
+        return @ptrCast(@alignCast(v.host.ptr));
+    }
+};
+
+pub const cell_root_kind: eval.value.HostKind = .{ .name = "CellRoot", .repr = writeCellRoot };
+
+fn writeCellRoot(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    const c: *const CellRoot = @ptrCast(@alignCast(ptr));
+    return w.writeAll(c.text);
+}
+
+/// The root of the project (Buck2's `StarlarkProjectRoot`): `ctx.label.project_root`, the one value every read gives.
+pub const project_root_kind: eval.value.HostKind = .{ .name = "ProjectRoot", .repr = writeProjectRoot };
+
+var project_root_marker: u8 = 0;
+
+/// The project root as a value.
+pub fn projectRoot() Value {
+    return .{ .host = .{ .kind = &project_root_kind, .ptr = &project_root_marker } };
+}
+
+/// Whether `v` is the project root.
+pub fn isProjectRoot(v: Value) bool {
+    return v == .host and v.host.kind == &project_root_kind;
+}
+
+fn writeProjectRoot(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll("StarlarkProjectRoot");
+}
 
 /// The label `of` as a value of the form `form`, made in `a`.
 pub fn make(a: Allocator, form: Form, of: labels.ConfiguredLabel) Allocator.Error!Value {
@@ -107,6 +154,12 @@ fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
         c.* = .{ .of = t.packagePath(), .text = try t.packagePath().text(ev.arena) };
         return .{ .host = .{ .kind = &cell_path_kind, .ptr = c } };
     }
+    if (l.form == .providers and std.mem.eql(u8, name, "cell_root")) {
+        const c = try ev.arena.create(CellRoot);
+        c.* = .{ .cell = t.cell, .text = try std.mem.concat(ev.arena, u8, &.{ t.cell, "//" }) };
+        return .{ .host = .{ .kind = &cell_root_kind, .ptr = c } };
+    }
+    if (l.form == .providers and std.mem.eql(u8, name, "project_root")) return projectRoot();
     if (l.form != .target and std.mem.eql(u8, name, "raw_target")) return try bound(ev, ptr, l, &b_raw_target);
     if (l.form == .providers and std.mem.eql(u8, name, "configured_target")) return try bound(ev, ptr, l, &b_configured_target);
     if (!std.mem.eql(u8, name, "sub_target")) return null;
@@ -126,7 +179,7 @@ fn bound(ev: *Eval, ptr: *const anyopaque, l: *const Label, method: *const eval.
 
 fn labelAttrNames(_: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
     return switch (labelOf(ptr).form) {
-        .providers => &.{ "cell", "configured_target", "name", "package", "path", "raw_target", "sub_target" },
+        .providers => &.{ "cell", "cell_root", "configured_target", "name", "package", "path", "project_root", "raw_target", "sub_target" },
         .configured_target => &.{ "cell", "name", "package", "path", "raw_target" },
         .target => &.{ "cell", "name", "package", "path" },
         .unconfigured => &.{ "cell", "name", "package", "path", "raw_target", "sub_target" },

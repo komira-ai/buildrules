@@ -107,8 +107,11 @@ pub fn builtinType(comptime name: []const u8) Type {
     return .{ .custom = &.{ .name = name, .id = comptime std.hash.Wyhash.hash(0, name), .matches = isBuiltinNamed } };
 }
 
-/// Whether `v` is an instance of the builtin provider whose name hashes to `id`.
+/// Whether `v` is an instance of the builtin provider whose name hashes to `id`: one this module made, or one engine/config made
+/// (its transitions give `platform` and the providers of `refs` as engine/config's instances, which a `PlatformInfo` annotation admits
+/// as Buck2's builtin instance).
 fn isBuiltinNamed(id: u64, v: Value) bool {
+    if (config.providers.Instance.fromValue(v)) |c| return std.hash.Wyhash.hash(0, c.provider.name) == id;
     const i = Instance.fromValue(v) orelse return false;
     return i.provider.builtin != null and std.hash.Wyhash.hash(0, i.provider.name.?) == id;
 }

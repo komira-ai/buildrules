@@ -1,0 +1,4 @@
+test_suite(
+    name = "ts",
+    tests = ["//sh_test:t"],
+)

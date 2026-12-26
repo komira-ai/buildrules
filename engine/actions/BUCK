@@ -11,6 +11,7 @@ engine_module(
     srcs = [
         "copy.zig",
         "dep_file.zig",
+        "digest_config.zig",
         "download.zig",
         "json.zig",
         "npm.zig",
@@ -22,6 +23,7 @@ engine_module(
     test_srcs = [
         "copy_test.zig",
         "dep_file_test.zig",
+        "digest_config_test.zig",
         "docs_test.zig",
         "download_test.zig",
         "dynamic_inputs_test.zig",

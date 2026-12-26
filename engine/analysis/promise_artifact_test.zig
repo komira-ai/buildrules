@@ -68,6 +68,16 @@ test "promise artifact: once fulfilled, it reads as the artifact it was fulfille
     , &.{ "test_promise(\"id\")", write_o });
 }
 
+test "promise artifact: it takes no associated artifacts and carries none, and it may be one an artifact carries, read once it is fulfilled" {
+    try at.expectFails("    test_promise(\"id\").with_associated_artifacts([test_artifact(\"a.c\")])\n", "//pkg:plain",
+        \\Promise artifacts do not support associated artifacts
+    , &.{});
+    const body = "    p = test_promise(\"id\")\n    q = ctx.actions.write(\"q.txt\", \"z\", has_content_based_path = False)\n    o = ctx.actions.write(\"o.txt\", \"x\", has_content_based_path = False)\n    x = o.with_associated_artifacts([p])\n    test_fulfil(p, q)\n";
+    try at.expectOut(body, "[p.without_associated_artifacts() == p, render_args(cmd_args(x)).inputs, x == o, x == o.with_associated_artifacts([p])]", "//pkg:plain",
+        \\[True, ["out/plain/o.txt", "out/plain/q.txt"], False, True]
+    , &.{});
+}
+
 test "promise artifact: a command line that reads one before it is fulfilled is refused" {
     try at.expectFails("    test_argv(cmd_args(test_promise(\"id\")))\n", "//pkg:plain",
         \\tried to expand unresolved promise artifact `<promise artifact declared at @>` to command line args, this should only happen after starlark objects are frozen and promises are resolved

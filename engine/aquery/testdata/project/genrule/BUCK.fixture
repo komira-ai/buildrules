@@ -1,0 +1,10 @@
+# A genrule whose command names its sources and its output, with two flags in a fixed order and one the target platform's OS selects.
+genrule(
+    name = "g",
+    srcs = ["in.txt"],
+    out = "out.txt",
+    cmd = select({
+        "config//os:linux": "cat --first-flag --second-flag $SRCS --linux-only > $OUT",
+        "config//os:macos": "cat --first-flag --second-flag $SRCS --macos-only > $OUT",
+    }),
+)

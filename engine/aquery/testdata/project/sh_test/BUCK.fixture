@@ -1,0 +1,6 @@
+sh_test(
+    name = "t",
+    test = "test.txt",
+    args = ["--verbose"],
+    visibility = ["PUBLIC"],
+)

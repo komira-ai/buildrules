@@ -1,6 +1,7 @@
 //! The configuration rules' providers, computed by the engine (rules.zig), and their refusals.
 
 const std = @import("std");
+const labels = @import("labels");
 const kit = @import("kit_test.zig");
 const config = @import("config.zig");
 const t = std.testing;
@@ -12,14 +13,22 @@ fn infoText(out: std.mem.Allocator, a: std.mem.Allocator, files: []const [2][]co
     var repo = try kit.Repo.init(a, files, kit.rules_src);
     var g = try repo.graph(a, gpa);
     defer g.deinit();
-    const i = g.info(try kit.label(&repo, a, target)) catch |e| switch (e) {
+    return render(out, &g, try kit.label(&repo, a, target));
+}
+
+/// The info of `l` in `g`, or the refusal's message, as `infoText` writes it in `out`.
+fn render(out: std.mem.Allocator, g: *config.Graph, l: labels.Label) ![]const u8 {
+    const i = g.info(l) catch |e| switch (e) {
         error.Refused => return std.fmt.allocPrint(out, "error: {s}", .{g.message}),
         else => return e,
     };
     var text: std.Io.Writer.Allocating = .init(out);
     const w = &text.writer;
     switch (i) {
-        .constraint_setting => |l| try w.print("setting {s}", .{try l.text(out)}),
+        .constraint_setting => |s| {
+            try w.print("setting {s}", .{try s.label.text(out)});
+            if (s.default) |d| try w.print(" default {s}", .{try d.text(out)});
+        },
         .constraint_value => |c| try w.print("value {s} of {s}", .{ try c.value.text(out), try c.setting.text(out) }),
         .config_setting => |s| {
             try w.writeAll("config_setting");
@@ -42,6 +51,31 @@ fn check(c: Case, gpa: std.mem.Allocator) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expectEqualStrings(c.want, try infoText(arena.allocator(), gpa, c.files, c.target));
+}
+
+/// Expects the info of `target` with `build` as `pkg/RULES` to be `want`, and, with the graph's allocator refusing the n-th allocation of
+/// the computation for each n (the package read first, with memory), every run to end in an allocation error or in `want`.
+fn expectInfoOom(want: []const u8, build: []const u8, target: []const u8) !void {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const files = [_][2][]const u8{ .{ "pkg/RULES", try std.mem.concat(a, u8, &.{ kit.constraint_load, build }) }, .{ "pkg/c.bzl", kit.constraint_bzl } };
+        var repo = try kit.Repo.init(a, &files, kit.rules_src);
+        var g = try repo.graph(a, a);
+        defer g.deinit();
+        const l = try kit.label(&repo, a, target);
+        _ = try g.node(l);
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        g.a = failing.allocator();
+        const got = render(a, &g, l) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expectEqualStrings(want, got);
+        if (!failing.has_induced_failure) break;
+    }
 }
 
 /// Expects the info of `target` with `build` as `pkg/RULES` to be `want`, also with allocations refused (kit `sweep`).
@@ -223,6 +257,89 @@ const odd = [_][2][]const u8{
     \\execution_platforms = rule(impl = _impl, attrs = {})
     \\
     },
+    .{ "odd2/e.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {})
+    \\
+    },
+    .{ "odd2/f.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.string()})
+    \\
+    },
+    .{ "odd2/g.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.int())})
+    \\
+    },
+    .{ "odd2/h.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.string()), "default": attrs.int()})
+    \\
+    },
+    .{ "odd2/i.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.string())})
+    \\
+    },
+    .{ "odd2/j.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.string()), "default": attrs.string(), "aliases": attrs.list(attrs.string())})
+    \\
+    },
+    .{ "odd2/k.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.string()), "default": attrs.string(), "aliases": attrs.dict(attrs.string(), attrs.int())})
+    \\
+    },
+    .{ "odd2/l.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.string()), "default": attrs.string()})
+    \\
+    },
+    .{ "odd2/m.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.string()), "default": attrs.string(), "aliases": attrs.dict(attrs.int(), attrs.string())})
+    \\
+    },
+    .{ "odd2/n.bzl",
+    \\def _impl(ctx):
+    \\    return []
+    \\constraint = rule(impl = _impl, attrs = {"values": attrs.list(attrs.string()), "default": attrs.string(), "allow_trivial_constraint": attrs.string()})
+    \\
+    },
+    .{ "odd2/RULES",
+    \\load("//odd2:e.bzl", e_c = "constraint")
+    \\load("//odd2:f.bzl", f_c = "constraint")
+    \\load("//odd2:g.bzl", g_c = "constraint")
+    \\load("//odd2:h.bzl", h_c = "constraint")
+    \\load("//odd2:i.bzl", i_c = "constraint")
+    \\load("//odd2:j.bzl", j_c = "constraint")
+    \\load("//odd2:k.bzl", k_c = "constraint")
+    \\load("//odd2:l.bzl", l_c = "constraint")
+    \\load("//odd2:m.bzl", m_c = "constraint")
+    \\load("//odd2:n.bzl", n_c = "constraint")
+    \\e_c(name = "e_c")
+    \\f_c(name = "f_c", values = "x")
+    \\g_c(name = "g_c", values = [1])
+    \\h_c(name = "h_c", values = ["a", "b"], default = 1)
+    \\i_c(name = "i_c", values = ["a", "b"])
+    \\j_c(name = "j_c", values = ["a", "b"], default = "a", aliases = ["x"])
+    \\k_c(name = "k_c", values = ["a", "b"], default = "a", aliases = {"x": 1})
+    \\l_c(name = "l_c", values = ["a", "b"], default = "b")
+    \\m_c(name = "m_c", values = ["a", "b"], default = "a", aliases = {1: "b"})
+    \\n_c(name = "n_c", values = ["a", "b"], default = "a", allow_trivial_constraint = "yes")
+    \\
+    },
     .{ "odd/RULES",
     \\load("//odd:a.bzl", a_value = "constraint_value", a_platform = "platform", a_setting = "config_setting", a_exec = "execution_platform", a_alias = "configuration_alias", a_execs = "execution_platforms")
     \\load("//odd:b.bzl", b_value = "constraint_value", b_setting = "config_setting", b_exec = "execution_platform", b_alias = "configuration_alias")
@@ -273,10 +390,29 @@ test "rules: a configuration rule declared with attributes of other types is ref
         .{ .target = "//odd:c_exec", .want = "error: `root//odd:c_exec`: the attribute `remote_enabled` is not a bool" },
         // No `platforms`: the target is its own one execution platform, with no constraint.
         .{ .target = "//odd:d_execs", .want = "exec platforms root//odd:d_execs" },
+        .{ .target = "//odd2:e_c", .want = "error: `root//odd2:e_c` has no `values`" },
+        .{ .target = "//odd2:f_c", .want = "error: `root//odd2:f_c`: the attribute `values` is not a list of strings" },
+        .{ .target = "//odd2:g_c", .want = "error: `root//odd2:g_c`: the attribute `values` is not a list of strings" },
+        .{ .target = "//odd2:h_c", .want = "error: `root//odd2:h_c`: the attribute `default` is not a string" },
+        .{ .target = "//odd2:i_c", .want = "error: `root//odd2:i_c` has no `default`" },
+        .{ .target = "//odd2:j_c", .want = "error: `root//odd2:j_c`: the attribute `aliases` is not a dict of strings" },
+        .{ .target = "//odd2:k_c", .want = "error: `root//odd2:k_c`: the attribute `aliases` is not a dict of strings" },
+        .{ .target = "//odd2:l_c", .want = "setting root//odd2:l_c default root//odd2:l_c[b]" },
+        .{ .target = "//odd2:m_c", .want = "error: `root//odd2:m_c`: the attribute `aliases` is not a dict of strings" },
+        .{ .target = "//odd2:n_c", .want = "error: `root//odd2:n_c`: the attribute `allow_trivial_constraint` is not a bool" },
         // An `attrs.label()` is read as a dependency.
         .{ .target = "//odd:a_alias", .want = "value root//cfg:linux of root//cfg:os" },
     };
-    for (cases) |c| try kit.sweep(c, checkOdd);
+    for (cases) |c| {
+        // The targets of the `constraint` rules (`_c`) are read once; a sweep of each is minutes of the suite.
+        if (!std.mem.endsWith(u8, c.target, "_c")) {
+            try kit.sweep(c, checkOdd);
+            continue;
+        }
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        try checkOdd(c, arena.allocator());
+    }
 }
 
 test "rules: a setting refines another when it has more and each of the other's" {
@@ -301,4 +437,109 @@ test "rules: a setting refines another when it has more and each of the other's"
     try t.expect((S{ .constraints = &.{linux}, .values = &opt }).refines(.{ .constraints = &.{}, .values = &opt }));
     const jobs_opt = [_]config.rules.KeyValue{ .{ .key = "jobs", .value = "4" }, .{ .key = "mode", .value = "opt" } };
     try t.expect((S{ .constraints = &.{linux}, .values = &jobs_opt }).refines(.{ .constraints = &.{}, .values = &opt }));
+}
+
+const constraint_build =
+    \\constraint(name = "os", values = ["linux", "macos"], default = "macos", aliases = {"mac": "macos"})
+    \\exec_platform_marker_constraint(name = "marker", values = ["true", "false"], default = "false")
+    \\constraint(name = "word", values = ["default", "x"], default = "default")
+    \\constraint(name = "one", values = ["x"], default = "x", allow_trivial_constraint = True)
+    \\config_setting(name = "is_linux", constraint_values = [":os[linux]"])
+    \\configuration_alias(name = "al", actual = ":os[linux]")
+    \\
+;
+
+test "rules: a constraint gives its setting with the default value, and a sub-target of each value, of default and of each alias" {
+    try expectInfoOom("setting root//pkg:os default root//pkg:os[macos]", constraint_build, "//pkg:os");
+    try expectInfoOom("setting root//pkg:marker default root//pkg:marker[false]", constraint_build, "//pkg:marker");
+    try expectInfoOom("setting root//pkg:one default root//pkg:one[x]", constraint_build, "//pkg:one");
+    try expectInfoOom("value root//pkg:os[linux] of root//pkg:os", constraint_build, "//pkg:os[linux]");
+    try expectInfoOom("value root//pkg:os[macos] of root//pkg:os", constraint_build, "//pkg:os[default]");
+    try expectInfoOom("value root//pkg:os[macos] of root//pkg:os", constraint_build, "//pkg:os[mac]");
+    try expectInfoOom("value root//pkg:word[default] of root//pkg:word", constraint_build, "//pkg:word[default]");
+    try expectInfoOom("value root//pkg:marker[true] of root//pkg:marker", constraint_build, "//pkg:marker[true]");
+}
+
+test "rules: a constraint value with a sub-target is a constraint of a config setting, and the actual of a configuration alias" {
+    try expectInfoOom("config_setting root//pkg:os=root//pkg:os[linux]", constraint_build, "//pkg:is_linux");
+    try expectInfoOom("value root//pkg:os[linux] of root//pkg:os", constraint_build, "//pkg:al");
+}
+
+test "rules: a sub-target a target does not have is refused with the sub-targets it has" {
+    try expectInfoOom(
+        "error: requested sub target named `nope` of target `root//pkg:os (<unbound>)` is not available. Available subtargets are: `[\"linux\", \"macos\", \"default\", \"mac\"]`",
+        constraint_build,
+        "//pkg:os[nope]",
+    );
+    try expectInfoOom(
+        "error: requested sub target named `nope` of target `root//pkg:word (<unbound>)` is not available. Available subtargets are: `[\"default\", \"x\"]`",
+        constraint_build,
+        "//pkg:word[nope]",
+    );
+    try expectInfoOom(
+        "error: requested sub target named `y` of target `root//pkg:word (<unbound>)` is not available. Available subtargets are: `[]`",
+        constraint_build,
+        "//pkg:word[x][y]",
+    );
+    try expectInfoOom(
+        "error: requested sub target named `x` of target `root//pkg:is_linux (<unbound>)` is not available. Available subtargets are: `[]`",
+        constraint_build,
+        "//pkg:is_linux[x]",
+    );
+}
+
+test "rules: a constraint that is not valid is refused with the words of constraint_impl" {
+    const two_values = "error: constraint() rule must have at least two values. " ++
+        "A single-value constraint has no selectivity: it can't express a choice between alternatives " ++
+        "(e.g., 'linux' vs 'macos', 'enabled' vs 'disabled'), which is the whole point of a constraint. " ++
+        "If you don't need to select between alternatives, you likely don't need a constraint at all.\n\n" ++
+        "Set allow_trivial_constraint = True only if your constraint legitimately has just one value " ++
+        "most of the time and may temporarily gain alternatives (e.g., versioned packages " ++
+        "that pick up an extra value during an upgrade and drop it once the upgrade lands).";
+    try expectInfoOom(two_values, "constraint(name = \"c\", values = [\"x\"], default = \"x\")\n", "//pkg:c");
+    try expectInfoOom("error: constraint() rule must have at least one value.", "constraint(name = \"c\", values = [], default = \"x\", allow_trivial_constraint = True)\n", "//pkg:c");
+    try expectInfoOom(
+        "error: 'DEFAULT' is a reserved keyword and cannot be used as a constraint value. Use a different name to avoid confusion.",
+        "constraint(name = \"c\", values = [\"DEFAULT\", \"b\"], default = \"b\")\n",
+        "//pkg:c",
+    );
+    try expectInfoOom(
+        "error: 'default' can be used as a constraint value only when it is also the default value (i.e. default = \"default\"); " ++
+            "otherwise ':c[default]' is ambiguous between the value named 'default' and the default value 'b'.",
+        "constraint(name = \"c\", values = [\"default\", \"b\"], default = \"b\")\n",
+        "//pkg:c",
+    );
+    try expectInfoOom("error: Duplicate value 'a' in constraint()", "constraint(name = \"c\", values = [\"a\", \"b\", \"a\"], default = \"a\")\n", "//pkg:c");
+    try expectInfoOom(
+        "error: default value 'z' must be one of the declared values: [\"a\", \"b\"]",
+        "constraint(name = \"c\", values = [\"a\", \"b\"], default = \"z\")\n",
+        "//pkg:c",
+    );
+    try expectInfoOom(
+        "error: alias 'default' is a reserved keyword and cannot be used as a constraint alias.",
+        "constraint(name = \"c\", values = [\"a\", \"b\"], default = \"a\", aliases = {\"default\": \"b\"})\n",
+        "//pkg:c",
+    );
+    try expectInfoOom(
+        "error: alias 'DEFAULT' is a reserved keyword and cannot be used as a constraint alias.",
+        "constraint(name = \"c\", values = [\"a\", \"b\"], default = \"a\", aliases = {\"DEFAULT\": \"b\"})\n",
+        "//pkg:c",
+    );
+    try expectInfoOom(
+        "error: alias 'b' conflicts with a declared constraint value.",
+        "constraint(name = \"c\", values = [\"a\", \"b\"], default = \"a\", aliases = {\"b\": \"a\"})\n",
+        "//pkg:c",
+    );
+    try expectInfoOom(
+        "error: alias 'q' targets value 'z' which is not declared in values: [\"a\", \"b\"]",
+        "constraint(name = \"c\", values = [\"a\", \"b\"], default = \"a\", aliases = {\"q\": \"z\"})\n",
+        "//pkg:c",
+    );
+    // A select in an attribute of a constraint is refused.
+    try expectInfoOom("error: `root//pkg:c`: the attribute `values` of a configuration target cannot hold a `select()`", "constraint(name = \"c\", values = select({\"DEFAULT\": [\"a\", \"b\"]}), default = \"a\")\n", "//pkg:c");
+    try expectInfoOom("error: `root//pkg:c`: the attribute `default` of a configuration target cannot hold a `select()`", "constraint(name = \"c\", values = [\"a\", \"b\"], default = select({\"DEFAULT\": \"a\"}))\n", "//pkg:c");
+    try expectInfoOom("error: `root//pkg:c`: the attribute `allow_trivial_constraint` of a configuration target cannot hold a `select()`", "constraint(name = \"c\", values = [\"a\", \"b\"], default = \"a\", allow_trivial_constraint = select({\"DEFAULT\": True}))\n", "//pkg:c");
+    try expectInfoOom("error: `root//pkg:c`: the attribute `aliases` of a configuration target cannot hold a `select()`", "constraint(name = \"c\", values = [\"a\", \"b\"], default = \"a\", aliases = select({\"DEFAULT\": {}}))\n", "//pkg:c");
+    // The sub-target of an invalid constraint is refused the same way.
+    try expectInfoOom("error: Duplicate value 'a' in constraint()", "constraint(name = \"c\", values = [\"a\", \"a\"], default = \"a\")\n", "//pkg:c[a]");
 }

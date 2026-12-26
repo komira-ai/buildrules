@@ -8,6 +8,7 @@ test "config: the module answers to the name engine/modules.bzl lists it by" {
 }
 
 test {
+    _ = @import("cells_test.zig");
     _ = @import("configured_test.zig");
     _ = @import("cquery_test.zig");
     _ = @import("data_test.zig");
@@ -18,5 +19,6 @@ test {
     _ = @import("providers_test.zig");
     _ = @import("resolve_test.zig");
     _ = @import("rules_test.zig");
+    _ = @import("transition_adoption_test.zig");
     _ = @import("transition_test.zig");
 }

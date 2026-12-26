@@ -26,6 +26,7 @@ engine_module(
         "transition.zig",
     ],
     test_srcs = [
+        "cells_test.zig",
         "configured_test.zig",
         "cquery_test.zig",
         "data_test.zig",
@@ -37,6 +38,7 @@ engine_module(
         "providers_test.zig",
         "resolve_test.zig",
         "rules_test.zig",
+        "transition_adoption_test.zig",
         "transition_test.zig",
     ],
     data = {

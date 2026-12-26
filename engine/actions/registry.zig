@@ -4,7 +4,7 @@
 //!
 //! A caller makes one `Actions` for an analysis, over the outputs the analysis declares (analysis/outputs.zig), and gives the analysis
 //! its value (`value`, as `Inputs.actions`), its outputs (`Inputs.outputs`) and its hook (`finishHook`, as `Inputs.finish`). Its methods
-//! are `declare_output` (outputs.zig), `artifact_tag` (a new artifact tag, analysis/tag.zig, numbered from 0 in the analysis or the
+//! are `declare_output` (outputs.zig), `digest_config` (digest_config.zig), `artifact_tag` (a new artifact tag, analysis/tag.zig, numbered from 0 in the analysis or the
 //! dynamic step that makes it), and the actions of write.zig, copy.zig, download.zig, run.zig and npm.zig.
 //!
 //! **An action's output** (`output`, Buck2's `get_or_declare_output`) is given as a string, which declares a new output of that name
@@ -42,6 +42,7 @@ const write = @import("write.zig");
 const copy = @import("copy.zig");
 const download = @import("download.zig");
 const run = @import("run.zig");
+const digest_config = @import("digest_config.zig");
 const npm = @import("npm.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
@@ -296,6 +297,7 @@ const methods = [_]eval.value.Builtin{
     .{ .name = "copy_dir", .call = copy.copyDir },
     .{ .name = "copy_file", .call = copy.copyFile },
     .{ .name = "declare_output", .call = declareOutput },
+    .{ .name = "digest_config", .call = digestConfig },
     .{ .name = "download_file", .call = download.downloadFile },
     .{ .name = "npm_tree", .call = npm.npmTree },
     .{ .name = "npm_unpack", .call = npm.npmUnpack },
@@ -340,6 +342,12 @@ pub fn self(v: ?Value) *Actions {
 
 fn declareOutput(ev: *Eval, this: ?Value, args: Args) Error!Value {
     return analysis.outputs.declareOutput(ev, self(this).outputs, args);
+}
+
+/// `ctx.actions.digest_config()`: the digest configuration of the engine's store (digest_config.zig).
+fn digestConfig(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    try args.count(ev, "digest_config", 0, 0);
+    return digest_config.make(ev);
 }
 
 /// `ctx.actions.artifact_tag()`: a new tag, its owner the analysis's (and its dynamic step's, when it is one).

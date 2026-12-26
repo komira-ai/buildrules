@@ -10,6 +10,7 @@ test "actions: the module answers to the name engine/modules.bzl lists it by" {
 test {
     _ = @import("copy_test.zig");
     _ = @import("dep_file_test.zig");
+    _ = @import("digest_config_test.zig");
     _ = @import("docs_test.zig");
     _ = @import("download_test.zig");
     _ = @import("dynamic_inputs_test.zig");

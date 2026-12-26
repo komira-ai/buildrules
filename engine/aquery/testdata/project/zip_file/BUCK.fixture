@@ -1,0 +1,4 @@
+zip_file(
+    name = "z",
+    srcs = ["a.txt"],
+)

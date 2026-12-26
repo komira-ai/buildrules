@@ -461,7 +461,7 @@ pub fn constructor(g: *Graph) Error!?*const CfgConstructor {
         const root: labels.CellPath = .{ .cell = g.o.resolver.root, .path = "" };
         var failure: rule.package.Failure = .{};
         const o = g.o;
-        const p = rule.evalPackage(g.a, .{ .gpa = o.gpa, .resolver = o.resolver, .rules = o.rules, .repository = o.repository, .package = root, .natives = o.natives, .fail_after = o.fail_after, .package_files_only = true }, &failure) catch |e| switch (e) {
+        const p = rule.evalPackage(g.a, .{ .gpa = o.gpa, .resolver = o.resolver, .rules = o.rules, .repository = o.repository, .external = o.external, .machine = o.machine, .package = root, .natives = o.natives, .fail_after = o.fail_after, .package_files_only = true }, &failure) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.PackageFailed => return g.refuse("Error evaluating the package files of `{s}//`\n{s}", &.{ root.cell, std.mem.trimEnd(u8, failure.rendered, "\n") }),
         };

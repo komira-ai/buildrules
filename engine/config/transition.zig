@@ -26,6 +26,12 @@
 //! value's setting (``key `<k>` in constraints dict does not match constraint value `<v>` ``) and whose `values` and `root_values` must
 //! be empty (`` `ConfigurationInfo` cannot have buckconfigs or root buckconfigs when it is used to create a platform ``).
 //!
+//! When the host's own providers are in the files' globals (engine/analysis's natives replace providers.zig's), the `platform` given
+//! is still providers.zig's instance, which that module's `PlatformInfo` annotation admits, and a provider of that module indexes a
+//! target's providers by the type it names; what `impl` returns made by that module's `PlatformInfo(...)` is read as providers.zig's
+//! (`adopt`: a `PlatformInfo`, `ConfigurationInfo`, `ConstraintSettingInfo` or `ConstraintValueInfo` of another module, and the values
+//! of a dict, are made again as providers.zig's).
+//!
 //! A transition that is not split is applied again to what it returned, and must return the same configuration (Buck2's check that it
 //! is idempotent): else ``transition applied again to transition output did not produce identical `PlatformInfo`, the diff:``, then
 //! Buck2's diff, a line `- label: <a>` and `+ label: <b>` when the labels differ, then for each setting in Buck2's order whose value
@@ -92,7 +98,7 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
     const ev = c.session.host(@constCast(tr.module)) catch |e| return c.lift(e);
     const refs = c.refsValue(ev) catch |e| return c.lift(e);
     const attrs_value: ?Value = if (tr.attrs) |names| (c.attrsValue(ev, names, values) catch |e| return c.lift(e)) else null;
-    const first = try c.call(bound, refs, attrs_value, "");
+    const first = adopt(ev, try c.call(bound, refs, attrs_value, ""), 0) catch |e| return c.lift(e);
     if (tr.split) {
         const d = if (first == .dict) first.dict else return g.refuse("{s}\n{s}", &.{ header, "transition function marked `split` must return a dict of `str` to `PlatformInfo`" });
         const out = try a.alloc(Split, d.map.count());
@@ -108,13 +114,45 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
     if (providers.Instance.of(first, providers.named("PlatformInfo")) == null) return g.refuse("{s}\n{s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
     const new = try a.create(data.Configuration);
     new.* = try platformConfiguration(g, header, first);
-    const again = try c.call(new, refs, attrs_value, "applying transition again on transition output: ");
+    const again = adopt(ev, try c.call(new, refs, attrs_value, "applying transition again on transition output: "), 0) catch |e| return c.liftWith(e, "applying transition again on transition output: ");
     if (providers.Instance.of(again, providers.named("PlatformInfo")) == null) return g.refuse("{s}\napplying transition again on transition output: {s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
     const second = try platformConfiguration(g, header, again);
     if (!new.eql(second)) {
         return g.refuse("{s}\ntransition applied again to transition output did not produce identical `PlatformInfo`, the diff:\n{s}", &.{ header, try diff(a, new, &second) });
     }
     return .{ .one = new };
+}
+
+/// The providers `adopt` reads from another module's instances: a `PlatformInfo` and what it holds.
+const adoptable = [_]*const providers.Provider{ providers.named("ConfigurationInfo"), providers.named("ConstraintSettingInfo"), providers.named("ConstraintValueInfo"), providers.named("PlatformInfo") };
+
+/// `v`, with each instance of a provider of `adoptable` that another module made (engine/analysis's: a host value whose type is named
+/// as the provider and whose attributes are its fields) made again as providers.zig's instance of it, so that what an `impl` returns
+/// is read the one way whichever module's `PlatformInfo(...)` it called; the values of a dict are adopted, to `max_nesting` levels,
+/// and any other value is `v`.
+fn adopt(ev: *Eval, v: Value, depth: usize) EvalError!Value {
+    if (depth == eval.value.max_nesting) return v;
+    if (v == .dict) {
+        const out = try emptyDict(ev);
+        for (v.dict.map.keys(), v.dict.map.values()) |k, x| try out.dict.put(ev, k.value, try adopt(ev, x, depth + 1));
+        return out;
+    }
+    const p = foreignProvider(v) orelse return v;
+    const names = providers.fieldNames(p);
+    const values = try ev.arena.alloc(Value, names.len);
+    for (names, values) |n, *o| o.* = try adopt(ev, (try v.host.kind.attr.?(ev, v.host.ptr, n)).?, depth + 1);
+    const i = try ev.arena.create(providers.Instance);
+    i.* = .{ .provider = p, .fields = .{ .names = names, .values = values } };
+    return i.toValue();
+}
+
+/// The provider of `adoptable` that `v` is an instance of when another module made it, else null.
+fn foreignProvider(v: Value) ?*const providers.Provider {
+    if (v != .host or v.host.kind.attr == null or providers.Instance.fromValue(v) != null) return null;
+    for (adoptable) |p| {
+        if (std.mem.eql(u8, p.name, v.host.kind.name)) return p;
+    }
+    return null;
 }
 
 fn splitLess(_: void, x: Split, y: Split) bool {
@@ -204,7 +242,9 @@ pub fn platformConfiguration(g: *Graph, header: []const u8, v: Value) Error!data
         const setting_label = labelOf(setting.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintSettingInfo` must be a `TargetLabel`, not {s}", setting.field("label").?);
         const value_label = labelOf(value.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not {s}", value.field("label").?);
         if (!key.label.eql(setting_label.label)) return g.refuse("{s}\nkey `{s}` in constraints dict does not match constraint value `{s}`", &.{ c.header, key.text, value_label.text });
-        o.* = .{ .setting = key.label, .value = value_label.label };
+        const default_value = setting.field("default").?;
+        const default: ?labels.Label = if (default_value == .none) null else (labelOf(default_value) orelse return c.refuseValue("the `default` of a `ConstraintSettingInfo` must be a `ProvidersLabel`, not {s}", default_value)).label;
+        o.* = .{ .setting = key.label, .value = value_label.label, .default = default };
     }
     if (data.check(label)) |why| return g.refuse("{s}\n`{s}`: {s}", &.{ c.header, label, why });
     return data.Configuration.of(a, label, out);
@@ -338,14 +378,15 @@ pub fn emptyDict(ev: *Eval) EvalError!Value {
     return .{ .dict = d };
 }
 
-/// `ConstraintSettingInfo(label)`.
-pub fn settingValue(g: *Graph, ev: *Eval, setting: labels.Label) EvalError!Value {
-    return instance(ev, "ConstraintSettingInfo", &.{ try labelValue(g, setting), .none });
+/// `ConstraintSettingInfo(label, default)`.
+pub fn settingValue(g: *Graph, ev: *Eval, setting: labels.Label, default: ?labels.Label) EvalError!Value {
+    const default_value: Value = if (default) |d| try labelValue(g, d) else .none;
+    return instance(ev, "ConstraintSettingInfo", &.{ try labelValue(g, setting), default_value });
 }
 
 /// `ConstraintValueInfo(setting, label)`.
 pub fn constraintValue(g: *Graph, ev: *Eval, c: data.Constraint) EvalError!Value {
-    return instance(ev, "ConstraintValueInfo", &.{ try settingValue(g, ev, c.setting), try labelValue(g, c.value) });
+    return instance(ev, "ConstraintValueInfo", &.{ try settingValue(g, ev, c.setting, c.default), try labelValue(g, c.value) });
 }
 
 /// `ConfigurationInfo` of `constraints`, and of `values` (a config key and the value it must have).
@@ -372,7 +413,7 @@ pub fn collection(g: *Graph, ev: *Eval, l: labels.Label) EvalError!Value {
     var items: [2]Value = undefined;
     var n: usize = 1;
     switch (info) {
-        .constraint_setting => |s| items[0] = try settingValue(g, ev, s),
+        .constraint_setting => |s| items[0] = try settingValue(g, ev, s.label, s.default),
         .constraint_value => |c| {
             items[0] = try constraintValue(g, ev, c);
             items[1] = try configurationValue(g, ev, &.{c}, &.{});
@@ -407,9 +448,21 @@ fn writeCollection(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error
 
 fn collectionIndex(ev: *Eval, ptr: *const anyopaque, index: Value) EvalError!Value {
     const c: *const Collection = @ptrCast(@alignCast(ptr));
-    const p = providers.Provider.fromValue(index) orelse return ev.fail("The providers of `{}` are indexed by a provider, not {}", &.{ .{ .s = c.label }, .{ .v = index } });
-    for (c.items) |v| if (providers.Instance.of(v, p) != null) return v;
-    return ev.fail("The target `{}` has no provider `{}`", &.{ .{ .s = c.label }, .{ .s = p.name } });
+    if (providers.Provider.fromValue(index)) |p| {
+        for (c.items) |v| if (providers.Instance.of(v, p) != null) return v;
+        return ev.fail("The target `{}` has no provider `{}`", &.{ .{ .s = c.label }, .{ .s = p.name } });
+    }
+    // A provider another module made (engine/analysis's): the type it names in an annotation says which item it indexes.
+    const ty = annotationType(index) orelse return ev.fail("The providers of `{}` are indexed by a provider, not {}", &.{ .{ .s = c.label }, .{ .v = index } });
+    for (c.items) |v| if (ty.matches(v)) return v;
+    return ev.fail("The target `{}` has no provider `{}`", &.{ .{ .s = c.label }, .{ .v = index } });
+}
+
+/// The type the value `v` names in a type annotation, or null when it names none.
+fn annotationType(v: Value) ?*const eval.types.Type {
+    if (v != .host) return null;
+    const as_type = v.host.kind.as_type orelse return null;
+    return as_type(v.host.ptr);
 }
 
 /// The resolved value `v` as a value of the interpreter (the file comment).

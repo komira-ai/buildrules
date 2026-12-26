@@ -1,6 +1,6 @@
 //! The tests of the `tree` module, one file each: the directory tree's operating-system failures (dir_tree_test.zig), the recording
 //! (recording_test.zig), glob() (glob_test.zig), Buck2's glob cases as a table (cases_test.zig), the tree of an external cell
-//! (external_test.zig), the loader (loader_test.zig), and the prelude of this repository's RULES.toml mounted from the archive of its
+//! (external_test.zig), the loader (loader_test.zig), the repository with its external cells mounted (overlay_test.zig), and the prelude of this repository's RULES.toml mounted from the archive of its
 //! pinned commit (upstream_test.zig). This file tests the calls of a tree: the paths it refuses, and MemTree and DirTree answering every
 //! call alike over the same files.
 
@@ -17,6 +17,7 @@ test {
     _ = @import("cases_test.zig");
     _ = @import("external_test.zig");
     _ = @import("loader_test.zig");
+    _ = @import("overlay_test.zig");
     _ = @import("upstream_test.zig");
 }
 

@@ -1,0 +1,7 @@
+# A command alias of a shell binary, with arguments and an environment.
+command_alias(
+    name = "c",
+    exe = "//sh_binary:s",
+    args = ["--first", "--second"],
+    env = {"MODE": "fixture"},
+)

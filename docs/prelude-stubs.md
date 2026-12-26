@@ -15,7 +15,6 @@ of the code, and no other` (engine/check_load/stubs_test.zig) fails when the two
 | stub | what Buck2 does | the work that implements it |
 |---|---|---|
 | `TransitionInfo` | the provider a target gives to define a transition, which `attrs.transition_dep(cfg = "<label>")` reads | transitions defined by a target |
-| `__internal__.sub_packages` | the packages below the current one | the package listing of Buck2's internal namespace |
 | `call_stack` | the Starlark call stack, as text | the call stack in messages |
 
 The prelude reads each of these only in a function that a rule or a macro calls, never when a file loads.

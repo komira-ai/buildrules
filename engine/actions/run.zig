@@ -266,9 +266,22 @@ pub fn run(ev: *Eval, this: ?Value, args: Args) Error!Value {
     const dep_files: []const DepFile = if (g.get(.dep_files)) |d| try depFiles(ev, d, &met) else &.{};
     fields.metadata = try metadata(ev, g.get(.metadata_env_var), g.get(.metadata_path));
     if (met.outputs.items.len == 0) return ev.fail("expected at least one output artifact, did not get any", &.{});
-    const produced = try ev.arena.alloc(registry.Produced, met.outputs.items.len);
-    for (met.outputs.items, produced) |o, *p| p.* = .{ .artifact = o.artifact, .type = registry.typeOf(o.artifact.output().?) };
-    if (g.get(.outputs_for_error_handler)) |v| fields.outputs_for_error_handler = try forErrorHandler(ev, v, met.outputs.items);
+    // Each declared output once, in the order first met: a projection of an output and the output itself (or two projections) are one
+    // output of the action (Buck2 keeps the outputs of a run as a set of the bound artifacts); `slot` gives, for each artifact met, its
+    // index among `produced`.
+    var produced_list: std.ArrayList(registry.Produced) = .empty;
+    const slot = try ev.arena.alloc(u32, met.outputs.items.len);
+    for (met.outputs.items, slot) |o, *s| {
+        const declared = o.artifact.output().?;
+        s.* = for (produced_list.items, 0..) |p, i| {
+            if (p.artifact.output().? == declared) break @as(u32, @intCast(i));
+        } else blk: {
+            try produced_list.append(ev.arena, .{ .artifact = o.artifact, .type = registry.typeOf(declared) });
+            break :blk @as(u32, @intCast(produced_list.items.len - 1));
+        };
+    }
+    const produced = produced_list.items;
+    if (g.get(.outputs_for_error_handler)) |v| fields.outputs_for_error_handler = try forErrorHandler(ev, v, met.outputs.items, slot);
     const category = g.get(.category).?.string;
     try checkCategory(ev, category);
     if (g.get(.remote_execution_dependencies)) |v| fields.remote_execution_dependencies = try maps(ev, v);
@@ -409,14 +422,14 @@ fn metadata(ev: *Eval, env_var: ?Value, path: ?Value) Error!?record.Metadata {
     return .{ .env_var = e.string, .path = p.string };
 }
 
-/// The indexes among `outputs` of the output artifacts `v` (a list or a tuple of them) names, each once, in the order given; one that
-/// is not among them is refused with Buck2's words.
-fn forErrorHandler(ev: *Eval, v: Value, outputs: []const *const OutputArtifact) Error![]const u32 {
+/// The indexes among the action's outputs of the output artifacts `v` (a list or a tuple of them) names, each once, in the order given: `outputs` are
+/// the artifacts met, `slot` the index of each among the action's outputs. One that is not among `outputs` is refused with Buck2's words.
+fn forErrorHandler(ev: *Eval, v: Value, outputs: []const *const OutputArtifact, slot: []const u32) Error![]const u32 {
     const items = if (v == .list) v.list.items.items else v.tuple;
     var out: std.ArrayList(u32) = .empty;
     for (items) |item| {
         const o = OutputArtifact.fromValue(item).?;
-        const i = for (outputs, 0..) |x, k| {
+        const i = for (outputs, slot) |x, k| {
             if (std.mem.eql(u8, x.key, o.key)) break k;
         } else return ev.fail("`{}` was marked to be materialized on failure but is not declared as an output of the action.", &.{.{ .v = item }});
         if (std.mem.indexOfScalar(u32, out.items, @intCast(i)) == null) try out.append(ev.arena, @intCast(i));

@@ -211,6 +211,43 @@ pub const ListFails = struct {
     }
 };
 
+/// A tree that runs out of memory in one kind of call (`fails`): that call answers `error.OutOfMemory`, every other is its `inner`'s.
+pub const Faulty = struct {
+    inner: tree.Tree,
+    fails: Op,
+
+    pub const Op = enum { read, list, stat };
+
+    pub fn asTree(self: *Faulty) tree.Tree {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable: tree.Tree.VTable = .{ .read = read, .list = list, .stat = stat, .digest = digest };
+
+    fn read(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error![]const u8 {
+        const self: *Faulty = @ptrCast(@alignCast(ptr));
+        if (self.fails == .read) return error.OutOfMemory;
+        return self.inner.read(a, path, failure);
+    }
+
+    fn list(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error![]const tree.Entry {
+        const self: *Faulty = @ptrCast(@alignCast(ptr));
+        if (self.fails == .list) return error.OutOfMemory;
+        return self.inner.list(a, path, failure);
+    }
+
+    fn stat(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error!tree.Stat {
+        const self: *Faulty = @ptrCast(@alignCast(ptr));
+        if (self.fails == .stat) return error.OutOfMemory;
+        return self.inner.stat(a, path, failure);
+    }
+
+    fn digest(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error!?tree.Digest {
+        const self: *Faulty = @ptrCast(@alignCast(ptr));
+        return self.inner.digest(a, path, failure);
+    }
+};
+
 /// A repository in memory: RULES.toml, the prelude, `cfg/RULES` and `files`.
 pub const Repo = struct {
     mem: tree.MemTree,

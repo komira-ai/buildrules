@@ -13,6 +13,7 @@ engine_module(
         "glob.zig",
         "loader.zig",
         "mem_tree.zig",
+        "overlay.zig",
         "recording.zig",
     ],
     test_srcs = [
@@ -24,6 +25,7 @@ engine_module(
         "glob_test.zig",
         "kit_test.zig",
         "loader_test.zig",
+        "overlay_test.zig",
         "recording_test.zig",
         "upstream_test.zig",
     ],

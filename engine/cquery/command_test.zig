@@ -242,6 +242,21 @@ test "cquery: a build file loads a .bzl that declares a provider, as the rules o
     try kit.expectRun(&fs, &.{ "set(//pkg:a)", on_linux }, "exit 0\nout:\nroot//pkg:a ({L})\nerr:\n");
 }
 
+test "cquery: the globals of a build file give each name once, Select and ProviderCollection among them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const globals = (try cquery.command.buildFileNatives(arena.allocator())).globals;
+    // Sorted by name with no name twice: engine/analysis's globals also name both types, and only cquery's are kept (the test after
+    // this one writes them in annotations and calls them).
+    for (globals[1..], globals[0 .. globals.len - 1]) |g, before| try t.expect(std.mem.lessThan(u8, before.name, g.name));
+    for ([_][]const u8{ "ProviderCollection", "Select" }) |name| {
+        const g = for (globals) |g| {
+            if (std.mem.eql(u8, g.name, name)) break g;
+        } else return error.TestExpectedEqual;
+        try t.expectEqualStrings(name, g.value.builtin.name);
+    }
+}
+
 test "cquery: Select and ProviderCollection are types a .bzl file can write in an annotation, a select() is a Select, and neither is callable" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -273,4 +288,72 @@ test "cquery: the target of a configuration rule is configured <unbound>, with o
     try kit.expectRun(&fs, &.{ "set(//cfg:linux //cfg:os)", on_linux }, "exit 0\nout:\nroot//cfg:linux (<unbound>)\nroot//cfg:os (<unbound>)\nerr:\n");
     try kit.expectRun(&fs, &.{ "set(//cfg:linux //pkg:a)", on_macos }, "exit 0\nout:\nroot//cfg:linux (<unbound>)\nroot//pkg:a ({M})\nerr:\n");
     try kit.expectRun(&fs, &.{"set(//cfg:linux)"}, "exit 0\nout:\nroot//cfg:linux (<unbound>)\nerr:\n");
+}
+
+test "cquery: run prints the result and exits 0, and a writer that fails ends the run with the reason on the error stream, exit 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = files(select_build);
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), cquery.command.run(.{ .gpa = a, .out = &out.writer, .err = &err.writer, .tree = repo.mem.tree() }, &.{ "deps(//pkg:t)", on_linux }));
+    try t.expectEqualStrings(try kit.expand(a, "root//pkg:a ({L})\nroot//pkg:t ({L})\n"), out.written());
+    try t.expectEqualStrings("", err.written());
+    // The result is refused when the output stream is flushed.
+    var buffer: [4096]u8 = undefined;
+    var refusing = kit.failingWriter(&buffer);
+    var err2: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 1), cquery.command.run(.{ .gpa = a, .out = &refusing, .err = &err2.writer, .tree = repo.mem.tree() }, &.{ "deps(//pkg:t)", on_linux }));
+    try t.expectEqualStrings("cannot evaluate the query: WriteFailed\n", err2.written());
+}
+
+test "cquery: two recursive patterns in one query walk the repository once and name each target once" {
+    const fs = [_][2][]const u8{
+        .{ "pkg/RULES", "node(name = \"a\")\n" },
+        .{ "pkg/sub/RULES", "node(name = \"s\")\n" },
+    };
+    try kit.expectSwept(&fs, &.{ "set(//pkg/... //pkg/sub/...)", on_linux }, "exit 0\nout:\nroot//pkg:a ({L})\nroot//pkg/sub:s ({L})\nerr:\n");
+    try kit.expectRun(&fs, &.{ "set(//pkg/sub:s)", "--target-universe=//pkg/...,//pkg/sub/...", on_linux }, "exit 0\nout:\nroot//pkg/sub:s ({L})\nerr:\n");
+}
+
+test "cquery: a tree that runs out of memory reading RULES.toml, statting the directory of a recursive pattern or listing the repository ends the command with error.OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = files(select_build);
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    for ([_]kit.Faulty.Op{ .read, .stat, .list }) |op| {
+        var faulty: kit.Faulty = .{ .inner = repo.mem.tree(), .fails = op };
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        try t.expectError(error.OutOfMemory, kit.runTree(a, faulty.asTree(), &out.writer, &err.writer, &.{ "set(//pkg/...)", on_linux }));
+        try t.expectEqualStrings("", out.written());
+        try t.expectEqualStrings("", err.written());
+    }
+}
+
+test "cquery: an argument that only begins with the name of a flag is no flag, and an unknown one" {
+    const fs = files(select_build);
+    const usage = "usage: cquery EXPR [--target-platforms PLATFORM] [--target-universe PATTERN[,PATTERN]...] [--json]\n";
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "--jsonx" }, "exit 2\nout:\nerr:\nunknown flag --jsonx\n" ++ usage);
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "--target-platformsx=//cfg:linux" }, "exit 2\nout:\nerr:\nunknown flag --target-platformsx=//cfg:linux\n" ++ usage);
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "--target-universex=//pkg:a" }, "exit 2\nout:\nerr:\nunknown flag --target-universex=//pkg:a\n" ++ usage);
+    try kit.expectSwept(&fs, &.{ "set(//pkg:a)", "-ab" }, "exit 2\nout:\nerr:\nunknown flag -ab\n" ++ usage);
+    try t.expect(cquery.command.wants(&.{ "--jsonx", "deps(//a:b)" }));
+    try t.expect(cquery.command.wants(&.{ "-ab", "deps(//a:b)" }));
+    try t.expect(!cquery.command.wants(&.{ "--target-universex", "//a:b" }));
+}
+
+test "cquery: a value of another kind than the annotation names is refused by the build file's evaluation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const wrong = [_][2][]const u8{
+        .{ "pkg/defs.bzl", "def sel() -> ProviderCollection:\n    return select({\"DEFAULT\": [1]})\n\nx = sel()\n" },
+        .{ "pkg/RULES", "load(\":defs.bzl\", \"x\")\nnode(name = \"a\")\n" },
+    };
+    const got = try kit.runWith(a, kit.rules_src, &wrong, &.{ "set(//pkg:a)", on_linux });
+    try t.expect(std.mem.startsWith(u8, got, "exit 1\nout:\nerr:\nError evaluating build file: `root//pkg"));
 }
