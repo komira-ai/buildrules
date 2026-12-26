@@ -61,10 +61,10 @@ fn has(paths: []const []const u8, path: []const u8) bool {
     return false;
 }
 
-/// The job of `target`, with the key the whole repository gives it, over a tree of `paths` alone.
-fn runOver(r: *rk.Repo, target: []const u8, digest: target_job.Digest, paths: []const []const u8) !target_job.Outcome {
+/// The job of `target`, with the key the whole repository `repo` gives it, over a tree of `paths` alone.
+fn runOver(r: *rk.Repo, repo: []const [2][]const u8, target: []const u8, digest: target_job.Digest, paths: []const []const u8) !target_job.Outcome {
     var mem = try tree.MemTree.init(r.a);
-    for (files) |f| if (has(paths, f[0])) try mem.addFile(f[0], f[1]);
+    for (repo) |f| if (has(paths, f[0])) try mem.addFile(f[0], f[1]);
     var in = r.inputs(target, rk.trusted, digest);
     in.tree = mem.tree();
     var failure: target_job.Failure = .{};
@@ -91,12 +91,70 @@ test "target job reads: over the files its key read alone, the job of each targe
         for (c.with) |x| try t.expect(has(inputs.paths, x));
         for (c.without) |x| try t.expect(!has(inputs.paths, x));
         try t.expectEqual(c.extras, inputs.extras.len);
-        const o = try runOver(&r, c.target, k.digest, inputs.paths);
+        const o = try runOver(&r, &files, c.target, k.digest, inputs.paths);
         if (o == .refused) std.debug.print("refused: {s}\n", .{o.refused.message});
         try t.expect(o == .built);
         try t.expectEqualSlices(u8, &k.digest, &o.built.record.key);
         try r.keep(o.built);
     }
+}
+
+/// `//m:a` runs the tool `//m:tool`, whose configuration the constructor of the root package file gives: its execution platform's.
+pub const tool_files = [_][2][]const u8{
+    .{ "RULES.defaults", "load(\"//ctor:ctor.bzl\", \"s0\", \"s1\")\nset_cfg_constructor(stage0 = s0, stage1 = s1, key = \"buck.cfg_modifiers\")\n" },
+    .{ "ctor/ctor.bzl",
+    \\def s0(legacy_platform, package_modifiers, target_modifiers, cli_modifiers, rule_name, aliases, extra_data, configuring_exec_dep):
+    \\    return ([], struct(platform = legacy_platform))
+    \\
+    \\def s1(refs, params):
+    \\    return params.platform
+    \\
+    },
+    .{ "m/defs.bzl",
+    \\def _uses(ctx):
+    \\    return [DefaultInfo(default_output = ctx.actions.write("o.txt", ctx.attrs.tool.label.name))]
+    \\uses = rule(impl = _uses, attrs = {"tool": attrs.exec_dep()})
+    \\
+    },
+    .{ "m/RULES",
+    \\load("//m:defs.bzl", "uses")
+    \\load("//p:defs.bzl", "lib")
+    \\lib(name = "tool", src = "tool.c")
+    \\uses(name = "a", tool = ":tool")
+    \\
+    },
+    .{ "m/tool.c", "int tool;\n" },
+};
+
+/// Builds `//m:tool` and keeps its key as that of the exec dep of `//m:a`, whose configured label the refusal without a key names.
+pub fn keepTool(r: *rk.Repo) anyerror!void {
+    var failure: target_job.Failure = .{};
+    const k = try target_job.finalKey(r.a, r.inputs("//m:a", rk.trusted, undefined), &failure);
+    try t.expect(k == .refused);
+    const before = "no key was given for its dependency `";
+    try rk.expectContains(k.refused.message, before);
+    const at = (std.mem.indexOf(u8, k.refused.message, before) orelse return error.TestUnexpectedResult) + before.len;
+    _ = try r.build("//m:tool", rk.trusted);
+    r.keys.items[r.keys.items.len - 1].label = std.mem.sliceTo(k.refused.message[at..], '`');
+}
+
+test "target job reads: a target with a tool reads the root package file, which configures the tool, and what that file loads" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const repo = files ++ tool_files;
+    var r: rk.Repo = undefined;
+    try r.init(ar.allocator(), &repo);
+    try keepTool(&r);
+    try rk.expectContains(r.keys.items[0].label, "root//m:tool (root//cfg:exec#");
+    const k = try finalKey(&r, "//m:a");
+    const inputs = try pathsOf(&r, k.reads);
+    for ([_][]const u8{ "RULES.defaults", "ctor/ctor.bzl", "m/RULES", "m/defs.bzl" }) |x| try t.expect(has(inputs.paths, x));
+    for ([_][]const u8{ "p/a.c", "p/b.c", "m/tool.c" }) |x| try t.expect(!has(inputs.paths, x));
+    try t.expectEqual(@as(usize, 1), inputs.extras.len);
+    const o = try runOver(&r, &repo, "//m:a", k.digest, inputs.paths);
+    if (o == .refused) std.debug.print("refused: {s}\n", .{o.refused.message});
+    try t.expect(o == .built);
+    try t.expectEqualSlices(u8, &k.digest, &o.built.record.key);
 }
 
 test "target job reads: a source of the target that the tree lacks refuses the job, naming it, and nothing runs" {
@@ -108,7 +166,7 @@ test "target job reads: a source of the target that the tree lacks refuses the j
     const inputs = try pathsOf(&r, k.reads);
     var fewer: std.ArrayList([]const u8) = .empty;
     for (inputs.paths) |p| if (!std.mem.eql(u8, p, "p/a.c")) try fewer.append(r.a, p);
-    const o = try runOver(&r, "//p:a", k.digest, fewer.items);
+    const o = try runOver(&r, &files, "//p:a", k.digest, fewer.items);
     try t.expect(o == .refused);
     try t.expectEqual(target_job.Refusal.graph, o.refused.kind);
     try rk.expectContains(o.refused.message, ": its source file `root//p/a.c` cannot be read: ");

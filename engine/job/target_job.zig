@@ -386,7 +386,13 @@ const Job = struct {
     duration_us: u64 = 0,
 
     fn refuse(j: *Job, kind: Refusal, comptime fmt: []const u8, args: anytype) (Allocator.Error || error{JobRefused}) {
-        j.refused = .{ .kind = kind, .message = try std.fmt.allocPrint(j.a, fmt, args) };
+        return j.said(kind, std.fmt.allocPrint(j.a, fmt, args));
+    }
+
+    /// Refuses with the text made for it, or with `error.OutOfMemory` when it could not be made. One function for every message `refuse`
+    /// formats.
+    fn said(j: *Job, kind: Refusal, text: Allocator.Error![]const u8) (Allocator.Error || error{JobRefused}) {
+        j.refused = .{ .kind = kind, .message = try text };
         return error.JobRefused;
     }
 
@@ -691,7 +697,7 @@ const Job = struct {
         for (j.graph.packages.items) |p| try calls.appendSlice(a, p.validity);
         var above: Above = .{ .a = a, .tree = j.in.tree, .build_file = @tagName(j.rules.build_file_name) };
         for (calls.items) |c| if (c.op == .read and c.seen == .digest) try above.add(c.path);
-        for (v.reads) |r| if (r.seen != .failed) try above.add(r.path);
+        for (v.reads) |r| try above.add(r.path);
         try calls.appendSlice(a, above.found.items);
         const outputs = try a.alloc([]const ac.Output, j.deps.len);
         for (j.deps, outputs) |d, *o| o.* = d.hit.record.outputs;

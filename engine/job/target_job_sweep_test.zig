@@ -7,6 +7,7 @@ const tree = @import("tree");
 const target_job = @import("target_job.zig");
 const kit = @import("kit_test.zig");
 const rk = @import("repo_kit_test.zig");
+const reads = @import("target_job_reads_test.zig");
 const tf = @import("target_job_failures_test.zig");
 const t = std.testing;
 
@@ -354,6 +355,7 @@ const allocation_cases = [_]Case{
     .{ .name = "a repeated run that differs", .tweak = repeatRuns, .want = .{ .refused = .action } },
     .{ .name = "the key of a target with dependencies", .target = "//p:app", .prep = buildDeps, .mode = .final_key, .want = .key },
     .{ .name = "the key of a target whose source is below its package's directory", .extra = below_files, .mode = .final_key, .want = .key },
+    .{ .name = "the key of a target with a tool", .extra = &reads.tool_files, .target = "//m:a", .prep = reads.keepTool, .mode = .final_key, .want = .key },
     .{ .name = "the key of a target the package lacks", .target = "//p:nope", .right_key = false, .mode = .final_key, .want = .{ .key_refused = .graph } },
 };
 
