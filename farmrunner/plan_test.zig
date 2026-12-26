@@ -431,9 +431,8 @@ test "plan_exported_functions_answer_as_the_api: each fr_ function of a graph an
     try expect(.ok, capi.fr_plan_trunk(plan, &n));
     try t.expectEqual(@as(u64, 2), n);
     var r: u32 = 0;
-    // Trunk 2 is a delta written by engine/query's writer, whose manifest lists no table `loads`.
     try expect(.ok, capi.fr_plan_rule_files(plan, &r));
-    try t.expectEqual(@intFromEnum(capi.RuleFiles.unrecorded), r);
+    try t.expectEqual(@intFromEnum(capi.RuleFiles.loads), r);
     var waves: usize = 0;
     try expect(.ok, capi.fr_plan_wave_count(plan, &waves));
     try t.expectEqual(@as(usize, 3), waves);

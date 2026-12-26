@@ -74,7 +74,7 @@ test "symbol_list_matches_exports: symbols.txt names every symbol of the built l
 }
 
 test "the export reader refuses a file that is no 64-bit ELF, and one cut short" {
-    try t.expectError(error.NotElf, exports(t.allocator, "#!/bin/sh\n" ** 8));
+    try t.expectError(error.NotElf, exports(t.allocator, "not an object file\n" ** 8));
     var short: [64]u8 = @splat(0);
     @memcpy(short[0..4], "\x7fELF");
     short[ei_class] = 1;

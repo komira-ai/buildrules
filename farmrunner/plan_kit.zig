@@ -109,8 +109,8 @@ pub const Shape = struct {
     targets: bool = true,
 };
 
-/// A directory store in a scratch directory, holding the graph of this file as trunk 1 of `main`, and trunk 2 (the same graph, written
-/// again by engine/query's writer) when it is asked for.
+/// A directory store in a scratch directory, holding the graph of this file as trunk 1 of `main`, and trunk 2 (a manifest of the same
+/// tables, whose parent is trunk 1's) when it is asked for.
 pub const Store = struct {
     tmp: t.TmpDir,
     /// The absolute path of the store.
@@ -127,10 +127,15 @@ pub const Store = struct {
         s.manifests[0] = try populate(objects.store(), shape);
     }
 
-    /// Writes trunk 2, after trunk 1.
+    /// Writes trunk 2, after trunk 1: its tables and schema, table `loads` included when trunk 1 lists it.
     pub fn second(s: *Store) !void {
         var objects = gs.DirStore.init(t.allocator, s.tmp.dir);
-        s.manifests[1] = try query.write_graph.write(t.allocator, objects.store(), space, &packages, &resolver, 2, s.manifests[0]);
+        const store = objects.store();
+        var first = try gs.manifest.read(t.allocator, store, space, s.manifests[0]);
+        defer first.deinit();
+        const m: gs.Manifest = .{ .trunk = 2, .parent_trunk = 1, .parent_manifest = s.manifests[0], .tables = first.manifest.tables, .schema = first.manifest.schema };
+        s.manifests[1] = try gs.manifest.put(t.allocator, store, space, &m);
+        _ = try gs.head.advance(t.allocator, store, space, .{ .trunk = 2, .manifest = s.manifests[1] });
     }
 
     /// Removes every layer of the store: a graph opened before reads none of its tables.
