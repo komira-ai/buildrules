@@ -2,10 +2,16 @@
 //! store, or finds its result there, and says which on stdout; a caller (a runner here, or the farm's job service) runs one per target.
 //!
 //! The command runs the actions that run in-process (writes, copies, directories of links) itself, and a `run` action not found in the
-//! action cache in the sandbox (engine/sandbox, through the bridge of sandbox_bridge.zig, whose scratch directory is `.run` in the store);
-//! a download is fetched, checked against its pin, by the one network client of the binary. It holds no table of providers: it reads the
-//! providers of each dependency by analysing the dependency itself, with the key `--dep` gives for it (engine/client/analyses.zig), and a
-//! dependency that cannot be analysed so, or whose key is not the one given, is refused with exit 1, naming it.
+//! action cache in the sandbox (engine/sandbox, through the bridge of sandbox_bridge.zig, whose scratch directory is `.run` in the store).
+//! It holds no table of providers: it reads the providers of each dependency by analysing the dependency itself, with the key `--dep`
+//! gives for it (engine/client/analyses.zig), and a dependency that cannot be analysed so, or whose key is not the one given, is refused
+//! with exit 1, naming it.
+//!
+//! A `download_file` action is fetched by the engine's `fetch` module (engine/fetch/fetch.zig) through its `Client`: its action record found
+//! in the store with its blob is the answer and no request is made; else one GET, the bytes checked against every pin and stored as the
+//! blob of their SHA-256, then the record written. A download refused (a pin or size that does not match, a status other than 200, a
+//! connection the network refuses) stores nothing and is exit 1, naming the action and its URL, then saying what was refused. The command
+//! keeps no list of hosts: where the job may connect is the rule of the network it runs on.
 //!
 //! With `--request ID` the job writes its events (engine/events/docs/events.md) to the request's log in the store, under the job id the
 //! key's hexadecimal, stamped with this machine's clock; `buildrules log ID` reads them.
@@ -17,6 +23,7 @@ const sandbox_bridge = @import("sandbox_bridge.zig");
 const client = @import("client");
 const job = @import("job");
 const events = @import("events");
+const fetch = @import("fetch");
 const tree = @import("query").tree;
 const graph = @import("buck2_graph").graph;
 const target_job = job.target_job;
@@ -84,12 +91,14 @@ const Flags = struct {
 };
 
 pub fn run(ctx: *Ctx, argv: []const []const u8, version: []const u8) u8 {
-    return runWith(ctx, argv, version, null, local_host.systemClock());
+    var network = fetch.Client.init(ctx.a);
+    defer network.deinit();
+    return runWith(ctx, argv, version, null, local_host.systemClock(), network.interface());
 }
 
-/// `run` with the sandbox `sandbox` (null: the bridge to the process sandbox over the store) and the clock of the events `clock`, which
-/// the tests give.
-pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: ?job.executor.Sandbox, clock: events.writer.Clock) u8 {
+/// `run` with the sandbox `sandbox` (null: the bridge to the process sandbox over the store), the clock of the events `clock` and the
+/// network of the downloads `http`, which the tests give.
+pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: ?job.executor.Sandbox, clock: events.writer.Clock, http: fetch.Http) u8 {
     var ar = std.heap.ArenaAllocator.init(ctx.a);
     defer ar.deinit();
     const a = ar.allocator();
@@ -146,12 +155,10 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     var watch: job.store_watch.StoreWatch = .{ .inner = ds.store() };
     const scratch = std.fs.path.join(a, &.{ store_root, local_host.scratch_name }) catch return outOfMemory(ctx);
     var bridge: sandbox_bridge.Bridge = .{ .store = watch.store(), .scratch = scratch, .project_root = root };
-    var downloads: local_host.Downloads = undefined;
-    downloads.init(a);
-    defer downloads.deinit();
     // The job's id in the request is its key; the events go through the same watch, so a store error writing one is exit 3 too.
     const job_id = std.fmt.bytesToHex(expected, .lower);
     var stream: events.Writer = .{ .store = watch.store(), .request = request orelse .{ .name = "" }, .job = .{ .name = &job_id }, .clock = clock };
+    var fetcher: fetch.Fetch = .{ .http = http };
     var in: target_job.Inputs = .{
         .tree = files.tree(),
         .store = watch.store(),
@@ -165,9 +172,9 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         .project_root = root,
         .sandbox = sandbox orelse bridge.sandbox(),
         .providers = undefined,
-        .executor = .{ .fetcher = downloads.fetcher() },
         .max_rounds = rounds,
         .events = if (request != null) &stream else null,
+        .executor = .{ .fetcher = fetcher.fetcher() },
     };
     // The providers of a dependency are those its analysis gives; analysing it takes the same inputs, and the providers of its own.
     var analyses = client.analyses.Analyses.init(a, in);
@@ -219,6 +226,8 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         },
         .refused => |r| {
             if (r.kind == .key_mismatch) return ctx.usage("job-build: {s}", .{r.message});
+            // A refused download says what it refused (its pin, its size, its status), after the action and its URL.
+            if (fetcher.why.len != 0) return ctx.fail("job-build: {s}\nbuildrules: job-build: {s}", .{ r.message, fetcher.why });
             return ctx.fail("job-build: {s}", .{r.message});
         },
     }

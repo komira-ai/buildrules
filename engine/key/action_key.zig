@@ -23,9 +23,11 @@
 //!              download_file:         count uvarint  pin*  size opt(uvarint)  is_executable bool
 //!              cas_artifact:          pin  size uvarint  is_executable bool
 //!              npm_unpack:            name str  version str
-//!              npm_tree:              count uvarint  (path str  source opt(str)  bin map)*
+//!              npm_tree:              count uvarint  (path str  source opt(str)  bin map)*  [count uvarint (path str  target str)*]
 //!                                     (each package's path, the sandbox path of its input, none for a bundled one, and its bin, in
-//!                                     the record's order)
+//!                                     the record's order; then, when it has one at least, each link to a workspace member, its path
+//!                                     and the member's directory, in the record's order: a tree with no link has the bytes it had
+//!                                     before links)
 //!     pin:     kind u8 (1 sha1, 2 sha256, 3 sha512, 4 sha384)  digest str
 //!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.  Every varint in its shortest form.
@@ -296,6 +298,13 @@ fn emit(w: *Out, r: record.Record, res: Resolution, s: Sorted) void {
                 // Not a run: `encode` refused an input left out.
                 if (p.input) |i| w.str(res.inputs[i].?.path);
                 w.map(p.bin);
+            }
+            if (x.links.len != 0) {
+                w.uvarint(x.links.len);
+                for (x.links) |l| {
+                    w.str(l.path);
+                    w.str(l.target);
+                }
             }
         },
     }

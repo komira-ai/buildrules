@@ -420,6 +420,27 @@ fn treeLacksBundled(a: Allocator) anyerror!executor.Action {
     return act;
 }
 
+/// `treeOfDelta` with links to workspace members: one beside it, one scoped, one inside delta's own node_modules (its directory read
+/// from the store), one to the root and one to its own directory.
+fn treeWithLinks(a: Allocator) anyerror!executor.Action {
+    var act = try treeOfDelta(a);
+    act.record.payload.npm_tree.links = try a.dupe(record.NpmLink, &.{
+        .{ .path = "node_modules/one", .target = "packages/one" },
+        .{ .path = "node_modules/@s/two", .target = "packages/two" },
+        .{ .path = "node_modules/delta/node_modules/m", .target = "packages/m" },
+        .{ .path = "node_modules/self", .target = "" },
+        .{ .path = "node_modules/delta/node_modules/here", .target = "node_modules/delta/node_modules" },
+    });
+    return act;
+}
+
+/// `treeOfDelta` with a link where its package is.
+fn treeLinkCollides(a: Allocator) anyerror!executor.Action {
+    var act = try treeOfDelta(a);
+    act.record.payload.npm_tree.links = try a.dupe(record.NpmLink, &.{.{ .path = "node_modules/delta", .target = "packages/delta" }});
+    return act;
+}
+
 const scenarios = [_]Scenario{
     .{ .act = unpackDelta, .stock = stockTar, .want = .{ .outcome = .ran } },
     .{ .act = unpackDelta, .stock = stockTar, .prime = true, .want = .{ .outcome = .hit } },
@@ -428,6 +449,8 @@ const scenarios = [_]Scenario{
     .{ .act = treeOfDelta, .stock = stockDelta, .want = .{ .outcome = .ran } },
     .{ .act = treeOfDelta, .stock = stockDelta, .prime = true, .want = .{ .outcome = .hit } },
     .{ .act = treeLacksBundled, .stock = stockDelta, .want = .{ .err = error.NpmRefused } },
+    .{ .act = treeWithLinks, .stock = stockDelta, .want = .{ .outcome = .ran } },
+    .{ .act = treeLinkCollides, .stock = stockDelta, .want = .{ .err = error.NpmRefused } },
     .{ .act = runWithInput, .stock = stockInput, .opts = .{ .verify_repeat = true }, .want = .{ .outcome = .ran } },
     .{ .act = runWithInput, .stock = stockInput, .prime = true, .want = .{ .outcome = .hit } },
     .{ .act = runWithInput, .stock = stockInput, .behave = kit.fails, .want = .{ .outcome = .failed } },
