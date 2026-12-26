@@ -14,7 +14,7 @@
 //!    made only when the plan released, and no status function (`always()`, `failure()`, `cancelled()`) or `continue-on-error` that would let a job run or pass
 //!    after a red one;
 //!  - RELEASE_FREEZE is read in `plan` and nowhere else, and the plan is never a dry run (`--dry false`);
-//!  - the binaries: the stamped build of `//cli:release_binaries[ungated]` (the files the tests gate, without running again the tests that `gate` and `blackbox` run; RELEASING.md, "The tests of the released binaries") and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
+//!  - the binaries: the stamped build of `//cli:release_binaries[ungated]` (the files the tests gate, without running again the tests that `gate` runs; RELEASING.md, "The tests of the released binaries") and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
 //!    and checked against the tarball in `archive`, the second build in `verify` that must give the same tarballs, and `release-dist` as the one set of files
 //!    that `verify`, `publish` and `site` read; the docs tools of the same directory packaged by `package-docs` after the tarballs and the .debs in `build-cli` and
 //!    again in `verify`, and attested by one `dist/buildrules-docs-*` pattern per target, one for the browser modules and one for the pins file (none
