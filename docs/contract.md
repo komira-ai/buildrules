@@ -923,6 +923,8 @@ a line is left out of the figures only with it (the rules of the full-source che
   shape `covcheck` reads with `--branch-lcov` (the block field is not a number, so upstream lcov tools cannot read it). Present only when the tests are instrumented. One file more than the tests': `uncompiled.branches.info`,
   the same shape, `BRDA:<line>,<col>:br:0/1,<arm>,-` (kind `rhs` for a right operand) for the arms of the decision words of the functions no test compiled. `:coverage[branches_of_tests]` is the tests' files alone,
   `:coverage[branches_uncompiled]` the one file.
+- `:coverage[missed_branches]`: `missed_branches.txt`, the arms the `branches total` row counts and no test took, one per line: `<repository path>:<line>:<col>: <kind> <n>/<N> arm <arm>`, sorted by path,
+  line and column; empty when every arm was taken. `:coverage_floor` prints them when the branch figure is below its floor.
 
 `:coverage[excluded_uncompiled]` is a fourth file, for a reader rather than a consumer: `uncompiled.excluded.txt`, what the call evidence and the platform gate left out of the figures (above).
 

@@ -102,18 +102,24 @@ zig_coverage_rule = rule(
 
 def _floor_impl(ctx):
     out = ctx.actions.declare_output(ctx.label.name + ".txt")
+    cmd = cmd_args(
+        ctx.attrs._tool[RunInfo],
+        "--coverage",
+        _file(ctx.attrs.coverage),
+        "--floor",
+        ctx.attrs.floor,
+        "--label",
+        ctx.label.package,
+        "--out",
+        out.as_output(),
+    )
+
+    # A coverage that lists its missed branches (a mojo_package's `:coverage[missed_branches]`) has them named when the branch figure falls below its floor.
+    missed = ctx.attrs.coverage[DefaultInfo].sub_targets.get("missed_branches")
+    if missed != None:
+        cmd.add("--missed-branches", missed[DefaultInfo].default_outputs[0])
     ctx.actions.run(
-        cmd_args(
-            ctx.attrs._tool[RunInfo],
-            "--coverage",
-            _file(ctx.attrs.coverage),
-            "--floor",
-            ctx.attrs.floor,
-            "--label",
-            ctx.label.package,
-            "--out",
-            out.as_output(),
-        ),
+        cmd,
         category = "zig_cov_floor",
         identifier = ctx.label.name,
     )

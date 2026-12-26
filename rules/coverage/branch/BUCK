@@ -176,6 +176,9 @@ _CLASSIFY_CASE_INPUTS = [
     "fixtures/k.src",
     "fixtures/kept.golden.info",
     "fixtures/kept.ll",
+    "fixtures/r.golden.info",
+    "fixtures/r.ll",
+    "fixtures/r.src",
     "fixtures/rules.golden.info",
     "fixtures/rules.ll",
     "fixtures/rules_mojo11.ll",
@@ -184,7 +187,7 @@ _CLASSIFY_CASE_INPUTS = [
     "fixtures/try.ll",
 ]
 
-_CLASSIFY_CASES = ["andor", "case", "files", "fold", "kept", "main", "rules", "stdlib", "try", "unequal"]
+_CLASSIFY_CASES = ["andor", "case", "files", "fold", "kept", "main", "nested", "rules", "stdlib", "try", "unequal"]
 
 [
     zig_test(
