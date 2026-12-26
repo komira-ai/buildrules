@@ -527,7 +527,7 @@ pub const Fn = struct {
 /// that struct. A first index other than 0, an index that is no constant,
 /// and a step into anything but a struct are none.
 fn flagsAddress(g: []const u8) bool {
-    var ty = g[0 .. typeEnd(g) orelse return false];
+    var ty = g[0..typeEnd(g)];
     const rest = after(g[ty.len..], ", ptr ") orelse return false;
     var it = std.mem.splitSequence(u8, rest, ", ");
     _ = it.next(); // the base pointer
@@ -542,8 +542,8 @@ fn flagsAddress(g: []const u8) bool {
 }
 
 /// The length of the type at the start of `s`: up to the first ',' or
-/// closing bracket outside its own brackets. Null: the brackets never close.
-fn typeEnd(s: []const u8) ?usize {
+/// closing bracket outside its own brackets, or all of `s`.
+fn typeEnd(s: []const u8) usize {
     var depth: usize = 0;
     for (s, 0..) |ch, i| switch (ch) {
         '{', '[', '<', '(' => depth += 1,
@@ -554,17 +554,16 @@ fn typeEnd(s: []const u8) ?usize {
         ',' => if (depth == 0) return i,
         else => {},
     };
-    return if (depth == 0) s.len else null;
+    return s.len;
 }
 
 /// The type of field `n` of the struct type `ty` (`{ A, B }`), or null.
 fn fieldType(ty: []const u8, n: usize) ?[]const u8 {
     var rest = after(ty, "{ ") orelse return null;
     for (0..n) |_| {
-        const e = typeEnd(rest) orelse return null;
-        rest = after(rest[e..], ", ") orelse return null;
+        rest = after(rest[typeEnd(rest)..], ", ") orelse return null;
     }
-    return std.mem.trimRight(u8, rest[0 .. typeEnd(rest) orelse return null], " ");
+    return std.mem.trimRight(u8, rest[0..typeEnd(rest)], " ");
 }
 
 /// A lifetime marker or a `nop` asm: no write a reload could miss.
