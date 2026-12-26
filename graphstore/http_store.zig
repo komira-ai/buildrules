@@ -15,8 +15,8 @@ const mf = @import("manifest.zig");
 
 /// `BadEndpoint`: an endpoint that is not `http://host[:port]` or `https://host[:port]`, or a bucket that is not a valid name.
 /// `BadCredentials`: a region that is not a valid name, or a key id or secret longer than `max_credential_len`. `RangeIgnored`:
-/// a ranged GET answered 200 (the whole object). `UnexpectedStatus`: any other answer the operation does not expect. `TruncatedBody`: the
-/// connection ended inside the body.
+/// a ranged GET answered 200 (the whole object). `UnexpectedStatus`: any other answer the operation does not expect
+/// (`HttpStore.unexpected_status` is its status). `TruncatedBody`: the connection ended inside the body.
 pub const HttpError = error{ BadEndpoint, BadCredentials, RangeIgnored, UnexpectedStatus, TruncatedBody };
 
 /// The longest access key id and secret access key.
@@ -52,6 +52,8 @@ pub const HttpStore = struct {
     uri: std.Uri,
     authority: []const u8,
     config: Config,
+    /// The status of the last answer that was `error.UnexpectedStatus`; null before one. A 401 or 403 is the front refusing the signature.
+    unexpected_status: ?u16 = null,
 
     pub fn init(gpa: Allocator, config: Config) HttpError!HttpStore {
         const uri = std.Uri.parse(config.endpoint) catch return error.BadEndpoint;
@@ -82,6 +84,11 @@ pub const HttpStore = struct {
         return @ptrCast(@alignCast(ctx));
     }
 
+    fn unexpected(h: *HttpStore, status: std.http.Status) HttpError {
+        h.unexpected_status = @intFromEnum(status);
+        return error.UnexpectedStatus;
+    }
+
     fn get(ctx: *anyopaque, gpa: Allocator, key: []const u8) anyerror![]u8 {
         const h = fromCtx(ctx);
         var path_buf: [path_room]u8 = undefined;
@@ -91,7 +98,7 @@ pub const HttpStore = struct {
         switch (ex.head.status) {
             .ok => {},
             .not_found => return error.NotFound,
-            else => return error.UnexpectedStatus,
+            else => |status| return h.unexpected(status),
         }
         // Read before the body: `reader` invalidates the head's strings. A connection that ends before the announced length is not a short
         // object: the body reader takes the end of the stream as the end of the body, so the length is compared here.
@@ -121,7 +128,7 @@ pub const HttpStore = struct {
             .ok => return error.RangeIgnored,
             .not_found => return error.NotFound,
             .range_not_satisfiable => return error.ShortRead,
-            else => return error.UnexpectedStatus,
+            else => |status| return h.unexpected(status),
         }
         // A range that runs past the end of the object is answered with the part that exists (a 206 with no length is not one of the range).
         if (!std.meta.eql(ex.head.content_length, @as(?u64, out.len))) return error.ShortRead;
@@ -138,7 +145,7 @@ pub const HttpStore = struct {
         switch (ex.head.status) {
             .ok => {},
             .precondition_failed => return error.Exists,
-            else => return error.UnexpectedStatus,
+            else => |status| return h.unexpected(status),
         }
     }
 

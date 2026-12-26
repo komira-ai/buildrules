@@ -24,7 +24,7 @@ A program in another language, such as Mojo, reads and writes a graph through th
 | `merge.zig` | `MergeIterator`: N tables as one stream, newest table first; the newest entry of a key wins; a tombstone (the value `0xFF`) is returned as a tombstone |
 | `keys.zig` | key helpers: `h64` (first 8 bytes of SHA-256), `be16`, `be32`, `be64` |
 | `object_store.zig` | `ObjectStore`: `get`, `get_range`, `put_create_only`, `put_replace` (compare-and-set on the SHA-256 of the bytes read); `DirStore`, objects as files under a directory |
-| `http_store.zig` | `HttpStore`: an S3 front, path-style, SigV4-signed or anonymous; `get`, `get_range`, `put_create_only`; no `put_replace` |
+| `http_store.zig` | `HttpStore`: an S3 front, path-style, SigV4-signed or anonymous; `get`, `get_range`, `put_create_only`; no `put_replace`; `unexpected_status`, the status of the last answer that was `error.UnexpectedStatus` |
 | `manifest.zig` | the manifest: canonical JSON (`encode`, `decode`), its rules (`check`), its key `graph/<space>/m/<sha256>` (`put`, `read`, which refuses bytes that do not hash to the key) |
 | `head.zig` | the head pointer `graph/<space>/head`: `read`, `advance` (one trunk forward, compare-and-set), `HeadCache` (2 seconds unless set) |
 | `reader.zig` | `GraphReader`: `open` at the head, a cached head or a manifest digest; `get` and `scan` over a table name's layers, newest first, tombstones hiding older rows |
@@ -36,6 +36,7 @@ A program in another language, such as Mojo, reads and writes a graph through th
 | `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
 | `bulk.zig` | `Bulk`: an arena that hands every allocation to its child (so a test that fails the child's n-th allocation fails the code's n-th) |
 | `capi.zig` | the C ABI (`graphstore.h`): store opens, `gs_open_head`, `gs_open_at_digest`, `gs_get`, `gs_scan`, `gs_scan_next`; the table and manifest builders (`gs_table_*`, `gs_manifest_*`); `gs_close`; codes with fixed numbers; views owned by handles |
+| `fake_s3_front.zig` | the S3 front the HTTP store's tests talk to, on loopback; the module `fake_s3_front`, for the tests of a program that opens an HTTP store (`cli/`) |
 | `writer.zig` | the writer behind the C ABI: `TableBuilder` (rows in key order, `KeyOrder` and `DuplicateKey` refused, written as one layer `cas/l/<sha256>` by `TableWriter`), `readLayer`, `ManifestBuilder` (`first`, `from` a parent, `setTable`, `pushLayer`, `commit` with a compare-and-set on the parent, `StaleParent`) |
 | `handles.zig` | the handle table of the C ABI: a handle names a slot, its generation and the kind of object, so a closed handle is refused and never followed |
 
