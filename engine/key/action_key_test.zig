@@ -365,6 +365,14 @@ test "action key: an npm_tree whose package names an input past the resolution's
     try expectRefused(cases[21].r, .{ .inputs = &.{null} }, error.InputLeftOut, "npm_unpack");
 }
 
+test "action key: an npm_scripts's identifier is not in its key, and one whose node is left out of the resolution is refused" {
+    const before = try keyOf(cases[42].r, .{ .inputs = cases[42].inputs });
+    var renamed = cases[42].r;
+    renamed.identifier = "scripts/elsewhere";
+    try expectSame(before, try keyOf(renamed, .{ .inputs = cases[42].inputs }));
+    try expectRefused(cases[42].r, .{ .inputs = &.{ in_a, null } }, error.InputLeftOut, "npm_scripts");
+}
+
 test "action key: an npm_tree's links are written after its packages only when it has one, so a tree with no link keeps its bytes and its key (defect: every tree's cached record lost to links, or a link left out of the key)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
