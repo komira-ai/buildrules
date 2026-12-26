@@ -52,6 +52,7 @@ engine_module(
         "store_watch_test.zig",
         "target_job_events_test.zig",
         "target_job_failures_test.zig",
+        "target_job_reads_test.zig",
         "target_job_sweep_test.zig",
         "target_job_test.zig",
     ],
@@ -83,5 +84,8 @@ engine_module(
         "npm/workspace/tree.txt": "testdata/npm/workspace/tree.txt",
     },
     # The `buildrules job-build` command (cli/src/job_build.zig) runs the target job.
-    visibility = ["//cli:"],
+    visibility = [
+        "//cli:",
+        "//farmrunner:",
+    ],
 )

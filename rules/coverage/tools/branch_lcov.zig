@@ -186,8 +186,9 @@ pub fn parse(a: Alloc, d: *Diag, text: []const u8, origin: []const u8) Error![]F
     return files.toOwnedSlice(a);
 }
 
-/// A key's parts: `site` `<line>,<col>:<kind>`, `decision` `<site>:<n>/<N>`, the decision count `total` (N) and the line.
-const Parts = struct { line: u64, site: []const u8, decision: []const u8, total: u64 };
+/// A key's parts: `site` `<line>,<col>:<kind>`, `decision` `<site>:<n>/<N>`, the decision count `total` (N), the line, and the parts a message
+/// names an arm by: `col`, `kind_n` `<kind>:<n>/<N>` and `arm`.
+const Parts = struct { line: u64, site: []const u8, decision: []const u8, total: u64, col: u64, kind_n: []const u8, arm: u64 };
 
 /// The parts of a key `parse` wrote.
 fn split(key: []const u8) Parts {
@@ -196,11 +197,15 @@ fn split(key: []const u8) Parts {
     const block = key[c1 + 1 .. c2];
     const slash = std.mem.lastIndexOfScalar(u8, block, '/').?;
     const colon = std.mem.lastIndexOfScalar(u8, block, ':').?;
+    const first = std.mem.indexOfScalar(u8, block, ':').?;
     return .{
         .line = parseCount(key[0..c1]).?,
         .site = key[0 .. c1 + 1 + colon],
         .decision = key[0..c2],
         .total = parseCount(block[slash + 1 ..]).?,
+        .col = parseCount(block[0..first]).?,
+        .kind_n = block[first + 1 ..],
+        .arm = parseCount(key[c2 + 1 ..]).?,
     };
 }
 
@@ -288,6 +293,42 @@ pub const Sum = struct {
             }
         }.lt);
         return out.toOwnedSlice(a);
+    }
+
+    /// Every arm no test took of the files in `paths` (null: of every file), one line each, by path, line, column, then the record:
+    /// `<path>:<line>:<col>: <kind> <n>/<N> arm <arm>`. They are the arms `counts` counts and does not count as hit.
+    pub fn missed(self: *const Sum, a: Alloc, paths: ?[]const []const u8) Error![]u8 {
+        const Arm = struct {
+            path: []const u8,
+            p: Parts,
+            fn lt(_: void, x: @This(), y: @This()) bool {
+                const o = std.mem.order(u8, x.path, y.path);
+                if (o != .eq) return o == .lt;
+                if (x.p.line != y.p.line) return x.p.line < y.p.line;
+                if (x.p.col != y.p.col) return x.p.col < y.p.col;
+                const k = std.mem.order(u8, x.p.kind_n, y.p.kind_n);
+                return if (k != .eq) k == .lt else x.p.arm < y.p.arm;
+            }
+        };
+        var arms = std.ArrayList(Arm).empty;
+        var it = self.files.iterator();
+        while (it.next()) |f| {
+            if (paths) |ps| {
+                for (ps) |p| {
+                    if (std.mem.eql(u8, p, f.key_ptr.*)) break;
+                } else continue;
+            }
+            for (f.value_ptr.keys(), f.value_ptr.values()) |key, taken| {
+                if (taken == 0) try arms.append(a, .{ .path = f.key_ptr.*, .p = split(key) });
+            }
+        }
+        std.mem.sort(Arm, arms.items, {}, Arm.lt);
+        var o = std.ArrayList(u8).empty;
+        for (arms.items) |m| {
+            const colon = std.mem.indexOfScalar(u8, m.p.kind_n, ':').?;
+            try o.print(a, "{s}:{d}:{d}: {s} {s} arm {d}\n", .{ m.path, m.p.line, m.p.col, m.p.kind_n[0..colon], m.p.kind_n[colon + 1 ..], m.p.arm });
+        }
+        return o.toOwnedSlice(a);
     }
 };
 

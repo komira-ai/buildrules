@@ -1,7 +1,7 @@
 //! cov_summary: the line coverage of a package, from the normalized Cobertura reports of its tests (cov_normalize's output).
 //!
 //!   cov_summary --out <file> [--expect <repository path>]... [--src <repository path>=<file>]... [--blocks <blocks file>]...
-//!               [--unmeasured <package directory>=<coverage_unmeasured.txt>] [--branch-lcov <branch records>]... [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>...
+//!               [--unmeasured <package directory>=<coverage_unmeasured.txt>] [--branch-lcov <branch records>]... [--missed-branches <file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>...
 //!
 //! `--src` gives the file behind an `--expect` path (Mojo only); a `--src` path that is no `--expect` path is another source of the package (a
 //! test), read for the calls that reach the code no test compiled and never counted. The Mojo report omits a source with no executable line, so an expected source that
@@ -22,6 +22,9 @@
 //! prefixed `branches ` (as with `--blocks`; a package has one kind of branch figure, so the two do not mix): an arm is hit when any test
 //! took it, the records of all the tests are summed by id, `--expect` limits the total to the package's own sources, and an expected source
 //! that has lines and no record is refused, as one in no line report is (a source with no executable line is `0/0` in both).
+//! `--missed-branches <file>` (only with `--branch-lcov`) writes the arms the branch total counts and no test took, one line each,
+//! `<path>:<line>:<col>: <kind> <n>/<N> arm <arm>`, in the order of path, line and column: empty when every arm was taken. `cov_floor` prints
+//! them when the figure is below its floor.
 //!
 //! A line counts as hit when any report records it with hits above 0. The output lists every file the reports name with its hit and
 //! recorded lines, then the total. `--expect` names the package's own sources: the tool fails (exit 1, nothing written) when one is not in any
@@ -170,6 +173,24 @@ pub fn branchRows(a: std.mem.Allocator, counts: []const branch_lcov.Count, lines
     return .{ .rows = try out.toOwnedSlice(a) };
 }
 
+/// The records of the files `texts` (named `origins` in errors) summed by id; `error.Refused` with why in `diag`.
+fn sumRecords(a: std.mem.Allocator, diag: *branch_lcov.Diag, origins: []const []const u8, texts: []const []const u8) branch_lcov.Error!branch_lcov.Sum {
+    var sum = branch_lcov.Sum{};
+    for (origins, texts) |o, t| try sum.add(a, diag, t, o);
+    return sum;
+}
+
+/// The arms the branch total of `branchListingScoped` (the same arguments) counts and no test took (branch_lcov.zig, `Sum.missed`), or
+/// `refused`.
+pub fn missedArms(a: std.mem.Allocator, origins: []const []const u8, texts: []const []const u8, expect: []const []const u8, scoped: bool) !Branch {
+    var diag = branch_lcov.Diag{};
+    const sum = sumRecords(a, &diag, origins, texts) catch |e| switch (e) {
+        error.Refused => return .{ .refused = diag.msg },
+        error.OutOfMemory => return e,
+    };
+    return .{ .text = try sum.missed(a, if (scoped) expect else null) };
+}
+
 /// The branch listing of the record files `texts` (named `origins` in errors): `text` is the `branches `-prefixed rows and total to follow the
 /// line listing, or `refused` says why the records cannot be used.
 pub const Branch = union(enum) { text: []const u8, refused: []const u8 };
@@ -180,14 +201,11 @@ pub fn branchListing(a: std.mem.Allocator, origins: []const []const u8, texts: [
 
 /// `branchListing`, `scoped` saying whether `expect` limits the total (see `renderScoped`).
 pub fn branchListingScoped(a: std.mem.Allocator, origins: []const []const u8, texts: []const []const u8, lines: []const FileCov, expect: []const []const u8, scoped: bool) !Branch {
-    var sum = branch_lcov.Sum{};
     var diag = branch_lcov.Diag{};
-    for (origins, texts) |o, t| {
-        sum.add(a, &diag, t, o) catch |e| switch (e) {
-            error.Refused => return .{ .refused = diag.msg },
-            error.OutOfMemory => return e,
-        };
-    }
+    const sum = sumRecords(a, &diag, origins, texts) catch |e| switch (e) {
+        error.Refused => return .{ .refused = diag.msg },
+        error.OutOfMemory => return e,
+    };
     switch (try branchRows(a, try sum.counts(a), lines, expect)) {
         .lacking => |m| return .{ .refused = try std.fmt.allocPrint(a, "{s} is in no branch record: its tests ran no code of it, or the classifier found none", .{m}) },
         .rows => |brows| return .{ .text = try renderScoped(a, brows, expect, "branches ", scoped) },
@@ -572,6 +590,7 @@ pub fn main() !void {
     var unc_lines_out: ?[]const u8 = null;
     var unc_branches_out: ?[]const u8 = null;
     var unc_report_out: ?[]const u8 = null;
+    var missed_out: ?[]const u8 = null;
     var i: usize = 1;
     while (i < argv.len) : (i += 1) {
         if (std.mem.eql(u8, argv[i], "--out") and i + 1 < argv.len) {
@@ -603,14 +622,18 @@ pub fn main() !void {
         } else if (std.mem.eql(u8, argv[i], "--uncompiled-report") and i + 1 < argv.len) {
             i += 1;
             unc_report_out = argv[i];
+        } else if (std.mem.eql(u8, argv[i], "--missed-branches") and i + 1 < argv.len) {
+            i += 1;
+            missed_out = argv[i];
         } else if (argv[i].len > 0 and argv[i][0] == '-') {
             die(2, "unknown option {s}", .{argv[i]});
         } else {
             try reports.append(a, argv[i]);
         }
     }
-    if (out_path == null or reports.items.len == 0) die(2, "usage: cov_summary --out <file> [--expect <path>]... [--blocks <file>]... [--branch-lcov <file>]... [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>...", .{});
+    if (out_path == null or reports.items.len == 0) die(2, "usage: cov_summary --out <file> [--expect <path>]... [--blocks <file>]... [--branch-lcov <file>]... [--missed-branches <file>] [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>...", .{});
     if (block_reports.items.len != 0 and branch_files.items.len != 0) die(2, "--blocks (Zig) and --branch-lcov (Mojo) are two kinds of branch figure: a package has one", .{});
+    if (missed_out != null and branch_files.items.len == 0) die(2, "--missed-branches names the arms of --branch-lcov records, and there is no --branch-lcov", .{});
     var files: std.StringArrayHashMapUnmanaged(Lines) = .empty;
     for (reports.items) |p| {
         const text = std.fs.cwd().readFileAlloc(a, p, 64 << 20) catch |e| die(1, "cannot read {s}: {s}", .{ p, @errorName(e) });
@@ -660,6 +683,10 @@ pub fn main() !void {
             .refused => |m| die(1, "{s}", .{m}),
             .text => |t| text = try std.mem.concat(a, u8, &.{ text, t }),
         }
+        if (missed_out) |p| switch (try missedArms(a, origins, texts, counted, expect.items.len != 0)) {
+            .refused => |m| die(1, "{s}", .{m}),
+            .text => |t| std.fs.cwd().writeFile(.{ .sub_path = p, .data = t }) catch |e| die(1, "cannot write {s}: {s}", .{ p, @errorName(e) }),
+        };
     }
     if (unmeasured_text.len != 0) text = try std.mem.concat(a, u8, &.{ text, unmeasured_text });
     std.fs.cwd().writeFile(.{ .sub_path = out_path.?, .data = text }) catch |e| die(1, "cannot write {s}: {s}", .{ out_path.?, @errorName(e) });

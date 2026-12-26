@@ -1,0 +1,86 @@
+# The farm runner and the input tree encoder of the build engine behind a C ABI (README.md): the shared library a program in another
+# language loads to build targets on the farm.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_shared_library", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_DEPS = [
+    "//engine/client:client",
+    "//engine/config:config",
+    "//engine/cquery:cquery",
+    "//engine/job:job",
+    "//engine/labels:labels",
+    "//engine/rules_toml:rules_toml",
+    "//engine/runner:runner",
+    "//engine/store:store",
+    "//engine/tree:tree",
+    "//graphstore:buck2_graph",
+    "//graphstore:handles",
+]
+
+_SRCS = [
+    "capi.zig",
+    "run.zig",
+]
+
+# Every test that runs in a test program: the coverage is measured on it.
+zig_test(
+    name = "unit",
+    src = "farmrunner_test.zig",
+    imports = _SRCS + [
+        "abi_test.zig",
+        "farmrunner.h",
+        "run_test.zig",
+        "testkit.zig",
+        "tree_test.zig",
+    ],
+    deps = _DEPS,
+    exec_compatible_with = LINUX_X86_64,
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+zig_coverage(
+    test_targets = [":unit"],
+    expect = ["farmrunner/" + f for f in _SRCS],
+)
+
+# The C ABI as a shared library, declared by farmrunner.h: Linux x86_64 with the glibc floor of the repository's native libraries; macOS
+# arm64 cross-built after the merge by the beta stage (ci/all.bzl says why no pull request builds it).
+[
+    zig_shared_library(
+        name = name,
+        src = "capi.zig",
+        imports = ["run.zig"],
+        deps = _DEPS,
+        exec_compatible_with = LINUX_X86_64,
+        soname = soname,
+        target = target,
+        unit_tests = [":unit"],
+        visibility = ["PUBLIC"],
+    )
+    for name, soname, target in [
+        ("libfarmrunner", "libfarmrunner.so", "x86_64-linux-gnu.2.34"),
+        ("libfarmrunner_macos_arm64", "libfarmrunner.dylib", "aarch64-macos"),
+    ]
+]
+
+# A C program compiled against farmrunner.h and the built library: it needs the library, so it is not among its unit tests, and //ci:all
+# names it.
+zig_test(
+    name = "c_program_builds_and_encodes",
+    src = "c_program_test.zig",
+    imports = [
+        "c_kit.zig",
+        "farmrunner.h",
+        "testdata/builds_and_encodes.c",
+        "testkit.zig",
+    ],
+    env_tools = {"ZIG": "buildrules//rules/pins:zig_next"},
+    exec_compatible_with = LINUX_X86_64,
+    exec_tools = {"FARMRUNNER_LIB": ":libfarmrunner"},
+    visibility = ["//ci:"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+scrub_files()

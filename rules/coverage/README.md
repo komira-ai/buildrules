@@ -29,6 +29,7 @@ branches of the library's sources in the annotated IR are classified (`branch/RE
 | `:coverage[reports]` | the per-line records the file was counted from: one Cobertura XML per test, `<line number hits>` per recorded line under a `<class filename>` in repository paths, branch attributes as kcov wrote them (none for Mojo); and `uncompiled.cobertura.xml`, the lines no test compiled (below) with hits 0. `[reports_of_tests]` and `[reports_uncompiled]` are the two parts |
 | `:coverage[branches]` | the branch records the `branches` rows were counted from: one lcov file per test, `SF:` repository path, `BRDA:<line>,<col>:<kind>:<n>/<N>,<arm>,<count or ->` per arm of each decision (format and rules: `branch/README.md`); and `uncompiled.branches.info`, the arms of the decision words of the code no test compiled, all `-`. `[branches_of_tests]` and `[branches_uncompiled]` are the two parts |
 | `:coverage[excluded_uncompiled]` | `uncompiled.excluded.txt`: the lines and branch arms of the code no test compiled that call evidence left out of the figures, per source, and the platform-gated functions (all their lines), with totals |
+| `:coverage[missed_branches]` | `missed_branches.txt`: the arms `branches total` counts and no test took, one per line, `<path>:<line>:<col>: <kind> <n>/<N> arm <arm>` (kinds and arms: `branch/README.md`, "Records"), sorted by place; empty when every arm was taken |
 | `:coverage_floor` | present only with a `coverage_floor.txt` beside the BUCK file; the check below |
 
 `covcheck` takes the files of `:coverage[reports]` as `--cobertura` inputs and those of `:coverage[branches]` as `--branch-lcov` inputs, one per test and the one of the code no test compiled: `buck2 build //pkg:coverage[reports] //pkg:coverage[branches] --show-full-output` prints their paths.
@@ -71,7 +72,7 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 | `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov, writes the Cobertura report (cov_normalize) and the block report |
 | `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block |
 | `:cov_summary` | with `--blocks`, the branch listing after the line listing; a block counts as hit when any test hit it |
-| `:cov_floor` | the floor check; also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
+| `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
 
 **Lines** are kcov's. They need `-fllvm`: with zig's own x86_64 backend kcov finds no line of the sources. The executable's debug information names the sources by
 absolute path, so the build and the run are one action. kcov is told the directories of the included files, not the files: it refuses an option of more than a fixed

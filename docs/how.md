@@ -641,7 +641,8 @@ zig_exe(
 buck2 build //:hello
 ```
 
-The executable is not built unless its unit tests pass. The rules use Zig 0.12.0 by default; for
+The executable does not exist unless its unit tests pass; `:hello[ungated]` is the file the compile
+wrote, before them. The rules use Zig 0.12.0 by default; for
 0.15.2 add `zig = "buildrules//rules/pins:zig_next"` to both rules. `zig_exe` takes `optimize`
 (default `ReleaseSafe`), `strip` (default true) and `target` (default `x86_64-linux-musl`).
 `zig_module` shares code between targets.

@@ -1,6 +1,6 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 6 and 9 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+Status: design, being built. Steps 1 to 7 and 9 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
 every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
 Platforms); `engine/fetch` reads an SRI string into a pin (`sriPin`) and hashes a download with SHA-256 and the pin's kind in one
 pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); `npm_lock(path)`, a native of the build file in
@@ -9,7 +9,12 @@ package's with the path of its tarball below the registry (`tarball`) and its UR
 `npm_modules` (`rules/npm/defs.bzl`) builds the tree of section 4 with a `download_file` per tarball and the engine's own actions
 `npm_unpack` and `npm_tree` (`engine/actions/npm.zig`, run in-process by `engine/job`'s executor, `npm.zig`), a workspace's links
 to its members and the members' own nested entries included (section 4, Workspaces). Its tree is the one
-`npm ci --ignore-scripts` makes. Not built yet, and refused by name by `npm_modules`: the platform choice of the tree (an entry with
+`npm ci --ignore-scripts` makes. `npm_test` and `npm_build` (`rules/npm/defs.bzl`) read their script with `npm_script(path, script)`, a
+native of the build file in `engine/rule` over `engine/npm_lock`'s `script.plan`, which refuses at load time each shape of section 4,
+Running a script in the tree; each runs the commands as one command of `npm_run` (`rules/npm/run.zig`), a run action for `npm_build` and
+the command of its `ExternalRunnerTestInfo` for `npm_test`. node is named by `buildrules//rules/npm:node`, which the pinned node
+toolchain of step 0 provides; no target of that name exists yet, so neither rule builds in a repository until it does. Not built yet,
+and refused by name by `npm_modules`: the platform choice of the tree (an entry with
 `os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files;
 no install script runs (step 8). The downloads, unpacks and tree are actions of the
 `npm_modules` target, so one tree and its downloads are shared by every build of that target, not yet by two targets: an action's
@@ -291,9 +296,10 @@ workspace root, makes one tree. A BUCK file of a member uses the root's `:module
 
 ### Running a script in the tree
 
-`npm_test` and `npm_build` copy their `srcs` into a scratch directory, place the tree beside package.json, and run
-the script with the pinned node. The environment is fixed: a scratch `HOME`, `TZ=UTC`, and a `PATH` of node and the
-tree's `node_modules/.bin`. Nothing is inherited.
+`npm_test` and `npm_build` copy their `srcs` into a scratch directory, place the tree beside package.json (a link to
+the tree's `node_modules`), and run the script with the pinned node. The environment is fixed: a scratch `HOME` and
+`TMPDIR`, `TZ=UTC`, and a `PATH` of node and the tree's `node_modules/.bin`. Nothing is inherited. A command is `node`
+or a bin of `node_modules/.bin`, which node runs: the sandbox has no `/usr/bin/env` for a bin's `#!` line.
 
 A script is read without a shell, because an action runs no shell: commands joined by `&&`, quotes, a backslash
 and leading `NAME=value` are understood. A pipe, a redirection, `;`, `||`, `$`, a glob, `npm` or `npx` is refused

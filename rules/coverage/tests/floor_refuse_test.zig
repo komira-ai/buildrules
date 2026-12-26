@@ -131,6 +131,22 @@ test "a floor above the coverage is refused, with the figures" {
     }
 }
 
+test "a branch figure below its floor names each branch no test took; a held one names none" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "missed.txt", .data = "rules/pkg/a.mojo:9:7: br 0/1 arm 1\nrules/pkg/a.mojo:12:3: try 0/1 arm 1\n" });
+    const flag = [_][]const u8{ "--missed-branches", "missed.txt" };
+    const fell = try floorRun(a, &tmp, COV_BRANCHES, "lines 95.00\nbranches 61.00\n", &flag);
+    try proc.expectRefusal("branches fell", fell, 1, &.{"below its floor 61.00%: coverage fell\nrules/pkg: branch not taken: rules/pkg/a.mojo:9:7: br 0/1 arm 1\nrules/pkg: branch not taken: rules/pkg/a.mojo:12:3: try 0/1 arm 1\n"});
+    const held = try floorRun(a, &tmp, COV_BRANCHES, "lines 95.00\nbranches 60.00\n", &flag);
+    try proc.expectOk("branches held", held);
+    try std.testing.expect(std.mem.indexOf(u8, held.stderr, "not taken") == null);
+    try proc.expectRefusal("no such file", try floorRun(a, &tmp, COV_BRANCHES, "lines 95.00\nbranches 61.00\n", &.{ "--missed-branches", "gone.txt" }), 1, &.{"cov_floor: cannot read gone.txt: FileNotFound"});
+}
+
 test "coverage that measured nothing, or is not a coverage text, is refused" {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -180,7 +196,7 @@ test "a missing input is named, and a bad command line is a usage error" {
         defer tmp.cleanup();
         try proc.expectRefusal("no coverage file", try floorRun(a, &tmp, null, "lines 95.00\n", &.{}), 1, &.{"cov_floor: cannot read coverage.txt: FileNotFound"});
     }
-    const usage = "usage: cov_floor (--coverage <file> | --jest-summary <file>) --floor <file> --label <package> --out <file>";
+    const usage = "usage: cov_floor (--coverage <file> | --jest-summary <file>) --floor <file> --label <package> [--missed-branches <file>] --out <file>";
     const cases = [_]struct { name: []const u8, argv: []const []const u8, msgs: []const []const u8 }{
         .{ .name = "no arguments", .argv = &.{exe}, .msgs = &.{usage} },
         .{ .name = "an unknown option", .argv = &.{ exe, "--bogus", "x" }, .msgs = &.{"cov_floor: unknown option --bogus"} },
@@ -270,7 +286,7 @@ test "cov_summary: a source no report names is refused, and so is a report that 
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        try proc.expectRefusal("no arguments", try summaryRun(a, &tmp, null, &.{}), 2, &.{"usage: cov_summary --out <file> [--expect <path>]... [--blocks <file>]... [--branch-lcov <file>]... [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>..."});
+        try proc.expectRefusal("no arguments", try summaryRun(a, &tmp, null, &.{}), 2, &.{"usage: cov_summary --out <file> [--expect <path>]... [--blocks <file>]... [--branch-lcov <file>]... [--missed-branches <file>] [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>..."});
         try proc.expectRefusal("an unknown option", try summaryRun(a, &tmp, REPORT, &.{ "--bogus", "report.xml" }), 2, &.{"cov_summary: unknown option --bogus"});
     }
 }
@@ -311,7 +327,9 @@ test "cov_summary: branch records are summed over the tests, listed after the li
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
         try tmp.dir.writeFile(.{ .sub_path = "one.info", .data = RECORDS_ONE });
-        try proc.expectOk("one test", try summaryRun(a, &tmp, REPORT, &.{ "--expect", "rules/pkg/a.zig", "--branch-lcov", "one.info", "report.xml" }));
+        try proc.expectOk("one test", try summaryRun(a, &tmp, REPORT, &.{ "--expect", "rules/pkg/a.zig", "--branch-lcov", "one.info", "--missed-branches", "missed.txt", "report.xml" }));
+        try std.testing.expectEqualStrings("rules/pkg/a.zig:5:9: br 0/1 arm 1\n", try tmp.dir.readFileAlloc(a, "missed.txt", 1 << 16));
+        try proc.expectRefusal("missed branches of no records", try summaryRun(a, &tmp, REPORT, &.{ "--missed-branches", "missed.txt", "report.xml" }), 2, &.{"cov_summary: --missed-branches names the arms of --branch-lcov records, and there is no --branch-lcov"});
         try std.testing.expectEqualStrings("rules/pkg/a.zig 1/2 50%\ntotal 1/2 50%\nbranches rules/pkg/a.zig 1/2 50%\nbranches total 1/2 50%\n", try tmp.dir.readFileAlloc(a, "coverage.txt", 1 << 16));
     }
     {

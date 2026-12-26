@@ -2,7 +2,7 @@
 //! with `read` and held to the entries it gives or to every refusal, message for message (this file); the integrity reader on its own
 //! (sri_test.zig); the paths and URLs of source.zig (source_test.zig); the package-lock.json of each npm package of this repository
 //! read with no refusal (repo_test.zig); package.json held to the lockfile, section 7 (agree_test.zig); and the platform choice of
-//! section 4 (platform_test.zig).
+//! section 4 (platform_test.zig); and a script of package.json read without a shell, section 4 (script_test.zig).
 
 const std = @import("std");
 const npm = @import("npm_lock.zig");
@@ -10,6 +10,7 @@ const t = std.testing;
 
 test {
     _ = @import("platform_test.zig");
+    _ = @import("script_test.zig");
     _ = @import("sri_test.zig");
     _ = @import("source_test.zig");
     _ = @import("repo_test.zig");

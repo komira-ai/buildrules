@@ -80,7 +80,7 @@ refusal_test(
 
 # The same refusal through the front door and the consumer's own table is in //examples/unpinned/crates/app.
 
-# A member's `:coverage` (rules/rust/cargo.bzl, `check_coverage_toolchain`) needs the llvm-tools of its rustc: the default release pins them, so it is accepted;
+# A member's `:coverage` (rules/rust/coverage.bzl, `check_coverage_toolchain`) needs the llvm-tools of its rustc: the default release pins them, so it is accepted;
 # a release of the pins without them (the oldest) and a release the user pinned in buildrules-pins.toml (which pins no llvm-tools) are refused, naming the
 # release and the pins file. The same refusal for a release a platform selects is ci/negative.bzl's CASES row on crates//crates/covdemo:coverage.
 refusal_test(name = "coverage_with_llvm_tools_is_accepted", refusals = coverage_refused(RUST_DEFAULT), none = True, visibility = ["PUBLIC"])

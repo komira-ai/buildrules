@@ -66,7 +66,7 @@ uses, an override may drop: section 2.11 of `docs/how.md`); a registry crate's s
 dropped run is simply absent. It carries `:check` as a validation. For a table whose Rust version does not pin both components it is
 a target that fails naming why when built, and that a wildcard skips. `buildrules rust-project develop` (section 8) builds it.
 
-### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True)` **[p7]**
+### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {})` **[p7]**
 Called once per member, in the member's own package. `path` is the member directory relative to the BUCK
 file (`.`). `table` is the generated table as a dict; `third_party` is the package holding registry
 units; `check` overrides the label of the workspace `:check` (default `//:check`); `extra_srcs` are files or directories that its sources (`#[path]`,
@@ -77,7 +77,10 @@ file's trimmed text, `stamp_rustc_env` replaces the value the script prints for 
 of `git rev-parse`, which a build script cannot run here (its `PATH` is an empty directory). `coverage_branches = False` builds the member's
 `:coverage` without branch counters (lines only; its floor is then `lines NN.NN` alone), for a member whose branch records the pinned llvm-cov
 cannot read: `examples/crates/crates/protos` is one, and its BUCK file says why. `refuse` is what a refused table calls with the reason (default `fail`, which stops the load; the tests of the refusal pass a recorder,
-`rules/rust/refusal.bzl`). Through `//:buildrules.bzl` the table and the third-party package are bound and the call is `cargo_package(path = ".")`. Every
+`rules/rust/refusal.bzl`). `actions` names actions for the derived form only (the key `cargo_units = dynamic`,
+`docs/design/cargo-units.md`, question 5): an action name maps to the member's targets it builds (`{"ci": ["test", "coverage_floor"]}`), a name
+that is not a target of the member, or an action named as one, is refused when the build file is read; the table form takes its actions from
+the policy and does not read the argument. Through `//:buildrules.bzl` the table and the third-party package are bound and the call is `cargo_package(path = ".")`. Every
 member package also has `:sources`, a `filegroup` of its files (a glob of the root package cannot cross into a member's package), and the generated
 `third_party/buildrules` has `:files` (its `BUCK`, `crate_sizes.tsv`, and `git_archives.tsv` and `overrides.json` when there is one); `cargo_sync` (`rules/rust/sync.bzl`) stages a
 workspace from them.
@@ -923,6 +926,8 @@ a line is left out of the figures only with it (the rules of the full-source che
   shape `covcheck` reads with `--branch-lcov` (the block field is not a number, so upstream lcov tools cannot read it). Present only when the tests are instrumented. One file more than the tests': `uncompiled.branches.info`,
   the same shape, `BRDA:<line>,<col>:br:0/1,<arm>,-` (kind `rhs` for a right operand) for the arms of the decision words of the functions no test compiled. `:coverage[branches_of_tests]` is the tests' files alone,
   `:coverage[branches_uncompiled]` the one file.
+- `:coverage[missed_branches]`: `missed_branches.txt`, the arms the `branches total` row counts and no test took, one per line: `<repository path>:<line>:<col>: <kind> <n>/<N> arm <arm>`, sorted by path,
+  line and column; empty when every arm was taken. `:coverage_floor` prints them when the branch figure is below its floor.
 
 `:coverage[excluded_uncompiled]` is a fourth file, for a reader rather than a consumer: `uncompiled.excluded.txt`, what the call evidence and the platform gate left out of the figures (above).
 
@@ -1338,6 +1343,7 @@ every test, and every tool the build compiles, runs code of `DEFAULT_X86_64_LEVE
 The public CI (`.github/workflows/ci.yml`) builds `//ci:all` this way on `ubuntu-latest`; a pull request builds the part of it the change can affect (`ci/pr_targets.bzl`: the selector of section 15 over the closure of `//ci:all`, with `//ci:all` whole for the push to `main`, a merge group, and a change it cannot narrow). What a run builds is split into shards (`ci/shards.bzl`: the starlark evaluator, the engine with the runs of Buck2's test data, the graph store, the command line, the rules, the tools, and the rest), each a job on a runner of its own, all at once: `//ci:all` is replaced by the targets its groups name, and each target is in the shard of its package's directory, so the shards together build what `//ci:all` builds. One job, `build`, waits for the completeness check, the checks of the command line and every shard, and is the check a pull request and `release.yml` wait for. `//ci:all` is every target of the tree except the ones `ci/all.bzl` lists with a reason each: the refusal fixtures
 (`probe_env`, `probe_tree`, `probe_usr`, and the `:coverage` of `cnative`, `probe_sys` and `base_sys`, which are red by design) and `ci/negative` (a known defect that a wildcard build skips; the completeness check analyses it on the platform it breaks on and fails unless it is red for the reason it carries, `ci/negative.bzl`). In a job of its own, beside the shards, the workflow runs
 `buck2 bxl //ci:completeness.bxl:check -- --part without_cli`, which fails and names every target of `//...` and `crates//...` that is in the closure of neither `//ci:all` nor `//ci:mojo` and is not excluded, so a new target cannot go unbuilt; the rows of the check whose build reaches the command line of the commit (`ci/cli_rows.bzl`: its tests take most of two hours to build on a runner) are the part `cli`, which a second job, `cli_checks`, runs beside it (`--part all`, the default, runs both).
+After the check, the same job builds `buildrules//cli:buildrules` and `buildrules//rules/rust:sync_patch`, what other repositories build of this one, from `tests/external_cell`, a repository that has buildrules as a git external cell (section 7) at the commit under test: a target that needs a cell only this repository's `.buckconfig` declares does not load there.
 `//ci:all` also builds `//ci:floors`: the Zig tests of each package run again under kcov and with LLVM's block counters, and the Node tests under `jest --coverage`, and each package's lines and branches
 are held to their `coverage_floor.txt` as a minimum (a fall below it fails; above it passes with a hint that the floor may be raised); `rules/coverage/README.md` says what is measured and what is not.
 `//ci:mojo` is not built there: its packages need a package channel for `cnative` (the pinned mopm tarball is the published release, section 12.5); it is fetched

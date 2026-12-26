@@ -1,0 +1,50 @@
+# A repository that uses buildrules as its users do, as a git external cell pinned by commit (README.md). It is what
+# `buildrules init --git ORIGIN --commit SHA --cell consumer` writes (docs/contract.md, section 7) but for the pin and these comments: a cell
+# that only buildrules' own .buckconfig declares is not declared here, as it is in no repository that uses buildrules.
+[cells]
+  consumer = .
+  prelude = prelude
+  toolchains = toolchains
+  none = none
+  # A git external cell needs no directory; nothing is checked out at this path.
+  buildrules = buildrules-ext
+
+[cell_aliases]
+  config = prelude
+  ovr_config = prelude
+  fbcode = none
+  fbsource = none
+  fbcode_macros = none
+  buck = none
+
+[external_cells]
+  prelude = bundled
+  buildrules = git
+
+# The commit under test cannot be written in a file of that commit: a build names it, and the clone that has it, with
+# `-c external_cell_buildrules.git_origin=...` and `-c external_cell_buildrules.commit_hash=...` (README.md). No commit has the hash below, so a
+# build that does not name one fails when it fetches the cell.
+[external_cell_buildrules]
+  git_origin = https://github.com/komira-ai/buildrules
+  commit_hash = 0000000000000000000000000000000000000000
+
+[buildfile]
+  name = BUCK
+
+[parser]
+  target_platform_detector_spec = target:consumer//...->buildrules//platforms:linux_x86_64 target:toolchains//...->buildrules//platforms:linux_x86_64 target:buildrules//...->buildrules//platforms:linux_x86_64
+
+[build]
+  execution_platforms = consumer//platforms:exec
+
+[buck2]
+  materializations = deferred
+  sqlite_materializer_state = true
+  defer_write_actions = true
+
+[http]
+  connect_timeout_ms = 30000
+  read_timeout_ms = 120000
+
+[project]
+  ignore = buck-out, .git

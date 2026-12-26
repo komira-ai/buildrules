@@ -29,6 +29,7 @@ engine_module(
     ],
     test_srcs = [
         "kit_test.zig",
+        "npm_rules_test.zig",
         "runner_events_test.zig",
         "runner_failures_test.zig",
         "runner_sweep_test.zig",
@@ -37,4 +38,8 @@ engine_module(
         "spec_test.zig",
         "test_record_test.zig",
     ],
+    data = {
+        # The rules npm_rules_test.zig builds and tests in a repository in memory.
+        "npm/defs.bzl": "//rules/npm:defs.bzl",
+    },
 )
