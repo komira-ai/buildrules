@@ -265,3 +265,18 @@ test "check: an alias-only file beside measured files leaves the floor judged on
     try t.expectEqual(@as(usize, 1), low.len);
     try t.expect(std.mem.indexOf(u8, low[0], "below its floor 70.00%: coverage fell") != null);
 }
+
+test "missedLines: the arms are named only when the branch figure is below its floor" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cov = try F.parseCoverage(SUMMARY); // branches 30/50
+    const missed = "pkg/a.mojo:9:7: br 0/1 arm 1\npkg/a.mojo:12:3: try 0/1 arm 1\n";
+    const below = try F.missedLines(a, "pkg", cov, try F.parseFloor("lines 80.00\nbranches 60.01\n"), missed);
+    try t.expectEqualStrings("pkg: branch not taken: pkg/a.mojo:9:7: br 0/1 arm 1\npkg: branch not taken: pkg/a.mojo:12:3: try 0/1 arm 1\n", below);
+    // At its floor; a line figure that fell; a floor with no branches; a coverage with none.
+    try t.expectEqualStrings("", try F.missedLines(a, "pkg", cov, try F.parseFloor("lines 80.00\nbranches 60.00\n"), missed));
+    try t.expectEqualStrings("", try F.missedLines(a, "pkg", cov, try F.parseFloor("lines 99.00\nbranches 60.00\n"), missed));
+    try t.expectEqualStrings("", try F.missedLines(a, "pkg", cov, try F.parseFloor("lines 80.00\n"), missed));
+    try t.expectEqualStrings("", try F.missedLines(a, "pkg", try F.parseCoverage("total 1/2 50%\n"), try F.parseFloor("lines 50.00\nbranches 60.01\n"), missed));
+}
