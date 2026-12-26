@@ -24,6 +24,7 @@ const tstr = store.tstr;
 const executor = @import("executor.zig");
 const kit = @import("kit_test.zig");
 const anon_kit = @import("anon_kit_test.zig");
+const scripts_kit = @import("npm_scripts_test.zig");
 const t = std.testing;
 
 const rules_src =
@@ -76,13 +77,21 @@ const Repo = struct {
     cfg: *config.Configuration,
 
     fn init(r: *Repo, a: Allocator, lock: []const u8) !void {
+        return r.initWith(a, lock, web_build, &.{});
+    }
+
+    /// `init`, `build` as web/RULES and the files `more` (path, bytes) added.
+    fn initWith(r: *Repo, a: Allocator, lock: []const u8, build_text: []const u8, more: []const [2][]const u8) !void {
         r.* = .{ .a = a, .mem = try tree.MemTree.init(a), .rules = try a.create(rules_toml.Rules), .resolver = try a.create(labels.Resolver), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration) };
         try r.mem.addFile("RULES.toml", rules_src);
         try r.mem.addFile("prelude/prelude.bzl", anon_kit.prelude_bzl);
         try r.mem.addFile("cfg/RULES", anon_kit.cfg_build);
         try r.mem.addFile("buildrules/rules/npm/defs.bzl", try data(a, "defs.bzl"));
-        try r.mem.addFile("web/RULES", web_build);
+        try r.mem.addFile("web/RULES", build_text);
         try r.mem.addFile("web/package-lock.json", lock);
+        try r.mem.addFile("buildrules/rules/node/RULES", node_build);
+        try r.mem.addFile("buildrules/rules/node/fixture.bzl", node_bzl);
+        for (more) |f| try r.mem.addFile(f[0], f[1]);
         var refusal: rules_toml.Refusal = .{};
         r.rules.* = try rules_toml.load(a, "RULES.toml", rules_src, &refusal);
         var lf: labels.Failure = .{};
@@ -107,30 +116,65 @@ const Repo = struct {
     }
 };
 
-var no_ctx: u8 = 0;
+/// The node of the tests, `buildrules//rules/node:node` and `:native_libs`: a directory holding `bin/node`, as rules/node's `node_dist`
+/// gives, and one holding `lib/` with a library.
+const node_bzl =
+    \\def _impl(ctx):
+    \\    f = ctx.actions.write(ctx.attrs.file.replace("/", "_"), "ELF", is_executable = True)
+    \\    return [DefaultInfo(default_output = ctx.actions.copied_dir("out", {ctx.attrs.file: f}))]
+    \\
+    \\node_fixture = rule(impl = _impl, attrs = {"file": attrs.string()})
+    \\
+;
 
-fn noDeps(_: *anyopaque, _: labels.ConfiguredLabel) Allocator.Error!?*const analysis.Collection {
-    return null;
-}
+const node_build =
+    \\load(":fixture.bzl", "node_fixture")
+    \\
+    \\node_fixture(name = "node", file = "bin/node", visibility = ["PUBLIC"])
+    \\node_fixture(name = "native_libs", file = "lib/libstdc++.so.6", visibility = ["PUBLIC"])
+    \\
+;
 
-/// The records of the actions the analysis of `//web:modules` registered, in their order.
-fn analyse(a: Allocator, r: *Repo) ![]const record.Record {
-    const n = try r.node();
+/// The analyses of a target's dependencies, by label.
+const Analysed = struct {
+    deps: []const Dep = &.{},
+
+    const Dep = struct { node: *const config.configured.Node, collection: *const analysis.Collection, records: []const record.Record };
+
+    fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const analysis.Collection {
+        const h: *Analysed = @ptrCast(@alignCast(ctx));
+        for (h.deps) |d| if (d.node.label.label.eql(l.label)) return d.collection;
+        return null;
+    }
+};
+
+/// The analysis of `n`, each of its dependencies analysed first.
+fn analyseNode(a: Allocator, n: *const config.configured.Node) !Analysed.Dep {
+    const deps = try a.alloc(Analysed.Dep, n.deps.len);
+    for (n.deps, deps) |d, *x| x.* = try analyseNode(a, d);
+    const held = try a.create(Analysed);
+    held.* = .{ .deps = deps };
     const o = try a.create(analysis.Outputs);
     o.* = try analysis.Outputs.init(a, n.label);
     const x = try actions.Actions.make(a, o, anon_kit.options);
     var failure: analysis.Failure = .{};
-    _ = analysis.run(a, .{ .node = n, .deps = .{ .ctx = &no_ctx, .get = noDeps }, .actions = x.value(), .outputs = o, .finish = x.finishHook() }, &failure) catch |e| {
+    const c = analysis.run(a, .{ .node = n, .deps = .{ .ctx = held, .get = Analysed.get }, .actions = x.value(), .outputs = o, .finish = x.finishHook() }, &failure) catch |e| {
         std.debug.print("analysis: {s}\n", .{failure.rendered});
         return e;
     };
-    return x.records;
+    return .{ .node = n, .collection = c, .records = x.records };
 }
 
-/// The registry of the tests: each tarball of the fixture, by the last name of its URL. A download's bytes must have its SHA-512 pin, as
-/// engine/fetch checks them; each request is counted.
+/// The records of the actions the analysis of `//web:modules` registered, in their order.
+fn analyse(a: Allocator, r: *Repo) ![]const record.Record {
+    return (try analyseNode(a, try r.node())).records;
+}
+
+/// The registry of the tests: each tarball of the fixture, and each of `more`, by the last name of its URL. A download's bytes must have
+/// its SHA-512 pin, as engine/fetch checks them; each request is counted.
 const Registry = struct {
     a: Allocator,
+    more: []const [2][]const u8 = &.{},
     requests: std.ArrayList([]const u8) = .empty,
 
     fn fetcher(r: *Registry) executor.Fetcher {
@@ -141,7 +185,9 @@ const Registry = struct {
         const r: *Registry = @ptrCast(@alignCast(ctx));
         try r.requests.append(r.a, d.url);
         const base = d.url[(std.mem.lastIndexOfScalar(u8, d.url, '/') orelse return error.NotFound) + 1 ..];
-        const bytes = try data(a, try std.fs.path.join(a, &.{ "tarballs", base }));
+        const bytes = for (r.more) |m| {
+            if (std.mem.eql(u8, m[0], base)) break m[1];
+        } else try data(a, try std.fs.path.join(a, &.{ "tarballs", base }));
         if (d.pins.len != 1 or d.pins[0].kind != .sha512) return error.UnexpectedPin;
         var digest: [64]u8 = undefined;
         std.crypto.hash.sha2.Sha512.hash(bytes, &digest, .{});
@@ -156,18 +202,22 @@ const Built = struct {
     outcomes: []const executor.Outcome,
     requests: []const []const u8,
 
-    /// The digest of the tree's directory: the one output of the `npm_tree` action.
+    /// The digest of the target's tree: the one output of the `npm_tree` action `treeAt` finds.
     fn treeDigest(b: Built) !executor.Digest {
-        for (b.records, b.outcomes) |r, o| {
-            if (r.payload != .npm_tree) continue;
-            return outputsOf(o)[0].what.directory;
-        }
-        return error.NoTree;
+        return outputsOf(b.outcomes[try b.treeAt()])[0].what.directory;
     }
 
-    /// The key of the `npm_tree` action.
+    /// The key of the `npm_tree` action `treeAt` finds.
     fn treeKey(b: Built) !executor.Digest {
-        for (b.records, b.outcomes) |r, o| if (r.payload == .npm_tree) return keyOf(o);
+        return keyOf(b.outcomes[try b.treeAt()]);
+    }
+
+    /// The index of the `npm_tree` action whose output is the target's: the one named `tree`, not `base`, the tree without scripts
+    /// that a package's scripts run over.
+    fn treeAt(b: Built) !usize {
+        for (b.records, 0..) |r, i| {
+            if (r.payload == .npm_tree and std.mem.eql(u8, r.identifier orelse "", "tree")) return i;
+        }
         return error.NoTree;
     }
 
@@ -205,30 +255,70 @@ fn keyOf(o: executor.Outcome) executor.Digest {
 /// Builds `//web:modules` of a repository whose lockfile is `lock` into `s`: its analysis, then each of its actions in their order,
 /// each input the output of the earlier action that made it.
 fn build(a: Allocator, lock: []const u8, s: graph.ObjectStore) !Built {
+    var sandbox: kit.Fake = .{ .behave = kit.echo };
+    return buildWith(a, lock, s, .{ .sandbox = sandbox.sandbox() });
+}
+
+/// What `buildWith` builds with beyond the lockfile.
+const With = struct {
+    sandbox: executor.Sandbox,
+    build: []const u8 = web_build,
+    files: []const [2][]const u8 = &.{},
+    tarballs: []const [2][]const u8 = &.{},
+    /// Set to the refusal's words when an action is refused.
+    failure: ?*executor.Failure = null,
+};
+
+/// `build`, by `w`: the actions of node (its one dependency, when it has one) are run first, and give the inputs of the target's
+/// actions they made.
+fn buildWith(a: Allocator, lock: []const u8, s: graph.ObjectStore, w: With) !Built {
     // Its graph is not deinitialised: the records name strings of its sessions, and their memory is `a`'s.
     var r: Repo = undefined;
-    try r.init(a, lock);
-    const recs = try analyse(a, &r);
-    var registry: Registry = .{ .a = a };
-    var sandbox: kit.Fake = .{ .behave = kit.echo };
+    try r.initWith(a, lock, w.build, w.files);
+    const top = try analyseNode(a, try r.node());
+    var registry: Registry = .{ .a = a, .more = w.tarballs };
+    const ran = try a.alloc(Ran, top.node.deps.len);
+    for (top.node.deps, ran) |d, *x| {
+        const dep = try analyseNode(a, d);
+        x.* = .{ .owner = try std.fmt.allocPrint(a, "//{s}:{s} ", .{ d.label.label.package, d.label.label.name }), .outcomes = try runAll(a, dep.records, &.{}, s, w.sandbox, &registry, w.failure) };
+    }
+    const outcomes = try runAll(a, top.records, ran, s, w.sandbox, &registry, w.failure);
+    return .{ .records = top.records, .outcomes = outcomes, .requests = registry.requests.items };
+}
+
+/// The outcomes of a dependency's actions, and the text its records' owner holds (`//<package>:<name> `).
+const Ran = struct { owner: []const u8, outcomes: []const executor.Outcome };
+
+/// Runs `recs` in order into `s`: an input made by one of `deps` is an output of its actions, any other an output of an earlier one
+/// of `recs`; an input below a directory output (`Input.tree`, a projection) is the directory at its path below it, as the job reads
+/// it (action_inputs.zig).
+fn runAll(a: Allocator, recs: []const record.Record, deps: []const Ran, s: graph.ObjectStore, sandbox: executor.Sandbox, registry: *Registry, refused: ?*executor.Failure) ![]const executor.Outcome {
     const outcomes = try a.alloc(executor.Outcome, recs.len);
     for (recs, outcomes) |rec, *outcome| {
         const inputs = try a.alloc(executor.Input, rec.inputs.len);
         for (rec.inputs, inputs) |in, *x| {
             const made = in.base.output;
-            const out = for (outputsOf(outcomes[made.action])) |o| {
-                if (std.mem.eql(u8, o.path, made.path)) break o;
+            const from = for (deps) |d| {
+                if (std.mem.indexOf(u8, made.owner, d.owner) != null) break d.outcomes;
+            } else outcomes;
+            const at = in.tree orelse made.path;
+            const out = for (outputsOf(from[made.action])) |o| {
+                if (std.mem.eql(u8, o.path, at)) break o;
             } else return error.InputNotMade;
             x.* = kit.inputOf(out);
+            if (!std.mem.eql(u8, at, made.path)) {
+                const below = made.path[at.len + 1 ..];
+                x.* = .{ .path = made.path, .mode = 0o755, .what = .{ .directory = try kit.digestAt(a, s, out.what.directory, below) } };
+            }
         }
         var failure: executor.Failure = .{};
-        outcome.* = executor.execute(a, .{ .record = rec, .inputs = inputs }, s, .shared, sandbox.sandbox(), .{ .fetcher = registry.fetcher() }, &failure) catch |e| {
-            std.debug.print("{s} at {s}: {s}\n", .{ failure.action, failure.path, failure.message });
+        outcome.* = executor.execute(a, .{ .record = rec, .inputs = inputs }, s, .shared, sandbox, .{ .fetcher = registry.fetcher() }, &failure) catch |e| {
+            if (refused) |f| f.* = failure else std.debug.print("{s} at {s}: {s}\n", .{ failure.action, failure.path, failure.message });
             return e;
         };
         if (outcome.* == .failed) return error.ActionFailed;
     }
-    return .{ .records = recs, .outcomes = outcomes, .requests = registry.requests.items };
+    return outcomes;
 }
 
 /// The listing of the directory `root` of `s`, as tree.txt writes it: one line for each path below it, sorted by path in byte order.
@@ -364,8 +454,13 @@ test "npm_modules: a version bump of one package changes the tree's key and runs
 
 /// The message the load of `//web:modules` fails with when its lockfile is `lock`.
 fn loadRefusal(a: Allocator, lock: []const u8) ![]const u8 {
+    return loadRefusalWith(a, lock, web_build, &.{});
+}
+
+/// `loadRefusal`, `build_text` as web/RULES and the files `more` added.
+fn loadRefusalWith(a: Allocator, lock: []const u8, build_text: []const u8, more: []const [2][]const u8) ![]const u8 {
     var r: Repo = undefined;
-    try r.init(a, lock);
+    try r.initWith(a, lock, build_text, more);
     if (r.node()) |_| return error.Loaded else |e| if (e != error.Refused) return e;
     return r.graph.message;
 }
@@ -428,4 +523,214 @@ test "npm_modules: a workspace member with a bin is refused by name when the BUC
         \\{"name": "w", "lockfileVersion": 3, "packages": {"": {"name": "w"}, "node_modules/one": {"resolved": "packages/one", "link": true}, "packages/one": {"version": "1.0.0", "bin": {"one": "cli.js"}}}}
     ;
     try t.expect(std.mem.indexOf(u8, try loadRefusal(a, lock), "npm_modules: package-lock.json: packages[\"packages/one\"] is a workspace member with a bin; linking a member's bins is not built yet") != null);
+}
+
+// ---- Install scripts (section 5) -------------------------------------------------------------------------------------------------
+
+/// web/RULES with `install_scripts` set to the dict `choices` (Starlark text).
+fn withChoices(a: Allocator, choices: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a,
+        \\load("@buildrules//rules/npm:defs.bzl", "npm_modules")
+        \\
+        \\npm_modules(name = "modules", lockfile = "package-lock.json", install_scripts = {s})
+        \\
+    , .{choices});
+}
+
+/// The tarball of `s@1.0.0` whose package.json's scripts are `scripts` (a JSON object's text), with a bin `s` and the files `extra`;
+/// and a lockfile of it, at node_modules/s, marked hasInstallScript, pinned by its SHA-512, and of `plain@1.0.0` beside it, which has
+/// none (its tarball is the second).
+const Scripted = struct { lock: []const u8, tarballs: []const [2][]const u8 };
+
+fn scripted(a: Allocator, scripts: []const u8, extra: []const kit.TarEntry) !Scripted {
+    const pj = try std.fmt.allocPrint(a, "{{\"name\":\"s\",\"version\":\"1.0.0\",\"bin\":{{\"s\":\"cli.js\"}},\"scripts\":{s}}}", .{scripts});
+    const entries = try std.mem.concat(a, kit.TarEntry, &.{ &.{ .{ .path = "package/package.json", .data = pj }, .{ .path = "package/cli.js", .data = "run()" } }, extra });
+    const tgz = try kit.packageTar(a, "s", "1.0.0", entries);
+    const plain = try kit.packageTar(a, "plain", "1.0.0", &.{});
+    const lock = try std.fmt.allocPrint(a,
+        \\{{"name": "w", "lockfileVersion": 3, "packages": {{
+        \\  "": {{"name": "w", "dependencies": {{"s": "1.0.0", "plain": "1.0.0"}}}},
+        \\  "node_modules/plain": {{"version": "1.0.0", "resolved": "https://registry.npmjs.org/plain/-/plain-1.0.0.tgz", "integrity": "{s}"}},
+        \\  "node_modules/s": {{"version": "1.0.0", "resolved": "https://registry.npmjs.org/s/-/s-1.0.0.tgz", "integrity": "{s}", "hasInstallScript": true, "bin": {{"s": "cli.js"}}}}
+        \\}}}}
+    , .{ try sri(a, plain), try sri(a, tgz) });
+    return .{ .lock = lock, .tarballs = try a.dupe([2][]const u8, &.{ .{ "s-1.0.0.tgz", tgz }, .{ "plain-1.0.0.tgz", plain } }) };
+}
+
+/// The `sha512-<base64>` integrity of `bytes`.
+fn sri(a: Allocator, bytes: []const u8) ![]const u8 {
+    var digest: [64]u8 = undefined;
+    std.crypto.hash.sha2.Sha512.hash(bytes, &digest, .{});
+    const enc = std.base64.standard.Encoder;
+    const out = try a.alloc(u8, enc.calcSize(digest.len));
+    return std.mem.concat(a, u8, &.{ "sha512-", enc.encode(out, &digest) });
+}
+
+/// A sandbox's answer to the run of a script: a script `net.js` opens a socket, which the sandbox refuses as engine/sandbox does (it has
+/// no network: its isolation tests prove a connect fails), and so exits 1; any other writes `built.txt`.
+fn scriptRun(req: executor.Request) scripts_kit.Act {
+    if (std.mem.eql(u8, req.argv[req.argv.len - 1], "net.js")) return .{ .fail = "Error: connect ENETUNREACH 192.0.2.1:443\n" };
+    return .{ .write = .{ "built.txt", req.argv[req.argv.len - 1] } };
+}
+
+test "npm_modules: a package marked hasInstallScript, and the root's or a member's lifecycle script, with no choice in install_scripts fail the load, each package named once, and with skip the workspace loads (defect: a tree that is not npm ci's, built without a word)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = try scripted(a, "{\"postinstall\": \"node p.js\"}", &.{});
+    // The root's package.json has a prepare: the root is "."; s is named once though two paths hold it.
+    const extra = try std.fmt.allocPrint(a, "\"node_modules/plain/node_modules/s\": {{\"version\": \"1.0.0\", \"resolved\": \"https://registry.npmjs.org/s/-/s-1.0.0.tgz\", \"integrity\": \"{s}\", \"hasInstallScript\": true}},\n  \"node_modules/plain\": {{", .{try sri(a, x.tarballs[0][1])});
+    const twice_lock = try std.mem.replaceOwned(u8, a, x.lock, "\"node_modules/plain\": {", extra);
+    try t.expectEqualStrings(
+        "npm_modules: 2 packages have install scripts and no choice in install_scripts: ., s; add \"skip\" (install without the script, as npm ci --ignore-scripts) or \"run\" for each",
+        try loadMessage(a, twice_lock, web_build, &.{.{ "web/package.json", "{\"scripts\": {\"prepare\": \"tsc\", \"test\": \"jest\"}}" }}),
+    );
+    // A workspace member with a prepare: named by its path.
+    const member =
+        \\{"name": "w", "lockfileVersion": 3, "packages": {"": {"name": "w"}, "node_modules/m": {"resolved": "m", "link": true}, "m": {"name": "m", "version": "1.0.0"}}}
+    ;
+    try t.expectEqualStrings(
+        "npm_modules: 1 package has install scripts and no choice in install_scripts: m; add \"skip\" (install without the script, as npm ci --ignore-scripts) or \"run\" for each",
+        try loadMessage(a, member, web_build, &.{.{ "web/m/package.json", "{\"scripts\": {\"prepare\": \"tsc\"}}" }}),
+    );
+    // Skipped, the workspace loads.
+    try t.expectError(error.Loaded, loadRefusalWith(a, member, try withChoices(a, "{\"m\": \"skip\"}"), &.{.{ "web/m/package.json", "{\"scripts\": {\"prepare\": \"tsc\"}}" }}));
+}
+
+/// The message the load of `//web:modules` fails with, its Starlark frames left out: the text from the first `npm_modules: `.
+fn loadMessage(a: Allocator, lock: []const u8, build_text: []const u8, more: []const [2][]const u8) ![]const u8 {
+    const m = try loadRefusalWith(a, lock, build_text, more);
+    const from = std.mem.indexOf(u8, m, "npm_modules: ") orelse return m;
+    const rest = m[from..];
+    // The fail's message ends the line it is on, or the lines it spans; what follows it is the trace.
+    var end: usize = rest.len;
+    var lines = std.mem.splitScalar(u8, rest, '\n');
+    var at: usize = 0;
+    while (lines.next()) |line| : (at += line.len + 1) {
+        if (!std.mem.startsWith(u8, line, "npm_modules: ")) {
+            end = at -| 1;
+            break;
+        }
+    }
+    return rest[0..@min(end, rest.len)];
+}
+
+test "npm_modules: a stale choice, a choice that is neither skip nor run, and run for the root, fail the load together, one line each (defect: stale choices that pile up, or a typo taken as skip)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = try scripted(a, "{\"postinstall\": \"node p.js\"}", &.{});
+    const root_json: []const [2][]const u8 = &.{.{ "web/package.json", "{\"scripts\": {\"postinstall\": \"node r.js\"}}" }};
+    // One message, a line for each refusal, in this order.
+    const got = try loadRefusalWith(a, x.lock, try withChoices(a, "{\"s\": \"maybe\", \"plain\": \"skip\", \"gone\": \"run\", \".\": \"run\"}"), root_json);
+    var from: usize = 0;
+    for ([_][]const u8{
+        "npm_modules: install_scripts[\"s\"] is \"maybe\"; a choice is \"skip\" or \"run\"\n",
+        "npm_modules: install_scripts names plain, which has no install script in package-lock.json\n",
+        "npm_modules: install_scripts names gone, which has no install script in package-lock.json\n",
+        "npm_modules: install_scripts[\".\"] is \"run\"; the scripts of the root or a workspace member are only skipped here (a script it needs runs as a target of its own)",
+    }) |line| {
+        errdefer std.debug.print("message: {s}\nwanted from {d}: {s}\n", .{ got, from, line });
+        from = (std.mem.indexOfPos(u8, got, from, line) orelse return error.TestExpectedEqual) + line.len;
+    }
+    // "." with no script in package.json, or none there at all, is stale, named by the file it is not in.
+    try t.expectEqualStrings(
+        "npm_modules: install_scripts names ., which has no install script in package.json",
+        try loadMessage(a, x.lock, try withChoices(a, "{\"s\": \"skip\", \".\": \"skip\"}"), &.{}),
+    );
+}
+
+test "npm_modules: skip installs the package as npm ci --ignore-scripts does: the same actions and the same tree as a package with no script, and nothing runs (defect: a skipped script run, or the package left out)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const x = try scripted(a, "{\"postinstall\": \"node p.js\"}", &.{});
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    const b = try buildWith(a, x.lock, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"skip\"}"), .tarballs = x.tarballs });
+    try t.expectEqual(@as(usize, 0), box.seen.items.len);
+    try t.expectEqual(@as(usize, 0), (try b.identifiers(a, "npm_scripts")).len);
+    try t.expectEqualDeep(@as([]const []const u8, &.{"tree"}), try b.identifiers(a, "npm_tree"));
+    const list = try listing(a, m.store(), try b.treeDigest());
+    try t.expect(lineOf(list, "node_modules/s/package.json") != null);
+    try t.expect(lineOf(list, "node_modules/s/built.txt") == null);
+    try t.expectEqualStrings("link ../s/cli.js", lineOf(list, "node_modules/.bin/s").?);
+}
+
+test "npm_modules: run runs the package's scripts as one npm_scripts action over the tree without scripts, with the pinned node, and the file its postinstall writes is in the tree beside the package's own, its bins linked (defect: a script's work lost, or run outside an action)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const x = try scripted(a, "{\"postinstall\": \"node post.js\"}", &.{});
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    const b = try buildWith(a, x.lock, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"run\"}"), .tarballs = x.tarballs });
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "base", "tree" }), try b.identifiers(a, "npm_tree"));
+    try t.expectEqualDeep(@as([]const []const u8, &.{"scripts/node_modules/s"}), try b.identifiers(a, "npm_scripts"));
+    try t.expectEqual(@as(usize, 1), box.seen.items.len);
+    const req = box.seen.items[0];
+    // node is the node target's bin/node; the script runs in the package's directory of the tree without scripts.
+    try t.expect(std.mem.endsWith(u8, req.argv[0], "/bin/node"));
+    try t.expectEqualStrings("post.js", req.argv[1]);
+    try t.expect(std.mem.endsWith(u8, req.cwd, "/base/node_modules/s"));
+    const list = try listing(a, m.store(), try b.treeDigest());
+    try t.expect(std.mem.startsWith(u8, lineOf(list, "node_modules/s/built.txt").?, "file 644 "));
+    try t.expect(lineOf(list, "node_modules/s/cli.js") != null);
+    try t.expect(lineOf(list, "node_modules/plain/package.json") != null);
+    try t.expectEqualStrings("link ../s/cli.js", lineOf(list, "node_modules/.bin/s").?);
+    // A second build runs nothing.
+    const again = try buildWith(a, x.lock, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"run\"}"), .tarballs = x.tarballs });
+    try t.expectEqual(@as(usize, 0), (try again.ran(a)).len);
+    try t.expectEqual(@as(usize, 1), box.seen.items.len);
+}
+
+test "npm_modules: run of a package with a binding.gyp is refused by its npm_scripts action with the node-gyp words, and nothing runs (defect: native code built with no pinned C toolchain)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const x = try scripted(a, "{}", &.{.{ .path = "package/binding.gyp", .data = "{}" }});
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    var failure: executor.Failure = .{};
+    try t.expectError(error.NpmRefused, buildWith(a, x.lock, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"run\"}"), .tarballs = x.tarballs, .failure = &failure }));
+    try t.expectEqualStrings("s builds native code with node-gyp; that needs a pinned C toolchain and node headers, which these rules do not have", failure.message);
+    try t.expectEqual(@as(usize, 0), box.seen.items.len);
+}
+
+test "npm_modules: run of a script that opens a socket fails the build at its npm_scripts action, and no tree is made (defect: a script's download taken as its work)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const x = try scripted(a, "{\"install\": \"node net.js\", \"postinstall\": \"node post.js\"}", &.{});
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    try t.expectError(error.ActionFailed, buildWith(a, x.lock, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"run\"}"), .tarballs = x.tarballs }));
+    try t.expectEqual(@as(usize, 1), box.seen.items.len);
+}
+
+test "npm_modules: run of a package with a package nested below it gives the tree with the scripts' file and the nested package, taken from the package's directory as the scripts left it (defect: the nested package placed twice and refused)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    const x = try scripted(a, "{\"postinstall\": \"node post.js\"}", &.{});
+    const nested = try std.mem.replaceOwned(u8, a, x.lock, "\"node_modules/plain\": {", "\"node_modules/s/node_modules/plain\": {");
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    const b = try buildWith(a, nested, m.store(), .{ .sandbox = box.sandbox(), .build = try withChoices(a, "{\"s\": \"run\"}"), .tarballs = x.tarballs });
+    const list = try listing(a, m.store(), try b.treeDigest());
+    try t.expect(lineOf(list, "node_modules/s/built.txt") != null);
+    try t.expect(lineOf(list, "node_modules/s/node_modules/plain/package.json") != null);
+    try t.expect(lineOf(list, "node_modules/plain") == null);
+}
+
+test "npm_modules: run of two packages one below the other is refused when the BUCK file loads (defect: the inner package's scripts lost under the outer's directory)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = try scripted(a, "{\"postinstall\": \"node post.js\"}", &.{});
+    const nested = try std.mem.replaceOwned(u8, a, x.lock, "\"node_modules/plain\": {", "\"node_modules/s/node_modules/plain\": {\"hasInstallScript\": true, ");
+    try t.expectEqualStrings(
+        "npm_modules: install_scripts runs both s and plain, and packages[\"node_modules/s/node_modules/plain\"] is below packages[\"node_modules/s\"]; the scripts of a package below another whose scripts run are not run yet (skip one)",
+        try loadMessage(a, nested, try withChoices(a, "{\"s\": \"run\", \"plain\": \"run\"}"), &.{}),
+    );
 }

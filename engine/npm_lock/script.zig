@@ -7,7 +7,10 @@
 //! `NAME=value` words, which set a variable for their command alone. Everything else a shell would act on is refused, so a script never
 //! means something here that it does not mean under `npm run`; and so are `npm` and `npx`, which an action does not have. A refusal names
 //! the script's text, why, and the byte (counted from 0) where the script stops being one this reading understands:
-//! `the script "<text>" cannot be run without a shell: <why> at byte <n>`.
+//! `the script "<text>" cannot be run without a shell: <why> at byte <n>`. `read` reads one script's text the same way.
+//!
+//! `lifecycle` gives the scripts of a package.json that npm runs at an install (section 5), of the names asked for, in their order:
+//! `install_events` for a package it installs, `root_events` for the root and each workspace member.
 //!
 //! It reads no file: the caller hands it package.json's bytes. Allocate in an arena: nothing is freed.
 
@@ -16,6 +19,12 @@ const npm = @import("npm_lock.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 const Pair = npm.Pair;
+
+/// The scripts npm runs for a package it installs, in their order.
+pub const install_events = [_][]const u8{ "preinstall", "install", "postinstall" };
+
+/// The scripts `npm ci` runs for the root and for each workspace member, in their order.
+pub const root_events = install_events ++ [_][]const u8{"prepare"};
 
 /// One command of a script: started when the one before it exited 0.
 pub const Command = struct {
@@ -52,15 +61,55 @@ pub fn plan(a: Allocator, package_json: []const u8, name: []const u8) Allocator.
     var commands: std.ArrayList(Command) = .empty;
     for ([_][]const u8{ "pre", "", "post" }) |prefix| {
         const script = try std.mem.concat(a, u8, &.{ prefix, name });
-        const text = (scripts.get(script) orelse continue).string;
-        var r: Reader = .{ .a = a, .script = script, .text = text, .out = &commands };
-        if (try r.read()) |bad| return .{ .refused = try std.fmt.allocPrint(
-            a,
-            "the script \"{s}\" cannot be run without a shell: {s} at byte {d}",
-            .{ text, bad.why, bad.at },
-        ) };
+        switch (try read(a, script, (scripts.get(script) orelse continue).string)) {
+            .commands => |c| try commands.appendSlice(a, c),
+            .refused => |why| return .{ .refused = why },
+        }
     }
     return .{ .commands = commands.items };
+}
+
+/// The commands of the script `script` of package.json, whose text is `text`, or the refusal of it, in the words `plan` gives.
+pub fn read(a: Allocator, script: []const u8, text: []const u8) Allocator.Error!Plan {
+    var commands: std.ArrayList(Command) = .empty;
+    var r: Reader = .{ .a = a, .script = script, .text = text, .out = &commands };
+    if (try r.read()) |bad| return .{ .refused = try std.fmt.allocPrint(
+        a,
+        "the script \"{s}\" cannot be run without a shell: {s} at byte {d}",
+        .{ text, bad.why, bad.at },
+    ) };
+    return .{ .commands = commands.items };
+}
+
+/// What `lifecycle` gives.
+pub const Lifecycle = union(enum) {
+    /// The scripts of the names asked for that package.json has, in the order of the names: each name and its text.
+    scripts: []const Pair,
+    /// package.json is not a JSON object, its `scripts` is not an object, or a script asked for is not a string: what is wrong.
+    refused: []const u8,
+};
+
+/// The scripts of `names` in the package.json `bytes`, as npm runs them at an install: a script that is the empty string is none, as npm
+/// skips it.
+pub fn lifecycle(a: Allocator, bytes: []const u8, names: []const []const u8) Allocator.Error!Lifecycle {
+    const top = std.json.parseFromSliceLeaky(Value, a, bytes, .{}) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return .{ .refused = "is not JSON" },
+    };
+    if (top != .object) return .{ .refused = "is not a JSON object" };
+    const scripts = switch (top.object.get("scripts") orelse return .{ .scripts = &.{} }) {
+        .object => |o| o,
+        else => return .{ .refused = "has a \"scripts\" that is not an object" },
+    };
+    var out: std.ArrayList(Pair) = .empty;
+    for (names) |n| {
+        const text = switch (scripts.get(n) orelse continue) {
+            .string => |s| s,
+            else => return .{ .refused = try std.fmt.allocPrint(a, "has a script \"{s}\" that is not a string", .{n}) },
+        };
+        if (text.len > 0) try out.append(a, .{ .key = n, .value = text });
+    }
+    return .{ .scripts = out.items };
 }
 
 const not_strings = "package.json: \"scripts\" is not an object of strings";

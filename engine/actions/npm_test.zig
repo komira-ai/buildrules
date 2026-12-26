@@ -1,7 +1,8 @@
-//! `ctx.actions.npm_unpack` and `ctx.actions.npm_tree` (npm.zig): their records, what their results carry, and their refusals.
-//! A tree's record is described as its packages, each `<path>=#<input>` or `<path>=bundled`, then its bins as `{name=file, ...}`, then
-//! its links, each `<path>-><directory>`.
+//! `ctx.actions.npm_unpack`, `ctx.actions.npm_tree` and `ctx.actions.npm_scripts` (npm.zig): their records, what their results carry,
+//! and their refusals. A tree's record is described as its packages, each `<path>=#<input>` or `<path>=bundled`, then its bins as
+//! `{name=file, ...}`, then its links, each `<path>-><directory>`; a scripts record as `<path> <name>@<version>`.
 
+const std = @import("std");
 const kit = @import("kit_test.zig");
 
 /// A body that unpacks two tarballs as `u` and `v`, then runs `call`.
@@ -135,6 +136,30 @@ test "npm: npm_tree refuses a link to a directory that is not below the tree, as
     }
 }
 
+test "npm: npm_scripts registers one record: the output's path as its identifier, the tree and node as its two inputs in that order, a directory output, the package's path, name and version; its result carries nothing" {
+    try kit.expectBody(
+        \\    u = ctx.actions.npm_unpack("u", test_artifact("a.tgz"), name = "a", version = "1.0.0")
+        \\    r = ctx.actions.npm_tree("tree", {"node_modules/a": u})
+        \\    s = ctx.actions.npm_scripts("scripts/node_modules/a", r, test_artifact("node"), path = "node_modules/a", name = "a", version = "1.0.0")
+        \\    out = [s, test_associated(s)]
+    , "[<build artifact scripts/node_modules/a bound to root//:t ({L})>, []]" ++
+        "\nnpm_unpack u [src root//a.tgz] -> [{t}/u directory]: a@1.0.0" ++
+        "\nnpm_tree tree [out {t}/u #0 tree {t}/u] -> [{t}/tree directory]: node_modules/a=#0" ++
+        "\nnpm_scripts scripts/node_modules/a [out {t}/tree #1 tree {t}/tree, src root//node] -> [{t}/scripts/node_modules/a directory]: node_modules/a a@1.0.0");
+}
+
+test "npm: npm_scripts refuses a path that is not below the tree or not in a node_modules directory (defect: scripts run in a directory that is not a package's)" {
+    const call = "    ctx.actions.npm_scripts(\"s\", test_artifact(\"t\"), test_artifact(\"n\"), path = \"{s}\", name = \"a\", version = \"1\")\n";
+    const cases = [_][2][]const u8{
+        .{ "", "npm_scripts: the path `` is not below the tree" },
+        .{ "/node_modules/a", "npm_scripts: the path `/node_modules/a` is not below the tree" },
+        .{ "node_modules/../a", "npm_scripts: the path `node_modules/../a` is not below the tree" },
+        .{ "a", "npm_scripts: the path `a` is not in a node_modules directory" },
+        .{ "lib/a", "npm_scripts: the path `lib/a` is not in a node_modules directory" },
+    };
+    inline for (cases) |c| try kit.expectBodyRefused(comptime std.fmt.comptimePrint(call, .{c[0]}), c[1]);
+}
+
 test "npm: each parameter's type is checked with Buck2's words, and a required one left out is refused" {
     const o = "Type of parameter `output` doesn't match, expected `Artifact | OutputArtifact | str`, actual `NoneType (repr: None)`";
     try kit.expectBodyRefused("    ctx.actions.npm_unpack(None, test_artifact(\"a\"), name = \"a\", version = \"1\")\n", o);
@@ -151,6 +176,13 @@ test "npm: each parameter's type is checked with Buck2's words, and a required o
     try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, bins = {\"a\": {\"b\": 1}})\n", "Type of parameter `bins` doesn't match, expected `dict[str, dict[str, str]]`, actual `dict (repr: {\"a\": {\"b\": 1}})`");
     try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, links = [])\n", "Type of parameter `links` doesn't match, expected `dict[str, str]`, actual `list (repr: [])`");
     try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, links = {\"node_modules/m\": None})\n", "Type of parameter `links` doesn't match, expected `dict[str, str]`, actual `dict (repr: {\"node_modules/m\": None})`");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(None, test_artifact(\"t\"), test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\", version = \"1\")\n", o);
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", \"t\", test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\", version = \"1\")\n", "Type of parameter `tree` doesn't match, expected `Artifact`, actual `string (repr: \"t\")`");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", test_artifact(\"t\"), None, path = \"node_modules/a\", name = \"a\", version = \"1\")\n", "Type of parameter `node` doesn't match, expected `Artifact`, actual `NoneType (repr: None)`");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", test_artifact(\"t\"), test_artifact(\"n\"), path = 1, name = \"a\", version = \"1\")\n", "Type of parameter `path` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", test_artifact(\"t\"), test_artifact(\"n\"), path = \"node_modules/a\", name = None, version = \"1\")\n", "Type of parameter `name` doesn't match, expected `str`, actual `NoneType (repr: None)`");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", test_artifact(\"t\"), test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\", version = 2)\n", "Type of parameter `version` doesn't match, expected `str`, actual `int (repr: 2)`");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(\"o\", test_artifact(\"t\"), test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\")\n", "npm_scripts: missing argument for version");
 }
 
 test "npm: a tarball, and a package's directory, that no action is bound to yet are refused with Buck2's words (defect: an unpack or a tree reading an output nothing makes)" {
@@ -163,12 +195,26 @@ test "npm: a tarball, and a package's directory, that no action is bound to yet 
         \\    o = ctx.actions.declare_output("o")
         \\    ctx.actions.npm_tree("t", {"node_modules/a": o})
     , unbound);
+    try kit.expectBodyRefused(
+        \\    o = ctx.actions.declare_output("o")
+        \\    ctx.actions.npm_scripts("s", o, test_artifact("n"), path = "node_modules/a", name = "a", version = "1")
+    , unbound);
+    try kit.expectBodyRefused(
+        \\    o = ctx.actions.declare_output("o")
+        \\    ctx.actions.npm_scripts("s", test_artifact("t"), o, path = "node_modules/a", name = "a", version = "1")
+    , unbound);
 }
 
-test "npm: an output declared with no kind is the action's directory, and a source artifact is refused as its output" {
+test "npm: an output declared with no kind is the action's directory, and a source artifact, or an output another action already makes, is refused as its output" {
     try kit.expectBody(
         \\    ctx.actions.npm_unpack(ctx.actions.declare_output("d"), test_artifact("a"), name = "a", version = "1")
     , "ok" ++
         "\nnpm_unpack d [src root//a] -> [{t}/d file_or_directory]: a@1");
     try kit.expectBodyRefused("    ctx.actions.npm_tree(test_artifact(\"a\"), {})\n", "attempted to use source artifact <source artifact a> as the output of an action. Source artifacts may not be outputs.");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(test_artifact(\"a\"), test_artifact(\"t\"), test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\", version = \"1\")\n", "attempted to use source artifact <source artifact a> as the output of an action. Source artifacts may not be outputs.");
+    try kit.expectBodyRefused(
+        \\    o = ctx.actions.declare_output("o")
+        \\    ctx.actions.write(o, "1")
+        \\    ctx.actions.npm_scripts(o.as_output(), test_artifact("t"), test_artifact("n"), path = "node_modules/a", name = "a", version = "1")
+    , "Attempted to bind an artifact which was already bound\n  Artifact: `(root//:t ({L}))/o`, action: (target: `root//:t ({L})`, id: `0`)");
 }

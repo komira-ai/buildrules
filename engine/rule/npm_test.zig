@@ -135,13 +135,17 @@ test "npm_lock: the entries are plain values, one struct per entry of packages i
         \\"node_modules/a/node_modules/b": {"version": "2.0.0", "inBundle": true}
     );
     const want = "fail: [" ++
-        "struct(path=\"\", kind=\"root\", name=\"fixture\", version=\"1.0.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={\"a\": \"^1.0.0\", \"w\": \"*\"}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={\"c\": \"^3\"}, bundle_dependencies=[\"a\"]), " ++
-        "struct(path=\"w\", kind=\"member\", name=\"w\", version=\"0.1.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
-        "struct(path=\"node_modules/w\", kind=\"link\", name=\"w\", version=\"\", pin=None, tarball=None, url=None, link=\"w\", optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
-        "struct(path=\"node_modules/a\", kind=\"registry\", name=\"a\", version=\"1.0.0\", pin=\"" ++ a512 ++ "\", tarball=\"a/-/a-1.0.0.tgz\", url=\"https://registry.npmjs.org/a/-/a-1.0.0.tgz\", link=None, optional=True, has_install_script=True, os=[\"linux\"], cpu=[\"x64\"], libc=[\"glibc\"], bin={\"a\": \"bin/a.js\"}, dependencies={\"b\": \"^2\"}, optional_dependencies={\"d\": \"^4\"}, peer_dependencies={\"e\": \"^5\"}, dev_dependencies={}, bundle_dependencies=[]), " ++
-        "struct(path=\"node_modules/a/node_modules/b\", kind=\"bundled\", name=\"b\", version=\"2.0.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[])" ++
+        "struct(path=\"\", kind=\"root\", name=\"fixture\", version=\"1.0.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={\"a\": \"^1.0.0\", \"w\": \"*\"}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={\"c\": \"^3\"}, bundle_dependencies=[\"a\"], scripts={\"postinstall\": \"node p.js\"}), " ++
+        "struct(path=\"w\", kind=\"member\", name=\"w\", version=\"0.1.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[], scripts={\"prepare\": \"tsc\"}), " ++
+        "struct(path=\"node_modules/w\", kind=\"link\", name=\"w\", version=\"\", pin=None, tarball=None, url=None, link=\"w\", optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[], scripts={}), " ++
+        "struct(path=\"node_modules/a\", kind=\"registry\", name=\"a\", version=\"1.0.0\", pin=\"" ++ a512 ++ "\", tarball=\"a/-/a-1.0.0.tgz\", url=\"https://registry.npmjs.org/a/-/a-1.0.0.tgz\", link=None, optional=True, has_install_script=True, os=[\"linux\"], cpu=[\"x64\"], libc=[\"glibc\"], bin={\"a\": \"bin/a.js\"}, dependencies={\"b\": \"^2\"}, optional_dependencies={\"d\": \"^4\"}, peer_dependencies={\"e\": \"^5\"}, dev_dependencies={}, bundle_dependencies=[], scripts={}), " ++
+        "struct(path=\"node_modules/a/node_modules/b\", kind=\"bundled\", name=\"b\", version=\"2.0.0\", pin=None, tarball=None, url=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[], scripts={})" ++
         "]";
-    try refused("fail(repr(npm_lock(\"package-lock.json\")))\n", &.{.{ "pkg/package-lock.json", lock }}, want);
+    try refused("fail(repr(npm_lock(\"package-lock.json\")))\n", &.{
+        .{ "pkg/package-lock.json", lock },
+        .{ "pkg/package.json", "{\"scripts\": {\"test\": \"jest\", \"prepare\": \"\", \"postinstall\": \"node p.js\"}}" },
+        .{ "pkg/w/package.json", "{\"scripts\": {\"prepare\": \"tsc\"}}" },
+    }, want);
     // A link to the directory of the lockfile itself is `""`, which a link to nothing (`None`) is not; native names it too, and the path
     // may be named.
     const self_link = v3(
@@ -263,6 +267,75 @@ test "npm_lock: a look for npm-shrinkwrap.json that fails other than by its abse
     var failure: rule.package.Failure = .{};
     try t.expectError(error.PackageFailed, rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = broken.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure));
     try t.expectEqualStrings("npm_lock: cannot look for npm-shrinkwrap.json beside `package-lock.json`: cannot stat `pkg/npm-shrinkwrap.json`: AccessDenied", failure.message);
+}
+
+/// A lockfile with a workspace member at `w` and its link.
+const with_member = v3(
+    \\"": {"name": "fixture"},
+    \\"w": {"name": "w", "version": "0.1.0"},
+    \\"node_modules/w": {"resolved": "w", "link": true}
+);
+
+/// A build file that declares `simple` target `x` whose `out` is each entry's path and scripts, of `web/package-lock.json`.
+const scripts_build = "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"x\", out = repr([(e.path, e.scripts) for e in npm_lock(\"web/package-lock.json\")]))\n";
+
+test "npm_lock: the package.json beside the lockfile and each member's are read through the recording, so an edit of one marks the package for evaluation again; one that is missing has no scripts and its absence is recorded (defect: an install script added to package.json and never seen)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root_json = "{\"scripts\": {\"install\": \"node i.js\", \"preinstall\": \"node p.js\"}}";
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", scripts_build },
+        .{ "pkg/web/package-lock.json", with_member },
+        .{ "pkg/web/package.json", root_json },
+    };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    // The root's scripts in npm's order, the member's none, the link's none.
+    try t.expectEqualStrings("[(\"\", {\"preinstall\": \"node p.js\", \"install\": \"node i.js\"}), (\"w\", {}), (\"node_modules/w\", {})]", p.node("x").?.get("out").?.string);
+    try t.expect(recorded(p.validity, .read, "pkg/web/package.json", .{ .digest = tree.sha256(root_json) }));
+    try t.expect(recorded(p.validity, .read, "pkg/web/w/package.json", .{ .failed = .not_found }));
+    try t.expect(try rule.holds(a, p.validity, repo.mem.tree()));
+    // The member's package.json added, and the root's edited: each marks the package for evaluation again.
+    try repo.mem.addFile("pkg/web/w/package.json", "{\"scripts\": {\"prepare\": \"tsc\"}}");
+    try t.expect(!try rule.holds(a, p.validity, repo.mem.tree()));
+    var edited = try kit.Repo.init(a, fs[0..3], kit.rules_src);
+    try edited.mem.addFile("pkg/web/package.json", "{}");
+    try t.expect(!try rule.holds(a, p.validity, edited.mem.tree()));
+    var again = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer again.deinit();
+    try t.expectEqualStrings("[(\"\", {\"preinstall\": \"node p.js\", \"install\": \"node i.js\"}), (\"w\", {\"prepare\": \"tsc\"}), (\"node_modules/w\", {})]", again.node("x").?.get("out").?.string);
+}
+
+test "npm_lock: a package.json that is not JSON, not an object, or has scripts that are not strings, or that cannot be read, fails the load naming it from the package's directory (defect: an install script hidden by a package.json the engine could not read)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const build = "npm_lock(\"web/package-lock.json\")\n";
+    const cases = [_][3][]const u8{
+        .{ "pkg/web/package.json", "{", "npm_lock: `web/package.json` is not JSON" },
+        .{ "pkg/web/package.json", "[]", "npm_lock: `web/package.json` is not a JSON object" },
+        .{ "pkg/web/package.json", "{\"scripts\": 1}", "npm_lock: `web/package.json` has a \"scripts\" that is not an object" },
+        .{ "pkg/web/w/package.json", "{\"scripts\": {\"prepare\": false}}", "npm_lock: `web/w/package.json` has a script \"prepare\" that is not a string" },
+        .{ "pkg/web/package.json/x", "", "npm_lock: cannot read `web/package.json`: `pkg/web/package.json` is a directory, not a file" },
+    };
+    for (cases) |c| try refused(build, &.{ .{ "pkg/web/package-lock.json", with_member }, .{ c[0], c[1] } }, c[2]);
+    // The lockfile in the package's own directory: the path is package.json alone.
+    try refused("npm_lock(\"package-lock.json\")\n", &.{ .{ "pkg/package-lock.json", one }, .{ "pkg/package.json", "1" } }, "npm_lock: `package.json` is not a JSON object");
+    // A read that fails other than by its absence.
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", paths_build },
+        .{ "pkg/package-lock.json", one },
+    };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var broken: Broken = .{ .inner = repo.mem.tree(), .broken = "pkg/package.json" };
+    var failure: rule.package.Failure = .{};
+    try t.expectError(error.PackageFailed, rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = broken.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure));
+    try t.expectEqualStrings("npm_lock: cannot read `package.json`: cannot stat `pkg/package.json`: AccessDenied", failure.message);
 }
 
 // ---- npm_script ------------------------------------------------------------------------------------------------------------------------

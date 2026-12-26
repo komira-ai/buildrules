@@ -129,6 +129,7 @@ pub const Work = union(enum) {
     run: *const run.Pending,
     npm_unpack: record.NpmUnpack,
     npm_tree: record.NpmTree,
+    npm_scripts: record.NpmScripts,
 };
 
 /// Registers the action `p`: binds each of its outputs to it (refused when one is bound to another action).
@@ -242,6 +243,7 @@ fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
         .cas_artifact => |c| .{ .cas_artifact = c },
         .npm_unpack => |u| .{ .npm_unpack = u },
         .npm_tree => |t| .{ .npm_tree = t },
+        .npm_scripts => |n| .{ .npm_scripts = n },
         .run => |r| blk: {
             const done = try run.payload(ev, r, p.category, p.outputs, opt.resolver);
             inputs = done.inputs;
@@ -297,6 +299,7 @@ const methods = [_]eval.value.Builtin{
     .{ .name = "copy_file", .call = copy.copyFile },
     .{ .name = "declare_output", .call = declareOutput },
     .{ .name = "download_file", .call = download.downloadFile },
+    .{ .name = "npm_scripts", .call = npm.npmScripts },
     .{ .name = "npm_tree", .call = npm.npmTree },
     .{ .name = "npm_unpack", .call = npm.npmUnpack },
     .{ .name = "run", .call = run.run },

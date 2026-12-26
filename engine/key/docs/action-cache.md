@@ -80,7 +80,7 @@ payload
 ```
 
 A count and a string's length are unsigned LEB128 varints in their shortest form. The kind byte is the record's (1 `write`,
-2 `write_json`, 3 `write_macros_to_file`, 4 `copy`, 5 `symlinked_dir`, 6 `download_file`, 7 `cas_artifact`, 8 `run`, 9 `npm_unpack`, 10 `npm_tree`). The payload
+2 `write_json`, 3 `write_macros_to_file`, 4 `copy`, 5 `symlinked_dir`, 6 `download_file`, 7 `cas_artifact`, 8 `run`, 9 `npm_unpack`, 10 `npm_tree`, 11 `npm_scripts`). The payload
 by kind:
 
 | kind | payload |
@@ -95,6 +95,7 @@ by kind:
 | `cas_artifact` | pin, size (varint), executable (bool) |
 | `npm_unpack` | the name and the version its package.json must give (strings) |
 | `npm_tree` | count, then each package: its path (string), its input's sandbox path (optional string: none for a bundled package), its bins (a map: count, then each name and file); then, only when the tree has a link to a workspace member, count, then each link: its path and the member's directory (strings), so a tree with no link has the key it had before links |
+| `npm_scripts` | the package's path in the tree, its name and its version (strings); the tree and node are its two inputs |
 
 A bool is a byte 0 or 1; an optional is a byte 0, or 1 and the value.
 

@@ -18,7 +18,11 @@
 //! **npm.** `npm_unpack` and `npm_tree` run here too (npm.zig says what each does): the first unpacks one tarball the way npm does, the
 //! second lays out the node_modules tree of a lockfile as `npm ci --ignore-scripts` does, from the unpacked directories by their digests,
 //! reading no file's bytes. Each gives one directory output; a tarball or a tree npm would refuse is `error.NpmRefused` with the words in
-//! `Failure.message`.
+//! `Failure.message`. An `npm_scripts` reads the install scripts of one package of a tree here, and runs each of their commands in the
+//! sandbox, one run after another: each run may write the package's directory only (`Request.writable`), starting as the last run left it,
+//! and the action's one output is that directory once the last command ran. A command that fails gives `Outcome.failed`, as a run's does,
+//! and no later command runs; a package npm would build with node-gyp, or a script that cannot be read without a shell, is
+//! `error.NpmRefused` before anything runs.
 //!
 //! **Downloads.** A `download_file` is an ordinary action too: its key is made from its record like any other's, so from its pins, its size,
 //! its executable bit and its output, never its URL (key/docs/action-cache.md), and a mirror finds the record a first fetch wrote. On a miss
@@ -102,6 +106,18 @@ pub const Request = struct {
     /// The outputs the command must write, below the project's root.
     outputs: []const record.Output,
     timeout_seconds: ?u32,
+    /// The directory the command starts in, below the root; empty for the root.
+    cwd: []const u8 = "",
+    /// For an `npm_scripts` command, the package's directory it may write; null for a `run`, which writes its outputs only.
+    writable: ?Writable = null,
+};
+
+/// A directory of an input that a command may write (an `npm_scripts` command's package): the sandbox puts a writable directory at `at`
+/// (a path below an input directory), holding what the directory `start` (the digest of its folder record, in the store) holds, in place
+/// of what the input holds there; and what is at `at` when the command ends is the request's one output.
+pub const Writable = struct {
+    at: []const u8,
+    start: Digest,
 };
 
 /// How the command ended.
@@ -242,7 +258,8 @@ pub const Error = error{
     BadOutputEntry,
     /// Two runs gave different outputs: `Failure.path` is the first output that differs.
     NotRepeatable,
-    /// An `npm_unpack` or `npm_tree` whose tarball or tree npm would refuse: `Failure.message` says why.
+    /// An `npm_unpack` or `npm_tree` whose tarball or tree npm would refuse, or an `npm_scripts` whose scripts these rules do not run:
+    /// `Failure.message` says why.
     NpmRefused,
 };
 
@@ -313,6 +330,15 @@ pub fn execute(a: Allocator, act: Action, s: ObjectStore, ns: Namespace, sandbox
         .symlinked_dir => |d| try symlinkedDir(a, act, d, try single(r), &h, failure),
         .npm_unpack => |u| try npm.unpack(a, act, u, s, &h, try single(r), failure),
         .npm_tree => |t| try npm.tree(a, act, t, s, &h, try single(r), failure),
+        .npm_scripts => |x| {
+            log = try npm.scripts(a, act, x, s, sandbox, &h, try single(r), failure);
+            if (!succeeded(log.status)) return .{ .failed = .{
+                .key = k,
+                .status = log.status,
+                .stdout = try records.put_blob(s, log.stdout),
+                .stderr = try records.put_blob(s, log.stderr),
+            } };
+        },
     }
     try h.upload(s);
     const rec: ac.Record = .{
@@ -344,7 +370,8 @@ pub fn belowRoot(p: []const u8) bool {
     return true;
 }
 
-fn succeeded(st: Status) bool {
+/// Whether a command that ended with `st` succeeded: it exited 0.
+pub fn succeeded(st: Status) bool {
     return st == .exited and st.exited == 0;
 }
 
@@ -508,7 +535,7 @@ pub const Hashed = struct {
     }
 
     /// Hashes what a run left at each declared output.
-    fn produced(h: *Hashed, a: Allocator, declared: []const record.Output, got: []const Produced, failure: *Failure) anyerror!void {
+    pub fn produced(h: *Hashed, a: Allocator, declared: []const record.Output, got: []const Produced, failure: *Failure) anyerror!void {
         if (got.len != declared.len) return error.OutputsMismatch;
         for (declared, got) |o, p| {
             failure.path = o.path;
@@ -581,7 +608,7 @@ pub const Hashed = struct {
     }
 
     /// Stores every blob and folder record, create-only.
-    fn upload(h: *Hashed, s: ObjectStore) anyerror!void {
+    pub fn upload(h: *Hashed, s: ObjectStore) anyerror!void {
         for (h.blobs.items) |bytes| _ = try records.put_blob(s, bytes);
         for (h.trees.items) |bytes| {
             const object = tstr.keyOf(tstr.digestOf(bytes));

@@ -1,12 +1,14 @@
-//! `ctx.actions.npm_unpack` and `ctx.actions.npm_tree`: the actions that lay out the node_modules tree of a package-lock.json
-//! (docs/design/npm-from-package-lock.md, section 4, "Built as an action"). They are the engine's own, not Buck2's: `rules/npm`'s
-//! `npm_modules` calls them, after one `download_file` for each package's tarball. Each registers one action that runs in-process
-//! (engine/job's executor, npm.zig there, says what it does with them); nothing is read here.
+//! `ctx.actions.npm_unpack`, `ctx.actions.npm_tree` and `ctx.actions.npm_scripts`: the actions that lay out the node_modules tree of a
+//! package-lock.json and run the install scripts of a package of it (docs/design/npm-from-package-lock.md, section 4, "Built as an
+//! action", and section 5). They are the engine's own, not Buck2's: `rules/npm`'s `npm_modules` calls them, after one `download_file` for
+//! each package's tarball. Each registers one action that engine/job's executor runs (npm.zig there says what it does with them; an
+//! `npm_scripts` runs its commands in the sandbox, the others run in-process); nothing is read here.
 //!
 //! | method | output | action |
 //! |---|---|---|
 //! | `npm_unpack(output, tarball, /, *, name, version)` | a directory | `npm_unpack`: the tarball unpacked as npm unpacks it, its package.json holding `name` and `version` |
 //! | `npm_tree(output, packages, /, *, bins = {}, links = {})` | a directory | `npm_tree`: each package at its path, its bins linked in `.bin`, each link to a workspace member at its path |
+//! | `npm_scripts(output, tree, node, /, *, path, name, version)` | a directory | `npm_scripts`: the directory of the package at `path` of `tree` once its install scripts ran |
 //!
 //! Each action is identified by the path its output was declared with, and gives the artifact of its output, which carries nothing.
 //!
@@ -29,6 +31,10 @@
 //! | a bin's file that is not a path below the package (as a path above) | ``npm_tree: `<path>` has the bin `<name>` at `<file>`, which is not a path below the package`` |
 //!
 //! A path cannot be given twice in one dict. One unpacked directory at several paths is one input of the action.
+//!
+//! **npm_scripts.** `tree` is a tree `npm_tree` laid out, `node` the directory of the pinned node (its program is `bin/node`, the libraries it links beyond the C library in `lib`), and `path`
+//! the path key of a package of the tree; `name` and `version` are the package's, which its refusals name. Its inputs are the tree, then
+//! node. A path is refused as `npm_tree` refuses one, with `npm_scripts: ` in front of the same words.
 
 const std = @import("std");
 const eval = @import("starlark_eval");
@@ -147,6 +153,41 @@ pub fn npmTree(ev: *Eval, this: ?Value, args: Args) Error!Value {
 fn checkPath(ev: *Eval, path: []const u8) Error!void {
     if (!below(path)) return ev.fail("npm_tree: the path `{}` is not below the tree", &.{.{ .s = path }});
     if (!inNodeModules(path)) return ev.fail("npm_tree: the path `{}` is not in a node_modules directory", &.{.{ .s = path }});
+}
+
+const scripts_params = [_]eval.args.Param{
+    .{ .name = "output", .required = true, .positional_only = true },
+    .{ .name = "tree", .required = true, .positional_only = true },
+    .{ .name = "node", .required = true, .positional_only = true },
+    .{ .name = "path", .required = true, .named_only = true },
+    .{ .name = "name", .required = true, .named_only = true },
+    .{ .name = "version", .required = true, .named_only = true },
+};
+
+/// `ctx.actions.npm_scripts` (see the file comment).
+pub fn npmScripts(ev: *Eval, this: ?Value, args: Args) Error!Value {
+    const x = registry.self(this);
+    var given: [scripts_params.len]?Value = undefined;
+    try eval.args.bind(ev, "npm_scripts", args, &scripts_params, &given);
+    try checkParam(ev, "output", &typing.output, given[0].?);
+    try checkParam(ev, "tree", &typing.artifact, given[1].?);
+    try checkParam(ev, "node", &typing.artifact, given[2].?);
+    for (scripts_params[3..], given[3..]) |p, v| try checkParam(ev, p.name, &typing.str, v.?);
+    const path = given[3].?.string;
+    if (!below(path)) return ev.fail("npm_scripts: the path `{}` is not below the tree", &.{.{ .s = path }});
+    if (!inNodeModules(path)) return ev.fail("npm_scripts: the path `{}` is not in a node_modules directory", &.{.{ .s = path }});
+    const tree = (try analysis.artifact.input(ev, given[1].?)).?;
+    const node = (try analysis.artifact.input(ev, given[2].?)).?;
+    const out = try registry.output(ev, x, given[0].?, .directory, null);
+    const o = out.output().?;
+    try registry.register(ev, x, .{
+        .category = "npm_scripts",
+        .identifier = o.path,
+        .inputs = try ev.arena.dupe(*const Artifact, &.{ tree, node }),
+        .outputs = try ev.arena.dupe(registry.Produced, &.{.{ .artifact = out, .type = registry.typeOf(o) }}),
+        .work = .{ .npm_scripts = .{ .path = path, .name = given[4].?.string, .version = given[5].?.string } },
+    });
+    return (try analysis.artifact.withAssociated(ev.arena, out, &.{})).toValue();
 }
 
 /// Whether `p` is a path below a directory: not empty, not absolute, and no name of it empty, `.` or `..`.

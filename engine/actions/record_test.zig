@@ -33,6 +33,7 @@ const records = [_]Record{
         .{ .path = "node_modules/z", .input = 0 },
     } } } },
     .{ .category = "npm_tree", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/e", .type = .directory, .content_based = false }}, .payload = .{ .npm_tree = .{ .packages = &.{} } } },
+    .{ .category = "npm_scripts", .identifier = "s", .inputs = &.{ .{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 3, .path = "out/t" } } }, .{ .base = .{ .output = .{ .owner = "root//:n (cfg)", .action = 0, .path = "out/n" } } } }, .outputs = &.{.{ .path = "out/s", .type = .directory, .content_based = true }}, .payload = .{ .npm_scripts = .{ .path = "node_modules/@s/a", .name = "@s/a", .version = "1.0.0" } } },
     .{ .category = "copy", .identifier = "dyn", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 2, .action = null, .path = "out/d/y" } } }}, .outputs = &.{.{ .path = "out/q", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
     .{ .category = "copy", .identifier = "dyn2", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 0, .action = 300, .path = "out/d/__dynamic_0__/z" } }, .tree = "out/d/__dynamic_0__" }}, .outputs = &.{.{ .path = "out/q2", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
 };
@@ -138,6 +139,9 @@ test "record: a record whose counts do not agree with its kind is not written (d
         .{ .category = "npm_tree", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }} } } },
         // A tree with two outputs.
         .{ .category = "npm_tree", .identifier = "o", .inputs = &.{}, .outputs = &.{ out[0], out[0] }, .payload = .{ .npm_tree = .{ .packages = &.{} } } },
+        // The scripts of a package with the tree and no node, and with a third input.
+        .{ .category = "npm_scripts", .identifier = "o", .inputs = src, .outputs = out, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1" } } },
+        .{ .category = "npm_scripts", .identifier = "o", .inputs = &.{ src[0], src[0], src[0] }, .outputs = out, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1" } } },
         // A run with no output.
         .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = &.{}, .payload = .{ .run = .{ .arguments = &.{} } } },
         // A run's values `run` refuses: no permit, a percentage past 100, a timeout of 0.
@@ -245,7 +249,13 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     try expectDecodeError(error.BadMagic, "TACX\x01");
     try expectDecodeError(error.Truncated, "TAC");
     try expectDecodeError(error.UnsupportedVersion, "TACT\x02\x01");
-    try expectDecodeError(error.UnknownValue, "TACT\x01\x0b");
+    // The first kind past the last one this format has.
+    const past = comptime past: {
+        var last: u8 = 0;
+        for (std.enums.values(record.Kind)) |k| last = @max(last, @intFromEnum(k));
+        break :past last + 1;
+    };
+    try expectDecodeError(error.UnknownValue, "TACT\x01" ++ [_]u8{past});
     try expectDecodeError(error.UnknownValue, "TACT\x01\x00");
     try expectDecodeError(error.TrailingBytes, good ++ "\x00");
     // Each strict prefix of each record's bytes ends inside a field.
@@ -346,6 +356,17 @@ test "record: the bytes of an npm_unpack and an npm_tree are exactly the documen
         "\x1dnode_modules/a/node_modules/c" ++ "\x00" ++ "\x00" ++
         "\x10x/node_modules/a" ++ "\x01\x01" ++ "\x00" ++
         "\x0enode_modules/z" ++ "\x01\x00" ++ "\x00", tr);
+}
+
+test "record: the bytes of an npm_scripts are exactly the documented layout, and one without its two inputs is not read (defect: the package's path, name or version dropped, or scripts run without node)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s = try record.encode(a, npmRecord("npm_scripts"));
+    try t.expectEqualSlices(u8, "TACT\x01\x0b" ++ "\x0bnpm_scripts" ++ "\x01\x01s" ++ "\x02" ++ "\x02\x0eroot//:d (cfg)\x03\x05out/t" ++ "\x00" ++
+        "\x02\x0eroot//:n (cfg)\x00\x05out/n" ++ "\x00" ++ "\x01" ++ "\x05out/s\x02\x01" ++ "\x11node_modules/@s/a" ++ "\x04@s/a" ++ "\x051.0.0", s);
+    // Well formed, with one input.
+    try expectDecodeError(error.Inconsistent, "TACT\x01\x0b\x0bnpm_scripts\x00\x01\x01\x04root\x01a\x00\x01\x01o\x02\x01\x0enode_modules/a\x01a\x011");
 }
 
 fn npmRecord(comptime category: []const u8) Record {

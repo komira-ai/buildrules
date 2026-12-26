@@ -226,6 +226,10 @@ const cases = [_]Case{
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "" }} } } }, .inputs = &.{in_a} },
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/m", .target = "packages/m" }, .{ .path = "node_modules/n", .target = "packages/n" } } } } }, .inputs = &.{in_a} },
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/n", .target = "packages/n" }, .{ .path = "node_modules/m", .target = "packages/m" } } } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "x/node_modules/a", .name = "a", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "b", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1.0.1" } } }, .inputs = &.{ in_a, in_h } },
 };
 
 /// The key of `compile` with a dep file `deps` (output 0) that tags the header `out/h/a.h` (input 1), read as `content` says (null: the

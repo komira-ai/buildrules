@@ -359,6 +359,7 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
             }
             for (x.links) |l| try w.print(" {s}->{s}", .{ l.path, l.target });
         },
+        .npm_scripts => |x| try w.print("{s} {s}@{s}", .{ x.path, x.name, x.version }),
     }
     return out.written();
 }

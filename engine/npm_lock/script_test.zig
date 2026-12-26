@@ -1,6 +1,7 @@
 //! `script.plan` on scripts of docs/design/npm-from-package-lock.md, section 4 (Running a script in the tree): the commands of
 //! `npm run <name>` with their `pre` and `post` scripts, held word for word to the program, arguments and assignments each runs with, or the
-//! one refusal, held word for word to its message.
+//! one refusal, held word for word to its message; `script.read` on one script's text, and `script.lifecycle` on the install scripts of
+//! a package.json (section 5).
 
 const std = @import("std");
 const npm = @import("npm_lock.zig");
@@ -299,4 +300,65 @@ test "script: every allocation that fails, in a plan and in each refusal, is Out
 
 test "script: npm run with an empty word before the script's name names the script" {
     try expectRefused("npm run '' lint", "`npm run lint` (give the script \"lint\" a target of its own)", 0);
+}
+
+test "script: read gives the commands of one script's text, or its refusal in the words plan gives (defect: an install script read otherwise than npm run's)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = (try npm.script.read(a, "postinstall", "A=1 node 'x y' && tool")).commands;
+    try t.expectEqual(@as(usize, 2), got.len);
+    try t.expectEqualStrings("postinstall", got[0].script);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "node", "x y" }), got[0].argv);
+    try t.expectEqualStrings("A", got[0].env[0].key);
+    try t.expectEqualDeep(@as([]const []const u8, &.{"tool"}), got[1].argv);
+    try t.expectEqualStrings(
+        "the script \"node a.js | b\" cannot be run without a shell: a pipe at byte 10",
+        (try npm.script.read(a, "install", "node a.js | b")).refused,
+    );
+}
+
+test "script: lifecycle gives the scripts asked for in their order, an empty one as none, and refuses a package.json it cannot read (defect: a script run that npm skips, or one missed)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try npm.script.lifecycle(a,
+        \\{"scripts": {"test": "jest", "postinstall": "node post.js", "prepare": "", "preinstall": "node pre.js"}}
+    , &npm.script.root_events);
+    try t.expectEqual(@as(usize, 2), got.scripts.len);
+    try t.expectEqualStrings("preinstall", got.scripts[0].key);
+    try t.expectEqualStrings("node pre.js", got.scripts[0].value);
+    try t.expectEqualStrings("postinstall", got.scripts[1].key);
+    try t.expectEqual(@as(usize, 0), (try npm.script.lifecycle(a, "{\"name\": \"x\"}", &npm.script.install_events)).scripts.len);
+    // A script npm does not run at an install is not read, whatever it is.
+    try t.expectEqual(@as(usize, 0), (try npm.script.lifecycle(a, "{\"scripts\": {\"test\": 1}}", &npm.script.install_events)).scripts.len);
+    const cases = [_][2][]const u8{
+        .{ "{", "is not JSON" },
+        .{ "[]", "is not a JSON object" },
+        .{ "{\"scripts\": []}", "has a \"scripts\" that is not an object" },
+        .{ "{\"scripts\": {\"install\": true}}", "has a script \"install\" that is not a string" },
+    };
+    for (cases) |c| try t.expectEqualStrings(c[1], (try npm.script.lifecycle(a, c[0], &npm.script.install_events)).refused);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "preinstall", "install", "postinstall", "prepare" }), @as([]const []const u8, &npm.script.root_events));
+}
+
+test "script: an allocation that fails while one script or a package.json's lifecycle scripts are read is OutOfMemory, not a shorter answer" {
+    const Sweep = struct {
+        fn run(a: Allocator) !void {
+            _ = try npm.script.read(a, "install", "A=1 node 'x y' && tool");
+            _ = try npm.script.read(a, "install", "a | b");
+            _ = try npm.script.lifecycle(a, "{\"scripts\": {\"install\": \"node i.js\", \"postinstall\": \"node p.js\"}}", &npm.script.install_events);
+            _ = try npm.script.lifecycle(a, "{\"scripts\": {\"install\": 1}}", &npm.script.install_events);
+        }
+    };
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = fail_index });
+        if (Sweep.run(failing.allocator())) |_| {
+            try t.expect(!failing.has_induced_failure);
+            return;
+        } else |e| try t.expectEqual(error.OutOfMemory, e);
+    }
 }
