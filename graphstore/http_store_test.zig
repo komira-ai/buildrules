@@ -21,179 +21,19 @@ fn fixedNow(_: ?*anyopaque) i64 {
     return fixed_secs;
 }
 
-const Mode = union(enum) { normal, ignore_range, status: u16, truncate, hang_up, chunked, chunked_cut, close_unread };
+const Front = @import("fake_s3_front.zig").Front(hs);
 
-const Seen = struct {
-    method: []const u8 = "",
-    target: []const u8 = "",
-    host: ?[]const u8 = null,
-    authorization: ?[]const u8 = null,
-    amz_date: ?[]const u8 = null,
-    content_sha: ?[]const u8 = null,
-    range: ?[]const u8 = null,
-    if_none_match: ?[]const u8 = null,
-    body: []const u8 = "",
-    sig_ok: bool = false,
-};
-
-/// The fake front: one bucket in memory. `mode` shapes the next answers. Each signed request is signed again with `creds` at `fixed_secs` and
-/// compared (`sig_ok`).
-const Front = struct {
-    server: std.net.Server,
-    thread: std.Thread = undefined,
-    stopping: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    port: u16,
-    mutex: std.Thread.Mutex = .{},
-    objects: std.StringHashMapUnmanaged([]const u8) = .empty,
-    mode: Mode = .normal,
-    requests: usize = 0,
-    last: Seen = .{},
-
-    // Everything the front allocates is the page allocator's, freed when the process ends.
-    const gpa = std.heap.page_allocator;
-
-    fn start() !*Front {
-        const addr = try std.net.Address.parseIp4("127.0.0.1", 0);
-        const f = try gpa.create(Front);
-        f.* = .{ .server = try addr.listen(.{ .reuse_address = true }), .port = 0 };
-        f.port = f.server.listen_address.getPort();
-        f.thread = try std.Thread.spawn(.{}, serve, .{f});
-        return f;
-    }
-
-    fn stop(f: *Front) void {
-        f.stopping.store(true, .release);
-        if (std.net.tcpConnectToAddress(f.server.listen_address)) |s| s.close() else |_| {}
-        f.thread.join();
-        f.server.deinit();
-    }
-
-    fn endpoint(f: *Front, buf: []u8) ![]const u8 {
-        return std.fmt.bufPrint(buf, "http://127.0.0.1:{d}", .{f.port});
-    }
-
-    fn setMode(f: *Front, m: Mode) void {
-        f.mutex.lock();
-        defer f.mutex.unlock();
-        f.mode = m;
-    }
-
-    fn seen(f: *Front) Seen {
-        f.mutex.lock();
-        defer f.mutex.unlock();
-        return f.last;
-    }
-
-    fn count(f: *Front) usize {
-        f.mutex.lock();
-        defer f.mutex.unlock();
-        return f.requests;
-    }
-
-    fn serve(f: *Front) void {
-        while (!f.stopping.load(.acquire)) {
-            const conn = f.server.accept() catch continue;
-            defer conn.stream.close();
-            if (f.stopping.load(.acquire)) return;
-            f.handle(conn) catch {};
-        }
-    }
-
-    fn handle(f: *Front, conn: std.net.Server.Connection) !void {
-        var rbuf: [8192]u8 = undefined;
-        var wbuf: [1024]u8 = undefined;
-        var reader = conn.stream.reader(&rbuf);
-        var writer = conn.stream.writer(&wbuf);
-        const w = &writer.interface;
-        f.mutex.lock();
-        const unread = f.mode == .close_unread;
-        f.mutex.unlock();
-        // Closed with the request unread: the client's write of a large body fails.
-        if (unread) return;
-        var srv = std.http.Server.init(reader.interface(), w);
-        var req = try srv.receiveHead();
-        var s = Seen{ .method = try gpa.dupe(u8, @tagName(req.head.method)), .target = try gpa.dupe(u8, req.head.target) };
-        var it = req.iterateHeaders();
-        while (it.next()) |h| {
-            const v = try gpa.dupe(u8, h.value);
-            if (std.ascii.eqlIgnoreCase(h.name, "host")) s.host = v;
-            if (std.ascii.eqlIgnoreCase(h.name, "authorization")) s.authorization = v;
-            if (std.ascii.eqlIgnoreCase(h.name, "x-amz-date")) s.amz_date = v;
-            if (std.ascii.eqlIgnoreCase(h.name, "x-amz-content-sha256")) s.content_sha = v;
-            if (std.ascii.eqlIgnoreCase(h.name, "range")) s.range = v;
-            if (std.ascii.eqlIgnoreCase(h.name, "if-none-match")) s.if_none_match = v;
-        }
-        if (req.head.content_length) |n| {
-            var bbuf: [4096]u8 = undefined;
-            s.body = try req.readerExpectNone(&bbuf).readAlloc(gpa, @intCast(n));
-        }
-        if (s.authorization) |auth| {
-            var signed: hs.Signed = undefined;
-            hs.sign(&signed, creds, fixed_secs, s.method, s.host orelse "", s.target, s.range, s.if_none_match != null, s.body);
-            s.sig_ok = std.mem.eql(u8, auth, signed.authorization()) and std.mem.eql(u8, s.amz_date orelse "", &signed.amz_date) and
-                std.mem.eql(u8, s.content_sha orelse "", &signed.payload_hash);
-        }
-
-        f.mutex.lock();
-        f.requests += 1;
-        f.last = s;
-        const mode = f.mode;
-        var status: u16 = 200;
-        var body: []const u8 = "";
-        const key = s.target;
-        if (std.mem.eql(u8, s.method, "PUT")) {
-            if (s.if_none_match != null and f.objects.contains(key)) status = 412 else f.objects.put(gpa, key, s.body) catch {};
-        } else if (f.objects.get(key)) |obj| {
-            body = obj;
-            if (s.range) |r| if (mode != .ignore_range) {
-                const dash = std.mem.indexOfScalar(u8, r, '-').?;
-                const first = std.fmt.parseInt(usize, r["bytes=".len..dash], 10) catch 0;
-                const last = std.fmt.parseInt(usize, r[dash + 1 ..], 10) catch 0;
-                if (first >= obj.len) {
-                    status = 416;
-                    body = "";
-                } else {
-                    status = 206;
-                    body = obj[first .. @min(last, obj.len - 1) + 1];
-                }
-            };
-        } else status = 404;
-        f.mutex.unlock();
-
-        switch (mode) {
-            .hang_up => return,
-            .status => |code| {
-                status = code;
-                body = "";
-            },
-            else => {},
-        }
-        if (mode == .chunked or mode == .chunked_cut) {
-            try w.print("HTTP/1.1 {d} X\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{x}\r\n", .{ status, body.len });
-            // Cut: the chunk announces the whole body, half of it is sent, and the connection closes.
-            if (mode == .chunked_cut) {
-                try w.writeAll(body[0 .. body.len / 2]);
-                try w.flush();
-                return;
-            }
-            try w.writeAll(body);
-            try w.writeAll("\r\n0\r\n\r\n");
-            try w.flush();
-            return;
-        }
-        const claimed = if (mode == .truncate) body.len + 10 else body.len;
-        try w.print("HTTP/1.1 {d} X\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n", .{ status, claimed });
-        try w.writeAll(body);
-        try w.flush();
-    }
-};
+/// The front of these tests: it signs what it receives again with `creds` at `fixed_secs` and compares.
+fn startFront() !*Front {
+    return Front.start(.{ .creds = creds, .secs = fixed_secs });
+}
 
 fn open(f: *Front, ep_buf: []u8, c: ?hs.Credentials) !hs.HttpStore {
     return hs.HttpStore.init(t.allocator, .{ .endpoint = try f.endpoint(ep_buf), .bucket = "graphs", .credentials = c, .clock = .{ .nowFn = fixedNow } });
 }
 
 test "http_store_against_fake_front: signed get, ranges and create-only puts" {
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try open(f, &ep, creds);
@@ -246,7 +86,7 @@ test "http_store_against_fake_front: signed get, ranges and create-only puts" {
 }
 
 test "http_store_against_fake_front: without credentials nothing is signed" {
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try open(f, &ep, null);
@@ -260,7 +100,7 @@ test "http_store_against_fake_front: without credentials nothing is signed" {
 }
 
 test "http_store_against_fake_front: a graph is read through it; the first head is created and the next refused" {
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try open(f, &ep, creds);
@@ -287,7 +127,7 @@ test "http_store_against_fake_front: a graph is read through it; the first head 
 }
 
 test "http_store_against_fake_front: unexpected answers are refused by name" {
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try open(f, &ep, creds);
@@ -296,10 +136,17 @@ test "http_store_against_fake_front: unexpected answers are refused by name" {
     try st.put_create_only("k", "0123456789");
     var buf: [4]u8 = undefined;
 
+    // The status is kept beside the error, whichever operation met it.
+    try t.expectEqual(@as(?u16, null), h.unexpected_status);
     f.setMode(.{ .status = 500 });
     try t.expectError(error.UnexpectedStatus, st.get(t.allocator, "k"));
+    try t.expectEqual(@as(?u16, 500), h.unexpected_status);
+    f.setMode(.{ .status = 403 });
     try t.expectError(error.UnexpectedStatus, st.get_range("k", 0, &buf));
+    try t.expectEqual(@as(?u16, 403), h.unexpected_status);
+    f.setMode(.{ .status = 503 });
     try t.expectError(error.UnexpectedStatus, st.put_create_only("k2", "x"));
+    try t.expectEqual(@as(?u16, 503), h.unexpected_status);
 
     f.setMode(.ignore_range);
     try t.expectError(error.RangeIgnored, st.get_range("k", 0, &buf));
@@ -319,7 +166,7 @@ test "http_store_against_fake_front: unexpected answers are refused by name" {
 }
 
 test "http_store_against_fake_front: a chunked body is read whole, a cut one is TruncatedBody; an allocation failure for the body is OutOfMemory" {
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try open(f, &ep, null);
@@ -337,7 +184,7 @@ test "http_store_against_fake_front: a chunked body is read whole, a cut one is 
 }
 
 test "http_store_against_fake_front: a front that closes without reading a put fails the send" {
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try open(f, &ep, null);
@@ -352,7 +199,7 @@ test "http_store_against_fake_front: a front that closes without reading a put f
 
 test "http_store_against_fake_front: a body cut short inside a range is TruncatedBody" {
     // The front claims the range's length but sends less: the length check passes and the read fails.
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try open(f, &ep, null);
@@ -408,7 +255,7 @@ test "http_store_against_fake_front: endpoints and credentials outside the rules
 }
 
 test "http_store_against_fake_front: the default clock signs with the system time" {
-    const f = try Front.start();
+    const f = try startFront();
     defer f.stop();
     var ep: [64]u8 = undefined;
     var h = try hs.HttpStore.init(t.allocator, .{ .endpoint = try f.endpoint(&ep), .bucket = "graphs", .credentials = creds });

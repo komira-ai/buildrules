@@ -45,6 +45,7 @@ _TEST_INPUTS = [
     "docs/compaction.md",
     "docs/manifest-and-head.md",
     "docs/table-format.md",
+    "fake_s3_front.zig",
     "graph_testkit.zig",
     "graphstore.h",
     "testkit.zig",
@@ -200,6 +201,13 @@ zig_module(
     imports = _SRCS,
     unit_tests = [":" + name for name in _GRAPH_TESTS] + [":" + name for name in _COMPACT_TESTS] + [":all_unit"],
     visibility = ["PUBLIC"],
+)
+
+# The fake S3 front of the HTTP store's tests (fake_s3_front.zig), for the tests of a program that opens an HTTP store. No program imports it.
+zig_module(
+    name = "fake_s3_front",
+    src = "fake_s3_front.zig",
+    visibility = ["//cli:"],
 )
 
 # The handle table of a C ABI, generic over the kinds of its library, welded to the C ABI's tests of it.
