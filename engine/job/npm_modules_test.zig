@@ -286,7 +286,8 @@ fn buildWith(a: Allocator, lock: []const u8, s: graph.ObjectStore, w: With) !Bui
 const Ran = struct { owner: []const u8, outcomes: []const executor.Outcome };
 
 /// Runs `recs` in order into `s`: an input made by one of `deps` is an output of its actions, any other an output of an earlier one
-/// of `recs`.
+/// of `recs`; an input below a directory output (`Input.tree`, a projection) is the directory at its path below it, as the job reads
+/// it (action_inputs.zig).
 fn runAll(a: Allocator, recs: []const record.Record, deps: []const Ran, s: graph.ObjectStore, sandbox: executor.Sandbox, registry: *Registry, refused: ?*executor.Failure) ![]const executor.Outcome {
     const outcomes = try a.alloc(executor.Outcome, recs.len);
     for (recs, outcomes) |rec, *outcome| {
@@ -296,10 +297,15 @@ fn runAll(a: Allocator, recs: []const record.Record, deps: []const Ran, s: graph
             const from = for (deps) |d| {
                 if (std.mem.indexOf(u8, made.owner, d.owner) != null) break d.outcomes;
             } else outcomes;
+            const at = in.tree orelse made.path;
             const out = for (outputsOf(from[made.action])) |o| {
-                if (std.mem.eql(u8, o.path, made.path)) break o;
+                if (std.mem.eql(u8, o.path, at)) break o;
             } else return error.InputNotMade;
             x.* = kit.inputOf(out);
+            if (!std.mem.eql(u8, at, made.path)) {
+                const below = made.path[at.len + 1 ..];
+                x.* = .{ .path = made.path, .mode = 0o755, .what = .{ .directory = try kit.digestAt(a, s, out.what.directory, below) } };
+            }
         }
         var failure: executor.Failure = .{};
         outcome.* = executor.execute(a, .{ .record = rec, .inputs = inputs }, s, .shared, sandbox, .{ .fetcher = registry.fetcher() }, &failure) catch |e| {
@@ -611,12 +617,18 @@ test "npm_modules: a stale choice, a choice that is neither skip nor run, and ru
     const a = arena.allocator();
     const x = try scripted(a, "{\"postinstall\": \"node p.js\"}", &.{});
     const root_json: []const [2][]const u8 = &.{.{ "web/package.json", "{\"scripts\": {\"postinstall\": \"node r.js\"}}" }};
-    try t.expectEqualStrings(
-        \\npm_modules: install_scripts["s"] is "maybe"; a choice is "skip" or "run"
-        \\npm_modules: install_scripts names plain, which has no install script in package-lock.json
-        \\npm_modules: install_scripts names gone, which has no install script in package-lock.json
-        \\npm_modules: install_scripts["."] is "run"; the scripts of the root or a workspace member are only skipped here (a script it needs runs as a target of its own)
-    , try loadMessage(a, x.lock, try withChoices(a, "{\"s\": \"maybe\", \"plain\": \"skip\", \"gone\": \"run\", \".\": \"run\"}"), root_json));
+    // One message, a line for each refusal, in this order.
+    const got = try loadRefusalWith(a, x.lock, try withChoices(a, "{\"s\": \"maybe\", \"plain\": \"skip\", \"gone\": \"run\", \".\": \"run\"}"), root_json);
+    var from: usize = 0;
+    for ([_][]const u8{
+        "npm_modules: install_scripts[\"s\"] is \"maybe\"; a choice is \"skip\" or \"run\"\n",
+        "npm_modules: install_scripts names plain, which has no install script in package-lock.json\n",
+        "npm_modules: install_scripts names gone, which has no install script in package-lock.json\n",
+        "npm_modules: install_scripts[\".\"] is \"run\"; the scripts of the root or a workspace member are only skipped here (a script it needs runs as a target of its own)",
+    }) |line| {
+        errdefer std.debug.print("message: {s}\nwanted from {d}: {s}\n", .{ got, from, line });
+        from = (std.mem.indexOfPos(u8, got, from, line) orelse return error.TestExpectedEqual) + line.len;
+    }
     // "." with no script in package.json, or none there at all, is stale, named by the file it is not in.
     try t.expectEqualStrings(
         "npm_modules: install_scripts names ., which has no install script in package.json",
