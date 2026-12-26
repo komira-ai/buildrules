@@ -5,6 +5,12 @@
 //! with a `run` action to run (not found in the action cache) stops with exit 1, naming the action. It reads no dependency's providers
 //! back from their stored blob yet, so a target with a dependency is refused with exit 1, naming the dependency.
 //!
+//! A `download_file` action is fetched by the engine's `fetch` module (engine/fetch/fetch.zig) through its `Client`: its action record found
+//! in the store with its blob is the answer and no request is made; else one GET, the bytes checked against every pin and stored as the
+//! blob of their SHA-256, then the record written. A download refused (a pin or size that does not match, a status other than 200, a
+//! connection the network refuses) stores nothing and is exit 1, naming the action and its URL, then saying what was refused. The command
+//! keeps no list of hosts: where the job may connect is the rule of the network it runs on.
+//!
 //! With `--request ID` the job writes its events (engine/events/docs/events.md) to the request's log in the store, under the job id the
 //! key's hexadecimal, stamped with this machine's clock; `buildrules log ID` reads them.
 
@@ -12,6 +18,7 @@ const std = @import("std");
 const ctxm = @import("ctx.zig");
 const job = @import("job");
 const events = @import("events");
+const fetch = @import("fetch");
 const tree = @import("query").tree;
 const graph = @import("buck2_graph").graph;
 const target_job = job.target_job;
@@ -80,7 +87,9 @@ const Flags = struct {
 
 pub fn run(ctx: *Ctx, argv: []const []const u8, version: []const u8) u8 {
     var no_ctx: u8 = 0;
-    return runWith(ctx, argv, version, .{ .ctx = &no_ctx, .vtable = &no_sandbox }, .{ .ctx = &no_ctx, .now_us = now });
+    var client = fetch.Client.init(ctx.a);
+    defer client.deinit();
+    return runWith(ctx, argv, version, .{ .ctx = &no_ctx, .vtable = &no_sandbox }, .{ .ctx = &no_ctx, .now_us = now }, client.interface());
 }
 
 /// This machine's clock, in microseconds since the Unix epoch (0 before it).
@@ -88,8 +97,8 @@ fn now(_: *anyopaque) u64 {
     return @intCast(@max(0, std.time.microTimestamp()));
 }
 
-/// `run` with the sandbox `sandbox` and the clock of the events `clock`, which the tests give.
-pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: job.executor.Sandbox, clock: events.writer.Clock) u8 {
+/// `run` with the sandbox `sandbox`, the clock of the events `clock` and the network of the downloads `http`, which the tests give.
+pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: job.executor.Sandbox, clock: events.writer.Clock, http: fetch.Http) u8 {
     var ar = std.heap.ArenaAllocator.init(ctx.a);
     defer ar.deinit();
     const a = ar.allocator();
@@ -145,6 +154,7 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     const job_id = std.fmt.bytesToHex(expected, .lower);
     var stream: events.Writer = .{ .store = watch.store(), .request = request orelse .{ .name = "" }, .job = .{ .name = &job_id }, .clock = clock };
     var no_ctx: u8 = 0;
+    var fetcher: fetch.Fetch = .{ .http = http };
     const in: target_job.Inputs = .{
         .tree = files.tree(),
         .store = watch.store(),
@@ -160,6 +170,7 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         .providers = .{ .ctx = &no_ctx, .read = noProviders },
         .max_rounds = rounds,
         .events = if (request != null) &stream else null,
+        .executor = .{ .fetcher = fetcher.fetcher() },
     };
     var failure: target_job.Failure = .{};
     const outcome = target_job.run(a, in, &failure) catch |e| switch (e) {
@@ -203,6 +214,8 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         },
         .refused => |r| {
             if (r.kind == .key_mismatch) return ctx.usage("job-build: {s}", .{r.message});
+            // A refused download says what it refused (its pin, its size, its status), after the action and its URL.
+            if (fetcher.why.len != 0) return ctx.fail("job-build: {s}\nbuildrules: job-build: {s}", .{ r.message, fetcher.why });
             return ctx.fail("job-build: {s}", .{r.message});
         },
     }

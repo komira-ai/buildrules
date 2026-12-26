@@ -301,7 +301,7 @@ export_file(
 )
 
 # The derived form of cargo_package and what it loads besides cargo_unit.bzl's files, read by the tests of engine/anon that build the members of
-# the example workspaces in that form (engine/anon/cargo_package_test.zig).
+# the example workspaces in that form (engine/anon/cargo_package_test.zig, cargo_package_lint_test.zig).
 export_file(
     name = "derived.bzl",
     src = "derived.bzl",
@@ -309,8 +309,20 @@ export_file(
 )
 
 export_file(
+    name = "fmt.bzl",
+    src = "fmt.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
     name = "providers.bzl",
     src = "providers.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
+    name = "refusal.bzl",
+    src = "refusal.bzl",
     visibility = ["//engine/anon:"],
 )
 
