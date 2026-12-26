@@ -178,10 +178,14 @@ jobs:
         run: tool/release plan --root "$GITHUB_WORKSPACE" --sha "$CANDIDATE" --repo "$GITHUB_REPOSITORY" --freeze "$FREEZE" --dry false --output "$GITHUB_OUTPUT"
 
   # The command line for the three release targets, built from the tested commit with the planned version stamped in (-c buildrules.release_version, read by
-  # cli/BUCK), in one directory (//cli:release_binaries) and then packaged as the three tarballs the release ships, and the two Linux binaries as the two .debs
+  # cli/BUCK), in one directory (//cli:release_binaries[ungated]) and then packaged as the three tarballs the release ships, and the two Linux binaries as the two .debs
   # (`channels deb-package`, with the metadata of packaging/deb); the docs tools of the same directory are packaged as bare executables, one per target, with
   # their pins file (`release package-docs`). The linux-x86_64 binary is handed to the beta as the file it will run; the tarballs, the .debs and the docs files
   # are handed to the archive. It runs the buck2 that `tool` handed on, as the literal `./buck2`.
+  # `[ungated]` is the files the unit tests of the programs gate, without waiting for those tests: `gate`, which this job waits for (through `plan`), has built
+  # //cli:release_binaries, tests and all, at this commit, and `blackbox`, which the archive waits for, runs the tests of the command line with the number
+  # stamped in (RELEASING.md, "The tests of the released binaries"). It is built here, on a runner in local mode, and not taken from the farm's cache: what is
+  # attested was made by this workflow, from this commit.
   build-cli:
     needs: [plan, tool]
     if: ${{ needs.plan.outputs.released == 'true' && needs.plan.outputs.complete != 'true' }}
@@ -210,7 +214,7 @@ jobs:
           path: tool
       - run: chmod +x buck2 tool/release tool/channels
       - name: Build the command line for the three targets with the release version stamped in
-        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out cli-bins //cli:release_binaries
+        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out cli-bins "//cli:release_binaries[ungated]"
       - name: Package the three tarballs
         run: tool/release package-all --version "$NUMBER" --bins cli-bins --license LICENSE --out cli-dist --native linux-x86_64
       - name: Package the two .debs from the same binaries
@@ -410,7 +414,8 @@ jobs:
           if-no-files-found: error
 
   # Read-only. It builds the three binaries again, from the commit, on a runner of its own, and requires the same tarballs, the same two .debs and the same docs files; it runs the
-  # linux-x86_64 binary it built, which is the file the tarball ships, and requires the release version. It runs the buck2 that `tool` handed on, as the literal
+  # linux-x86_64 binary it built, which is the file the tarball ships, and requires the release version. Like `build-cli` it compiles and runs no unit test, and
+  # it reads no cache: a second build that took the first one's outputs would prove nothing. It runs the buck2 that `tool` handed on, as the literal
   # `./buck2`.
   verify:
     needs: [plan, attest, tool]
@@ -452,7 +457,7 @@ jobs:
         with:
           cosign-release: 'v3.0.6'
       - name: Build the command line again for the three targets
-        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out rebuilt-bins //cli:release_binaries
+        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out rebuilt-bins "//cli:release_binaries[ungated]"
       - name: Package the three tarballs again
         run: tool/release package-all --version "$NUMBER" --bins rebuilt-bins --license LICENSE --out rebuilt-dist --native linux-x86_64
       - name: Package the two .debs again
