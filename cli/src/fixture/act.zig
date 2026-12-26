@@ -1,7 +1,7 @@
 //! act: the program the sandbox bridge's tests (cli/src/sandbox_bridge_test.zig) run inside the sandbox, and the child the local host's tests
-//! (cli/src/local_host_test.zig) start, in place of a shell and the system's utilities. It does what its command line says
-//! and prints nothing of its own: the tests hold the files it writes and the status it ends with to what the bridge must give. It is built
-//! static, so the sandbox needs nothing but it. It decides nothing.
+//! (cli/src/local_host_test.zig) and the context's (cli/src/ctx_test.zig, a child a signal ends) start, in place of a shell and the
+//! system's utilities. It does what its command line says and prints nothing of its own: the tests hold the files it writes and the status
+//! it ends with to what the bridge must give. It is built static, so the sandbox needs nothing but it. It decides nothing.
 //!
 //! usage: act COMMAND [ARG...] [+ COMMAND [ARG...]]...   the commands in order; the first that fails ends the program with exit 1 and its
 //!        error's name on stderr. A COMMAND is one of:
