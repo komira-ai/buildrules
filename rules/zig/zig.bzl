@@ -572,6 +572,7 @@ def _zig_shared_library_impl(ctx):
     # The name a program records for the library: the ELF soname, or the Mach-O install name (found through the program's rpath).
     name_flag = ["-install_name", "@rpath/" + ctx.attrs.soname] if "-macos" in ctx.attrs.target else ["-fsoname=" + ctx.attrs.soname]
     passed = [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests]
+    root, _ = _zig_root(ctx)
     ctx.actions.run(
         cmd_args(
             cmd_args(zig, "/zig", delimiter = ""),
@@ -588,7 +589,7 @@ def _zig_shared_library_impl(ctx):
             _cpu_flags(ctx),
             "-fstrip",
             name_flag,
-            _zig_root(ctx),
+            root,
             cmd_args(out.as_output(), format = "-femit-bin={}"),
             hidden = ctx.attrs.imports + passed,
         ),
