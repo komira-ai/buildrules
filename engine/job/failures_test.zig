@@ -420,13 +420,14 @@ fn treeLacksBundled(a: Allocator) anyerror!executor.Action {
     return act;
 }
 
-/// `treeOfDelta` with links to workspace members: one beside it, one scoped, one inside delta's own node_modules (its directory read
-/// from the store), one to the root and one to its own directory.
+/// `treeOfDelta` with links to workspace members: one beside it, one scoped, one beside it to a directory below its own (its text with
+/// no `..`), one inside delta's own node_modules (its directory read from the store), one to the root and one to its own directory.
 fn treeWithLinks(a: Allocator) anyerror!executor.Action {
     var act = try treeOfDelta(a);
     act.record.payload.npm_tree.links = try a.dupe(record.NpmLink, &.{
         .{ .path = "node_modules/one", .target = "packages/one" },
         .{ .path = "node_modules/@s/two", .target = "packages/two" },
+        .{ .path = "node_modules/alias", .target = "node_modules/delta" },
         .{ .path = "node_modules/delta/node_modules/m", .target = "packages/m" },
         .{ .path = "node_modules/self", .target = "" },
         .{ .path = "node_modules/delta/node_modules/here", .target = "node_modules/delta/node_modules" },

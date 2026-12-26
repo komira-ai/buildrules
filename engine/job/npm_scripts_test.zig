@@ -448,13 +448,17 @@ const Sweep = struct {
     want: ?std.meta.Tag(executor.Outcome) = .ran,
     err: ?anyerror = null,
     prime: bool = false,
+    /// Where node is, below the root.
+    node_at: []const u8 = node_path,
 
     fn actOf(c: Sweep, a: Allocator, s: graph.ObjectStore) !executor.Action {
         const pj = try std.fmt.allocPrint(a, "{{\"name\":\"a\",\"version\":\"1.0.0\",\"scripts\":{s}}}", .{c.scripts});
         const cli: []const kit.TarEntry = &.{.{ .path = "package/cli.js", .data = "x" }};
+        var node = try nodeInput(a, s);
+        node.path = c.node_at;
         return scriptsAction(a, try treeInput(a, s, &.{.{ .path = "package/package.json", .data = pj }}, &.{
             .{ .path = "node_modules/tool", .name = "tool", .bin = &.{.{ .key = "tool", .value = "cli.js" }}, .extra = cli },
-        }), try nodeInput(a, s));
+        }), node);
     }
 
     pub fn setup(c: Sweep, a: Allocator, s: graph.ObjectStore) !void {
@@ -488,6 +492,9 @@ const sweeps = [_]Sweep{
     .{ .scripts = "{\"install\": \"node a.js\"}", .plan = &.{.{ .write = .{ "1", "a" } }}, .prime = true, .want = .hit },
     .{ .scripts = "{\"install\": \"node a.js\", \"postinstall\": \"node b.js\"}", .plan = &.{ .{ .write = .{ "1", "a" } }, .{ .fail = "no\n" } }, .want = .failed },
     .{ .scripts = "{\"install\": \"\"}" },
+    // A command with more assignments than the environment has room for, and a node whose PATH outgrows its first allocation.
+    .{ .scripts = "{\"install\": \"A=1 B=2 C=3 D=4 E=5 F=6 G=7 H=8 node a.js\"}", .plan = &.{.{ .write = .{ "1", "a" } }} },
+    .{ .scripts = "{\"install\": \"node a.js\"}", .plan = &.{.{ .write = .{ "1", "a" } }}, .node_at = "tools/node-with-a-longer-path-name" },
     .{ .scripts = "{\"install\": \"node-gyp rebuild\"}", .err = error.NpmRefused },
     .{ .scripts = "{\"install\": \"a|b\"}", .err = error.NpmRefused },
     .{ .scripts = "{\"install\": \"make\"}", .err = error.NpmRefused },
