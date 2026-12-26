@@ -35,6 +35,36 @@ test "source missing refused" {
     , "Error coercing \"missing.c\": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.");
 }
 
+test "in a package whose missing sources are kept, a source the tree holds nothing at is the value it is where the tree holds it" {
+    try kit.expectRuns(
+        \\s = attrs.source()
+        \\assert_eq(partial(s, "a.c"), canonical(s, "a.c"))
+        \\assert_eq(partial(s, "gone/x.c"), 'source("root", "foo", "gone/x.c")')
+        \\assert_eq(partial(attrs.list(s), ["a.c", "gone.c"]), '[source("root", "foo", "a.c"), source("root", "foo", "gone.c")]')
+    );
+    // What is there and is no source of the package is refused all the same.
+    try kit.expectError(
+        \\partial(attrs.source(), "sub/s.c")
+    , "Error coercing \"sub/s.c\": Coercing `sub/s.c` as a source: Source file `sub/s.c` does not exist as a member of package `root//foo`.");
+    try kit.expectError(
+        \\partial(attrs.source(), "dir")
+    , "Error coercing \"dir\": Coercing `dir` as a source: Expected file, but got a directory for path `dir` in package `root//foo`.");
+}
+
+test "in a package whose missing sources are kept, one_of takes an alternative that needs none first" {
+    try kit.expectRuns(
+        \\either = attrs.one_of(attrs.source(), attrs.string())
+        \\assert_eq(partial(either, "a word"), canonical(either, "a word"))
+        \\assert_eq(partial(either, "a.c"), canonical(either, "a.c"))
+        \\only = attrs.one_of(attrs.source(), attrs.int())
+        \\assert_eq(partial(only, "gone.c"), 'one_of(0, source("root", "foo", "gone.c"))')
+        \\assert_eq(partial(attrs.one_of(attrs.int(), only), "gone.c"), 'one_of(1, one_of(0, source("root", "foo", "gone.c")))')
+    );
+    try kit.expectError(
+        \\partial(attrs.one_of(attrs.int(), attrs.bool()), "x")
+    , "Error coercing \"x\": one_of fails, the errors against each alternative in turn were:\nExpected `int`, but got `string (repr: \"x\")`\nExpected `bool`, but got `string (repr: \"x\")`");
+}
+
 test "exec_dep and dep differ in the node (flag kept)" {
     try kit.expectRuns(
         \\assert_eq(repr(attrs.exec_dep()), repr(attrs.dep()))

@@ -202,9 +202,21 @@ const KeyOrder = struct {
     }
 };
 
+/// `firstOf`. In a package whose missing sources are kept (deps.zig, `Package.missing_sources`), an alternative that takes `v` without
+/// one comes first, so a string no source was ever at is still the string it is in the whole tree.
+fn oneOf(ctx: *Ctx, alternatives: []const *const AttrType, v: Value) Error!NodeValue {
+    const package = if (ctx.labels) |l| l.package else null;
+    if (package) |p| if (p.missing_sources) {
+        p.missing_sources = false;
+        defer p.missing_sources = true;
+        if (firstOf(ctx, alternatives, v)) |held| return held else |e| if (e != error.Coerce) return e;
+    };
+    return firstOf(ctx, alternatives, v);
+}
+
 /// The first alternative that takes `v`, with its index. None: `Used one_of with an empty list.`; one: that alternative's refusal as it
 /// is; more: one message holding each alternative's refusal, in its alternate text, one to a line.
-fn oneOf(ctx: *Ctx, alternatives: []const *const AttrType, v: Value) Error!NodeValue {
+fn firstOf(ctx: *Ctx, alternatives: []const *const AttrType, v: Value) Error!NodeValue {
     if (alternatives.len == 0) return ctx.fail("Used one_of with an empty list.", &.{});
     var refusals: Writer.Allocating = .init(ctx.arena);
     for (alternatives, 0..) |alternative, i| {

@@ -7,7 +7,8 @@ replaced by its members, as it names them (a sub-target stays one), until none i
 group builds its members' default outputs and nothing of its own, so the shards together build what the set builds.
 
 The rows follow the longest actions of the whole set, as the logs of its runs show them: the evaluator's tests and their coverage
-(starlark/), the engine's tests and the runs of Buck2's test data on the engine (engine/, tools/buck2_cases), the graph store's tests and
+(starlark/), the engine's tests, the farm runner's library over them and the runs of Buck2's test data on the engine (engine/, farmrunner/,
+tools/buck2_cases), the graph store's tests and
 coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
 tools' tests and coverage (the directories of tools/ that do not run the command line). The command line is built on the graph store and the
 engine, and each module's importers wait for its tests, so a row that builds the command line (the last row: the crates syncs and the docs run
@@ -19,7 +20,7 @@ is in exactly one shard.
 
 SHARDS = [
     ("starlark", ["starlark"]),
-    ("engine", ["engine", "tools/buck2_cases"]),
+    ("engine", ["engine", "farmrunner", "tools/buck2_cases"]),
     ("graphstore", ["graphstore"]),
     ("cli", ["cli"]),
     ("rules", ["rules"]),

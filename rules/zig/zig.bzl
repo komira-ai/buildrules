@@ -588,7 +588,7 @@ def _zig_shared_library_impl(ctx):
             _cpu_flags(ctx),
             "-fstrip",
             name_flag,
-            ctx.attrs.src,
+            _zig_root(ctx),
             cmd_args(out.as_output(), format = "-femit-bin={}"),
             hidden = ctx.attrs.imports + passed,
         ),
@@ -598,11 +598,14 @@ def _zig_shared_library_impl(ctx):
 
 # A shared library of a Zig source and the files it imports by a relative name: the functions `src` exports (`export fn`) are its symbols. It
 # links libc (for the allocator and threads of a library loaded into a C program), is stripped, and is named `soname` (the file, and the ELF
-# soname or the Mach-O install name `@rpath/<soname>`). Built behind `unit_tests`, like `zig_exe`. The tests of the library's C interface
-# that load it are not among them (they need it built); they are targets of their own.
+# soname or the Mach-O install name `@rpath/<soname>`). `deps` are the `zig_module` targets it imports by
+# name. Built behind `unit_tests`, like `zig_exe`. The tests of the library's C interface that load it are not among them (they need it
+# built); they are targets of their own.
 zig_shared_library_rule = rule(
     impl = _zig_shared_library_impl,
     attrs = {
+        # `zig_module` targets `src` imports by name.
+        "deps": attrs.list(attrs.dep(providers = [ZigModuleInfo]), default = []),
         "imports": attrs.list(attrs.source(), default = []),
         "optimize": attrs.string(default = "ReleaseSafe"),
         "soname": attrs.string(),
