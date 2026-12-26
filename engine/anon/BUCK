@@ -34,6 +34,7 @@ engine_module(
     test_srcs = [
         "anon_target_test.zig",
         "attr_test.zig",
+        "cargo_coverage_step_test.zig",
         "cargo_kit_test.zig",
         "cargo_package_lint_test.zig",
         "cargo_package_test.zig",

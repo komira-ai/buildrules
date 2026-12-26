@@ -45,6 +45,7 @@ const verbAt = cargo_kit.verbAt;
 const work = cargo_kit.work;
 
 test {
+    _ = @import("cargo_coverage_examples_test.zig");
     _ = @import("cargo_lint_examples_test.zig");
 }
 
@@ -119,7 +120,8 @@ const table_form_bzl =
     \\    d = UNITS[did]
     \\    return ("//third_party/buildrules:" if d["source"] != "path" else "//" + d["path"] + ":") + unit_name(did)
     \\
-    \\def table_form(extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}):
+    \\# `coverage_branches`, which only the coverage twins read (cargo_coverage_examples_test.zig), is taken so each member's table arguments can be given.
+    \\def table_form(extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True):
     \\    here = native.package_name()
     \\    name = [n for n, row in PACKAGES.items() if row["path"] == here][0]
     \\    row = PACKAGES[name]
@@ -176,7 +178,7 @@ pub const crates: Example = .{
         .{ .path = "crates/linkuser" },
         .{ .path = "crates/macros" },
         .{ .path = "crates/pgdemo" },
-        .{ .path = "crates/protos", .args = "extra_srcs = [\"//shared:proto\"]", .table_args = "", .extra_inputs = &.{"shared/proto"} },
+        .{ .path = "crates/protos", .args = "extra_srcs = [\"//shared:proto\"], coverage_branches = False", .table_args = "coverage_branches = False", .extra_inputs = &.{"shared/proto"} },
         .{ .path = "crates/selfdev" },
         .{
             .path = "crates/stamped",

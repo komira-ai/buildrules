@@ -466,4 +466,18 @@ zig_coverage(
     ]],
 )
 
+# zig_cover.bzl and checks.bzl, which it loads, read by the tests of engine/anon that build the derived form of cargo_package, whose
+# `:coverage_floor` is zig_cover.bzl's (engine/anon/cargo_coverage_step_test.zig and engine/anon/examples).
+export_file(
+    name = "checks.bzl",
+    src = "checks.bzl",
+    visibility = ["//engine/anon/..."],
+)
+
+export_file(
+    name = "zig_cover.bzl",
+    src = "zig_cover.bzl",
+    visibility = ["//engine/anon/..."],
+)
+
 scrub_files()

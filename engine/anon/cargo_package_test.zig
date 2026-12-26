@@ -59,8 +59,8 @@ const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\":
 
 const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
 
-/// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units` and
-/// the arguments of `b`'s line.
+/// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units`, the
+/// arguments of each member's line and the files `a` has besides its sources.
 pub const Small = struct {
     schema: []const u8 = "1",
     rustc: []const u8 = "1.95.0",
@@ -69,8 +69,15 @@ pub const Small = struct {
     postgres: []const u8 = "",
     members: []const u8 = "[\"crates/a\", \"crates/b\"]",
     form: []const u8 = "dynamic",
+    a_args: []const u8 = "",
     b_args: []const u8 = "extra_srcs = [\"data/b.txt\"]",
+    a_files: []const [2][]const u8 = &.{},
 };
+
+/// The build file of a member of the small workspace whose line has the arguments `args`.
+fn smallMember(a: Allocator, args: []const u8) ![]const u8 {
+    return std.mem.replaceOwned(u8, a, small_member, "{args}", if (args.len == 0) "" else try std.fmt.allocPrint(a, ", {s}", .{args}));
+}
 
 /// A member's build file of the small workspace: `small_member` of testing.bzl (a build file has no `if`), which declares the derived
 /// form when `cargo_units` says so, else a target `:lib` that says `table`.
@@ -104,12 +111,12 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
             \\cargo_members(name = "cargo_members", ws = "", members = {s})
             \\
         , .{s.members}) },
-        .{ "crates/a/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", "") },
+        .{ "crates/a/RULES", try smallMember(a, s.a_args) },
         .{ "crates/a/BUCK", "" },
         .{ "crates/a/Cargo.toml", "" },
         .{ "crates/a/src/lib.rs", "" },
         .{ "crates/a/tests/a.rs", "" },
-        .{ "crates/b/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", try std.fmt.allocPrint(a, ", {s}", .{s.b_args})) },
+        .{ "crates/b/RULES", try smallMember(a, s.b_args) },
         .{ "crates/b/BUCK", "" },
         .{ "crates/b/Cargo.toml", "" },
         .{ "crates/b/src/lib.rs", "" },
@@ -117,6 +124,7 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
         .{ "crates/b/data/b.txt", "" },
         .{ "crates/b/target/debug/stale.rlib", "" },
     });
+    try files.appendSlice(a, s.a_files);
 }
 
 /// The compile and run actions of the step of `label` in the small workspace of `s`, or the step's failure, `error: <message>`.

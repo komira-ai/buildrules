@@ -51,7 +51,8 @@ const table_checks_bzl =
     \\    d = UNITS[did]
     \\    return ("//third_party/buildrules:" if d["source"] != "path" else "//" + d["path"] + ":") + unit_name(did)
     \\
-    \\def table_checks(extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}):
+    \\# `coverage_branches`, an argument of the line no check reads, is taken so each member's table arguments can be given.
+    \\def table_checks(extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True):
     \\    if WORKSPACE["clippy_conf"]:
     \\        fail("table_checks: a workspace with a clippy.toml is not an example's")
     \\    here = native.package_name()

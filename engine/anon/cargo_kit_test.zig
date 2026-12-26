@@ -11,9 +11,10 @@ pub const kit = @import("kit_test.zig");
 const record = actions.record;
 const t = std.testing;
 
-/// The repository's RULES.toml: the cells the rules name, and the keys they read. `{form}` is the value of `cargo_units`.
+/// The repository's RULES.toml: the cells the rules name, and the keys they read. `{form}` is the value of `cargo_units`. A target that
+/// states `exec_compatible_with = LINUX_X86_64` (rules/core/platform.bzl), as `:coverage_floor` does, runs on `exec_linux`.
 const rules_toml_src =
-    \\execution_platforms = ["exec"]
+    \\execution_platforms = ["exec", "exec_linux"]
     \\globals = "testing/prelude.bzl"
     \\
     \\[cells]
@@ -23,11 +24,15 @@ const rules_toml_src =
     \\
     \\[platforms]
     \\exec = "root//cfg:exec"
+    \\exec_linux = "buildrules//platforms:linux_x86_64"
     \\linux = "root//cfg:linux"
     \\
     \\[config]
     \\unit_nonce = { type = "string", default = "", doc = "rules/rust/cargo_unit.bzl's nonce." }
     \\cargo_units = { type = "string", default = "{form}", doc = "The form of cargo_package." }
+    \\local_host = { type = "string", default = "", doc = "rules/core/platform.bzl's `[buildrules_re] local_host`." }
+    \\mode = { type = "string", default = "remote", doc = "rules/core/platform.bzl's `[buildrules_re] mode`." }
+    \\rerun = { type = "string", default = "", doc = "rules/core/rerun.bzl's `[buildrules] rerun`." }
     \\
 ;
 
@@ -101,7 +106,8 @@ const testing_bzl =
 ;
 
 /// The packages of the labels the rules name by default: the constraints of the Rust release and the ISA level a `select` of
-/// rules/rust/select.bzl and rules/isa.bzl reads, each pinned release's toolchain, and the tools.
+/// rules/rust/select.bzl and rules/isa.bzl reads, and those of `LINUX_X86_64` with the execution platform that has them; each pinned
+/// release's toolchain and the llvm-tools of each release that pins them; and the tools.
 const support = [_][2][]const u8{
     .{ "testing/RULES", "" },
     .{ "buildrules/platforms/RULES",
@@ -114,15 +120,21 @@ const support = [_][2][]const u8{
     \\[constraint_value(name = "rust_is_" + vname(v), constraint_setting = ":rust_version", visibility = ["PUBLIC"]) for v in RUST_VERSIONS]
     \\
     \\[constraint_value(name = "isa_is_" + l["id"], constraint_setting = ":isa_level", visibility = ["PUBLIC"]) for l in ISA_LEVELS.values()]
+    \\constraint_setting(name = "os")
+    \\constraint_value(name = "linux", constraint_setting = ":os", visibility = ["PUBLIC"])
+    \\constraint_setting(name = "cpu")
+    \\constraint_value(name = "x86_64", constraint_setting = ":cpu", visibility = ["PUBLIC"])
+    \\platform(name = "linux_x86_64", constraint_values = [":linux", ":x86_64"], visibility = ["PUBLIC"])
     \\
     },
     .{ "toolchains_cell/RULES",
     \\load("@buildrules//rules/rust:pins.bzl", "RUST_VERSIONS", "vname")
-    \\load("@root//:testing.bzl", "tc")
+    \\load("@root//:testing.bzl", "tc", "tool")
     \\
     \\tc(name = "rust", visibility = ["PUBLIC"])
     \\
     \\[tc(name = "rust_" + vname(v), visibility = ["PUBLIC"]) for v in RUST_VERSIONS]
+    \\[tool(name = "llvm_tools_" + vname(v), visibility = ["PUBLIC"]) for v in RUST_VERSIONS if "llvm_tools" in RUST_VERSIONS[v]]
     \\
     },
     .{ "buildrules/rules/rust/RULES",
@@ -130,9 +142,14 @@ const support = [_][2][]const u8{
     \\
     \\tool(name = "crate_patch", visibility = ["PUBLIC"])
     \\exec_isa(name = "exec_isa", visibility = ["PUBLIC"])
+    \\tool(name = "rust_cov", visibility = ["PUBLIC"])
     \\tool(name = "rust_tests", visibility = ["PUBLIC"])
     \\tool(name = "rustc_diag", visibility = ["PUBLIC"])
     \\
+    },
+    .{ "buildrules/rules/coverage/RULES",
+    \\load("@root//:testing.bzl", "tool")
+    \\tool(name = "cov_floor", visibility = ["PUBLIC"])
     },
     .{ "buildrules/rules/check/RULES",
     \\load("@root//:testing.bzl", "tool")
@@ -159,9 +176,17 @@ const support = [_][2][]const u8{
 
 /// The rules and what they load, at their paths below the data directory and in the cell `buildrules`.
 const staged = [_][]const u8{
+    "buildrules/rules/core/hang_limit.bzl",
+    "buildrules/rules/core/platform.bzl",
+    "buildrules/rules/core/rerun.bzl",
+    "buildrules/rules/core/test_runtime.bzl",
+    "buildrules/rules/core/unpack.bzl",
+    "buildrules/rules/coverage/checks.bzl",
+    "buildrules/rules/coverage/zig_cover.bzl",
     "buildrules/rules/graph/graph.bzl",
     "buildrules/rules/isa.bzl",
     "buildrules/rules/rust/cargo_unit.bzl",
+    "buildrules/rules/rust/coverage.bzl",
     "buildrules/rules/rust/derived.bzl",
     "buildrules/rules/rust/fmt.bzl",
     "buildrules/rules/rust/pins.bzl",
@@ -170,6 +195,8 @@ const staged = [_][]const u8{
     "buildrules/rules/rust/select.bzl",
     "buildrules/rules/rust/test_run.bzl",
     "buildrules/rules/rust/unit_attrs.bzl",
+    "buildrules/rules/zig/checks.bzl",
+    "buildrules/rules/zig/zig.bzl",
 };
 
 pub fn work(a: Allocator) ![]const u8 {
@@ -359,6 +386,35 @@ pub fn argvOf(a: Allocator, r: record.Record) ![]const []const u8 {
     try argv.appendSlice(a, r.payload.run.exe);
     try argv.appendSlice(a, r.payload.run.arguments);
     return argv.items;
+}
+
+/// The command line of a run action, its program first, each word `plain`.
+pub fn plainArgvOf(a: Allocator, r: record.Record) ![]const []const u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    for (try argvOf(a, r)) |s| try argv.append(a, try plain(a, s));
+    return argv.items;
+}
+
+/// The one action of `category` among `records`.
+pub fn only(records: []const record.Record, category: []const u8) !record.Record {
+    var found: ?record.Record = null;
+    for (records) |r| if (std.mem.eql(u8, r.category, category)) {
+        if (found != null) return error.TestExpectedOneAction;
+        found = r;
+    };
+    return found orelse error.TestExpectedAnAction;
+}
+
+/// Expects the command line `got` to be `want`, word by word, naming the first word that differs.
+pub fn expectArgv(want: []const []const u8, got: []const []const u8) !void {
+    for (0..@max(want.len, got.len)) |i| {
+        const w = if (i < want.len) want[i] else "(none)";
+        const g = if (i < got.len) got[i] else "(none)";
+        if (!std.mem.eql(u8, w, g)) {
+            std.debug.print("word {d}: want `{s}`, got `{s}`\nall: {any}\n", .{ i, w, g, got });
+            return error.TestExpectedEqual;
+        }
+    }
 }
 
 /// How one test binary is started, one fact a line, each path `plain`: what it runs under (the Postgres fixture, or nothing), the
