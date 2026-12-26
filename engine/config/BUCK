@@ -38,6 +38,7 @@ engine_module(
         "providers_test.zig",
         "resolve_test.zig",
         "rules_test.zig",
+        "transition_adoption_test.zig",
         "transition_test.zig",
     ],
     data = {

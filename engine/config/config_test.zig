@@ -19,5 +19,6 @@ test {
     _ = @import("providers_test.zig");
     _ = @import("resolve_test.zig");
     _ = @import("rules_test.zig");
+    _ = @import("transition_adoption_test.zig");
     _ = @import("transition_test.zig");
 }

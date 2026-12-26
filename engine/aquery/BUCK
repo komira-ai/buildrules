@@ -51,6 +51,7 @@ engine_module(
         "project.zig",
     ],
     test_srcs = [
+        "kit_test.zig",
         "listing_test.zig",
         "project_test.zig",
         "upstream_test.zig",
