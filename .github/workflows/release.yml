@@ -414,7 +414,7 @@ jobs:
           if-no-files-found: error
 
   # Read-only. It builds the three binaries again, from the commit, on a runner of its own, and requires the same tarballs, the same two .debs and the same docs files; it runs the
-  # linux-x86_64 binary it built, which is the file the tarball ships, and requires the release version. Like `build-cli` it compiles and runs no unit test, and
+  # linux-x86_64 binary it built, which is the file the tarball ships, and requires the release version. Like `build-cli` it waits for no unit test of the programs, and
   # it reads no cache: a second build that took the first one's outputs would prove nothing. It runs the buck2 that `tool` handed on, as the literal
   # `./buck2`.
   verify:

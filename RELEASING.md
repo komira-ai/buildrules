@@ -317,7 +317,9 @@ attribute (no default), and `ci/negative` holds a faulty copy of a program with 
 A `zig_exe` compiles its program to one file and is a copy of that file, made by an action that has the `.passed` output of every test the program waits for as an input: its own `unit_tests`, and those of each
 module it imports, at any depth. So the executable exists only if they all passed. `<name>[ungated]` names the file the compile wrote, and `//cli:release_binaries[ungated]` is the directory of those files.
 
-`build-cli` and `verify` build `//cli:release_binaries[ungated]`: the compiles, and none of the programs' tests. Every one of those tests has run, or runs, in a job the release waits for:
+`build-cli` and `verify` build `//cli:release_binaries[ungated]`: the compiles, which wait for none of the programs' tests. A few tests still run beside them: those of the pinned tools the build runs, and each `zig_test`
+in the target's graph that itself runs a tool (`exec_tools`, `env_tools`), because Buck2 runs such a test as a validation of every build whose graph holds it, sub-target or not. None is a test of the engine or of the
+command line. Every test the two jobs leave out has run, or runs, in a job the release waits for:
 
 - `gate` builds `//ci:all`, and so `//cli:release_binaries`, whole for a push to `main`, at the same commit in the same run, before the `plan` that `build-cli` waits for. That is every test of the
   engine, of the graph store, of the docs tools and of the command line, the last with the unstamped version;
@@ -328,7 +330,7 @@ run one after another, however many cores there are.
 
 Both jobs still compile on a runner of their own, in local mode (`ci/release_check.zig` holds them to it), with no farm and no cache of its results: the attestation says that this workflow made the files from this
 commit, and `verify` is a second build only if it takes nothing from the first. Three checks hold the two forms together: `//cli:header_unit` requires the same paths and bytes of `//cli:release_binaries` and
-its `[ungated]`; `ci/release_ungated.bzl` requires that the first reaches the programs' tests and the second none; and two rows of `ci/negative.bzl` require that a `zig_exe` whose own test, or a module's,
+its `[ungated]`; `ci/release_ungated.bzl` requires that the files of the first wait for the programs' tests and those of the second for none (it reads the actions behind the files, so not the validations); and two rows of `ci/negative.bzl` require that a `zig_exe` whose own test, or a module's,
 fails does not build.
 
 ## What is released

@@ -1,6 +1,8 @@
 """What the build of the released binaries runs (RELEASING.md, "The tests of the released binaries"), read off the action graph: `//cli:release_binaries[ungated]`, which the
 jobs `build-cli` and `verify` of the release build, reaches no test of the programs it holds, and `//cli:release_binaries`, which //ci:all builds, reaches them.
 
+It reads the actions behind the files. A `zig_test` that runs a tool is also a validation, which Buck2 runs for every build whose graph holds it; those are not in this list.
+
 The tests that remain are those of the pinned tools a build runs: every test `[ungated]` reaches is one the browser modules of the docs tools (`DOCS_BROWSER`), the one
 part of the directory that is not a `zig_exe`, reach too. `//cli:header_unit` holds the two directories to the same bytes, and the rows of FAULTY
 (ci/negative.bzl) hold that a `zig_exe` does not exist when a test it waits for fails.
