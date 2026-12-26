@@ -11,6 +11,7 @@ _DEPS = [
     "//engine/cquery:cquery",
     "//engine/job:job",
     "//engine/labels:labels",
+    "//engine/query:query",
     "//engine/rules_toml:rules_toml",
     "//engine/runner:runner",
     "//engine/store:store",
@@ -21,6 +22,7 @@ _DEPS = [
 
 _SRCS = [
     "capi.zig",
+    "plan.zig",
     "run.zig",
 ]
 
@@ -55,7 +57,10 @@ zig_coverage(
     zig_shared_library(
         name = name,
         src = "capi.zig",
-        imports = ["run.zig"],
+        imports = [
+            "plan.zig",
+            "run.zig",
+        ],
         deps = _DEPS,
         exec_compatible_with = LINUX_X86_64,
         soname = soname,
@@ -96,6 +101,7 @@ zig_test(
         "c_kit.zig",
         "capi.zig",
         "farmrunner.h",
+        "plan.zig",
         "plan_kit.zig",
         "run.zig",
         "testdata/plans.c",
