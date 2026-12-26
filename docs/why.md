@@ -313,7 +313,8 @@ fails if the file, `beta/mojo/STEPS` and `RELEASING.md` disagree.
 
 Zig is the toolchain for everything native. The `zig_exe`, `zig_test` and `zig_module` rules
 compile Zig code with a pinned Zig (0.12.0 by default, 0.15.2 available). A `zig_exe` can name
-`unit_tests = [...]` so the executable is not built unless its unit tests pass: the weld.
+`unit_tests = [...]` so the executable does not exist unless its unit tests pass: the weld. It is a
+copy of the compiled file, made by an action that reads every test's marker.
 
 C and C++ use the prelude's `cxx_library` and `cxx_binary` with a toolchain that
 `cxx_toolchains()` declares. The compiler, assembler and archiver are `zig cc`, `zig c++` and

@@ -20,6 +20,7 @@ load(":docs_site.bzl", "docs_site_problems")
 load(":isa_default.bzl", "isa_default_problems")
 load(":mojo_target_cpu.bzl", "target_cpu_problems")
 load(":mojo_versions.bzl", "versions_problems")
+load(":release_ungated.bzl", "release_ungated_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
 load("//examples/mojo/member_native:buildrules.mojo.lock.bzl", MEMBER_NATIVE_GRAPH = "GRAPH")
 load("//examples/mojo/member_native/cshim:buildrules.mojo.lock.bzl", CSHIM_GRAPH = "GRAPH")
@@ -133,6 +134,7 @@ def negative_problems(ctx, part = "all"):
     problems += setting_problems(ctx)
     problems += target_cpu_problems(ctx)
     problems += isa_default_problems(ctx)
+    problems += release_ungated_problems(ctx)
     return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx, part) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx) + docs_site_problems(ctx)
 
 # Coverage fixtures that fail when their actions run, not at analysis (so CASES cannot hold them): built here, each must FAIL and say why. The partner
@@ -513,6 +515,10 @@ FAULTY = [
     # A VM black-box test (rules/blackbox) whose guest image's reference names another digest than its manifest's: its `check digest` is red.
     ("//ci/faulty:blackbox_vm_test_of_another_manifest", "//rules/blackbox/tests:toy_vm", "is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; expected d53174c1b791ed2908b6f9b8c506a1020af2b9eb3a97c24c5507c865fedd67b9"),
     ("//ci/faulty:host_run_of_a_failing_test", "//ci/faulty:host_run_of_a_passing_test", "FailsByDesign"),
+    # A `zig_exe` is a copy, made behind its tests, of the file `[ungated]` names (rules/zig/zig.bzl): red when a test of its own, or of a module it imports, fails. The
+    # control is the same target's `[ungated]`, which waits for neither.
+    ("//ci/faulty:zig_exe_behind_a_failing_test", "//ci/faulty:zig_exe_behind_a_failing_test[ungated]", "FailsByDesign"),
+    ("//ci/faulty:zig_exe_importing_a_module_with_a_failing_test", "//ci/faulty:zig_exe_importing_a_module_with_a_failing_test[ungated]", "FailsByDesign"),
     ("//ci/faulty:pgdemo_row_without_postgres", "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", "PGDEMO_URL names no Postgres server"),
     ("//ci/faulty:lib_behind_a_failing_test", "//examples/hello:hello_lib", "this test fails by design"),
     ("//ci/faulty:mojo_test_that_fails", None, "check marker: TEST FAILED: "),
