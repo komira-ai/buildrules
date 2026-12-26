@@ -205,10 +205,16 @@ test "npm: a tarball, and a package's directory, that no action is bound to yet 
     , unbound);
 }
 
-test "npm: an output declared with no kind is the action's directory, and a source artifact is refused as its output" {
+test "npm: an output declared with no kind is the action's directory, and a source artifact, or an output another action already makes, is refused as its output" {
     try kit.expectBody(
         \\    ctx.actions.npm_unpack(ctx.actions.declare_output("d"), test_artifact("a"), name = "a", version = "1")
     , "ok" ++
         "\nnpm_unpack d [src root//a] -> [{t}/d file_or_directory]: a@1");
     try kit.expectBodyRefused("    ctx.actions.npm_tree(test_artifact(\"a\"), {})\n", "attempted to use source artifact <source artifact a> as the output of an action. Source artifacts may not be outputs.");
+    try kit.expectBodyRefused("    ctx.actions.npm_scripts(test_artifact(\"a\"), test_artifact(\"t\"), test_artifact(\"n\"), path = \"node_modules/a\", name = \"a\", version = \"1\")\n", "attempted to use source artifact <source artifact a> as the output of an action. Source artifacts may not be outputs.");
+    try kit.expectBodyRefused(
+        \\    o = ctx.actions.declare_output("o")
+        \\    ctx.actions.write(o, "1")
+        \\    ctx.actions.npm_scripts(o.as_output(), test_artifact("t"), test_artifact("n"), path = "node_modules/a", name = "a", version = "1")
+    , "Attempted to bind an artifact which was already bound\n  Artifact: `(root//:t ({L}))/o`, action: (target: `root//:t ({L})`, id: `0`)");
 }

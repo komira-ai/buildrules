@@ -309,7 +309,7 @@ test "npm_scripts: a package.json with no install script to run (npm marks hasIn
     try t.expectEqual(@as(usize, 0), box.seen.items.len);
 }
 
-test "npm_scripts: a tree or node that is not a directory, a path the tree has no package at, a package with no package.json, and not two inputs, are refused before anything runs (defect: scripts run over the wrong inputs)" {
+test "npm_scripts: a tree or node that is not a directory, a path the tree has no package at, a package with no package.json, and not two inputs or not one output, are refused before anything runs (defect: scripts run over the wrong inputs)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -344,6 +344,29 @@ test "npm_scripts: a tree or node that is not a directory, a path the tree has n
     var short = try scriptsAction(a, tree, node);
     short.inputs = short.inputs[0..1];
     try t.expectError(error.InputsMismatch, exec(a, m.store(), &box, short, &failure));
+    // A record of two outputs: an npm_scripts gives one, the package's directory.
+    var two = try scriptsAction(a, tree, node);
+    two.record.outputs = &.{ kit.out("out/s", .directory), kit.out("out/t", .directory) };
+    try t.expectError(error.OutputsMismatch, exec(a, m.store(), &box, two, &failure));
+    try t.expectEqual(@as(usize, 0), box.seen.items.len);
+}
+
+test "npm_scripts: with node in a directory above the tree, PATH and LD_LIBRARY_PATH climb to it from the package's directory, and node is run by its path (defect: a directory above the package named below it)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var tree = try treeInput(a, m.store(), &.{manifest("{\"install\": \"node i.js\"}")}, &.{});
+    tree.path = "n/bin/tree";
+    var node = try nodeInput(a, m.store());
+    node.path = "n";
+    var box: Box = .{ .a = a, .s = m.store(), .plan = &.{.{ .write = .{ "built.txt", "" } }} };
+    var failure: executor.Failure = .{};
+    try t.expect(try exec(a, m.store(), &box, try scriptsAction(a, tree, node), &failure) == .ran);
+    const req = box.seen.items[0];
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "n/bin/node", "i.js" }), req.argv);
+    try t.expectEqualStrings("n/bin/tree/node_modules/a", req.cwd);
+    try t.expectEqualStrings("PATH=../../..:node_modules/.bin:../.bin\nLD_LIBRARY_PATH=../../../../lib\nTZ=UTC\n", try envText(a, req.env));
 }
 
 test "npm_scripts: a run that leaves a file, or nothing, where the package's directory was is refused at the package's path (defect: a file stored as a package)" {

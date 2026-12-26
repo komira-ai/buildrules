@@ -131,6 +131,8 @@ test "script: an allocation that fails while a script or a package.json is read 
         fn run(a: std.mem.Allocator) !void {
             _ = try script.parse(a, "A=1 node 'x y' \"z\\\"\" a\\ b && tsc -p .");
             _ = try script.parse(a, "a && npm x");
+            // Words whose first byte is an escape: a quote escaped in double quotes, a backslash kept there, a backslash outside quotes.
+            _ = try script.parse(a, "\"\\\"x\" \"\\n\" \\ x");
             _ = try script.message(a, "a | b", .{ .at = 2, .why = "a pipe or `||`" });
             _ = try script.lifecycle(a, "{\"scripts\": {\"install\": \"node i.js\", \"postinstall\": \"node p.js\"}}", &script.install_events);
             _ = try script.lifecycle(a, "{\"scripts\": {\"install\": 1}}", &script.install_events);
