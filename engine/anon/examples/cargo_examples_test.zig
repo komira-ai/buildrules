@@ -23,7 +23,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const actions = @import("actions");
-const analysis = @import("analysis");
 const config = @import("config");
 const cargo_kit = @import("cargo_kit");
 const kit = cargo_kit.kit;
@@ -35,14 +34,19 @@ const common = cargo_kit.common;
 const compilesOf = cargo_kit.compilesOf;
 const derived = cargo_kit.derived;
 const derivedCommand = cargo_kit.derivedCommand;
-const inputPath = cargo_kit.inputPath;
+const entriesOf = cargo_kit.entriesOf;
 const inputsOf = cargo_kit.inputsOf;
 const lessStr = cargo_kit.lessStr;
 const plain = cargo_kit.plain;
 const rulesToml = cargo_kit.rulesToml;
+const sortedKeys = cargo_kit.sortedKeys;
 const startText = cargo_kit.startText;
 const verbAt = cargo_kit.verbAt;
 const work = cargo_kit.work;
+
+test {
+    _ = @import("cargo_lint_examples_test.zig");
+}
 
 /// units.json of an example workspace, written from its table and the `crate_src` calls of its glue (`GLUE`, `glueSources`) as
 /// `buildrules cargo units` writes it (cli/src/cargo_units.zig): a registry crate's source by `<crate>-<version>`, a git commit's by
@@ -150,7 +154,7 @@ const table_form_bzl =
 /// names a target (engine/analysis/context.zig), so the table form's units, whose `extra_srcs` is one, are declared without the entries
 /// of `extra_srcs` that name a target. `extra_inputs` are the paths of those sources: each compile and run of the member's own units in
 /// the derived form has each as one more input than the table form's, and nothing else differs.
-const Member = struct {
+pub const Member = struct {
     path: []const u8,
     args: []const u8 = "",
     head: []const u8 = "",
@@ -159,10 +163,11 @@ const Member = struct {
 };
 
 /// An example workspace: its cell, its members as its root BUCK file lists them (`_PATHS`), and the files of the cell outside the members
-/// that a line names (`extra_srcs`), with the build file that exports them.
-const Example = struct { cell: []const u8, members: []const Member, outside: []const []const u8 = &.{}, outside_build: [2][]const u8 = .{ "", "" } };
+/// that a line names (`extra_srcs`) or the root's `:rustfmt_config` reads, with the build file that exports them; and the `src` of that
+/// `:rustfmt_config` (Starlark: the root's config, or None for rustfmt's defaults).
+pub const Example = struct { cell: []const u8, members: []const Member, outside: []const []const u8 = &.{}, outside_build: [2][]const u8 = .{ "", "" }, fmt_config: []const u8 = "None" };
 
-const crates: Example = .{
+pub const crates: Example = .{
     .cell = "crates",
     .members = &.{
         .{ .path = "crates/covdemo" },
@@ -182,11 +187,12 @@ const crates: Example = .{
         },
         .{ .path = "crates/zdemo" },
     },
-    .outside = &.{ "shared/proto", "shared/stamp.rs" },
+    .outside = &.{ "rustfmt.toml", "shared/proto", "shared/stamp.rs" },
     .outside_build = .{ "shared/RULES", "export_file(name = \"stamp.rs\", src = \"stamp.rs\", mode = \"reference\", visibility = [\"PUBLIC\"])\nexport_file(name = \"proto\", src = \"proto\", mode = \"reference\", visibility = [\"PUBLIC\"])\n" },
+    .fmt_config = "\"rustfmt.toml\"",
 };
 
-const gitcrates: Example = .{ .cell = "gitcrates", .members = &.{.{ .path = "crates/gdemo" }} };
+pub const gitcrates: Example = .{ .cell = "gitcrates", .members = &.{.{ .path = "crates/gdemo" }} };
 
 /// The steps of this part, as the derived form names its targets.
 const steps = [_][]const u8{ "bin", "debug", "lib", "release" };
@@ -206,6 +212,15 @@ fn addTree(a: Allocator, into: *std.ArrayList([2][]const u8), dir: []const u8, p
 
 /// The repository of the example `ex` (see the file comment).
 fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
+    return exampleFixtureWith(a, f, ex, .{});
+}
+
+/// What a test adds to the repository of an example: files, and a call each member's build file makes after `table_form`, given the same
+/// arguments, which `load` names (`<file>`, `<symbol>`).
+pub const More = struct { files: []const [2][]const u8 = &.{}, load: [2][]const u8 = .{ "", "" } };
+
+/// The repository of the example `ex` with `more`.
+pub fn exampleFixtureWith(a: Allocator, f: *kit.Fixture, ex: Example, more: More) !void {
     const w = try work(a);
     var files: std.ArrayList([2][]const u8) = .empty;
     try common(a, &files);
@@ -228,33 +243,39 @@ fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
         .{ "units.bzl", units_bzl },
         .{ "table_form.bzl", table_form_bzl },
     });
+    try files.appendSlice(a, more.files);
     var paths: std.ArrayList(u8) = .empty;
     for (ex.members) |m| try paths.print(a, "\"{s}\", ", .{m.path});
     try files.append(a, .{ "RULES", try std.fmt.allocPrint(a,
         \\load("@buildrules//rules/rust:derived.bzl", "cargo_members")
+        \\load("@buildrules//rules/rust:fmt.bzl", "rustfmt_config")
         \\load("//:units.bzl", "table_units")
         \\
         \\table_units(name = "units", visibility = ["PUBLIC"])
         \\cargo_members(name = "cargo_members", ws = "", members = [{s}])
+        \\rustfmt_config(name = "rustfmt_config", src = {s}, visibility = ["PUBLIC"])
         \\
-    , .{paths.items}) });
+    , .{ paths.items, ex.fmt_config }) });
     for (ex.members) |m| {
         const sep = if (m.args.len == 0) "" else ", ";
-        try files.append(a, .{ try std.fmt.allocPrint(a, "{s}/RULES", .{m.path}), try std.fmt.allocPrint(a,
-            \\load("@buildrules//rules/rust:derived.bzl", "cargo_package_derived")
-            \\load("//:table_form.bzl", "table_form")
+        var text: std.ArrayList(u8) = .empty;
+        try text.appendSlice(a, "load(\"@buildrules//rules/rust:derived.bzl\", \"cargo_package_derived\")\nload(\"//:table_form.bzl\", \"table_form\")\n");
+        if (more.load[0].len != 0) try text.print(a, "load(\"{s}\", \"{s}\")\n", .{ more.load[0], more.load[1] });
+        try text.print(a,
             \\{s}
             \\cargo_package_derived(path = ".", third_party = "//third_party/buildrules"{s}{s})
             \\table_form({s})
             \\
-        , .{ m.head, sep, m.args, m.table_args orelse m.args }) });
+        , .{ m.head, sep, m.args, m.table_args orelse m.args });
+        if (more.load[0].len != 0) try text.print(a, "{s}({s})\n", .{ more.load[1], m.table_args orelse m.args });
+        try files.append(a, .{ try std.fmt.allocPrint(a, "{s}/RULES", .{m.path}), text.items });
     }
     try f.initRules(a, try rulesToml(a, "dynamic"), files.items, true);
 }
 
 /// The compile actions of every unit the table form's `:table_<step>` of `pkg` builds: the actions of each target it depends on, at any
 /// depth; and the outputs it gives, `name path` a line, each path `plain`.
-fn tableForm(a: Allocator, f: *kit.Fixture, pkg: []const u8, step: []const u8, into: *std.StringArrayHashMapUnmanaged([]const u8)) ![]const u8 {
+pub fn tableForm(a: Allocator, f: *kit.Fixture, pkg: []const u8, step: []const u8, into: *std.StringArrayHashMapUnmanaged([]const u8)) ![]const u8 {
     const label = try std.fmt.allocPrint(a, "//{s}:table_{s}", .{ pkg, step });
     const d = f.analyse(label) catch |e| {
         std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
@@ -282,28 +303,9 @@ fn outputsText(a: Allocator, json: []const u8) ![]const u8 {
     return out.items;
 }
 
-/// The entries of the directory a derived step fills: `name path` a line, in the order the directory lays them out, each path `plain`.
-fn entriesOf(a: Allocator, d: kit.Fixture.Done, step: []const u8, records: []const record.Record) ![]const u8 {
-    const path = try analysis.out_path.output(a, d.node.label, step);
-    for (records) |r| {
-        if (r.payload != .symlinked_dir or !std.mem.eql(u8, r.outputs[0].path, path)) continue;
-        var out: std.ArrayList(u8) = .empty;
-        for (r.payload.symlinked_dir.entries) |e| try out.print(a, "{s} {s}\n", .{ e.path, try plain(a, inputPath(r.inputs[e.input])) });
-        return out.items;
-    }
-    return error.TestExpectedTheStepsDirectory;
-}
-
-/// The keys of `m`, sorted.
-fn sortedKeys(a: Allocator, m: std.StringArrayHashMapUnmanaged([]const u8)) ![]const []const u8 {
-    const keys = try a.dupe([]const u8, m.keys());
-    std.mem.sort([]const u8, keys, {}, lessStr);
-    return keys;
-}
-
 /// Expects the actions of `got` (the derived form's) to be those of `want` (the table form's), action by action; shows the first that
 /// differs.
-fn expectSameCompiles(a: Allocator, what: []const u8, got: std.StringArrayHashMapUnmanaged([]const u8), want: std.StringArrayHashMapUnmanaged([]const u8)) !void {
+pub fn expectSameCompiles(a: Allocator, what: []const u8, got: std.StringArrayHashMapUnmanaged([]const u8), want: std.StringArrayHashMapUnmanaged([]const u8)) !void {
     const g = try sortedKeys(a, got);
     const w = try sortedKeys(a, want);
     var i: usize = 0;
@@ -329,7 +331,7 @@ const Seen = struct { empty: usize = 0, filled: usize = 0, compiles: usize = 0 }
 /// `into` (the derived form's compiles) with each of `m.extra_inputs` taken out of the inputs of the compiles and runs of `m`'s own units
 /// (`rustc` and `build_script`, identified `<crate>-<version>_<hash>`, the crate the member directory's name); each of those actions
 /// must have each, and no other action any.
-fn withoutExtraInputs(a: Allocator, what: []const u8, m: Member, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
+pub fn withoutExtraInputs(a: Allocator, what: []const u8, m: Member, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
     if (m.extra_inputs.len == 0) return;
     const crate = std.fs.path.basename(m.path);
     var it = into.iterator();
@@ -449,7 +451,7 @@ fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.St
     while (todo.pop()) |n| {
         if ((try seen.getOrPut(a, n)).found_existing) continue;
         for (f.done.items) |x| if (x.node == n) {
-            try compilesOf(a, x.actions.records, compiles);
+            try cargo_kit.compilesOf(a, x.actions.records, compiles);
             for (x.actions.records) |r| if (std.mem.eql(u8, r.category, "rust_test")) try runs.append(a, r);
         };
         try todo.appendSlice(a, n.deps);
@@ -471,7 +473,7 @@ fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.St
 
 fn sortedCopy(a: Allocator, xs: []const []const u8) ![]const []const u8 {
     const c = try a.dupe([]const u8, xs);
-    std.mem.sort([]const u8, c, {}, lessStr);
+    std.mem.sort([]const u8, c, {}, cargo_kit.lessStr);
     return c;
 }
 
@@ -498,9 +500,9 @@ fn expectTests(ex: Example) !usize {
     var compared: usize = 0;
     for (ex.members) |m| {
         const what = try std.fmt.allocPrint(a, "{s} //{s}:test", .{ ex.cell, m.path });
-        const got = try derived(&f, try std.fmt.allocPrint(a, "//{s}:test", .{m.path}));
+        const got = try cargo_kit.derived(&f, try std.fmt.allocPrint(a, "//{s}:test", .{m.path}));
         var derived_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-        try compilesOf(a, got.records, &derived_compiles);
+        try cargo_kit.compilesOf(a, got.records, &derived_compiles);
         try withoutExtraInputs(a, what, m, &derived_compiles);
         var table_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
         const table = try tableTests(a, &f, m.path, &table_compiles);
@@ -510,7 +512,7 @@ fn expectTests(ex: Example) !usize {
             std.debug.print("{s}: no test command\n", .{what});
             return error.TestExpectedTestCommand;
         };
-        try t.expectEqualStrings("{test}/test", try plain(a, cmd.out));
+        try t.expectEqualStrings("{test}/test", try cargo_kit.plain(a, cmd.out));
         const names = for (want_names) |w| {
             if (std.mem.eql(u8, w[0], m.path)) break w[1];
         } else return error.TestNoNamesForTheMember;

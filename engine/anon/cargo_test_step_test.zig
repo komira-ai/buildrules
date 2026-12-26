@@ -12,8 +12,6 @@ const kit = cargo_kit.kit;
 const pkg = @import("cargo_package_test.zig");
 const t = std.testing;
 
-const compilesOf = cargo_kit.compilesOf;
-const derived = cargo_kit.derived;
 const derivedCommand = cargo_kit.derivedCommand;
 
 test "cargo_package derived: :test runs only the member's test units, named <kind>-<target name> and in the order of the names, each binary compiled as <unit>__bin with its run's data (defect: a built unit run as a test, two tests under one name, or the run's files missing)" {
@@ -23,7 +21,7 @@ test "cargo_package derived: :test runs only the member's test units, named <kin
     var f: kit.Fixture = undefined;
     try pkg.smallFixture(a, &f, .{});
     defer f.deinit();
-    const records = (try derived(&f, "//crates/a:test")).records;
+    const records = (try cargo_kit.derived(&f, "//crates/a:test")).records;
     const cmd = (try derivedCommand(a, records)).?;
     // units.json lists the integration test first, and the library among the roots: the library's test and the integration test are run,
     // both of the target `a`, told apart by their kind.
@@ -36,7 +34,7 @@ test "cargo_package derived: :test runs only the member's test units, named <kin
     try t.expect(std.mem.indexOf(u8, cmd.starts[1], "env CARGO_TARGET_TMPDIR=cargo_target_tmp/eeeeeeeeee\n") != null);
     try t.expect(std.mem.indexOf(u8, cmd.starts[0], "under ") == null);
     var compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    try compilesOf(a, records, &compiles);
+    try cargo_kit.compilesOf(a, records, &compiles);
     try t.expect(compiles.contains("rustc a-0.1.0_dddddddddd__bin"));
     try t.expect(compiles.contains("rustc a-0.1.0_eeeeeeeeee__bin"));
     // The library itself is built as the integration test's dependency, not run.
@@ -60,10 +58,10 @@ test "cargo_package derived: :test of a member with no test binary is an empty d
     var f: kit.Fixture = undefined;
     try pkg.smallFixture(a, &f, .{});
     defer f.deinit();
-    const records = (try derived(&f, "//crates/b:test")).records;
+    const records = (try cargo_kit.derived(&f, "//crates/b:test")).records;
     try t.expect((try derivedCommand(a, records)) == null);
     var compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    try compilesOf(a, records, &compiles);
+    try cargo_kit.compilesOf(a, records, &compiles);
     try t.expectEqual(@as(usize, 0), compiles.count());
     var dirs: usize = 0;
     for (records) |r| if (r.payload == .symlinked_dir) {
@@ -80,7 +78,7 @@ test "cargo_package derived: a member whose row declares postgres runs each test
     var f: kit.Fixture = undefined;
     try pkg.smallFixture(a, &f, .{ .postgres = ", \"postgres\": {\"url_env\": \"A_URL\"}" });
     defer f.deinit();
-    const records = (try derived(&f, "//crates/a:test")).records;
+    const records = (try cargo_kit.derived(&f, "//crates/a:test")).records;
     const cmd = (try derivedCommand(a, records)).?;
     try t.expectEqual(@as(usize, 2), cmd.starts.len);
     for (cmd.starts) |s| try t.expect(std.mem.startsWith(u8, s, "under {pg_run}/pg_run\nunder --prefix\nunder {prefix}/prefix\nunder --url-env\nunder A_URL\nunder --\ncheck {check}/check\n"));
@@ -94,5 +92,5 @@ test "cargo_package derived: a test unit units.json refuses fails :test, naming 
     var f: kit.Fixture = undefined;
     try pkg.smallFixture(arena.allocator(), &f, s);
     defer f.deinit();
-    _ = try derived(&f, "//crates/a:lib");
+    _ = try cargo_kit.derived(&f, "//crates/a:lib");
 }

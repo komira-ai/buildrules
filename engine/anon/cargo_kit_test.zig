@@ -1,10 +1,11 @@
-//! What the tests of the derived form of `cargo_package` share (cargo_package_test.zig and cargo_test_step_test.zig here, and
-//! examples/cargo_examples_test.zig, which imports this file as the module `cargo_kit`): the files every repository in memory of them has,
+//! What the tests of the derived form of `cargo_package` share (cargo_package_test.zig, cargo_package_lint_test.zig and
+//! cargo_test_step_test.zig here, and the package examples, which imports this file as the module `cargo_kit`): the files every repository in memory of them has,
 //! the content of what a step reads, the compile and run actions of an analysis as text, and the one test command of a `:test`, read.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const actions = @import("actions");
+const analysis = @import("analysis");
 const dynamic = @import("dynamic");
 pub const kit = @import("kit_test.zig");
 const record = actions.record;
@@ -65,6 +66,7 @@ const testing_bzl =
     \\        version_ok = w("version_ok"),
     \\        version = ctx.label.name,
     \\        clippy = w("clippy"),
+    \\        rustfmt = w("rustfmt"),
     \\    )]
     \\
     \\tc = rule(impl = _tc_impl, attrs = {})
@@ -161,8 +163,10 @@ const staged = [_][]const u8{
     "buildrules/rules/isa.bzl",
     "buildrules/rules/rust/cargo_unit.bzl",
     "buildrules/rules/rust/derived.bzl",
+    "buildrules/rules/rust/fmt.bzl",
     "buildrules/rules/rust/pins.bzl",
     "buildrules/rules/rust/providers.bzl",
+    "buildrules/rules/rust/refusal.bzl",
     "buildrules/rules/rust/select.bzl",
     "buildrules/rules/rust/test_run.bzl",
     "buildrules/rules/rust/unit_attrs.bzl",
@@ -330,6 +334,25 @@ pub fn lessStr(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
+/// The entries of the directory a derived step fills: `name path` a line, in the order the directory lays them out, each path `plain`.
+pub fn entriesOf(a: Allocator, d: kit.Fixture.Done, step: []const u8, records: []const record.Record) ![]const u8 {
+    const path = try analysis.out_path.output(a, d.node.label, step);
+    for (records) |r| {
+        if (r.payload != .symlinked_dir or !std.mem.eql(u8, r.outputs[0].path, path)) continue;
+        var out: std.ArrayList(u8) = .empty;
+        for (r.payload.symlinked_dir.entries) |e| try out.print(a, "{s} {s}\n", .{ e.path, try plain(a, inputPath(r.inputs[e.input])) });
+        return out.items;
+    }
+    return error.TestExpectedTheStepsDirectory;
+}
+
+/// The keys of `m`, sorted.
+pub fn sortedKeys(a: Allocator, m: std.StringArrayHashMapUnmanaged([]const u8)) ![]const []const u8 {
+    const keys = try a.dupe([]const u8, m.keys());
+    std.mem.sort([]const u8, keys, {}, lessStr);
+    return keys;
+}
+
 /// The command line of a run action, its program first.
 pub fn argvOf(a: Allocator, r: record.Record) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
@@ -412,4 +435,19 @@ pub fn inputsOf(a: Allocator, rs: []const record.Record) ![]const []const u8 {
     const keys = try a.dupe([]const u8, set.keys());
     std.mem.sort([]const u8, keys, {}, lessStr);
     return keys;
+}
+
+/// The steps of the twins, as the derived form names its targets.
+pub const checks = [_][]const u8{ "flycheck", "lint", "typecheck" };
+
+/// The rustfmt runs of `records`, by edition: each one's text (`runText`).
+pub fn rustfmtRuns(a: Allocator, records: []const record.Record) !std.StringArrayHashMapUnmanaged(record.Record) {
+    var out: std.StringArrayHashMapUnmanaged(record.Record) = .empty;
+    for (records) |r| {
+        if (!std.mem.eql(u8, r.category, "rustfmt")) continue;
+        const id = r.identifier.?;
+        try t.expect(std.mem.startsWith(u8, id, "edition_"));
+        try out.put(a, id["edition_".len..], r);
+    }
+    return out;
 }

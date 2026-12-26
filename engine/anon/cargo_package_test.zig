@@ -15,6 +15,7 @@ const t = std.testing;
 
 const Sources = cargo_kit.Sources;
 const common = cargo_kit.common;
+const compiles = cargo_kit.compiles;
 const compilesOf = cargo_kit.compilesOf;
 const doneRecords = cargo_kit.doneRecords;
 const rulesToml = cargo_kit.rulesToml;
@@ -55,6 +56,7 @@ const small_units =
     "\"overrides\": {overrides}}\n";
 
 const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}{postgres}}";
+
 const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
 
 /// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units` and

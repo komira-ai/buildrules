@@ -35,6 +35,7 @@ engine_module(
         "anon_target_test.zig",
         "attr_test.zig",
         "cargo_kit_test.zig",
+        "cargo_package_lint_test.zig",
         "cargo_package_test.zig",
         "cargo_test_step_test.zig",
         "cargo_unit_test.zig",
@@ -44,7 +45,7 @@ engine_module(
         "step_request_test.zig",
         "stored_test.zig",
     ],
-    # The rules cargo_unit_test.zig, cargo_package_test.zig and cargo_test_step_test.zig load. No label here may be of a cell that only this
+    # The rules the tests of cargo_unit and of the derived form (the cargo_*_test.zig above) load. No label here may be of a cell that only this
     # repository's .buckconfig declares: the command line is built with this module, and a repository that has buildrules as an external cell
     # builds it (tests/external_cell).
     data = CARGO_RULES,
