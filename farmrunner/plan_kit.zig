@@ -107,6 +107,8 @@ pub const Shape = struct {
     loads: ?u32 = 1,
     /// Whether table `targets` is listed: a graph without it is refused.
     targets: bool = true,
+    /// The version table `attrs` is listed at: a graph with it at another than 1 is refused.
+    attrs: u32 = 1,
 };
 
 /// A directory store in a scratch directory, holding the graph of this file as trunk 1 of `main`, and trunk 2 (a manifest of the same
@@ -177,7 +179,7 @@ fn populate(store: gs.ObjectStore, shape: Shape) !gs.Digest {
     var schema: std.ArrayList(gs.manifest.SchemaEntry) = .empty;
     for (gt.names, g.rows, gt.schema) |name, rows, entry| {
         if (!shape.targets and std.mem.eql(u8, name, "targets")) continue;
-        try schema.append(a, entry);
+        try schema.append(a, if (std.mem.eql(u8, name, "attrs")) .{ .table = name, .version = shape.attrs } else entry);
         if (rows.len > 0) try refs.append(a, try putTable(a, store, name, rows));
     }
     if (shape.loads) |v| {

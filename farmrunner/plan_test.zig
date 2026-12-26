@@ -457,3 +457,24 @@ test "plan_exported_functions_answer_as_the_api: each fr_ function of a graph an
     try expect(.ok, capi.fr_message(g, &p, &pn));
     try t.expectEqual(@as(usize, 0), pn);
 }
+
+test "graph_tables_and_handles_refused: a table at a version the reader does not read, and a full handle table for a graph and for a plan" {
+    var f: Fixture = undefined;
+    try f.init(.{});
+    defer f.deinit();
+    var x: u64 = 7;
+    var newer: kit.Store = undefined;
+    try newer.init(.{ .attrs = 2 });
+    defer newer.deinit();
+    try expect(.graph_refused, f.api.graphOpen(capi.abi_version, kit.where(newer.path), .head, &x));
+    try t.expectEqualStrings("TableVersion", std.mem.span(capi.lastError()));
+
+    // The table holds the graph's handle alone and takes no other: the plan made is closed again, and the graph still answers.
+    f.api.handles.limit = 1;
+    try expect(.too_many_handles, f.api.affected(f.graph, edits(&.{"lib/base.c"}), null, 0, &x));
+    try expect(.too_many_handles, f.api.graphOpen(capi.abi_version, kit.where(f.store.path), .head, &x));
+    try t.expectEqual(@as(u64, 7), x);
+    try t.expectEqual(@as(usize, 1), f.api.handles.live);
+    f.api.handles.limit = 2;
+    try t.expectEqualStrings("trunk 1\nrule files: loads\n0 root//tool:gen genrule\n", try f.c(.{ .edits = &.{.{ .path = "tool/gen.sh" }} }));
+}
