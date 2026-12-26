@@ -1,0 +1,29 @@
+# Every symbol //farmrunner:libfarmrunner exports, one a line, sorted: kept by hand and reviewed with each change of the library.
+# //farmrunner:symbol_list_matches_exports compares it with the dynamic symbol table of the built library, and //farmrunner:unit with
+# the exported functions of capi.zig; both fail on a symbol either has and the other lacks. docs/engine-api.md gives the meaning of each.
+fr_abi_version
+fr_affected
+fr_close
+fr_graph_open_digest
+fr_graph_open_head
+fr_graph_open_trunk
+fr_last_error
+fr_message
+fr_plan_note
+fr_plan_note_count
+fr_plan_rule_files
+fr_plan_target
+fr_plan_test
+fr_plan_trunk
+fr_plan_wave_count
+fr_plan_wave_size
+fr_run_begin
+fr_run_build
+fr_run_open
+fr_run_set
+fr_run_summary
+fr_run_tree
+fr_tree_add_file
+fr_tree_add_path
+fr_tree_encode
+fr_tree_open
