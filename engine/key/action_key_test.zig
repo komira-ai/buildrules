@@ -220,6 +220,12 @@ const cases = [_]Case{
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0, .bin = &.{ .{ .key = "b", .value = "bin/b.js" }, .{ .key = "a", .value = "bin/a.js" } } }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0 } } } } }, .inputs = &.{in_a} },
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{  }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{  } } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "packages/m" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/n", .target = "packages/m" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "packages/n" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/m", .target = "packages/m" }, .{ .path = "node_modules/n", .target = "packages/n" } } } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/n", .target = "packages/n" }, .{ .path = "node_modules/m", .target = "packages/m" } } } } }, .inputs = &.{in_a} },
 };
 
 /// The key of `compile` with a dep file `deps` (output 0) that tags the header `out/h/a.h` (input 1), read as `content` says (null: the
@@ -353,4 +359,17 @@ test "action key: an npm_tree whose package names an input past the resolution's
     // A bundled package names none, and one left out of a run's resolution is refused by the kind.
     try expectRefused(cases[24].r, .{ .inputs = &.{ in_a, null } }, error.InputLeftOut, "npm_tree");
     try expectRefused(cases[21].r, .{ .inputs = &.{null} }, error.InputLeftOut, "npm_unpack");
+}
+
+test "action key: an npm_tree's links are written after its packages only when it has one, so a tree with no link keeps its bytes and its key (defect: every tree's cached record lost to links, or a link left out of the key)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const plain = cases[34];
+    const linked = cases[36];
+    var refusal: action_key.Refusal = .{};
+    const without = try action_key.encode(a, plain.r, .{ .inputs = plain.inputs }, &refusal);
+    const with = try action_key.encode(a, linked.r, .{ .inputs = linked.inputs }, &refusal);
+    try t.expectEqualSlices(u8, without, with[0..without.len]);
+    try t.expectEqualSlices(u8, "\x01" ++ "\x0enode_modules/m\x0apackages/m", with[without.len..]);
 }
