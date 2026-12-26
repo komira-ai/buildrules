@@ -4,10 +4,11 @@ load("@buildrules//engine:modules.bzl", "ENGINE_MODULES")
 load("@buildrules//rules:matrix.bzl", "group")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
-# Every module's `buck2 test` target; //ci:all builds it, and so every module's tests.
+# Every module's `buck2 test` target, and the tests of the module `anon` that read the example workspaces, which its importers do not wait
+# for (anon/examples/BUCK); //ci:all builds it, and so every one of these tests.
 group(
     name = "tests",
-    deps = ["//engine/" + m + ":tests" for m in ENGINE_MODULES],
+    deps = ["//engine/anon/examples:unit"] + ["//engine/" + m + ":tests" for m in ENGINE_MODULES],
     visibility = ["//ci:"],
 )
 
@@ -24,6 +25,7 @@ engine_tree(
     name = "tree",
     packages = [
         ":scrub_files",
+        "//engine/anon/examples:scrub_files",
         "//engine/testdata:scrub_files",
     ] + ["//engine/" + m + ":scrub_files" for m in ENGINE_MODULES],
     visibility = ["//ci:"],

@@ -22,6 +22,8 @@
 //!    `completeness` job, `cli` and the side-by-side steps that pass files to each other in `cli_checks`, ci/cli_rows.bzl), or a check that does
 //!    not wait for every job (the `build` job, the one a pull request and release.yml wait for, needs the `completeness` job, the `cli_checks`
 //!    job and every shard, runs whatever they ended with, and is green only when each is).
+//!  - a run that does not build the command line and the sync patch from a repository that has buildrules as a git external cell at the commit
+//!    under test (tests/external_cell), in the `completeness` job.
 //!  - a package installed from the runner's archive without an exact version (`apt-get install name`, not `name=version`): the gate would change with the archive.
 //!  - a `push` trigger on ci.yml: a push to main is tested through release.yml (ci/release_check.zig), which calls this workflow.
 //!
@@ -62,6 +64,12 @@ const completeness_jobs = [_]struct { job: []const u8, cmd: []const u8, does: []
     .{ .job = "completeness", .cmd = completeness, .does = "the completeness check, on a runner of its own" },
     .{ .job = "cli_checks", .cmd = completeness_cli, .does = "the rows of the completeness check that build the command line, and the side-by-side check that runs it, on a runner of their own" },
 };
+
+/// The build of what other repositories build of buildrules, from a repository that has it as a git external cell (tests/external_cell/README.md):
+/// the lines of its step after the name. Without `working-directory`, buck2 builds this repository, whose own cells are all declared.
+const external_cell_step =
+    "        working-directory: tests/external_cell\n" ++
+    "        run: ./buck2 build --console simple -c buildrules_re.mode=local -c external_cell_buildrules.git_origin=\"file://$GITHUB_WORKSPACE\" -c external_cell_buildrules.commit_hash=\"$GITHUB_SHA\" buildrules//cli:buildrules buildrules//rules/rust:sync_patch\n";
 
 /// The selection script driven through the arguments the run that builds passes it (ci/pr_targets.args), on a change and an event written
 /// in ci/, each failing when its labels are not those its expectations name: a pull request's engine change, the same change in a push and
@@ -729,6 +737,10 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
             if (!hasRun(try commands(a, job), cj.cmd)) try add(a, f, "the `{s}` job does not run `{s}`", .{ cj.job, cj.cmd });
         } else try add(a, f, "the `{s}` job is missing ({s})", .{ cj.job, cj.does });
     }
+    if (jobBlock(workflow, "completeness", &buf)) |job| {
+        if (std.mem.indexOf(u8, job, external_cell_step) == null) try add(a, f, "the `completeness` job does not build the command line and the sync patch from tests/external_cell, where buildrules is a git external cell at the commit under test: want a step of\n{s}", .{external_cell_step});
+        if (try stepHasIf(a, job, external_cell_step["        working-directory: tests/external_cell\n        run: ".len .. external_cell_step.len - 1])) try add(a, f, "the step of the `completeness` job that builds from tests/external_cell has an `if:`: a run that skips it is green with nothing built", .{});
+    }
     // A step that reads a file another step wrote under $RUNNER_TEMP runs in that step's job: a job does not see another's files. A step the
     // workflow does not run at all is `check`'s finding.
     for (side_by_side) |step| try inJob(a, f, workflow, all, step, "the side-by-side check");
@@ -970,6 +982,9 @@ const fixture_wf =
     \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --old "$RUNNER_TEMP/completeness_bxl.txt" --exclusions tools/guards/exclusions.tsv
     \\      - name: Coverage side by side, step 5
     \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --data //ci/guards_fixture:data --old "$RUNNER_TEMP/fixture_bxl.txt" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt
+    \\      - name: From an external cell
+    \\        working-directory: tests/external_cell
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local -c external_cell_buildrules.git_origin="file://$GITHUB_WORKSPACE" -c external_cell_buildrules.commit_hash="$GITHUB_SHA" buildrules//cli:buildrules buildrules//rules/rust:sync_patch
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
@@ -1605,6 +1620,29 @@ test "each step of a side-by-side check runs in the job whose steps write the fi
         if (std.mem.eql(u8, step.job, "cli_checks")) want += 1;
     }
     try t.expectEqual(want, outside_count);
+}
+
+test "the command line and the sync patch must be built from a repository that has buildrules as an external cell, at the commit under test" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const missing = "does not build the command line and the sync patch from tests/external_cell";
+    const step = "      - name: From an external cell\n" ++ external_cell_step;
+    // the step dropped, run at this repository's root, or run in another job
+    try expectFinding(a, r, try mutate(a, r.wf, step, ""), missing);
+    try expectFinding(a, r, try mutate(a, r.wf, "        working-directory: tests/external_cell\n", ""), missing);
+    try expectFinding(a, r, try mutateLast(a, try mutate(a, r.wf, step, ""), "      - name: Stop buck2\n", step ++ "      - name: Stop buck2\n"), missing);
+    // one of the two targets left out, the pin of tests/external_cell/.buckconfig (no commit) not replaced, or replaced with another commit's
+    for ([_][2][]const u8{
+        .{ " buildrules//rules/rust:sync_patch\n", "\n" },
+        .{ " buildrules//cli:buildrules ", " " },
+        .{ " -c external_cell_buildrules.commit_hash=\"$GITHUB_SHA\"", "" },
+        .{ "commit_hash=\"$GITHUB_SHA\"", "commit_hash=\"$GITHUB_BASE_SHA\"" },
+        .{ " -c external_cell_buildrules.git_origin=\"file://$GITHUB_WORKSPACE\"", "" },
+    }) |m| try expectFinding(a, r, try mutate(a, r.wf, m[0], m[1]), missing);
+    // skipped by a condition
+    try expectFinding(a, r, try mutate(a, r.wf, "      - name: From an external cell\n", "      - name: From an external cell\n        if: github.ref == 'x'\n"), "that builds from tests/external_cell has an `if:`");
 }
 
 test "a selection or a build named only in a comment is not run" {

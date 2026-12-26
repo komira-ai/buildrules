@@ -1,0 +1,8 @@
+# What `buildrules init` writes (cli/src/init.zig), and this package's files for the scrub.
+load("@buildrules//rules/rust:toolchain.bzl", "rust_toolchains")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":rust_pins.bzl", "EXTRA_RUST_VERSIONS")
+
+rust_toolchains(extra = EXTRA_RUST_VERSIONS)
+
+scrub_files()
