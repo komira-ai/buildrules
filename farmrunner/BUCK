@@ -1,5 +1,5 @@
-# The farm runner and the input tree encoder of the build engine behind a C ABI (README.md): the shared library a program in another
-# language loads to build targets on the farm.
+# The build engine's library behind a C ABI (README.md, docs/engine-api.md): the farm runner, the input tree encoder and the affected
+# targets of an edit read from a stored graph; the shared library a program in another language loads.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_shared_library", "zig_test")
@@ -31,7 +31,11 @@ zig_test(
     imports = _SRCS + [
         "abi_test.zig",
         "farmrunner.h",
+        "plan_kit.zig",
+        "plan_test.zig",
         "run_test.zig",
+        "symbols.txt",
+        "symbols_kit.zig",
         "testkit.zig",
         "tree_test.zig",
     ],
@@ -77,6 +81,41 @@ zig_test(
         "testkit.zig",
     ],
     env_tools = {"ZIG": "buildrules//rules/pins:zig_next"},
+    exec_compatible_with = LINUX_X86_64,
+    exec_tools = {"FARMRUNNER_LIB": ":libfarmrunner"},
+    visibility = ["//ci:"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+# A C program compiled against farmrunner.h and the built library that reads the affected targets of an edit from a stored graph, under an
+# allocator that counts what it leaves live; //ci:all names it, as the one above.
+zig_test(
+    name = "c_program_plans",
+    src = "c_plan_test.zig",
+    imports = [
+        "c_kit.zig",
+        "capi.zig",
+        "farmrunner.h",
+        "plan_kit.zig",
+        "run.zig",
+        "testdata/plans.c",
+    ],
+    deps = _DEPS,
+    env_tools = {"ZIG": "buildrules//rules/pins:zig_next"},
+    exec_compatible_with = LINUX_X86_64,
+    exec_tools = {"FARMRUNNER_LIB": ":libfarmrunner"},
+    visibility = ["//ci:"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+# symbols.txt against the dynamic symbol table of the built library; //ci:all names it.
+zig_test(
+    name = "symbol_list_matches_exports",
+    src = "symbols_test.zig",
+    imports = [
+        "symbols.txt",
+        "symbols_kit.zig",
+    ],
     exec_compatible_with = LINUX_X86_64,
     exec_tools = {"FARMRUNNER_LIB": ":libfarmrunner"},
     visibility = ["//ci:"],
