@@ -9,8 +9,8 @@
 //!
 //! Every file the evaluation reads goes through one `Recording` of the repository's tree: the build file, each module a `load` names
 //! (the loader below, over engine/tree's `Loader`, reads `load` bytes with `Tree.read`), the `globals` file of RULES.toml, the listings of
-//! `glob()`, the stats of each source an attribute names, each package file read or looked for, and each lockfile `npm_lock()` reads
-//! and the npm-shrinkwrap.json it looks for beside it. Those records are the package's validity set (`Package.validity`): the package
+//! `glob()`, the stats of each source an attribute names, each package file read or looked for, each lockfile `npm_lock()` reads
+//! and the npm-shrinkwrap.json it looks for beside it, and each package.json `npm_script()` reads. Those records are the package's validity set (`Package.validity`): the package
 //! holds at another tree when each call, made again there, sees what it saw (rule.zig, `holds`). The tree of an external cell is pinned
 //! by its digest and is not recorded.
 //!
@@ -42,6 +42,7 @@
 //! | `read_root_config(section, key, default=None)` | `read_config`: Buck2 reads the root cell's configuration, and RULES.toml is the one configuration |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds, and names the value as an assignment of a global does (a rule takes its key as its name) |
 //! | `npm_lock(path)` | the entries of the package-lock.json at `path` in the package, read through the recording (npm.zig); build file only |
+//! | `npm_script(path, script)` | the commands of the script `script` of the package.json at `path` in the package, with its `pre` and `post` scripts, read without a shell through the recording (npm.zig); build file only |
 //! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
 //!
 //! A rule call (`call`) checks, in Buck2's order: that the rule's file was loaded (`The output of rule() may only be called after the
@@ -570,6 +571,7 @@ const native_builtins = [_]eval.value.Builtin{
     .{ .name = "implicit_package_symbol", .call = implicitPackageSymbolFn },
     .{ .name = "load_symbols", .call = loadSymbolsFn },
     .{ .name = "npm_lock", .call = @import("npm.zig").npmLockFn },
+    .{ .name = "npm_script", .call = @import("npm.zig").npmScriptFn },
     .{ .name = "package", .call = package_file.packageFn },
     .{ .name = "package_name", .call = packageNameFn },
     .{ .name = "read_config", .call = readConfigFn },

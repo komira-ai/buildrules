@@ -11,7 +11,7 @@ rules/isa.bzl     ISA_LEVELS: one table of -march flags (rustc, zig cc, Mojo) an
 rules/zig, rules/gate, rules/kpin, rules/node, rules/pins
                   generic rules; kpin is pins.toml / npm only
 rules/node        node_dist, npm_tarball (one pinned tarball), npm_modules, tsc_*, jest_test, ...; npm.bzl: the front door `npm_package(path = ".")` (docs/contract.md section 13)
-rules/npm         the build engine's npm rules (docs/design/npm-from-package-lock.md), which Buck2 does not load: npm_modules, the node_modules tree of a package-lock.json
+rules/npm         the build engine's npm rules (docs/design/npm-from-package-lock.md), which Buck2 does not load: npm_modules, the node_modules tree of a package-lock.json; npm_test and npm_build, a package.json script run in that tree by npm_run (run.zig) without a shell
 rules/cxx, third_party/aws-lc   hermetic C/C++ on the pinned zig (binaries carry no debug info and no build path); AWS-LC 1.39.0 (crypto[static-pic]) with prefix, symbol and glibc-floor gates
 rules/mojo        mojo_package (docs/contract.md section 12): one `mopm unit build` action per unit of mopm's graph, tests, coverage, `:check`; mojo_launch, prebuilt_unpack
 rules/mopm        the pinned mopm (pins.bzl, toolchain.bzl)

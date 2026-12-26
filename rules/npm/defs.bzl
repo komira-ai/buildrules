@@ -1,17 +1,33 @@
-"""`npm_modules`: the node_modules tree of one package-lock.json, built by the build engine (docs/design/npm-from-package-lock.md,
-sections 1 and 4).
+"""The npm rules of the build engine (docs/design/npm-from-package-lock.md, sections 1 and 4): `npm_modules`, the node_modules tree of one
+package-lock.json; `npm_test`, a script of package.json run in that tree as a test; and `npm_build`, a script run in that tree whose
+directory `out` is the target's output.
 
 ```python
-load("@buildrules//rules/npm:defs.bzl", "npm_modules")
+load("@buildrules//rules/npm:defs.bzl", "npm_build", "npm_modules", "npm_test")
 
 npm_modules(
     name = "modules",
     lockfile = "package-lock.json",
 )
+
+npm_test(
+    name = "test",
+    script = "test",
+    modules = ":modules",
+    srcs = ["package.json", "jest.config.js"] + glob(["lib/**", "test/**"]),
+)
+
+npm_build(
+    name = "dist",
+    script = "build",
+    out = "dist",
+    modules = ":modules",
+    srcs = ["package.json", "tsconfig.json"] + glob(["lib/**"]),
+)
 ```
 
-The engine reads the lockfile when it loads the BUCK file (`npm_lock`, engine/rule/npm.zig), so an edit of it evaluates the package again.
-The tree is three kinds of actions, from cheap and shared to specific:
+`npm_modules`: the engine reads the lockfile when it loads the BUCK file (`npm_lock`, engine/rule/npm.zig), so an edit of it evaluates the
+package again. The tree is three kinds of actions, from cheap and shared to specific:
 
 - one `download_file` for each tarball, pinned by the lockfile's `integrity` and fetched from the registry RULES.toml's `[npm]` names
   (the URL is not part of its key);
@@ -35,7 +51,22 @@ Not built yet, and refused by name when the lockfile needs them: a member's `bin
 the member's sources, 0755) and the choice of a target platform's packages (an entry with `os`, `cpu` or `libc`: section 4,
 Platforms). No install script runs (section 5).
 
-These rules run in the engine only: `npm_lock`, `ctx.actions.npm_unpack` and `ctx.actions.npm_tree` are the engine's own.
+`npm_test` and `npm_build`: the engine reads the script `script` of the package's package.json when it loads the BUCK file (`npm_script`,
+engine/rule/npm.zig), with its `pre<script>` before it and its `post<script>` after it, as `npm run` runs them. Each is read without a shell:
+commands joined by `&&`, quotes, a backslash and leading `NAME=value` words. A script that needs a shell (a pipe, a redirection, `;`, `||`,
+`$`, a glob, ...), or that runs `npm` or `npx`, fails the load: `the script "<text>" cannot be run without a shell: <why> at byte <n>`.
+`npm run x` inside a script is refused too, with the fix: give the script `x` a target of its own.
+
+Both run the commands with `npm_run` (rules/npm/run.zig), one process that copies package.json and `srcs` into a scratch directory, links
+the `modules` tree beside package.json, and runs each command in order with the pinned node, in the directory of package.json, the first
+that fails ending the run. A command is `node` or a bin of the tree's `node_modules/.bin`, which is run by node. The environment is fixed:
+a scratch `HOME` and `TMPDIR`, `TZ=UTC`, and a `PATH` of node's directory and the tree's `node_modules/.bin`, with the command's own
+assignments; nothing is inherited. `npm_test` is a test (`ExternalRunnerTestInfo`): it passes when every command exits 0. `npm_build`
+is one action whose output is the directory `out`, relative to package.json, that its commands wrote; one that writes no `out` fails.
+
+These rules run in the engine only: `npm_lock`, `npm_script`, `ctx.actions.npm_unpack` and `ctx.actions.npm_tree` are the engine's own.
+node is the engine's pinned node toolchain (section 10, step 0), which the rules take as the `RunInfo` of `buildrules//rules/npm:node`.
+No target of that name exists yet: until the toolchain gives it, neither rule builds in a repository.
 """
 
 def _npm_modules_impl(ctx):
@@ -93,3 +124,92 @@ def npm_modules(name, lockfile, visibility = None):
         if e.bin:
             bins[e.path] = e.bin
     _npm_modules(name = name, packages = packages, bins = bins, links = links, visibility = visibility)
+
+def _script_command(ctx, out):
+    """The command line of `npm_run` (rules/npm/run.zig) that runs the target's commands, and with `out` fills that directory."""
+    args = [
+        ctx.attrs._npm_run[RunInfo],
+        "--node",
+        ctx.attrs._node[RunInfo],
+        "--tree",
+        ctx.attrs.modules[DefaultInfo].default_outputs[0],
+        "--package-json",
+        ctx.attrs.package_json,
+        "--script",
+        ctx.attrs.script,
+    ]
+    if out:
+        args.extend(["--out", ctx.attrs.out, out.as_output()])
+    for src in ctx.attrs.srcs:
+        args.extend(["--src", src])
+    for script, env, argv in ctx.attrs.commands:
+        args.extend(["--command", script, str(len(env)), str(len(argv))] + env + argv)
+    return cmd_args(args)
+
+def _npm_test_impl(ctx):
+    return [DefaultInfo(), ExternalRunnerTestInfo(type = "custom", command = [_script_command(ctx, None)])]
+
+def _npm_build_impl(ctx):
+    out = ctx.actions.declare_output(ctx.attrs.out, dir = True)
+    ctx.actions.run(_script_command(ctx, out), category = "npm_build", identifier = ctx.attrs.script)
+    return [DefaultInfo(default_output = out)]
+
+_SCRIPT_ATTRS = {
+    # Each command of the script and of its pre and post scripts, in the order they run: the script it is part of, its `NAME=value`
+    # words and its program and arguments (`npm_script`).
+    "commands": attrs.list(attrs.tuple(attrs.string(), attrs.list(attrs.string()), attrs.list(attrs.string()))),
+    "modules": attrs.dep(),
+    "package_json": attrs.source(),
+    "script": attrs.string(),
+    "srcs": attrs.list(attrs.source()),
+    "_node": attrs.exec_dep(default = "buildrules//rules/npm:node", providers = [RunInfo]),
+    "_npm_run": attrs.exec_dep(default = "buildrules//rules/npm:npm_run", providers = [RunInfo]),
+}
+
+_npm_test = rule(
+    impl = _npm_test_impl,
+    doc = "A script of package.json run in a node_modules tree as a test; `npm_test` gives the attributes.",
+    attrs = _SCRIPT_ATTRS,
+)
+
+_npm_build = rule(
+    impl = _npm_build_impl,
+    doc = "A script of package.json run in a node_modules tree, the directory it writes kept; `npm_build` gives the attributes.",
+    attrs = dict(_SCRIPT_ATTRS, out = attrs.string()),
+)
+
+def _commands(script):
+    """The commands of `script` of the package's package.json, with its pre and post scripts, as `_SCRIPT_ATTRS` holds them."""
+    return [
+        (c.script, ["{}={}".format(k, v) for k, v in c.env.items()], c.argv)
+        for c in native.npm_script("package.json", script)
+    ]
+
+def npm_test(name, script, modules, srcs, visibility = None):
+    """The script `script` of package.json run in the tree `modules` as a test, with `srcs` (paths in the package); see the file comment."""
+    _npm_test(
+        name = name,
+        script = script,
+        commands = _commands(script),
+        modules = modules,
+        package_json = "package.json",
+        srcs = srcs,
+        visibility = visibility,
+    )
+
+def npm_build(name, script, out, modules, srcs, visibility = None):
+    """The script `script` of package.json run in the tree `modules` with `srcs`, the directory `out` it writes (relative to package.json)
+    the target's output; see the file comment."""
+    parts = out.split("/")
+    if out.startswith("/") or [p for p in parts if p in ("", ".", "..")]:
+        fail("npm_build: out `{}` is not a directory below package.json".format(out))
+    _npm_build(
+        name = name,
+        script = script,
+        commands = _commands(script),
+        out = out,
+        modules = modules,
+        package_json = "package.json",
+        srcs = srcs,
+        visibility = visibility,
+    )
