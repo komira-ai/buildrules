@@ -572,7 +572,8 @@ def _zig_shared_library_impl(ctx):
     # The name a program records for the library: the ELF soname, or the Mach-O install name (found through the program's rpath).
     name_flag = ["-install_name", "@rpath/" + ctx.attrs.soname] if "-macos" in ctx.attrs.target else ["-fsoname=" + ctx.attrs.soname]
     passed = [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests]
-    # Gated, so the root alone: the compile waits for the tests of the modules it imports.
+    # Not ungated: the compile itself waits for the tests of the modules it imports (their `.passed` are hidden inputs of `root`), and for its own
+    # `unit_tests` through `passed`.
     root, _ = _zig_root(ctx)
     ctx.actions.run(
         cmd_args(
