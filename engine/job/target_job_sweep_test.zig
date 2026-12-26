@@ -76,7 +76,7 @@ fn dropSource(r: *rk.Repo, in: *target_job.Inputs) void {
 /// `aux//q:a` reads a source of its cell, whose directory is `aux`.
 const other_cell_files: []const [2][]const u8 = &.{
     .{ "RULES.toml", two_cells_rules },
-    .{ "aux/q/RULES", "load(\"root//p:defs.bzl\", \"lib\")\nlib(name = \"a\", src = \"a.c\")\n" },
+    .{ "aux/q/RULES", "load(\"@root//p:defs.bzl\", \"lib\")\nlib(name = \"a\", src = \"a.c\")\n" },
     .{ "aux/q/a.c", "int a;\n" },
 };
 

@@ -118,11 +118,17 @@ def _table_problems():
     return problems
 
 # The two files of an engine-only pull request (engine/client's tests; a case names real files, so a rename of one renames it here too). It
-# builds the targets of engine/client, the tree of engine, and checks of the whole tree that read engine's files (in ci/ and tools/scrub/):
+# builds the targets of engine/client, the farm runner's library over it (farmrunner/), the tree of engine, and checks of the whole tree that read engine's files (in ci/ and tools/scrub/):
 # nothing of the command line, of the other modules, no group and not //ci:all. A new check of the tree that reads engine's files joins the
 # answer without a change here.
 _ENGINE_CHANGE = ["engine/client/capture_test.zig", "engine/client/kit_test.zig"]
-_ENGINE_PACKAGES = ["ci", "engine", "engine/client", "tools/scrub"]
+_ENGINE_PACKAGES = [
+    "ci",
+    "engine",
+    "engine/client",
+    "farmrunner",
+    "tools/scrub",
+]
 _ENGINE_MUST = [
     "buildrules//ci:engine_names_check",
     "buildrules//ci:no_shell",
@@ -130,6 +136,7 @@ _ENGINE_MUST = [
     "buildrules//engine/client:tests",
     "buildrules//engine/client:unit",
     "buildrules//engine:tree",
+    "buildrules//farmrunner:unit",
     "buildrules//tools/scrub:scrub",
 ]
 _ENGINE_NEVER = [AGGREGATE, "buildrules//ci:floors", "buildrules//ci:workflow", "buildrules//engine:modules", "buildrules//engine:tests"]
@@ -160,7 +167,7 @@ _SHARED = [
 def _real_problems(ctx):
     problems = []
     engine = pr_targets(ctx, "pull_request", _ENGINE_CHANGE)
-    name = "a pull request that touches only engine/client builds engine/client's targets and the checks that read engine's files"
+    name = "a pull request that touches only engine/client builds engine/client's targets, the library over it and the checks that read engine's files"
     for label in engine.labels:
         if not label.startswith("buildrules//") or _package(label) not in _ENGINE_PACKAGES:
             problems.append("{}: {} is built, outside {} ({})".format(name, label, ", ".join(_ENGINE_PACKAGES), engine.why))
