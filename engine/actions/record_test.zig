@@ -365,3 +365,27 @@ test "record: decode refuses an npm_unpack with no tarball and an npm_tree whose
     // A package's bundled flag of 2.
     try expectDecodeError(error.BadFlag, "TACT\x01\x0a\x08npm_tree\x00\x00\x01\x01o\x02\x01\x01\x0enode_modules/a\x02");
 }
+
+test "record: an npm_tree's links are written after its packages, only when there is one, and read back; a tree with none keeps the bytes it had (defect: every tree's key changed by links, or a link lost on the way)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const without = npmRecord("npm_tree");
+    var with = without;
+    with.payload.npm_tree.links = &.{ .{ .path = "node_modules/@s/two", .target = "packages/two" }, .{ .path = "node_modules/self", .target = "" } };
+    const plain = try record.encode(a, without);
+    const linked = try record.encode(a, with);
+    try t.expectEqualSlices(u8, plain, linked[0..plain.len]);
+    try t.expectEqualSlices(u8, "\x02" ++ "\x13node_modules/@s/two\x0cpackages/two" ++ "\x11node_modules/self\x00", linked[plain.len..]);
+    const back = try record.decode(a, linked);
+    try t.expectEqualStrings(try kit.describe(a, with), try kit.describe(a, back));
+    try t.expectEqual(@as(usize, 2), back.payload.npm_tree.links.len);
+    try t.expectEqualStrings("packages/two", back.payload.npm_tree.links[0].target);
+    try t.expectEqualStrings("", back.payload.npm_tree.links[1].target);
+    try t.expectEqualSlices(u8, linked, try record.encode(a, back));
+    // The bytes up to the last package are the tree with no link.
+    try t.expectEqual(@as(usize, 0), (try record.decode(a, plain)).payload.npm_tree.links.len);
+    // A count of 0 is not the one encoding of no link; each strict prefix of the links ends inside a field.
+    try expectDecodeError(error.Inconsistent, try std.mem.concat(a, u8, &.{ plain, "\x00" }));
+    for (plain.len + 1..linked.len) |n| try expectDecodeError(error.Truncated, linked[0..n]);
+}

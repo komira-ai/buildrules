@@ -23,6 +23,7 @@ engine_module(
         "anon_target_test.zig",
         "attr_test.zig",
         "cargo_coverage_step_test.zig",
+        "cargo_package_lint_test.zig",
         "cargo_package_test.zig",
         "cargo_table_form_test.zig",
         "cargo_test_step_test.zig",
@@ -34,9 +35,10 @@ engine_module(
         "stored_test.zig",
     ],
     # rules/rust/cargo_unit.bzl, rules/rust/derived.bzl and the files they load, at their paths in a cell `buildrules` (cargo_unit_test.zig,
-    # cargo_package_test.zig, cargo_test_step_test.zig, cargo_coverage_step_test.zig); of each example workspace, the committed table and
-    # glue, each member's files and the files outside its members that a member's line names (cargo_package_test.zig): sources only, so no
-    # target of the command line is a dependency; and cov_floor, which cargo_coverage_step_test.zig runs as a member's `:coverage_floor` does.
+    # cargo_package_test.zig, cargo_package_lint_test.zig, cargo_test_step_test.zig, cargo_coverage_step_test.zig); of each example workspace,
+    # the committed table and glue, each member's files, the files outside its members that a member's line names and the root's rustfmt
+    # config (cargo_package_test.zig): sources only, so no target of the command line is a dependency; and cov_floor, which
+    # cargo_coverage_step_test.zig runs as a member's `:coverage_floor` does.
     data = {
         "buildrules/rules/core/hang_limit.bzl": "//rules/core:hang_limit.bzl",
         "buildrules/rules/core/platform.bzl": "//rules/core:platform.bzl",
@@ -50,8 +52,10 @@ engine_module(
         "buildrules/rules/rust/cargo_unit.bzl": "//rules/rust:cargo_unit.bzl",
         "buildrules/rules/rust/coverage.bzl": "//rules/rust:coverage.bzl",
         "buildrules/rules/rust/derived.bzl": "//rules/rust:derived.bzl",
+        "buildrules/rules/rust/fmt.bzl": "//rules/rust:fmt.bzl",
         "buildrules/rules/rust/pins.bzl": "//rules/rust:pins.bzl",
         "buildrules/rules/rust/providers.bzl": "//rules/rust:providers.bzl",
+        "buildrules/rules/rust/refusal.bzl": "//rules/rust:refusal.bzl",
         "buildrules/rules/rust/select.bzl": "//rules/rust:select.bzl",
         "buildrules/rules/rust/test_run.bzl": "//rules/rust:test_run.bzl",
         "buildrules/rules/rust/unit_attrs.bzl": "//rules/rust:unit_attrs.bzl",
@@ -69,6 +73,7 @@ engine_module(
         "crates/crates/selfdev": "crates//crates/selfdev:sources",
         "crates/crates/stamped": "crates//crates/stamped:sources",
         "crates/crates/zdemo": "crates//crates/zdemo:sources",
+        "crates/rustfmt.toml": "crates//:rustfmt_config",
         "crates/shared/proto": "crates//shared:proto",
         "crates/shared/stamp.rs": "crates//shared:stamp.rs",
         "crates/third_party/buildrules": "crates//third_party/buildrules:files",

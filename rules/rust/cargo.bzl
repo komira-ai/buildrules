@@ -20,8 +20,8 @@ That is the table form, what Buck2 builds. The configuration key `cargo_units` c
 `cargo_units_form`): `table` (the default; .buckconfig does not set the key) is what this file declares below; `dynamic` (RULES.toml's
 default, for the engine) is the derived form, which ignores the table and finds the member's units in units.json, made in the build
 (derived.bzl, `cargo_package_derived`): so far `:sources`, `:lib`, `:bin` (always, empty for a member with no binary), `:debug`, `:release`,
-`:test` (one target whose one command runs every test binary and reports each by name), `:coverage`, `:coverage_floor` (with a
-`coverage_floor.txt`, as below) and one target per action the line's `actions` names.
+`:test` (one target whose one command runs every test binary and reports each by name), `:lint`, `:typecheck`, `:flycheck`, `:fmt`,
+`:coverage`, `:coverage_floor` (with a `coverage_floor.txt`, as below) and one target per action the line's `actions` names.
 
 Targets of a member package (all always present but `:coverage_floor`):
 
@@ -405,7 +405,7 @@ def cargo_workspace(path = ".", table = None, members = None):
     reads in place of the table; the members' targets of the table form still read the table. `:sync_patch` stages these members instead of
     the table's, so the sync on the farm adds a member the table does not list yet (`cargo_sync_patch`). With `members` and the key
     `cargo_units` = `dynamic`, also `:cargo_members` (derived.bzl): every member's `:sources`, which each member target of the derived form
-    depends on.
+    depends on, and the root's clippy.toml.
     """
     if table == None:
         fail("cargo_workspace: `table` is required")
@@ -430,7 +430,8 @@ def cargo_workspace(path = ".", table = None, members = None):
     if members != None:
         cargo_units_targets(ws, lambda f: _join(path, f) if path not in ("", ".") else f, members, table["RUSTC"])
     if cargo_units_form() == "dynamic":
-        cargo_members("cargo_members", ws, members)
+        clippy = native.glob([_join(path, "clippy.toml") if path not in ("", ".") else "clippy.toml"])
+        cargo_members("cargo_members", ws, members, clippy_conf = clippy[0] if clippy else None)
     here = native.package_name()
     third_party = "//" + _join(ws, "third_party/buildrules")
     rust_analyzer_inputs(

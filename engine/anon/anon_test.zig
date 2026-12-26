@@ -11,6 +11,7 @@ test {
     _ = @import("anon_target_test.zig");
     _ = @import("attr_test.zig");
     _ = @import("cargo_coverage_step_test.zig");
+    _ = @import("cargo_package_lint_test.zig");
     _ = @import("cargo_package_test.zig");
     _ = @import("cargo_test_step_test.zig");
     _ = @import("cargo_unit_test.zig");

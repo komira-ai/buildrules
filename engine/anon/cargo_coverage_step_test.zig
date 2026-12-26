@@ -415,14 +415,14 @@ fn expectLineRefused(s: pkg.Small, message: []const u8) !void {
 }
 
 test "cargo_package derived: an action that names what is not a target of the member, coverage_floor with no floor file among them, or that takes the name of a target, is refused by name when the build file is read (defect: a target that fails only when built, or a target replaced)" {
-    try expectLineRefused(.{ .a_args = "actions = {\"ci\": [\"test\", \"fmt\"]}, " }, "cargo_package: the action ci names fmt, which is not a target of the member (an action builds some of: bin, coverage, debug, lib, release, test)");
-    try expectLineRefused(.{ .a_args = "actions = {\"ci\": [\"coverage_floor\"]}, " }, "cargo_package: the action ci names coverage_floor, which is not a target of the member (an action builds some of: bin, coverage, debug, lib, release, test)");
-    try expectLineRefused(.{ .a_args = "actions = {\"ci\": [\"fmt\"]}, ", .a_files = &a_floor }, "cargo_package: the action ci names fmt, which is not a target of the member (an action builds some of: bin, coverage, coverage_floor, debug, lib, release, test)");
-    for ([_][]const u8{ "test", "sources" }) |name| {
+    try expectLineRefused(.{ .a_args = "actions = {\"ci\": [\"test\", \"doc\"]}, " }, "cargo_package: the action ci names doc, which is not a target of the member (an action builds some of: bin, coverage, debug, flycheck, fmt, lib, lint, release, test, typecheck)");
+    try expectLineRefused(.{ .a_args = "actions = {\"ci\": [\"coverage_floor\"]}, " }, "cargo_package: the action ci names coverage_floor, which is not a target of the member (an action builds some of: bin, coverage, debug, flycheck, fmt, lib, lint, release, test, typecheck)");
+    try expectLineRefused(.{ .a_args = "actions = {\"ci\": [\"doc\"]}, ", .a_files = &a_floor }, "cargo_package: the action ci names doc, which is not a target of the member (an action builds some of: bin, coverage, coverage_floor, debug, flycheck, fmt, lib, lint, release, test, typecheck)");
+    for ([_][]const u8{ "fmt", "sources", "test" }) |name| {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         const args = try std.fmt.allocPrint(arena.allocator(), "actions = {{\"{s}\": [\"lib\"]}}, ", .{name});
-        const message = try std.fmt.allocPrint(arena.allocator(), "cargo_package: the action {s} has the name of a target of the member; an action takes a name of its own (the member's targets: bin, coverage, debug, lib, release, test)", .{name});
+        const message = try std.fmt.allocPrint(arena.allocator(), "cargo_package: the action {s} has the name of a target of the member; an action takes a name of its own (the member's targets: bin, coverage, debug, flycheck, fmt, lib, lint, release, test, typecheck)", .{name});
         try expectLineRefused(.{ .a_args = args }, message);
     }
 }
