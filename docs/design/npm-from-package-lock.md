@@ -1,19 +1,22 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 7 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+Status: design, being built. Steps 1 to 7 and 9 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
 every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
 Platforms); `engine/fetch` reads an SRI string into a pin (`sriPin`) and hashes a download with SHA-256 and the pin's kind in one
 pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); `npm_lock(path)`, a native of the build file in
 `engine/rule` (`npm.zig`), reads a package's lockfile through its recorded tree at load time and gives its entries, a registry
 package's with the path of its tarball below the registry (`tarball`) and its URL at the `registry` setting (`url`); and
 `npm_modules` (`rules/npm/defs.bzl`) builds the tree of section 4 with a `download_file` per tarball and the engine's own actions
-`npm_unpack` and `npm_tree` (`engine/actions/npm.zig`, run in-process by `engine/job`'s executor, `npm.zig`). Its tree is the one
+`npm_unpack` and `npm_tree` (`engine/actions/npm.zig`, run in-process by `engine/job`'s executor, `npm.zig`), a workspace's links
+to its members and the members' own nested entries included (section 4, Workspaces). Its tree is the one
 `npm ci --ignore-scripts` makes. `npm_test` and `npm_build` (`rules/npm/defs.bzl`) read their script with `npm_script(path, script)`, a
 native of the build file in `engine/rule` over `engine/npm_lock`'s `script.plan`, which refuses at load time each shape of section 4,
 Running a script in the tree; each runs the commands as one command of `npm_run` (`rules/npm/run.zig`), a run action for `npm_build` and
 the command of its `ExternalRunnerTestInfo` for `npm_test`. node is named by `buildrules//rules/npm:node`, which the pinned node
 toolchain of step 0 provides; no target of that name exists yet, so neither rule builds in a repository until it does. Not built yet,
-and refused by name by `npm_modules`: the platform choice of the tree (an entry with `os`, `cpu` or `libc`) and workspaces (step 9); no install script runs (step 8). The downloads, unpacks and tree are actions of the
+and refused by name by `npm_modules`: the platform choice of the tree (an entry with
+`os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files;
+no install script runs (step 8). The downloads, unpacks and tree are actions of the
 `npm_modules` target, so one tree and its downloads are shared by every build of that target, not yet by two targets: an action's
 key holds its output's path, which is the target's. The other steps are not code yet.
 
