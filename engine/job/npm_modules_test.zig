@@ -202,18 +202,22 @@ const Built = struct {
     outcomes: []const executor.Outcome,
     requests: []const []const u8,
 
-    /// The digest of the tree's directory: the one output of the `npm_tree` action.
+    /// The digest of the target's tree: the one output of the `npm_tree` action `treeAt` finds.
     fn treeDigest(b: Built) !executor.Digest {
-        for (b.records, b.outcomes) |r, o| {
-            if (r.payload != .npm_tree) continue;
-            return outputsOf(o)[0].what.directory;
-        }
-        return error.NoTree;
+        return outputsOf(b.outcomes[try b.treeAt()])[0].what.directory;
     }
 
-    /// The key of the `npm_tree` action.
+    /// The key of the `npm_tree` action `treeAt` finds.
     fn treeKey(b: Built) !executor.Digest {
-        for (b.records, b.outcomes) |r, o| if (r.payload == .npm_tree) return keyOf(o);
+        return keyOf(b.outcomes[try b.treeAt()]);
+    }
+
+    /// The index of the `npm_tree` action whose output is the target's: the one named `tree`, not `base`, the tree without scripts
+    /// that a package's scripts run over.
+    fn treeAt(b: Built) !usize {
+        for (b.records, 0..) |r, i| {
+            if (r.payload == .npm_tree and std.mem.eql(u8, r.identifier orelse "", "tree")) return i;
+        }
         return error.NoTree;
     }
 
