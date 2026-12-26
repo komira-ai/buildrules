@@ -18,6 +18,7 @@ engine_module(
         "//engine/events:events",
         "//engine/key:key",
         "//engine/labels:labels",
+        "//engine/rule:rule",
         "//engine/rules_toml:rules_toml",
         "//engine/store:store",
         "//engine/tree:tree",

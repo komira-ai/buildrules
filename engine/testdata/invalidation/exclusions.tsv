@@ -1,0 +1,7 @@
+# The tests of Buck2's tests/core/invalidation (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
+# each (one row per assertion for a test split across the two tables), written by hand from the Rust test. The columns are those of
+# ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_forward_node::test_forward_node_supports_cutoff	test_forward_node.rs:17	later:targets	the test's first command is `targets --show-output root//:main`: the engine's targets --json has no --show-output flag (it then also reads the event log's Load and Analysis spans, which the engine does not keep over a tree)
+test_project_ignore::test_override_is_refused	test_project_ignore.rs:19	later:buckconfig	the data's .buckconfig sets project.ignore behind a `<file:ignores.bcfg>` include, which the translation refuses, so the first `targets :` cannot run; the test also expects `targets -c project.ignore=other` to be refused with `project.ignore` cannot be set with `--config`, which the engine's targets (no -c override) does not do: the translation has no form for an include
+test_project_ignore::test_change_needs_a_restart	test_project_ignore.rs:29	later:buckconfig	the data's .buckconfig sets project.ignore behind a `<file:ignores.bcfg>` include, which the translation refuses, so the first `targets :` cannot run; the test then also needs a daemon that reports a changed project.ignore differs from what it read at start, which the engine does not have: the translation has no form for an include

@@ -223,3 +223,86 @@ test "target job: two jobs for one key leave one result, the first written (defe
     try t.expectEqual(@as(usize, 1), r.fake.runs);
     try t.expectEqual(@as(usize, 1), first.fake.runs);
 }
+
+test "target job: with no platform the target is configured as cquery configures one, and its dependents name it so (defect: a job with no platform refused)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try r.init(a, &rk.files);
+    var failure: target_job.Failure = .{};
+    for ([_][]const u8{ "//p:a", "//p:b", "//p:app" }) |target| {
+        var in = r.inputs(target, rk.trusted, undefined);
+        in.platform = null;
+        const k = try target_job.finalKey(a, in, &failure);
+        try t.expect(k == .key);
+        // RULES.toml names no default platform and the target none: `<unspecified>`, as `buck2 cquery` gives it.
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "root{s} (<unspecified>)", .{target}), k.key.label);
+        in.expected = k.key.digest;
+        const o = try target_job.run(a, in, &failure);
+        try t.expect(o == .built);
+        try r.keep(o.built);
+    }
+    // The compilations and the link ran.
+    try t.expectEqual(@as(usize, 3), r.fake.runs);
+}
+
+test "target job: with no platform, a default platform that is no platform refuses the job, and every allocation's failure is out of memory, never another answer" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var fs: [rk.files.len][2][]const u8 = rk.files;
+    for (&fs) |*f| {
+        if (std.mem.eql(u8, f[0], "p/RULES")) f[1] = rk.p_build ++ "lib(name = \"x\", src = \"a.c\", default_target_platform = \"//cfg:nope\")\n";
+    }
+    var r: rk.Repo = undefined;
+    try r.init(a, &fs);
+    var failure: target_job.Failure = .{};
+    var in = r.inputs("//p:x", rk.trusted, undefined);
+    in.platform = null;
+    const refused = try target_job.finalKey(a, in, &failure);
+    try t.expectEqual(target_job.Refusal.graph, refused.refused.kind);
+    try t.expectStringStartsWith(refused.refused.message, "//p:x: ");
+    // The same refusal under each allocation's failure in turn: out of memory, until a run with memory enough refuses as the first.
+    var r_i: usize = 0;
+    while (r_i < 100_000) : (r_i += 1) {
+        var each = arena();
+        defer each.deinit();
+        var failing = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = r_i });
+        const k = target_job.finalKey(failing.allocator(), in, &failure) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expectEqualStrings(refused.refused.message, k.refused.message);
+        break;
+    } else return error.TestNeverHadMemoryEnough;
+    // The key of a target with no default platform whose dependencies were built (each looked up among them), each allocation failing
+    // in turn until one run has memory enough.
+    for ([_][]const u8{ "//p:a", "//p:b" }) |dep| {
+        var d = r.inputs(dep, rk.trusted, undefined);
+        d.platform = null;
+        d.expected = (try target_job.finalKey(a, d, &failure)).key.digest;
+        try r.keep((try target_job.run(a, d, &failure)).built);
+    }
+    in.deps = r.keys.items;
+    const want = (try target_job.finalKey(a, blk: {
+        var x = in;
+        x.target = "//p:app";
+        break :blk x;
+    }, &failure)).key;
+    var i: usize = 0;
+    while (i < 100_000) : (i += 1) {
+        var each = arena();
+        defer each.deinit();
+        var failing = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = i });
+        var plain = in;
+        plain.target = "//p:app";
+        const k = target_job.finalKey(failing.allocator(), plain, &failure) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expectEqualStrings(want.label, k.key.label);
+        try t.expectEqualSlices(u8, &want.digest, &k.key.digest);
+        break;
+    } else return error.TestNeverHadMemoryEnough;
+}

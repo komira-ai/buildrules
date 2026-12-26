@@ -137,22 +137,52 @@ test "a case that wants any nonzero exit passes on an engine that exits 1, its s
     try t.expectStringStartsWith(r.report, "pass q (p.rs:2)\nfail r (p.rs:4): stderr does not contain `bang`\n");
 }
 
-test "a build the engine would have to run an action for fails whatever the case expects, even any nonzero exit; another exit is judged (defect: a build passed with no action run)" {
+test "a build is judged in the fake sandbox, then in the Linux one, the default outputs it made read; a build that could not run fails whatever the case expects (defect: a sandbox's error passed as a build failure)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const cases = "n\td\tbuild root//:x\t-\tnonzero\t-\texit\t-\tb.rs:1\n" ++
-        "e\td\tbuild root//:x\t-\tnonzero\tstderr\tcontains\truns\\san\\saction\tb.rs:2\n" ++
-        "p\td\taudit providers root//:x\t-\tnonzero\t-\texit\t-\tb.rs:3\n";
+    const cases = "o\td\tbuild //:t\t-\t0\toutput://:t\texact\thi\tb.rs:1\n" ++
+        "m\td\tbuild //:t\t-\t0\tmode:root//:t\texact\t755\tb.rs:2\n" ++
+        "x\td\tbuild //:t\t-\t0\toutput://:other\texact\thi\tb.rs:3\n";
     const g = try simpleGroup(a, cases);
-    var s: kit.Scripted = .{ .a = a, .code = runner.engine.exit_actions, .err = "root//:x (<unspecified>): its build runs an action (a default output that is not a source file), and this command runs none\n" };
+    var s: kit.Scripted = .{ .a = a, .output = .{ .path = "buck-out/t", .what = .{ .file = .{ .mode = 0o755, .bytes = "hi" } } } };
     const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
-    const why = "the build runs an action, which the engine does not run over a tree: root//:x (<unspecified>): its build runs an action (a default output that is not a source file), and this command runs none\n";
-    try t.expectStringStartsWith(r.report, "fail n (b.rs:1): " ++ why ++ "fail e (b.rs:2): " ++ why ++ "pass p (b.rs:3)\n");
+    try t.expectStringStartsWith(r.report, "pass o (b.rs:1)\npass m (b.rs:2)\nfail x (b.rs:3): in the fake sandbox: the build made no target //:other\n");
+    try t.expectEqual(@as(usize, 5), s.runs);
+    try t.expectEqualSlices(runner.engine.Sandbox, &.{ .fake, .linux, .fake, .linux }, &s.sandboxes);
+
+    // A build that could not run: whatever the case expects, its sandbox's error is no failure of the build.
+    const cases2 = "n\td\tbuild root//:x\t-\tnonzero\t-\texit\t-\tb.rs:1\n" ++
+        "p\td\taudit providers root//:x\t-\tnonzero\t-\texit\t-\tb.rs:3\n";
+    const g2 = try simpleGroup(a, cases2);
+    var s2: kit.Scripted = .{ .a = a, .code = runner.engine.exit_error, .err = "cannot open the sandbox: NoLinuxSandbox\n" };
+    const r2 = try kit.runGroup(a, g2.vendored.tree(), g2.tables.tree(), s2.engine_());
+    try t.expectStringStartsWith(r2.report, "fail n (b.rs:1): in the fake sandbox: the build could not run: cannot open the sandbox: NoLinuxSandbox\npass p (b.rs:3)\n");
     // The audit, the last command, was the engine's analyze with the arguments after `providers`.
-    try t.expectEqual(@as(usize, 3), s.runs);
-    try t.expectEqual(@as(usize, 1), s.args.len);
-    try t.expectEqualStrings("root//:x", s.args[0]);
+    try t.expectEqual(@as(usize, 2), s2.runs);
+    try t.expectEqual(@as(usize, 1), s2.args.len);
+    try t.expectEqualStrings("root//:x", s2.args[0]);
+}
+
+test "with no Linux sandbox a build case runs in the fake sandbox alone and the report says why; a group with no build says nothing (defect: a machine without user namespaces failed every build, or skipped it silently)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try simpleGroup(a, "o\td\tbuild //:t\t-\t0\t-\texit\t-\tb.rs:1\n");
+    var s: kit.Scripted = .{ .a = a };
+    const r = try kit.runGroupWith(a, g.vendored.tree(), g.tables.tree(), s.engine_(), null);
+    try t.expectStringStartsWith(r.report, "pass o (b.rs:1)\nno Linux sandbox: no Linux sandbox was given; each build case ran in the fake sandbox alone\nexcluded ");
+    try t.expectEqual(@as(usize, 1), s.runs);
+    try t.expectEqual(runner.engine.Sandbox.fake, s.sandboxes[0]);
+    const q = try simpleGroup(a, print_case);
+    const none = try kit.runGroupWith(a, q.vendored.tree(), q.tables.tree(), s.engine_(), null);
+    try t.expect(std.mem.indexOf(u8, none.report, "no Linux sandbox") == null);
+
+    // The program on a machine without user namespaces: the group passes, its report saying why the builds ran in one sandbox.
+    var sys: kit.FakeSys = .{ .a = a, .paths = &.{ "vendored", "tables" }, .trees = &.{ g.vendored.tree(), g.tables.tree() }, .linux_error = error.NoUserNamespaces };
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(runner.exit_pass, runner.entry(a, t.allocator, &argv_ok, sys.sys(), s.engine_(), &err.writer));
+    try t.expect(std.mem.indexOf(u8, sys.written, "no Linux sandbox: " ++ runner.no_user_namespaces ++ "; each build case ran in the fake sandbox alone\n") != null);
 }
 
 /// A group with one case for each way a case fails without the engine's answer being judged, and a golden case.
@@ -441,7 +471,7 @@ fn program(a: Allocator, argv: []const []const u8, v: tree.Tree, tb: tree.Tree, 
     return .{ .code = code, .err = err.written(), .sys = sys };
 }
 
-const argv_ok = [_][]const u8{ "--vendored", "vendored", "--tables", "tables", "--group", "g", "--out", "report.txt" };
+const argv_ok = [_][]const u8{ "--vendored", "vendored", "--tables", "tables", "--group", "g", "--out", "report.txt", "--toolbox", "toolbox", "--scratch", "scratch" };
 
 test "the program writes the report to --out and exits 0 when every case passes; else the report to stderr, exit 1" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -461,7 +491,7 @@ test "the program writes the report to --out and exits 0 when every case passes;
     try t.expect(std.mem.endsWith(u8, failed.err, "\ncases 0/1 excluded 2\n"));
     try t.expectEqualStrings("", failed.sys.written);
     // The flags in another order are the same command.
-    const reordered = [_][]const u8{ "--out", "r", "--group", "g", "--tables", "tables", "--vendored", "vendored" };
+    const reordered = [_][]const u8{ "--scratch", "s", "--out", "r", "--group", "g", "--toolbox", "tb", "--tables", "tables", "--vendored", "vendored" };
     try t.expectEqual(runner.exit_pass, (try program(a, &reordered, g.vendored.tree(), g.tables.tree(), &pass, false)).code);
 }
 
@@ -478,9 +508,9 @@ test "the program refuses a malformed command line, a directory it cannot open, 
         .{ .argv = &(argv_ok ++ [_][]const u8{ "--group", "h" }), .want = "buck2_cases: given twice: --group\n" ++ u },
         .{ .argv = argv_ok[0..6], .want = "buck2_cases: missing --out\n" ++ u },
         .{ .argv = &.{}, .want = "buck2_cases: missing --vendored\n" ++ u },
-        .{ .argv = &.{ "--vendored", "nope", "--tables", "tables", "--group", "g", "--out", "o" }, .want = "buck2_cases: cannot open nope: FileNotFound\n" },
-        .{ .argv = &.{ "--vendored", "vendored", "--tables", "nope", "--group", "g", "--out", "o" }, .want = "buck2_cases: cannot open nope: FileNotFound\n" },
-        .{ .argv = &.{ "--vendored", "vendored", "--tables", "tables", "--group", "other", "--out", "o" }, .want = "buck2_cases: cases.tsv:2: d is no data directory of other\n" },
+        .{ .argv = &.{ "--vendored", "nope", "--tables", "tables", "--group", "g", "--out", "o", "--toolbox", "tb", "--scratch", "s" }, .want = "buck2_cases: cannot open nope: FileNotFound\n" },
+        .{ .argv = &.{ "--vendored", "vendored", "--tables", "nope", "--group", "g", "--out", "o", "--toolbox", "tb", "--scratch", "s" }, .want = "buck2_cases: cannot open nope: FileNotFound\n" },
+        .{ .argv = &.{ "--vendored", "vendored", "--tables", "tables", "--group", "other", "--out", "o", "--toolbox", "tb", "--scratch", "s" }, .want = "buck2_cases: cases.tsv:2: d is no data directory of other\n" },
     };
     for (cases) |c| {
         const r = try program(a, c.argv, g.vendored.tree(), g.tables.tree(), &s, false);
@@ -491,6 +521,14 @@ test "the program refuses a malformed command line, a directory it cannot open, 
     const unwritable = try program(a, &argv_ok, g.vendored.tree(), g.tables.tree(), &s, true);
     try t.expectEqual(runner.exit_error, unwritable.code);
     try t.expectEqualStrings("buck2_cases: cannot write report.txt: AccessDenied\n", unwritable.err);
+    // The toolbox is handed to the machine's Linux sandbox as given; one it refuses is the program's refusal.
+    try t.expectEqualStrings("toolbox", unwritable.sys.toolbox);
+    try t.expectEqualStrings("scratch", unwritable.sys.scratch);
+    var no_linux: kit.FakeSys = .{ .a = a, .paths = &.{ "vendored", "tables" }, .trees = &.{ g.vendored.tree(), g.tables.tree() }, .linux_error = error.FileNotFound };
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(runner.exit_error, runner.entry(a, t.allocator, &argv_ok, no_linux.sys(), s.engine_(), &err.writer));
+    try t.expectEqualStrings("buck2_cases: cannot use the toolbox toolbox: FileNotFound\n", err.written());
+    try t.expectEqualStrings("", no_linux.written);
 }
 
 test "the program's exits do not depend on an error stream that refuses its writes" {
@@ -525,5 +563,32 @@ test "the program answers exit 2, out of memory, when an allocation fails, and o
         }
         try t.expectEqual(runner.exit_pass, code);
         break;
+    }
+}
+
+test "a group of build cases with no Linux sandbox answers OutOfMemory, never a wrong report, when an allocation fails: a pass, a failure in the fake sandbox, a build that could not run" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const groups = [_]struct { cases: []const u8, code: u8 }{
+        .{ .cases = "o\td\tbuild //:t\t-\t0\t-\texit\t-\tb.rs:1\nf\td\tbuild //:t\t-\t0\tstdout\tcontains\tnope\tb.rs:2\n", .code = 0 },
+        .{ .cases = "e\td\tbuild //:t\t-\t0\t-\texit\t-\tb.rs:3\n", .code = runner.engine.exit_error },
+    };
+    for (groups) |gr| {
+        const g = try simpleGroup(a, gr.cases);
+        var whole: kit.Scripted = .{ .a = a, .code = gr.code, .err = "no sandbox\n" };
+        const want = (try kit.runGroupWith(a, g.vendored.tree(), g.tables.tree(), whole.engine_(), null)).report;
+        try t.expect(std.mem.indexOf(u8, want, "no Linux sandbox: ") != null);
+        var fa = kit.Failing.init();
+        defer fa.deinit();
+        while (fa.i < 1_000_000) {
+            var s: kit.Scripted = .{ .a = a, .code = gr.code, .err = "no sandbox\n" };
+            const r = kit.runGroupWith(fa.allocator(), g.vendored.tree(), g.tables.tree(), s.engine_(), null) catch |e| {
+                try t.expect(e == error.OutOfMemory or e == error.WriteFailed);
+                continue;
+            };
+            try t.expectEqualStrings(want, r.report);
+            break;
+        } else return error.TestNeverHadMemoryEnough;
     }
 }

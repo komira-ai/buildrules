@@ -4,6 +4,9 @@ Buck2 itself gives a build file from its prelude (prelude_rules.zig)."""
 def _buck2_cases_run_impl(ctx):
     report = ctx.actions.declare_output(ctx.label.name + ".txt")
 
+    # Where each action of a build case run in the Linux sandbox works: the program removes each run's directory when the run ends.
+    scratch = ctx.actions.declare_output(ctx.label.name + ".scratch", dir = True)
+
     # The program writes the report to `report` only when every case of the group passes; a failing case (the report goes to stderr) or an
     # error of the data fails the action.
     ctx.actions.run(
@@ -17,6 +20,10 @@ def _buck2_cases_run_impl(ctx):
             ctx.attrs.group,
             "--out",
             report.as_output(),
+            "--toolbox",
+            ctx.attrs._toolbox[DefaultInfo].default_outputs[0],
+            "--scratch",
+            scratch.as_output(),
         ),
         category = "buck2_cases",
     )
@@ -32,6 +39,8 @@ buck2_cases_run = rule(
         # The files of Buck2 and their PINS.tsv (engine/testdata/buck2).
         "vendored": attrs.source(allow_directory = True),
         "_runner": attrs.exec_dep(default = "buildrules//tools/buck2_cases:buck2_cases", providers = [RunInfo]),
+        # The program the Linux sandbox of a build case runs (engine/testdata/toolbox.zig), on the machine that runs `_runner`.
+        "_toolbox": attrs.exec_dep(default = "buildrules//tools/buck2_cases:toolbox"),
     },
 )
 
