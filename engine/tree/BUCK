@@ -33,4 +33,6 @@ engine_module(
         "RULES.toml": "//:RULES.toml",
         "buck2": "//engine/rules_toml:buck2",
     },
+    # The farm runner's C ABI drives a build through it.
+    visibility = ["//farmrunner:"],
 )

@@ -9,8 +9,8 @@
 //! - visibility.zig: `visibility` and `within_view`, a dependency edge refused when its target is not visible to the depender, and a
 //!   target's dependencies held to its `within_view`;
 //! - plugins.zig: `plugins`, the namespace of `plugins.kind()` and `plugins.All`, and the plugin kind a value is;
-//! - npm.zig: `npm_lock(path)`, the entries of a package's package-lock.json, read through the package's recording of the tree with
-//!   engine/npm_lock;
+//! - npm.zig: `npm_lock(path)`, the entries of a package's package-lock.json, and `npm_script(path, script)`, the commands of a script of its
+//!   package.json read without a shell, each read through the package's recording of the tree with engine/npm_lock;
 //! - modules.zig: `evalModules`, `.bzl` files loaded one after another in one session, each file's result and the rules they defined;
 //! - load_natives.zig: the natives Buck2 registers for every file (`sha256`, `regex`, `warning`, `bxl`, ..., and `host_info`, which describes the machine `Options.machine` names);
 //! - stubs.zig: the natives of Buck2 the engine does not implement yet, each a global that fails when called (docs/prelude-stubs.md);

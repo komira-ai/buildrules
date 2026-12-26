@@ -35,7 +35,7 @@
 //!   node-gyp; that needs a pinned C toolchain and node headers, which these rules do not have` (docs/design/npm-from-package-lock.md,
 //!   section 5);
 //! - its package.json's `preinstall`, `install` and `postinstall` (engine/npm_lock's `script.lifecycle`: an empty one is none) are read
-//!   without a shell (`script.parse`), each refusal by its words;
+//!   without a shell (`script.read`, which also refuses `npm` and `npx`), each refusal by its words;
 //! - each command's program is resolved: `node` is `<node>/bin/node`, another name the first `<name>` in the `.bin` directories the
 //!   package sees (its own `node_modules/.bin`, then that of each `node_modules` it is below, nearest first), run as
 //!   `<node>/bin/node <link>`, the link's path from the package's directory; a program found nowhere, or named by a path, is refused.
@@ -566,8 +566,8 @@ pub fn scripts(a: Allocator, act: executor.Action, x: record.NpmScripts, s: Obje
     for (found) |f| if (std.mem.indexOf(u8, f.value, "node-gyp") != null) return refuseAs(a, failure, &.{ x.name, node_gyp });
     const bins = try binDirs(a, x.path);
     var steps: std.ArrayList(Step) = .empty;
-    for (found) |f| switch (try script.parse(a, f.value)) {
-        .refused => |r| return c.refuse(&.{try script.message(a, f.value, r)}),
+    for (found) |f| switch (try script.read(a, f.key, f.value)) {
+        .refused => |why| return c.refuse(&.{why}),
         .commands => |commands| for (commands) |cmd| try steps.append(a, try c.step(root, f.value, cmd, bins)),
     };
 

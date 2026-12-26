@@ -267,11 +267,11 @@ test "npm_scripts: a script that cannot be run without a shell, or that runs a p
     var m: kit.MemStore = .{ .a = a };
     const node = try nodeInput(a, m.store());
     const cases = [_][2][]const u8{
-        .{ "{\"preinstall\": \"node ok.js\", \"install\": \"node a.js | tee log\"}", "a@1.0.0: the script \"node a.js | tee log\" cannot be run without a shell: a pipe or `||` at byte 10" },
-        .{ "{\"postinstall\": \"npx tsc\"}", "a@1.0.0: the script \"npx tsc\" cannot be run without a shell: `npm` or `npx`, which no action runs (name the script in a target of its own) at byte 0" },
+        .{ "{\"preinstall\": \"node ok.js\", \"install\": \"node a.js | tee log\"}", "a@1.0.0: the script \"node a.js | tee log\" cannot be run without a shell: a pipe at byte 10" },
+        .{ "{\"postinstall\": \"npx tsc\"}", "a@1.0.0: the script \"npx tsc\" cannot be run without a shell: `npx` (an action has no npx: name the package's bin, which node_modules/.bin holds) at byte 0" },
         .{ "{\"install\": \"node a.js && make\"}", "a@1.0.0: the script \"node a.js && make\" runs `make`, which is neither node nor a bin in a node_modules/.bin the package sees" },
         .{ "{\"install\": \"./build.sh\"}", "a@1.0.0: the script \"./build.sh\" runs `./build.sh`, which is neither node nor a bin in a node_modules/.bin the package sees" },
-        .{ "{\"install\": \"[\"}", "a@1.0.0: the script \"[\" cannot be run without a shell: a glob or brace pattern (quote it to pass it to the program) at byte 0" },
+        .{ "{\"install\": \"[\"}", "a@1.0.0: the script \"[\" cannot be run without a shell: a glob or a brace (quote it to pass it to the program) at byte 0" },
         .{ "[1]", "a@1.0.0: its package.json is not a JSON object" },
         .{ "{\"install\": 1}", "a@1.0.0: its package.json has a script \"install\" that is not a string" },
     };

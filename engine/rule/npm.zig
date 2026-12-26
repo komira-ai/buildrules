@@ -30,7 +30,16 @@
 //! The `url` is where the download of the package is declared from (`rules/npm`'s `npm_modules`); it is not part of the download's key, so
 //! a change of `registry` (a mirror) fetches nothing the store already holds (docs/design/npm-from-package-lock.md, section 6).
 //!
-//! It is a native of the build file only, as `glob()` is (a macro the build file calls runs in its context).
+//! `npm_script(path, script)`: the commands of the script `script` of the package.json at `path` in the package, with its `pre` and `post`
+//! scripts around them, read without a shell when the build file loads (docs/design/npm-from-package-lock.md, section 4, Running a script
+//! in the tree; engine/npm_lock's `script.plan`). The read is recorded, so an edit of package.json marks the package for evaluation again.
+//! It gives one struct per command, in the order they run, with the fields `script` (the name of the script it is part of: `pre<script>`,
+//! `<script>` or `post<script>`), `env` (its leading `NAME=value` words, a dict in their order) and `argv` (the program and its arguments, a
+//! list of strings). A script that needs a shell, a package.json without the script, or one that is not an object with an object of strings
+//! as its `scripts`, fails the load with the message of `script.plan` (`the script "<text>" cannot be run without a shell: <why> at byte
+//! <n>`); `rules/npm`'s `npm_test` and `npm_build` run the commands.
+//!
+//! Both are natives of the build file only, as `glob()` is (a macro the build file calls runs in its context).
 
 const std = @import("std");
 const eval = @import("starlark_eval");
@@ -102,6 +111,42 @@ fn lifecycle(ev: *Eval, t: tree.Tree, dir: []const u8, rel: []const u8, member: 
         .refused => |why| ev.fail("npm_lock: `{}` {}", &.{ .{ .s = shown }, .{ .s = why } }),
     };
 }
+
+pub fn npmScriptFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = package.Host.of(self);
+    var out: [2]?Value = undefined;
+    try eval.args.bind(ev, "npm_script", args, &.{ .{ .name = "path", .required = true }, .{ .name = "script", .required = true } }, &out);
+    const path = out[0].?;
+    if (path != .string) return spec.paramType(ev, "path", "str", path);
+    const name = out[1].?;
+    if (name != .string) return spec.paramType(ev, "script", "str", name);
+    try package.requireBuild(ev, h, "npm_script");
+    var tf: tree.Failure = .{};
+    const bytes = h.recording.tree().read(ev.arena, try package.join(ev.arena, h.repo_dir, path.string), &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return ev.fail("npm_script: cannot read `{}`: {}", &.{ .{ .s = path.string }, .{ .s = tf.message } }),
+    };
+    const commands = switch (try npm.script.plan(ev.arena, bytes, name.string)) {
+        .commands => |c| c,
+        .refused => |message| return ev.fail("{}", &.{.{ .s = message }}),
+    };
+    const l = try ev.arena.create(eval.value.List);
+    l.* = .{};
+    try l.items.ensureTotalCapacity(ev.arena, commands.len);
+    for (commands) |c| {
+        const s = try ev.arena.create(eval.value.Struct);
+        s.* = .{ .names = &command_fields, .values = try ev.arena.dupe(Value, &[_]Value{
+            .{ .string = c.script },
+            try dict(ev, c.env),
+            try package.list(ev, c.argv),
+        }) };
+        l.items.appendAssumeCapacity(.{ .structure = s });
+    }
+    return .{ .list = l };
+}
+
+/// The names of a command's fields, in their order (the module comment).
+const command_fields = [_][]const u8{ "script", "env", "argv" };
 
 /// The names of an entry's fields, in their order (the module comment).
 const fields = [_][]const u8{

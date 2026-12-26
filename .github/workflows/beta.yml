@@ -6,7 +6,8 @@
 # the linux-x86_64 binary it built (the input `cli-artifact`; the legs run that file instead of building one). Every action runs on the runner (`-c buildrules_re.mode=local`); nothing here is built on this machine's behalf anywhere else.
 #
 #   tools         builds the stage tool and the command line from the candidate (or takes the release's), and says which legs are ready (a leg that waits for something is planned);
-#                 it also cross-builds the macOS arm64 library of the graph reader's C ABI (graphstore/docs/capi.md), which no pull request builds
+#                 it also cross-builds the macOS arm64 libraries of the graph reader's C ABI (graphstore/docs/capi.md) and of the farm runner's
+#                 (farmrunner/README.md), which no pull request builds
 #   beta          ubuntu x86_64, one job per language: rust, cxx, zig, node, mixed
 #   beta_mojo     the Mojo leg: ubuntu x86_64, the pinned mopm release (rules/mopm/pins.bzl) building a Mojo package
 #   beta_arm      ubuntu-24.04-arm: the command line the release ships for linux-aarch64, run natively on a hello-world repository (zig, cxx): the version
@@ -113,6 +114,10 @@ jobs:
 
       - name: The stage tool for the other hosts, macos-arm64
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out native/macos-arm64/stage //tools/stage:stage_macos_arm64
+
+      # The farm runner's C ABI as a macOS arm64 library, cross-built here (a pull request builds linux x86_64 targets alone; ci/all.bzl excludes it from //ci:all).
+      - name: The farm runner's C ABI for macos-arm64
+        run: ./buck2 build --console simple -c buildrules_re.mode=local //farmrunner:libfarmrunner_macos_arm64
 
       # The graph reader's C ABI as a macOS arm64 library, cross-built here (a pull request builds linux x86_64 targets alone; ci/all.bzl excludes it from //ci:all).
       - name: The graph reader's C ABI for macos-arm64

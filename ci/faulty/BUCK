@@ -838,6 +838,26 @@ zig_test(
     }.items()
 ]
 
+# A zig_exe behind a test that fails: its own (`unit_tests`), and that of a module it imports. Neither may exist, and the reason is the test's own failure. (Control of
+# each: its `[ungated]`, the file the compile writes before any test, which builds.)
+zig_exe(
+    name = "zig_exe_behind_a_failing_test",
+    src = "exits.zig",
+    unit_tests = [":zig_test_that_fails"],
+)
+
+zig_module(
+    name = "module_with_a_failing_test",
+    src = "graph_module.zig",
+    unit_tests = [":zig_test_that_fails"],
+)
+
+zig_exe(
+    name = "zig_exe_importing_a_module_with_a_failing_test",
+    src = "imports_module.zig",
+    deps = [":module_with_a_failing_test"],
+)
+
 # The black-box test of the toy (rules/blackbox/tests:toy) with a driver that expects another answer: red by design when `buck2 test` runs it on a farm,
 # with what the service, the fake and the driver said. No build action of it fails (a test target has no output), so it is not a FAULTY row; the same
 # failure is held in //ci:all by //rules/blackbox:blackbox_exe_test ("a driver that fails turns the run red"), which runs the runner on the same packages

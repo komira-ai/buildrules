@@ -3,9 +3,11 @@
 //! target_job_failures_test.zig.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const tree = @import("tree");
 const target_job = @import("target_job.zig");
 const kit = @import("kit_test.zig");
 const rk = @import("repo_kit_test.zig");
+const reads = @import("target_job_reads_test.zig");
 const tf = @import("target_job_failures_test.zig");
 const t = std.testing;
 
@@ -63,6 +65,27 @@ fn repeatRuns(r: *rk.Repo, in: *target_job.Inputs) void {
     r.fake.behave = kit.stamp;
     in.executor = .{ .verify_repeat = true };
 }
+
+/// The job's tree lacks the source of `//p:a`.
+fn dropSource(r: *rk.Repo, in: *target_job.Inputs) void {
+    const mem = r.a.create(tree.MemTree) catch @panic("out of memory");
+    mem.* = tree.MemTree.init(r.a) catch @panic("out of memory");
+    for (rk.files) |f| if (!std.mem.eql(u8, f[0], "p/a.c")) mem.addFile(f[0], f[1]) catch @panic("out of memory");
+    in.tree = mem.tree();
+}
+
+/// `aux//q:a` reads a source of its cell, whose directory is `aux`.
+const other_cell_files: []const [2][]const u8 = &.{
+    .{ "RULES.toml", two_cells_rules },
+    .{ "aux/q/RULES", "load(\"@root//p:defs.bzl\", \"lib\")\nlib(name = \"a\", src = \"a.c\")\n" },
+    .{ "aux/q/a.c", "int a;\n" },
+};
+
+/// `//p:a` reads a source below its package's directory.
+const below_files: []const [2][]const u8 = &.{
+    .{ "p/RULES", "load(\"//p:defs.bzl\", \"lib\")\nlib(name = \"a\", src = \"src/a.c\")\n" },
+    .{ "p/src/a.c", "int a;\n" },
+};
 
 const Mode = enum { job, final_key };
 
@@ -323,12 +346,16 @@ const allocation_cases = [_]Case{
     .{ .name = "a dependency whose providers the store lost", .target = "//p:app", .prep = buildDeps, .hide_blobs = true, .right_key = false, .want = .{ .refused = .dep_record } },
     .{ .name = "providers that cannot be read back", .target = "//p:app", .prep = forgetProviders, .right_key = false, .want = .{ .refused = .dep_providers } },
     .{ .name = "a source past another cell", .extra = &.{.{ "RULES.toml", two_cells_rules }}, .want = .built },
+    .{ .name = "a source of a cell in a directory of its own", .extra = other_cell_files, .target = "aux//q:a", .want = .built },
+    .{ .name = "a source the job's tree lacks", .tweak = dropSource, .want = .{ .refused = .graph } },
     .{ .name = "an analysis that fails", .extra = &.{ .{ "p/defs.bzl", failing_defs }, .{ "p/RULES", bare_build } }, .right_key = false, .want = .{ .refused = .analysis } },
     .{ .name = "providers a store cannot keep", .extra = &.{ .{ "p/defs.bzl", lambda_defs }, .{ "p/RULES", bare_build } }, .want = .{ .refused = .unstorable } },
     .{ .name = "a source that is a link", .extra = &.{.{ "p/RULES", link_build }}, .prep = linkSource, .want = .{ .refused = .input } },
     .{ .name = "a download", .extra = &.{ .{ "p/defs.bzl", download_defs }, .{ "p/RULES", bare_build } }, .want = .{ .refused = .action } },
     .{ .name = "a repeated run that differs", .tweak = repeatRuns, .want = .{ .refused = .action } },
     .{ .name = "the key of a target with dependencies", .target = "//p:app", .prep = buildDeps, .mode = .final_key, .want = .key },
+    .{ .name = "the key of a target whose source is below its package's directory", .extra = below_files, .mode = .final_key, .want = .key },
+    .{ .name = "the key of a target with a tool", .extra = &reads.tool_files, .target = "//m:a", .prep = reads.keepTool, .mode = .final_key, .want = .key },
     .{ .name = "the key of a target the package lacks", .target = "//p:nope", .right_key = false, .mode = .final_key, .want = .{ .key_refused = .graph } },
 };
 
