@@ -7,7 +7,7 @@ export_file(
     src = "isa.bzl",
     visibility = [
         "//ci:",
-        "//engine/anon:",
+        "//engine/anon/...",
     ],
 )
 
