@@ -46,6 +46,8 @@ engine_module(
         "capture_test.zig",
         "digest_cache_test.zig",
         "farm_http_test.zig",
+        "farm_ids_test.zig",
+        "farm_inputs_test.zig",
         "farm_kit_test.zig",
         "farm_program_test.zig",
         "farm_sweep_test.zig",
@@ -70,6 +72,6 @@ engine_module(
     # The scratch directory, outside the checkout, of the test of a name that is not UTF-8; the fetcher the tests of a pinned download build with.
     test_deps = ["//engine/fetch:fetch", "//tools/testkit:outside_scratch"],
     # The `buildrules` command builds with the local runner, and its command `job-build` reads its dependencies' providers through the
-    # table of analyses.
-    visibility = ["//cli:"],
+    # table of analyses; the farm runner's C ABI drives a build through it.
+    visibility = ["//cli:", "//farmrunner:"],
 )

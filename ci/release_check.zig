@@ -14,7 +14,7 @@
 //!    made only when the plan released, and no status function (`always()`, `failure()`, `cancelled()`) or `continue-on-error` that would let a job run or pass
 //!    after a red one;
 //!  - RELEASE_FREEZE is read in `plan` and nowhere else, and the plan is never a dry run (`--dry false`);
-//!  - the binaries: the stamped build of `//cli:release_binaries` and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
+//!  - the binaries: the stamped build of `//cli:release_binaries[ungated]` (the files the tests gate, without running again the tests that `gate` and `blackbox` run; RELEASING.md, "The tests of the released binaries") and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
 //!    and checked against the tarball in `archive`, the second build in `verify` that must give the same tarballs, and `release-dist` as the one set of files
 //!    that `verify`, `publish` and `site` read; the docs tools of the same directory packaged by `package-docs` after the tarballs and the .debs in `build-cli` and
 //!    again in `verify`, and attested by one `dist/buildrules-docs-*` pattern per target, one for the browser modules and one for the pins file (none
@@ -564,9 +564,9 @@ fn hasLineEnd(text: []const u8, needle: []const u8) bool {
 /// The stamp of the planned version and the build of the three binaries, in `build-cli` (into `cli-bins`) and in the two verifies (into `rebuilt-bins`).
 fn buildBinaries(out_dir: []const u8) []const u8 {
     return if (std.mem.eql(u8, out_dir, "cli-bins"))
-        "./buck2 build --console simple -c buildrules_re.mode=local -c \"buildrules.release_version=$NUMBER\" --out cli-bins //cli:release_binaries"
+        "./buck2 build --console simple -c buildrules_re.mode=local -c \"buildrules.release_version=$NUMBER\" --out cli-bins \"//cli:release_binaries[ungated]\""
     else
-        "./buck2 build --console simple -c buildrules_re.mode=local -c \"buildrules.release_version=$NUMBER\" --out rebuilt-bins //cli:release_binaries";
+        "./buck2 build --console simple -c buildrules_re.mode=local -c \"buildrules.release_version=$NUMBER\" --out rebuilt-bins \"//cli:release_binaries[ungated]\"";
 }
 
 /// The step of the job `jb` (indentation kept) that holds `marker`: from its `      - ` line to the next step's, or null when no step holds it.
@@ -1097,7 +1097,7 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         const jt = try j.text(a);
         if (!hasNeed(j, "tool")) try add(a, &f, "the job `build-cli` does not wait for `tool`, which hands on the buck2 it runs", .{});
         if (std.mem.indexOf(u8, jt, "NUMBER: ${{ needs.plan.outputs.number }}") == null) try add(a, &f, "the job `build-cli` does not take the planned version from the plan (`NUMBER: ${{{{ needs.plan.outputs.number }}}}`)", .{});
-        if (!hasLineEnd(jt, buildBinaries("cli-bins"))) try add(a, &f, "the job `build-cli` does not build //cli:release_binaries with the planned version stamped in (`-c \"buildrules.release_version=$NUMBER\"`, `--out cli-bins`)", .{});
+        if (!hasLineEnd(jt, buildBinaries("cli-bins"))) try add(a, &f, "the job `build-cli` does not build //cli:release_binaries[ungated] with the planned version stamped in (`-c \"buildrules.release_version=$NUMBER\"`, `--out cli-bins`)", .{});
         if (!hasLineEnd(jt, "tool/release package-all --version \"$NUMBER\" --bins cli-bins --license LICENSE --out cli-dist --native linux-x86_64"))
             try add(a, &f, "the job `build-cli` does not package the three tarballs of the stamped build (`package-all --version \"$NUMBER\" --bins cli-bins`, running only the linux-x86_64 binary)", .{});
         if (!hasLineEnd(jt, "tool/release debs --version \"$NUMBER\" --bins cli-bins --channels tool/channels --packaging packaging/deb --out cli-dist"))
@@ -1143,7 +1143,7 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         const jt = try j.text(a);
         if (!hasNeed(j, "tool")) try add(a, &f, "the job `{s}` does not wait for `tool`, which hands on the buck2 it runs", .{name});
         if (std.mem.indexOf(u8, jt, "NUMBER: ${{ needs.plan.outputs.number }}") == null) try add(a, &f, "the job `{s}` does not take the planned version from the plan (`NUMBER: ${{{{ needs.plan.outputs.number }}}}`)", .{name});
-        if (!hasLineEnd(jt, buildBinaries("rebuilt-bins"))) try add(a, &f, "the job `{s}` does not build the three binaries again with the planned version stamped in (`--out rebuilt-bins //cli:release_binaries`)", .{name});
+        if (!hasLineEnd(jt, buildBinaries("rebuilt-bins"))) try add(a, &f, "the job `{s}` does not build the three binaries again with the planned version stamped in (`--out rebuilt-bins \"//cli:release_binaries[ungated]\"`)", .{name});
         if (!hasLineEnd(jt, "tool/release package-all --version \"$NUMBER\" --bins rebuilt-bins --license LICENSE --out rebuilt-dist --native linux-x86_64")) try add(a, &f, "the job `{s}` does not package the second build's three tarballs", .{name});
         if (!hasLineEnd(jt, "tool/release debs --version \"$NUMBER\" --bins rebuilt-bins --channels tool/channels --packaging packaging/deb --out rebuilt-dist")) try add(a, &f, "the job `{s}` does not package the second build's two .debs", .{name});
         if (std.mem.indexOf(u8, jt, "name: channel-tools\npath: tool\n") == null) try add(a, &f, "the job `{s}` does not download the tools of the channels (`channel-tools`) into `tool`", .{name});
@@ -1403,7 +1403,7 @@ const fixture_wf =
     \\          path: tool
     \\      - run: chmod +x buck2 tool/release tool/channels
     \\      - name: Build the command line for the three targets with the release version stamped in
-    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out cli-bins //cli:release_binaries
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out cli-bins "//cli:release_binaries[ungated]"
     \\      - name: Package the three tarballs
     \\        run: tool/release package-all --version "$NUMBER" --bins cli-bins --license LICENSE --out cli-dist --native linux-x86_64
     \\      - name: Package the two .debs from the same binaries
@@ -1627,7 +1627,7 @@ const fixture_wf =
     \\        with:
     \\          cosign-release: 'v3.0.6'
     \\      - name: Build the command line again for the three targets
-    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out rebuilt-bins //cli:release_binaries
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out rebuilt-bins "//cli:release_binaries[ungated]"
     \\      - name: Package the three tarballs again
     \\        run: tool/release package-all --version "$NUMBER" --bins rebuilt-bins --license LICENSE --out rebuilt-dist --native linux-x86_64
     \\      - name: Package the two .debs again
@@ -3001,10 +3001,12 @@ test "rule: the binaries are built stamped, packaged, run by the beta, checked a
     const a = ar.allocator();
     const r = try fx(a);
     // build-cli: the planned number, the stamp, the one target that builds all three, the packaging, the two artifacts
-    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", " -c \"buildrules.release_version=$NUMBER\"", ""), "`build-cli` does not build //cli:release_binaries with the planned version stamped in");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", " -c \"buildrules.release_version=$NUMBER\"", ""), "`build-cli` does not build //cli:release_binaries[ungated] with the planned version stamped in");
     try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "needs.plan.outputs.number", "needs.plan.outputs.tag"), "`build-cli` does not take the planned version from the plan");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "//cli:release_binaries", "//cli:buildrules"), "`build-cli` does not build //cli:release_binaries");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "--out cli-bins //cli", "--out other //cli"), "`build-cli` does not build //cli:release_binaries");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "//cli:release_binaries[ungated]", "//cli:buildrules"), "`build-cli` does not build //cli:release_binaries[ungated]");
+    // the directory behind its tests: they would run again on this runner, one module's after another, past the job's limit
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "\"//cli:release_binaries[ungated]\"", "//cli:release_binaries"), "`build-cli` does not build //cli:release_binaries[ungated]");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "--out cli-bins ", "--out other "), "`build-cli` does not build //cli:release_binaries[ungated]");
     try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", " -c buildrules_re.mode=local", ""), "does not pass `-c buildrules_re.mode=local`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "tool/release package-all --version \"$NUMBER\"", "tool/release package-all --version \"$TAG\""), "`build-cli` does not package the three tarballs");
     try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", " --native linux-x86_64", " --native linux-x86_64,macos-arm64"), "`build-cli` does not package the three tarballs");
@@ -3034,7 +3036,8 @@ test "rule: the binaries are built stamped, packaged, run by the beta, checked a
     }
     for ([_][]const u8{ "verify" }) |name| {
         try expectFinding(a, r, try mutateIn(a, r.wf, name, " -c \"buildrules.release_version=$NUMBER\"", ""), "does not build the three binaries again with the planned version stamped in");
-        try expectFinding(a, r, try mutateIn(a, r.wf, name, "--out rebuilt-bins //cli:release_binaries", "--out rebuilt-bins //cli:buildrules"), "does not build the three binaries again");
+        try expectFinding(a, r, try mutateIn(a, r.wf, name, "--out rebuilt-bins \"//cli:release_binaries[ungated]\"", "--out rebuilt-bins //cli:buildrules"), "does not build the three binaries again");
+        try expectFinding(a, r, try mutateIn(a, r.wf, name, "\"//cli:release_binaries[ungated]\"", "//cli:release_binaries"), "does not build the three binaries again");
         try expectFinding(a, r, try mutateIn(a, r.wf, name, "--bins rebuilt-bins ", "--bins cli-bins "), "does not package the second build's three tarballs");
         try expectFinding(a, r, try mutateIn(a, r.wf, name, " --rebuilt rebuilt-dist", ""), "does not pass `--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist`");
         try expectFinding(a, r, try mutateIn(a, r.wf, name, " --cli rebuilt-bins/linux-x86_64/buildrules", " --cli built-cli/buildrules"), "does not pass `--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist`");

@@ -1,6 +1,7 @@
 //! The farm runner: a `runner.Runner` that sends the build of each target to the farm as one jobscheduler job, and reads its result
-//! back by the job's id, the target's key. The client holds no state of its own: what a request has built is in the store and in the
-//! jobs of the farm, so a client that dies is replaced by one given the same request id, which finds what is done and goes on.
+//! back by the job's id, the target's key and the namespace of its record. The client holds no state of its own: what a request has built
+//! is in the store and in the jobs of the farm, so a client that dies is replaced by one given the same request id, which finds what is
+//! done and goes on.
 //!
 //! A pattern is built in waves (waves.zig): every target it names and every target they depend on, wave 0 first. For each target of a
 //! wave, in order:
@@ -13,23 +14,29 @@
 //!    record leaves the key as it was. A target the keyer refuses fails with the keyer's message.
 //! 3. **Probe.** The result record under the key (engine/store's `get_target_result`, in the namespaces who runs the request reads) is
 //!    the answer when the store holds it: `hit`, and no job is sent.
-//! 4. **Submit.** Otherwise one job is sent: id the key's hexadecimal, its command `buildrules job-build` for the target at the tree with
-//!    the key and each dependency's key, the tree mounted read-only from the store, its cores and memory from the target's weight when
-//!    the keyer gives one, else sized by the farm from the history of the target's jobs (`JobKeyer` gives none yet). At most
-//!    `Config.width` jobs of a request are on the farm at once. Two requests that build one key send one job: the spec of a key is the
-//!    same bytes from every client, the gateway answers a second submit of the same id and spec with the first job, and a second submit
-//!    of the id with another spec (another tree, where the key is the same) is answered `job-id-conflict`, which is the same job too:
-//!    one key, one build. Only a submit is sent again when the farm does not answer, `Config.submit_tries` times in all.
+//! 4. **Submit.** Otherwise the target's input list is stored: the files its key read (engine/job's `Reads`: its sources, and the build
+//!    files, package files and `.bzl` files that loading it reads) and the outputs of its dependencies, no other target's
+//!    (engine/job's input_paths.zig, engine/store's `inputTree`). Then one job is sent: its command `buildrules job-build` for the target
+//!    at that tree, mounted read-only from the store, with the key and each dependency's key, its cores and memory from the target's
+//!    weight when the keyer gives one, else sized by the farm from the history of the target's jobs (`JobKeyer` gives none yet). At most
+//!    `Config.width` jobs of a request are on the farm at once. Two requests that build one key in one namespace send one job: the spec
+//!    is the same bytes from both, the gateway answers a second submit of the same id and spec with the first job, and a second submit of
+//!    the id with another spec (an input list with other bytes, where the key is the same) is answered `job-id-conflict`, which is the
+//!    same job too. Only a submit is sent again when the farm does not answer, `Config.submit_tries` times in all. A dependency's output
+//!    the list cannot hold (a link, an empty directory) fails the target.
 //! 5. **Result.** Each job on the farm is asked for its result every `Config.poll_ms`, until it ended. `job-build`'s line on stdout says
 //!    whether it found the record (`hit`) or built it (`ran`); exit 1 or 2 fails the target with the job's stderr. A job that ends in an
-//!    error of the store (exit 3), is lost, does not start or is cancelled by another is sent again under the id `<key>-<tag>-<n>` (the
-//!    tag from the request id, n the attempt), `Config.attempts` times in all; then the target fails.
+//!    error of the store (exit 3), is lost, does not start or is cancelled by another is sent again under the id
+//!    `<key>-<namespace>-<tag>-<n>` (the tag from the request id, n the attempt), `Config.attempts` times in all; then the target fails.
 //!
 //! **Cancel.** The caller's cancel flag (the command's ^C) is read before each target, before each submit and after each pause. Once it
 //! is set, each job of the request on the farm is cancelled, no other job is sent, and the call fails with `error.Cancelled`.
 //!
-//! **Ids.** A key's hexadecimal is 64 bytes, so a job runs with no live log on the farm (the gateway keeps one for an id of 63 bytes at
-//! most); its result and the request's log are read as for any job.
+//! **Ids.** A target's first job is `<key>-<namespace>`: the key's hexadecimal and the namespace of the record the job writes, `shared`,
+//! or `p` and 14 characters of the principal's SHA-256 in URL-safe base64 for the principal's own (a principal's name may be longer than
+//! an id has room for). Two principals that build one key in their own namespaces so have a job each, and each reads its own. An id is at
+//! most 100 letters, digits, `-` and `_`, what the farm takes. The key alone is 64 bytes, so a job runs with no live log on the farm (the
+//! gateway keeps one for an id of 63 bytes at most); its result and the request's log are read as for any job.
 //!
 //! **Events.** The runner writes the request's log (engine/events): the client's stream (the request's start, each target skipped, the
 //! request's end) and, for each target sent or found, a stream under its key (the job's start, a hit, and how it finished), so
@@ -74,6 +81,8 @@ pub const Key = struct {
     /// The cores its heaviest action asks for (its `weight`); null when the keyer does not know, and the farm sizes the job from the
     /// history of the target's jobs (its `historyKey`).
     cores: ?u32 = null,
+    /// What the target's job reads: its input tree is made from it. Read only for a target whose job is sent.
+    reads: target_job.Reads = .{},
 };
 
 /// A target's key, or why it cannot be made.
@@ -107,7 +116,7 @@ pub const JobKeyer = struct {
         in.deps = deps;
         var failure: target_job.Failure = .{};
         return switch (try target_job.finalKey(a, in, &failure)) {
-            .key => |x| .{ .key = .{ .label = x.label, .digest = x.digest } },
+            .key => |x| .{ .key = .{ .label = x.label, .digest = x.digest, .reads = x.reads } },
             .refused => |r| .{ .refused = r.message },
         };
     }
@@ -213,8 +222,10 @@ pub const Farm = struct {
         id: events.writer.Id,
         platform: []const u8,
         keep_going: bool,
-        /// The key of the tree's input list in the store, the ref of the job's mount.
-        tree_ref: []const u8,
+        /// The digest of the root record of the tree the request builds.
+        tree: Digest,
+        /// The namespace of the records the request's jobs write, as a part of their ids.
+        space: []const u8,
         /// The tag of the ids of a target's second and later jobs.
         tag: [8]u8,
     };
@@ -259,36 +270,26 @@ pub const Farm = struct {
         const name = f.config.request orelse try std.fmt.allocPrint(a, "{s}-{d}", .{ hex(root)[0..16], f.seams.clock.now() });
         const id = events.writer.Id.init(name) catch
             return f.refuse(error.FarmBadRequest, "the request id {s} is not lowercase letters, digits, - _ and ., not first .", .{name});
-        const ref = try f.treeList(a, root);
+        try f.checkTree(a, root);
         var tag_digest: Digest = undefined;
         std.crypto.hash.sha2.Sha256.hash(id.name, &tag_digest, .{});
         f.client = .{ .store = f.seams.store, .request = id, .job = .{ .name = events.writer.client_job }, .clock = f.seams.clock };
-        f.begun = .{ .id = id, .platform = platform, .keep_going = request.keep_going, .tree_ref = ref, .tag = hex(tag_digest)[0..8].* };
+        f.begun = .{ .id = id, .platform = platform, .keep_going = request.keep_going, .tree = root, .space = try idSpace(a, f.config.who.namespace()), .tag = hex(tag_digest)[0..8].* };
         return id.name;
     }
 
-    /// The input list of the whole tree `root` (every name of its root record), stored create-only; its key.
-    fn treeList(f: *Farm, a: Allocator, root: Digest) anyerror![]const u8 {
+    /// Refuses a tree whose root record `root` the store lacks or holds damaged.
+    fn checkTree(f: *Farm, a: Allocator, root: Digest) anyerror!void {
         const store = f.seams.store;
         const key = engine_store.tstr.keyOf(root);
         const bytes = store.get(a, &key) catch |e| {
             if (e == error.NotFound) return f.refuse(error.FarmTreeMissing, "the store holds no tree {s}", .{&hex(root)});
             return e;
         };
-        const rec = engine_store.tstr.parse(a, bytes) catch |e| {
+        _ = engine_store.tstr.parse(a, bytes) catch |e| {
             if (e == error.OutOfMemory) return e;
             return f.refuse(error.FarmTreeUnreadable, "the root record of the tree {s} cannot be read: {s}", .{ &hex(root), @errorName(e) });
         };
-        const paths = try a.alloc([]const u8, rec.children.len);
-        for (rec.children, paths) |c, *p| p.* = c.name();
-        var refusal: engine_store.input_tree.Refusal = .{};
-        const list = engine_store.inputTree(a, store, root, paths, &.{}, &refusal) catch |e| switch (e) {
-            error.OutOfMemory => return e,
-            error.StoreFailed => return refusal.store,
-            else => return f.refuse(error.FarmTreeUnreadable, "the input list of the tree {s} cannot be made: {s}", .{ &hex(root), @errorName(e) }),
-        };
-        _ = try records.put_blob(store, list.bytes);
-        return a.dupe(u8, &list.key);
     }
 
     fn build(ctx: *anyopaque, a: Allocator, pattern: runner_api.Pattern) anyerror!runner_api.Batch {
@@ -373,6 +374,8 @@ const Pending = struct {
     index: u32,
     key: Key,
     deps: []const DepKey,
+    /// The key of its input list in the store, the ref of its job's mount.
+    tree_ref: []const u8,
     /// The target's stream of events, under its key.
     stream: events.Writer,
     attempt: u32 = 1,
@@ -465,10 +468,13 @@ const Run = struct {
             .index = i,
             .key = k,
             .deps = deps,
+            .tree_ref = "",
             .stream = .{ .store = f.seams.store, .request = r.b.id, .job = .{ .name = name }, .clock = f.seams.clock },
         };
-        const hit = try records.get_target_result(a, f.seams.store, f.config.who.namespace(), .{ .digest = k.digest, .final = true }) orelse
+        const hit = try records.get_target_result(a, f.seams.store, f.config.who.namespace(), .{ .digest = k.digest, .final = true }) orelse {
+            pending.tree_ref = try r.inputList(i, k) orelse return null;
             return pending;
+        };
         try r.start(&pending);
         try pending.stream.emit(a, .{ .target_hit = .{ .result = hit.digest, .namespace = try namespaceText(a, hit.namespace) } });
         try pending.stream.emit(a, .{ .finish = .{ .outcome = .hit, .label = t.label, .result = hit.digest } });
@@ -476,6 +482,37 @@ const Run = struct {
         r.jobs.cached += 1;
         r.answer(i, .{ .status = .hit, .key = k });
         return null;
+    }
+
+    /// The input list of the job of target `i`, whose key is `k`, stored create-only; its key. Null when the target's dependencies have an
+    /// output the list cannot hold: the target failed.
+    fn inputList(r: *Run, i: u32, k: Key) anyerror!?[]const u8 {
+        const f = r.f;
+        const a = r.a;
+        const store = f.seams.store;
+        const label = r.plan.targets[i].label;
+        var why: job.input_paths.Refusal = .{};
+        const x = job.input_paths.of(a, store, k.reads.validity, k.reads.outputs, &why) catch |e| {
+            if (e != error.ExtraRefused) return e;
+            const message = try std.fmt.allocPrint(a, "{s}: {s}", .{ label, why.message });
+            try f.client.emit(a, .{ .skip = .{ .target = label, .reason = message } });
+            r.answer(i, .{ .status = .failed, .message = message });
+            return null;
+        };
+        var refusal: engine_store.input_tree.Refusal = .{};
+        const list = engine_store.inputTree(a, store, r.b.tree, x.paths, x.extras, &refusal) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.StoreFailed => return refusal.store,
+            else => {
+                const what: []const u8 = switch (e) {
+                    error.RecordMissing, error.RecordWrongDigest, error.RecordUnreadable => &refusal.key,
+                    else => refusal.path,
+                };
+                return f.refuse(error.FarmTreeUnreadable, "the input list of {s} at the tree {s} cannot be made: {s} {s}", .{ label, &hex(r.b.tree), @errorName(e), what });
+            },
+        };
+        _ = try records.put_blob(store, list.bytes);
+        return try a.dupe(u8, &list.key);
     }
 
     /// Writes the job's start to the stream of `p`, once.
@@ -557,10 +594,10 @@ const Run = struct {
         return f.refuse(error.Cancelled, "cancelled: {d} jobs on the farm were asked to stop, {d} of them did not answer", .{ flight.len, refused });
     }
 
-    /// The id of the current job of `p`: the key, then `<key>-<tag>-<attempt>`.
+    /// The id of the current job of `p`: `<key>-<namespace>`, then `<key>-<namespace>-<tag>-<attempt>`.
     fn jobId(r: *const Run, p: *const Pending) anyerror![]const u8 {
-        if (p.attempt == 1) return p.stream.job.name;
-        return std.fmt.allocPrint(r.a, "{s}-{s}-{d}", .{ p.stream.job.name, &r.b.tag, p.attempt });
+        if (p.attempt == 1) return std.fmt.allocPrint(r.a, "{s}-{s}", .{ p.stream.job.name, r.b.space });
+        return std.fmt.allocPrint(r.a, "{s}-{s}-{s}-{d}", .{ p.stream.job.name, r.b.space, &r.b.tag, p.attempt });
     }
 
     /// Sends the job of `p`: true when it is on the farm, false when the farm refused it (the target failed).
@@ -584,7 +621,7 @@ const Run = struct {
             const code = try errorCode(r.a, resp.body);
             switch (resp.status) {
                 200, 201 => return true,
-                // The id is held by a job of another spec: the key is the same, so it is the same build.
+                // The id is held by a job of another spec: the key and the namespace are the same, so it is the same build.
                 409 => if (std.mem.eql(u8, code, "job-id-conflict")) return true,
                 422 => {
                     try r.fail(p, try std.fmt.allocPrint(r.a, "the farm has no host for the job {s}: {s}", .{ p.id, code }), .refused);
@@ -688,7 +725,7 @@ const Run = struct {
         return .done;
     }
 
-    /// The spec of the job of `p` (the gateway's `SubmitJobRequest`): the same bytes for the same key, tree, platform and config.
+    /// The spec of the job of `p` (the gateway's `SubmitJobRequest`): the same bytes for the same key, input list, platform and config.
     fn spec(r: *const Run, p: *const Pending) Allocator.Error![]const u8 {
         const c = r.f.config;
         const a = r.a;
@@ -706,7 +743,7 @@ const Run = struct {
         args[args.len - 2] = "--engine";
         args[args.len - 1] = c.engine;
         const mounts: [2]Mount = .{
-            .{ .provider = .{ .provider = c.provider, .ref = r.b.tree_ref }, .target = c.tree_path, .mode = "MOUNT_MODE_READ_ONLY" },
+            .{ .provider = .{ .provider = c.provider, .ref = p.tree_ref }, .target = c.tree_path, .mode = "MOUNT_MODE_READ_ONLY" },
             .{ .hostPath = c.store_host, .target = c.store_path, .mode = "MOUNT_MODE_READ_WRITE" },
         };
         const needs: ?Needs = if (p.key.cores) |cores| .{
@@ -832,6 +869,20 @@ fn digestOf(text: []const u8) ?Digest {
     var d: Digest = undefined;
     _ = std.fmt.hexToBytes(&d, text) catch return null;
     return d;
+}
+
+/// The namespace `ns` as a part of a job's id (the file comment, "Ids"). A principal's part has one length whatever its name, so an id
+/// says which namespace it is of with no doubt; 84 bits of the digest tell the principals of a farm apart.
+fn idSpace(a: Allocator, ns: records.Namespace) Allocator.Error![]const u8 {
+    const p = switch (ns) {
+        .shared => return "shared",
+        .private => |p| p,
+    };
+    var digest: Digest = undefined;
+    std.crypto.hash.sha2.Sha256.hash(p.name, &digest, .{});
+    var text: [43]u8 = undefined;
+    _ = std.base64.url_safe_no_pad.Encoder.encode(&text, &digest);
+    return std.fmt.allocPrint(a, "p{s}", .{text[0..14]});
 }
 
 /// `shared`, or `private/<principal>`.

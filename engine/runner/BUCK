@@ -10,5 +10,8 @@ engine_module(
         "//engine/rules_toml:rules_toml",
     ],
     # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) hand their targets to a runner.
-    visibility = ["//cli/build:"],
+    visibility = [
+        "//cli/build:",
+        "//farmrunner:",
+    ],
 )

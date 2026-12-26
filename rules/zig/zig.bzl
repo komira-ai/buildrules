@@ -143,6 +143,9 @@ ZigModuleInfo = provider(fields = {
     # module's `unit_tests`, so nothing imports the module unless its tests
     # passed. (The same of its `deps` are in `closure`.)
     "inputs": provider_field(list),
+    # The `.passed` outputs among `inputs`: what the weld of a `zig_exe` waits
+    # for, and its compile does not.
+    "passed": provider_field(list),
     # The modules this one imports by name, as import names.
     "deps": provider_field(list),
     # The target's label, as a string (what two modules of one name are told
@@ -152,8 +155,8 @@ ZigModuleInfo = provider(fields = {
     # linked into every executable and test that imports the module.
     "links": provider_field(list),
     # Every module this one reaches through `deps`, direct ones first, each
-    # once: structs of name, label, root, inputs, deps (import names) and
-    # links.
+    # once: structs of name, label, root, inputs, passed, deps (import names)
+    # and links.
     "closure": provider_field(list),
 })
 
@@ -184,6 +187,7 @@ def _zig_module_impl(ctx):
             name = ctx.label.name,
             root = ctx.attrs.src,
             inputs = ctx.attrs.imports + passed,
+            passed = passed,
             deps = names,
             label = where,
             links = [lib[ZigCLibInfo] for lib in ctx.attrs.c_libs],
@@ -225,8 +229,8 @@ def _zig_sources(ctx):
         paths += [_repo_path(owner, i) for i in e.inputs if i.is_source]
     return sorted({p: True for p in paths if p.endswith(".zig")}.keys())
 
-def _zig_root(ctx):
-    """What the compile is given as its root: `src`; with `deps`, an argument
+def _zig_root(ctx, ungated = False):
+    """(root, passed). `root` is what the compile is given as its root: `src`; with `deps`, an argument
     file naming `src` as the root module and each module it may import (the
     `deps` and what they import, with the imports of each module declared
     before it, and the C libraries of the modules with libc; `@file` is
@@ -234,9 +238,12 @@ def _zig_root(ctx):
     the command line is the one it always was, so no existing action
     changes its key. Two deps of one import name (the
     same target twice, or two targets of one name) fail analysis rather
-    than zig's compile."""
+    than zig's compile.
+
+    The compile waits for the tests of every module it imports. With `ungated` it does not: `passed` is then the `.passed` output of
+    each, for the action that waits in its place (`_zig_exe_impl`); it is empty otherwise."""
     if not ctx.attrs.deps:
-        return ctx.attrs.src
+        return ctx.attrs.src, []
     mods = [d[ZigModuleInfo] for d in ctx.attrs.deps]
     check_unique_dep_names(ctx.label.raw_target(), [(m.name, d.label.raw_target()) for d, m in zip(ctx.attrs.deps, mods)])
     closure = zig_closure(str(ctx.label.raw_target()), mods)
@@ -257,7 +264,9 @@ def _zig_root(ctx):
         args.append("-lc")
         args += [archives[k] for k in sorted(archives.keys())]
     argfile, _ = ctx.actions.write(ctx.label.name + ".zig_modules", cmd_args(args), allow_args = True)
-    return cmd_args(argfile, format = "@{}", hidden = [ctx.attrs.src] + [e.root for e in closure] + [i for e in closure for i in e.inputs] + archives.values())
+    passed = [p for e in closure for p in e.passed] if ungated else []
+    inputs = [i for e in closure for i in e.inputs if i not in passed]
+    return cmd_args(argfile, format = "@{}", hidden = [ctx.attrs.src] + [e.root for e in closure] + inputs + archives.values()), passed
 
 def _zig_optimize(ctx):
     check_optimize(ctx.label.raw_target(), ctx.attrs.optimize)
@@ -266,7 +275,13 @@ def _zig_optimize(ctx):
 def _zig_exe_impl(ctx):
     bb = ctx.attrs.busybox[DefaultInfo].default_outputs[0]
     zig = ctx.attrs.zig[DefaultInfo].default_outputs[0]
+    # The compile waits for no test. Where there are tests (its own `unit_tests`, and those of the modules it imports), what it writes is
+    # `<name>[ungated]`, and the executable is a copy of that file by an action that has each `.passed` as an input: it exists only if they
+    # all passed, and its bytes are those of the one compile. With no test to wait for, the two are the one file the compile writes.
+    root, passed = _zig_root(ctx, ungated = True)
+    passed = passed + [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests]
     out = ctx.actions.declare_output(ctx.label.name)
+    raw = ctx.actions.declare_output(ctx.label.name + "_ungated/" + ctx.label.name) if passed else out
     script = _PRELUDE + """
 ZIG_GLOBAL_CACHE_DIR="$T/zig-global"; ZIG_LOCAL_CACHE_DIR="$T/zig-local"; HOME="$T/home"
 export ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR HOME
@@ -276,21 +291,25 @@ rm -rf "$T"
     # The target, its CPU, the optimization mode and the strip flag are written into the script.
     check_target_triple(ctx.label, ctx.attrs.target)
     script = script.replace("-OReleaseSafe -target TARGET -fstrip ", "-O{} -target {} {} ".format(_zig_optimize(ctx), " ".join([ctx.attrs.target] + _cpu_flags(ctx)), "-fstrip" if ctx.attrs.strip else "-fno-strip"))
-    cmd = busybox_sh(bb, script, zig, _zig_root(ctx), out.as_output())
+    cmd = busybox_sh(bb, script, zig, root, raw.as_output())
     if ctx.attrs.imports:
         # Files `src` imports by a relative name: inputs at their paths, so
         # beside it, and not on the command line.
         cmd = cmd_args(cmd, hidden = ctx.attrs.imports)
-    if ctx.attrs.unit_tests:
-        # Each `zig_test`'s output is an input: the executable is not built
-        # unless they passed.
-        cmd = cmd_args(cmd, hidden = [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests])
     ctx.actions.run(
         cmd,
         category = "zig_build_exe",
     )
-    return [DefaultInfo(default_output = out), RunInfo(args = cmd_args(out)), ZigExeInfo(target = ctx.attrs.target, unit_tests = sorted([str(t.label.raw_target()) for t in ctx.attrs.unit_tests]))]
+    if passed:
+        ctx.actions.run(
+            cmd_args(bb, "cp", raw, out.as_output(), hidden = passed),
+            category = "zig_weld",
+        )
+    ungated = [DefaultInfo(default_output = raw), RunInfo(args = cmd_args(raw))]
+    return [DefaultInfo(default_output = out, sub_targets = {"ungated": ungated}), RunInfo(args = cmd_args(out)), ZigExeInfo(target = ctx.attrs.target, unit_tests = sorted([str(t.label.raw_target()) for t in ctx.attrs.unit_tests]))]
 
+# An executable. It exists only if its `unit_tests`, and those of every module it imports, passed. `<name>[ungated]` is the same bytes before
+# the tests: the compile alone, for a build of a commit whose tests another job has run (the release's, RELEASING.md).
 zig_exe_rule = rule(
     impl = _zig_exe_impl,
     attrs = {
@@ -348,7 +367,7 @@ def _zig_test_impl(ctx):
     env = {name: dep[DefaultInfo].default_outputs[0] for name, dep in ctx.attrs.env_tools.items()}
     env.update(rerun_env(ctx))
     hidden = list(ctx.attrs.imports)
-    root = _zig_root(ctx)
+    root, _ = _zig_root(ctx)
     data_manifest = None
     tools_manifest = None
     driver_hidden = []
@@ -569,7 +588,7 @@ def _zig_shared_library_impl(ctx):
             _cpu_flags(ctx),
             "-fstrip",
             name_flag,
-            ctx.attrs.src,
+            _zig_root(ctx),
             cmd_args(out.as_output(), format = "-femit-bin={}"),
             hidden = ctx.attrs.imports + passed,
         ),
@@ -579,11 +598,14 @@ def _zig_shared_library_impl(ctx):
 
 # A shared library of a Zig source and the files it imports by a relative name: the functions `src` exports (`export fn`) are its symbols. It
 # links libc (for the allocator and threads of a library loaded into a C program), is stripped, and is named `soname` (the file, and the ELF
-# soname or the Mach-O install name `@rpath/<soname>`). Built behind `unit_tests`, like `zig_exe`. The tests of the library's C interface
-# that load it are not among them (they need it built); they are targets of their own.
+# soname or the Mach-O install name `@rpath/<soname>`). `deps` are the `zig_module` targets it imports by
+# name. Built behind `unit_tests`, like `zig_exe`. The tests of the library's C interface that load it are not among them (they need it
+# built); they are targets of their own.
 zig_shared_library_rule = rule(
     impl = _zig_shared_library_impl,
     attrs = {
+        # `zig_module` targets `src` imports by name.
+        "deps": attrs.list(attrs.dep(providers = [ZigModuleInfo]), default = []),
         "imports": attrs.list(attrs.source(), default = []),
         "optimize": attrs.string(default = "ReleaseSafe"),
         "soname": attrs.string(),

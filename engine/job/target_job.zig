@@ -7,6 +7,9 @@
 //! 1. **Probe.** The target result record `tr/<expected key>` is looked up (engine/store's `get_target_result`) in the namespaces who runs
 //!    the job reads. A hit is the answer: nothing of the tree is read (no RULES file is evaluated) and no action runs.
 //! 2. **Load.** On a miss, RULES.toml is read, the target's package evaluated and the target configured for the platform (engine/config).
+//!    The tree may be the inputs of the target alone (`Reads`): a source another target of a build file names, or a branch of a `select()`
+//!    that was not chosen, may be missing from it. A source the configured target itself names must be there, else the job is refused
+//!    (`Refusal.graph`), naming it.
 //! 3. **Dependencies.** The result record of each dependency is read under the key the caller gave for it, and its providers are read
 //!    back from their blob (`Providers`). A dependency the caller gave no key for, whose record the store does not hold, or whose providers
 //!    cannot be read back, refuses the job, naming the dependency.
@@ -205,7 +208,7 @@ pub const Refusal = enum {
     rules,
     /// The target's or the platform's label is not one.
     label,
-    /// The package's evaluation or the target's configuration failed.
+    /// The package's evaluation or the target's configuration failed, or the tree lacks a source of the target.
     graph,
     /// No key was given for a dependency.
     dep_key,
@@ -266,7 +269,7 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) anyerror!Outcome {
             .cutoff = cutoffOf(in.trunk, h.digest),
         } };
     }
-    var j: Job = .{ .a = a, .in = in, .ns = ns, .failure = failure };
+    var j: Job = .{ .a = a, .in = in, .ns = ns, .failure = failure, .missing_sources = true };
     return j.build() catch |e| switch (e) {
         error.JobRefused => {
             try emit(a, in.events, .{ .finish = .{ .outcome = .refused, .label = j.target, .message = j.refused.message } });
@@ -296,8 +299,9 @@ fn eventAction(r: record.Record) evt.Action {
 }
 
 /// The target's final key at the tree, as the job makes it (steps 2 to 5 of the file comment): what a caller hands the job as
-/// `Inputs.expected`, and the providers of the analysis that made it, which a caller that keys the target's dependents hands back to
-/// their jobs (`Providers`). Nothing runs and nothing is written; `Inputs.expected` and `Inputs.trunk` are not read, nor the sandbox.
+/// `Inputs.expected`, the providers of the analysis that made it, which a caller that keys the target's dependents hands back to their
+/// jobs (`Providers`), and what it read (`Reads`). Nothing runs and nothing is written; `Inputs.expected` and `Inputs.trunk` are not read,
+/// nor the sandbox. The tree is the whole repository: a source any target of an evaluated build file names must be in it.
 pub fn finalKey(a: Allocator, in: Inputs, failure: *Failure) anyerror!Keyed {
     var j: Job = .{ .a = a, .in = in, .ns = in.who.namespace(), .failure = failure };
     failure.* = .{};
@@ -305,8 +309,19 @@ pub fn finalKey(a: Allocator, in: Inputs, failure: *Failure) anyerror!Keyed {
         error.JobRefused => return .{ .refused = j.refused },
         else => return e,
     };
-    return .{ .key = .{ .label = j.target, .digest = p.gathered.key.digest, .providers = p.res.providers } };
+    return .{ .key = .{ .label = j.target, .digest = p.gathered.key.digest, .providers = p.res.providers, .reads = try j.keyReads(p.gathered.validity) } };
 }
+
+/// What the job of a target reads of the tree and of its dependencies: input_paths.zig makes the paths of its input tree from it, and in
+/// that tree the job makes the same key.
+pub const Reads = struct {
+    /// The calls each package the job evaluates made of the tree (the target's, its dependencies', the platforms' and the root's package
+    /// files), and the build file of each directory above a file read, so a directory that is a package is one there too; and the reads
+    /// of the key.
+    validity: key.Validity = .{ .package = &.{}, .reads = &.{} },
+    /// The outputs of each dependency's result record.
+    outputs: []const []const ac.Output = &.{},
+};
 
 /// A target's final key, or why it cannot be made.
 pub const Keyed = union(enum) {
@@ -316,6 +331,7 @@ pub const Keyed = union(enum) {
         digest: Digest,
         /// The target's providers, as its analysis at the tree gave them: those a job that builds it gives (`Built.providers`).
         providers: *const analysis.Collection,
+        reads: Reads,
     },
     refused: Refused,
 };
@@ -324,6 +340,28 @@ fn cutoffOf(trunk: ?Digest, digest: Digest) ?bool {
     const t = trunk orelse return null;
     return std.mem.eql(u8, &t, &digest);
 }
+
+/// The build files of the directories above the paths added, each directory looked at once.
+const Above = struct {
+    a: Allocator,
+    tree: tree.Tree,
+    build_file: []const u8,
+    seen: std.StringHashMapUnmanaged(void) = .empty,
+    found: std.ArrayList(tree.Recording.Record) = .empty,
+
+    fn add(x: *Above, path: []const u8) Allocator.Error!void {
+        var rest = path;
+        while (std.mem.lastIndexOfScalar(u8, rest, '/')) |slash| {
+            rest = rest[0..slash];
+            if ((try x.seen.getOrPut(x.a, rest)).found_existing) return;
+            const at = try std.fmt.allocPrint(x.a, "{s}/{s}", .{ rest, x.build_file });
+            switch (try key.validity.see(x.a, x.tree, at)) {
+                .file => |d| try x.found.append(x.a, .{ .op = .read, .path = at, .seen = .{ .digest = d } }),
+                else => {},
+            }
+        }
+    }
+};
 
 /// A dependency as the job read it.
 const Dep = struct {
@@ -343,12 +381,21 @@ const Job = struct {
     refused: Refused = .{ .kind = .rules, .message = "" },
     rules: *rules_toml.Rules = undefined,
     resolver: *labels.Resolver = undefined,
+    /// Whether the tree may be the inputs of the target alone (step 2 of the file comment).
+    missing_sources: bool = false,
+    graph: *config.Graph = undefined,
     deps: []const Dep = &.{},
     /// How long the last action that ran a process ran, as its sandbox measured it.
     duration_us: u64 = 0,
 
     fn refuse(j: *Job, kind: Refusal, comptime fmt: []const u8, args: anytype) (Allocator.Error || error{JobRefused}) {
-        j.refused = .{ .kind = kind, .message = try std.fmt.allocPrint(j.a, fmt, args) };
+        return j.said(kind, std.fmt.allocPrint(j.a, fmt, args));
+    }
+
+    /// Refuses with the text made for it, or with `error.OutOfMemory` when it could not be made. One function for every message `refuse`
+    /// formats.
+    fn said(j: *Job, kind: Refusal, text: Allocator.Error![]const u8) (Allocator.Error || error{JobRefused}) {
+        j.refused = .{ .kind = kind, .message = try text };
         return error.JobRefused;
     }
 
@@ -366,6 +413,7 @@ const Job = struct {
         j.failure.step = "load";
         const node = try j.load();
         j.target = try node.label.text(a);
+        if (j.missing_sources) try j.checkSources(node);
         j.failure.step = "dependencies";
         j.deps = try j.readDeps(node);
 
@@ -540,7 +588,7 @@ const Job = struct {
         var next: std.ArrayList(Queued) = .empty;
         var stepped = false;
         for (w.queue.items) |q| {
-            var reads: Reads = .{ .bytes = try j.readsOf(w, q.step) };
+            var reads: StepReads = .{ .bytes = try j.readsOf(w, q.step) };
             var af: analysis.Failure = .{};
             const o = dynamic.step(a, q.step, reads.contents(), &af) catch |e| switch (e) {
                 error.OutOfMemory => return error.OutOfMemory,
@@ -616,7 +664,8 @@ const Job = struct {
         const target = try j.label(j.in.target);
         const platform = try j.label(j.in.platform);
         const g = try a.create(config.Graph);
-        g.* = config.Graph.init(a, .{ .gpa = a, .rules = j.rules, .resolver = j.resolver, .repository = j.in.tree, .natives = try analyze.natives(a) });
+        g.* = config.Graph.init(a, .{ .gpa = a, .rules = j.rules, .resolver = j.resolver, .repository = j.in.tree, .natives = try analyze.natives(a), .missing_sources = j.missing_sources });
+        j.graph = g;
         const targets = try a.create(config.configured.Targets);
         targets.* = config.configured.Targets.init(g);
         const cfg = try a.create(config.Configuration);
@@ -624,6 +673,38 @@ const Job = struct {
         const n = g.node(target) catch |e| return j.graphError(e, g);
         // `.named` refuses an incompatible target rather than giving null.
         return (targets.requested(n, cfg, .named) catch |e| return j.graphError(e, g)).?;
+    }
+
+    /// Refuses the job when the tree lacks a source the values of `node` name.
+    fn checkSources(j: *Job, node: *const config.configured.Node) (Allocator.Error || error{JobRefused})!void {
+        const a = j.a;
+        var named: std.ArrayList(labels.CellPath) = .empty;
+        for (node.values) |v| try key.gather.sourcesOf(a, &named, v);
+        for (named.items) |cp| {
+            var lf: labels.Failure = .{};
+            // The package's evaluation resolved the source with the same resolver, so its cell is one of the resolver's.
+            const path = j.resolver.projectPath(a, cp, &lf) catch return error.OutOfMemory;
+            var tf: tree.Failure = .{};
+            _ = j.in.tree.stat(a, path, &tf) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.TreeFailed => return j.refuse(.graph, "{s}: its source file `{s}` cannot be read: {s}", .{ j.target, try cp.text(a), tf.message }),
+            };
+        }
+    }
+
+    /// What the target's key, whose validity set is `v`, and the evaluations it took read (`Reads`).
+    fn keyReads(j: *Job, v: key.Validity) Allocator.Error!Reads {
+        const a = j.a;
+        var calls: std.ArrayList(tree.Recording.Record) = .empty;
+        if (j.graph.root_files) |p| try calls.appendSlice(a, p.validity);
+        for (j.graph.packages.items) |p| try calls.appendSlice(a, p.validity);
+        var above: Above = .{ .a = a, .tree = j.in.tree, .build_file = @tagName(j.rules.build_file_name) };
+        for (calls.items) |c| if (c.op == .read and c.seen == .digest) try above.add(c.path);
+        for (v.reads) |r| try above.add(r.path);
+        try calls.appendSlice(a, above.found.items);
+        const outputs = try a.alloc([]const ac.Output, j.deps.len);
+        for (j.deps, outputs) |d, *o| o.* = d.hit.record.outputs;
+        return .{ .validity = .{ .package = calls.items, .reads = v.reads }, .outputs = outputs };
     }
 
     fn graphError(j: *Job, e: config.graph.Error, g: *const config.Graph) (Allocator.Error || error{JobRefused}) {
@@ -738,16 +819,16 @@ const Queued = struct {
 
 /// The bytes of the files a step reads (`dynamic.Contents`), by the order the step asks for them: engine/dynamic's `step` asks once for
 /// each of `Pending.inputs`, in order, and stops at the first with none.
-const Reads = struct {
+const StepReads = struct {
     bytes: []const ?[]const u8,
     next: usize = 0,
 
-    fn contents(r: *Reads) dynamic.Contents {
+    fn contents(r: *StepReads) dynamic.Contents {
         return .{ .ctx = r, .get = get };
     }
 
     fn get(ctx: *anyopaque, _: Allocator, _: record.Input) Allocator.Error!?[]const u8 {
-        const r: *Reads = @ptrCast(@alignCast(ctx));
+        const r: *StepReads = @ptrCast(@alignCast(ctx));
         defer r.next += 1;
         return r.bytes[r.next];
     }

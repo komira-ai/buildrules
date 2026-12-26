@@ -379,6 +379,19 @@ pub const Kit = struct {
 
     /// A kit over `fs`, the store `m` (made here when null), and every target of `t/RULES` built.
     pub fn init(a: Allocator, fs: []const [2][]const u8, m: ?*MemStore) !*Kit {
+        const k = try empty(a, fs, m);
+        try k.build("//t:tool", "tool", &.{}, &.{});
+        for ([_][]const u8{ "//t:t1", "//t:t2", "//t:t3", "//t:junit" }) |x| try k.build(x, "check", &.{"//t:tool"}, &.{});
+        try k.build("//t:all", "test_suite", &.{ "//t:t1", "//t:t2" }, &.{});
+        try k.build("//t:outer", "test_suite", &.{ "//t:all", "//t:t1", "//t:t3" }, &.{});
+        try k.build("//t:mixed", "test_suite", &.{ "//t:t1", "//t:tool" }, &.{});
+        try k.build("//t:lib", "lib", &.{}, &.{ "//t:t2", "//t:all" });
+        try k.build("//t:bare", "lib", &.{}, &.{});
+        return k;
+    }
+
+    /// A kit over `fs` (RULES.toml first) and the store `m` (made here when null), with nothing built.
+    pub fn empty(a: Allocator, fs: []const [2][]const u8, m: ?*MemStore) !*Kit {
         const mem = try a.create(tree.MemTree);
         mem.* = try tree.MemTree.init(a);
         for (fs) |x| try mem.addFile(x[0], x[1]);
@@ -399,26 +412,18 @@ pub const Kit = struct {
         const resolver = try a.create(labels.Resolver);
         resolver.* = try labels.Resolver.init(a, rules, &lf);
         k.* = .{ .a = a, .mem = mem, .m = s, .builds = builds, .fake = fake, .rules = rules, .resolver = resolver };
-        try k.build("//t:tool", "tool", &.{}, &.{});
-        for ([_][]const u8{ "//t:t1", "//t:t2", "//t:t3", "//t:junit" }) |x| try k.build(x, "check", &.{"//t:tool"}, &.{});
-        try k.build("//t:all", "test_suite", &.{ "//t:t1", "//t:t2" }, &.{});
-        try k.build("//t:outer", "test_suite", &.{ "//t:all", "//t:t1", "//t:t3" }, &.{});
-        try k.build("//t:mixed", "test_suite", &.{ "//t:t1", "//t:tool" }, &.{});
-        try k.build("//t:lib", "lib", &.{}, &.{ "//t:t2", "//t:all" });
-        try k.build("//t:bare", "lib", &.{}, &.{});
         return k;
     }
 
     /// Builds `target` (of the rule `rule`, its dependencies `deps` built before it) and keeps it, with the targets of its `tests`
     /// attribute `tests`. A name of `deps` or `tests` not built yet stays as it is written.
     pub fn build(k: *Kit, target: []const u8, rule: []const u8, deps: []const []const u8, tests: []const []const u8) !void {
-        var failure: target_job.Failure = .{};
-        const keyed = try target_job.finalKey(k.a, k.jobInputs(target, undefined), &failure);
-        if (keyed == .refused) {
-            std.debug.print("refused: {s}\n", .{keyed.refused.message});
-            return error.TestUnexpectedResult;
-        }
-        const o = try target_job.run(k.a, k.jobInputs(target, keyed.key.digest), &failure);
+        return k.buildOn(target, "//cfg:linux", rule, deps, tests);
+    }
+
+    /// `build`, the target configured for the platform `platform`: `//cfg:exec` gives a target the label an `exec_dep` names it by.
+    pub fn buildOn(k: *Kit, target: []const u8, platform: []const u8, rule: []const u8, deps: []const []const u8, tests: []const []const u8) !void {
+        const o = try k.job(target, platform);
         if (o != .built) {
             if (o == .refused) std.debug.print("refused: {s}\n", .{o.refused.message});
             return error.TestUnexpectedResult;
@@ -440,12 +445,21 @@ pub const Kit = struct {
         } });
     }
 
-    fn jobInputs(k: *Kit, target: []const u8, expected: Digest) target_job.Inputs {
+    /// The outcome of the target job of `target` on `platform`, given the keys of the targets built so far; one whose key is refused is
+    /// that refusal.
+    pub fn job(k: *Kit, target: []const u8, platform: []const u8) !target_job.Outcome {
+        var failure: target_job.Failure = .{};
+        const keyed = try target_job.finalKey(k.a, k.jobInputs(target, platform, undefined), &failure);
+        if (keyed == .refused) return .{ .refused = keyed.refused };
+        return target_job.run(k.a, k.jobInputs(target, platform, keyed.key.digest), &failure);
+    }
+
+    fn jobInputs(k: *Kit, target: []const u8, platform: []const u8, expected: Digest) target_job.Inputs {
         return .{
             .tree = k.mem.tree(),
             .store = k.m.store(),
             .target = target,
-            .platform = "//cfg:linux",
+            .platform = platform,
             .who = trusted,
             .expected = expected,
             .deps = k.keys.items,

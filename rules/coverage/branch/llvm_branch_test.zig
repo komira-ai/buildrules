@@ -221,3 +221,22 @@ test "lld directory: bin/lld and the C++ runtime, and the LLVM libraries an lld 
     try t.expectEqual(want.len, two.len);
     for (want, two) |w, g| try t.expectEqualStrings(w, g);
 }
+
+test "lld directory: an allocation that fails, whichever it is, is OutOfMemory" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    // Enough names that the list grows after its first allocation.
+    const names = "l0," ** 64;
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var failing = std.testing.FailingAllocator.init(ar.allocator(), .{ .fail_index = i });
+        const files = L.lldDirFiles(failing.allocator(), names) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expectEqual(3 + 64, files.len);
+        break;
+    }
+    // The list's first allocation and one for each name, at least.
+    try t.expect(i > 64);
+}

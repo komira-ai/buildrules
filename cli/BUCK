@@ -250,12 +250,13 @@ release_binaries(
 )
 
 # The bytes of the three: ELF machine or Mach-O cputype, from the files (header_test.zig), the directory `release_binaries` puts each at the path of its target, and the
-# version the program says, as a string of its own in each file (the check `release package` makes of a binary it cannot run).
+# version the program says, as a string of its own in each file (the check `release package` makes of a binary it cannot run); and that `:release_binaries[ungated]`,
+# which the release ships, holds the files of `:release_binaries`, which exist only if their tests passed.
 zig_test(
     name = "header_unit",
     src = "header_test.zig",
     deps = ["//tools/release:binhdr"],
-    data = dict({name: ":buildrules_" + name.replace("-", "_") for name in _CROSS}, **{"VERSION": "//:VERSION", "release_binaries": ":release_binaries"}),
+    data = dict({name: ":buildrules_" + name.replace("-", "_") for name in _CROSS}, **{"VERSION": "//:VERSION", "release_binaries": ":release_binaries", "release_binaries_ungated": ":release_binaries[ungated]"}),
     zig = _ZIG,
     visibility = ["PUBLIC"],
 )

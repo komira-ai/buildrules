@@ -872,6 +872,10 @@ def _cov_summary_impl(ctx):
         uncompiled_branches = ctx.actions.declare_output("uncompiled.branches.info")
         cmd.add("--uncompiled-branches", uncompiled_branches.as_output())
 
+        # The arms the branch total counts and no test took, which `:coverage_floor` prints when the figure is below its floor.
+        missed_branches = ctx.actions.declare_output("missed_branches.txt")
+        cmd.add("--missed-branches", missed_branches.as_output())
+
     # What was left out of those lines, and why: the lines of a function a test is seen to reach (an inlined function's, a compile-time arm's) and the
     # functions every use of which is in an arm no report records (rules/coverage/tools/mojo_calls.zig, mojo_gate.zig).
     excluded = ctx.actions.declare_output("uncompiled.excluded.txt")
@@ -897,6 +901,7 @@ def _cov_summary_impl(ctx):
         sub["branches"] = [DefaultInfo(default_outputs = btests + [uncompiled_branches])]
         sub["branches_of_tests"] = [DefaultInfo(default_outputs = btests)]
         sub["branches_uncompiled"] = [DefaultInfo(default_output = uncompiled_branches)]
+        sub["missed_branches"] = [DefaultInfo(default_output = missed_branches)]
     return _validated(ctx, [DefaultInfo(default_output = out, sub_targets = sub)])
 
 # The package's line coverage from its tests' reports, and its branch coverage from their branch records; fails when one of its own sources

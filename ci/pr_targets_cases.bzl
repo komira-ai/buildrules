@@ -2,8 +2,8 @@
 
 The table cases hold `pr_labels`, the decision, over answers written out here. The real-graph cases hold `pr_targets`, the shipped
 configuration over Buck2's answers for this repository at the checked-out commit: a pull request that touches only engine/ builds engine's
-targets and the checks that read engine's files, one that touches engine/query also the command line and engine/client (both import it)
-but not a module below it, one that touches the command line
+targets and the checks that read engine's files, one that touches engine/query also the command line, engine/client and the farm runner's library over
+it (each imports it) but not a module below it, one that touches the command line
 nothing of engine; a .bzl no BUCK file loads builds the targets that own it and their dependents; a shared rule file, the list of //ci:all,
 a deleted BUCK file and a file no target owns build //ci:all; a run that is not a pull request, and a pull request that names no file,
 build //ci:all.
@@ -194,14 +194,21 @@ def _real_problems(ctx):
     if "gitcrates//:sync" not in cli.labels:
         problems.append("a change to the command line builds gitcrates//:sync whole, which //ci:gitcrates lists: it is not built ({})".format(cli.why))
 
+    # A change to the package of the cargo rules reaches the targets of the glue, whose labels hold a crate's version, `+` included
+    # (`src-zstd-sys-2.0.9+zstd.1.5.5`): how the check set names each is asked with each label quoted, so the selection answers.
+    rust = pr_targets(ctx, "pull_request", ["rules/rust/BUCK"])
+    if "buildrules//engine/anon:unit" not in rust.labels:
+        problems.append("a change to rules/rust/BUCK builds the tests that read its exports: buildrules//engine/anon:unit is not built ({})".format(rust.why))
+
     query = pr_targets(ctx, "pull_request", ["engine/query/query.zig"])
     for want in [
         "buildrules//cli:all_unit",
         "buildrules//engine/client:unit",
         "buildrules//engine/query:unit",
+        "buildrules//farmrunner:unit",
     ]:
         if want not in query.labels:
-            problems.append("a change to engine/query reaches the modules and the command line that import it: {} is not built ({})".format(want, query.why))
+            problems.append("a change to engine/query reaches the modules, the command line and the farm runner's library that import it: {} is not built ({})".format(want, query.why))
     for gone in [AGGREGATE, "buildrules//engine/graph_use:unit", "buildrules//engine/tree:unit", "buildrules//engine:tests"]:
         if gone in query.labels:
             problems.append("a change to engine/query builds {}, which it cannot affect or which is a group ({})".format(gone, query.why))

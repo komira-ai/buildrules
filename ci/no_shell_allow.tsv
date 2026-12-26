@@ -13,7 +13,7 @@ ci/faulty/applets.bzl	busybox	2
 ci/workflow_check.zig	shell-word	7
 ci/workflow_lint.bzl	busybox	4
 ci/workflow_lint.bzl	heredoc	1
-engine/anon/cargo_package_test.zig	busybox	1
+engine/anon/cargo_kit_test.zig	busybox	1
 engine/anon/cargo_unit_test.zig	busybox	1
 engine/testdata/buck2/configurations/test_execution_groups_data/groups/rules.bzl	shell-word	1
 engine/testdata/buck2/configurations/test_execution_groups_data/groups/rules.bzl	shell-c	1

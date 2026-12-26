@@ -4,6 +4,7 @@ const module = @import("test.zig");
 
 test {
     _ = @import("kit_test.zig");
+    _ = @import("npm_rules_test.zig");
     _ = @import("runner_events_test.zig");
     _ = @import("runner_failures_test.zig");
     _ = @import("runner_sweep_test.zig");
