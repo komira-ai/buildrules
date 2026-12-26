@@ -62,8 +62,9 @@ engine_module(
     ],
     # rules/core/run_check_validation.bzl, and rules/cxx/defs.bzl and the file it loads, at their paths in a cell `buildrules`: the rules
     # whose dynamic steps dynamic_steps_test.zig builds in the target job. Sources only, so no target of the command line is a dependency.
-    # Under npm/, the fixture of npm_modules_test.zig: rules/npm's rule, a lockfile, the tarballs of its packages, and tree.txt, the tree
-    # `npm ci --ignore-scripts` made for it (written once; its header says how).
+    # Under npm/, the fixtures of npm_modules_test.zig: rules/npm's rule, a lockfile, the tarballs of its packages, and tree.txt, the tree
+    # `npm ci --ignore-scripts` made for it (written once; its header says how); and under npm/workspace/ a workspace's lockfile, over
+    # the same tarballs, and its tree.txt.
     data = {
         "buildrules/rules/core/run_check_validation.bzl": "//rules/core:run_check_validation.bzl",
         "buildrules/rules/cxx/defs.bzl": "//rules/cxx:defs.bzl",
@@ -78,6 +79,8 @@ engine_module(
         "npm/tarballs/epsilon-1.0.0.tgz": "testdata/npm/tarballs/epsilon-1.0.0.tgz",
         "npm/tarballs/eta-1.0.0.tgz": "testdata/npm/tarballs/eta-1.0.0.tgz",
         "npm/tree.txt": "testdata/npm/tree.txt",
+        "npm/workspace/package-lock.json": "testdata/npm/workspace/package-lock.json",
+        "npm/workspace/tree.txt": "testdata/npm/workspace/tree.txt",
     },
     # The `buildrules job-build` command (cli/src/job_build.zig) runs the target job.
     visibility = ["//cli:"],

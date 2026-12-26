@@ -35,12 +35,14 @@ zig_module(
 # over the build files of the working directory (the engine's `rule` module), and the
 # committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes and the `:table` check of the rules compares.
 # The engine's `job` module is the target job that `buildrules job-build` runs; its `events` module the events a job writes and
-# `buildrules log` reads. `buildrules build`, `test` and `run` are cli/build's module, which hands their targets to a runner.
+# `buildrules log` reads. `buildrules build`, `test` and `run` are cli/build's module, which hands their targets to a runner. The engine's
+# `fetch` module fetches the pinned downloads of a target job.
 _DEPS = [
     ":buildrules_version",
     "//cli/build:build_cmd",
     "//engine/check_load:check_load",
     "//engine/events:events",
+    "//engine/fetch:fetch",
     "//engine/job:job",
     "//engine/query:query",
     "//engine/rule:rule",
