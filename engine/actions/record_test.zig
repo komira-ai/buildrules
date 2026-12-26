@@ -249,7 +249,13 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     try expectDecodeError(error.BadMagic, "TACX\x01");
     try expectDecodeError(error.Truncated, "TAC");
     try expectDecodeError(error.UnsupportedVersion, "TACT\x02\x01");
-    try expectDecodeError(error.UnknownValue, "TACT\x01\x0b");
+    // The first kind past the last one this format has.
+    const past = comptime past: {
+        var last: u8 = 0;
+        for (std.enums.values(record.Kind)) |k| last = @max(last, @intFromEnum(k));
+        break :past last + 1;
+    };
+    try expectDecodeError(error.UnknownValue, "TACT\x01" ++ [_]u8{past});
     try expectDecodeError(error.UnknownValue, "TACT\x01\x00");
     try expectDecodeError(error.TrailingBytes, good ++ "\x00");
     // Each strict prefix of each record's bytes ends inside a field.

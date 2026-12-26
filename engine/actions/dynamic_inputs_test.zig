@@ -8,10 +8,10 @@ test "actions: methods a later module adds are found and listed with this module
         \\    before = dir(ctx.actions)
         \\    test_extend(ctx.actions)
         \\    o = ctx.actions.declare_output("o")
-        \\    out = [len(before), len(dir(ctx.actions)), [n for n in dir(ctx.actions) if n not in before], hasattr(ctx.actions, "bind_dynamic"), hasattr(ctx.actions, "nothing"), ctx.actions.bind_dynamic(o, 1)]
+        \\    out = [len(dir(ctx.actions)) - len(before), [n for n in dir(ctx.actions) if n not in before], hasattr(ctx.actions, "bind_dynamic"), hasattr(ctx.actions, "nothing"), ctx.actions.bind_dynamic(o, 1)]
         \\
     ,
-        \\[14, 16, ["bind_dynamic", "step_output"], True, False, <build artifact o bound to root//:t ({L})>]
+        \\[2, ["bind_dynamic", "step_output"], True, False, <build artifact o bound to root//:t ({L})>]
     );
 }
 
