@@ -385,6 +385,22 @@ test "the reports of two tests, each running one of two blocks at one source pos
     try std.testing.expectEqualStrings(try branchTotal(a, runs[2..3]), try branchTotal(a, runs[0..2]));
 }
 
+test "--test-filter: of two tests in one file the run is that of the one it keeps, and a filter that keeps none is refused, no block being recorded" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const kept = try coverCode(a, "PINNED_ZIG", "split.zig", split, split_both_test, &(BLOCKS ++ [_][]const u8{ "--test-filter", "t_test.test.the first of two" }));
+    const alone = try coverCode(a, "PINNED_ZIG", "split.zig", split, split_two_test, &BLOCKS);
+    for ([_]Run{ kept, alone }) |r| if (r.code != 0) {
+        std.debug.print("exit {d}; stderr:\n{s}\n", .{ r.code, r.stderr });
+        return error.TestUnexpectedResult;
+    };
+    try std.testing.expectEqualStrings(alone.blocks.?, kept.blocks.?);
+    const none = try coverCode(a, "PINNED_ZIG", "split.zig", split, split_both_test, &(BLOCKS ++ [_][]const u8{ "--test-filter", "another_file." }));
+    try std.testing.expect(none.code != 0);
+    try std.testing.expect(none.blocks == null);
+}
+
 /// The blocks at `line`:`column` that ran and the blocks there, over the rows there (every `k`).
 fn countAt(rows: []const Row, line: usize, column: usize) Count {
     var hit: usize = 0;

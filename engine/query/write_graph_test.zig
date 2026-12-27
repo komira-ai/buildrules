@@ -5,7 +5,7 @@
 const std = @import("std");
 const bg = @import("buck2_graph");
 const wg = @import("write_graph.zig");
-const fx = @import("fixture_test.zig");
+const fx = @import("fixture_kit_test.zig");
 const gs = bg.graph;
 const t = std.testing;
 

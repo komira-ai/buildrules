@@ -1,7 +1,9 @@
 # The build engine (README.md): one package per module, engine/<module>/, in the order of modules.bzl. This package holds what spans them.
+load("@buildrules//engine:checks.bzl", "check_runs_every_test_file")
 load("@buildrules//engine:defs.bzl", "engine_tree")
 load("@buildrules//engine:modules.bzl", "ENGINE_MODULES")
 load("@buildrules//rules:matrix.bzl", "group")
+load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 # Every module's `buck2 test` target, and the tests of the module `anon` that read the example workspaces, which its importers do not wait
@@ -28,6 +30,37 @@ engine_tree(
         "//engine/anon/examples:scrub_files",
         "//engine/testdata:scrub_files",
     ] + ["//engine/" + m + ":scrub_files" for m in ENGINE_MODULES],
+    visibility = ["//ci:"],
+)
+
+# What `:tests` of a module refuses while it is analysed (checks.bzl), as analysis tests (rules/rust/refusal.bzl): `_FILES` is a module's directory
+# with a source, the root of its tests, a kit and two test files.
+_FILES = ["m.zig", "m_test.zig", "a_test.zig", "b_test.zig", "kit_test.zig", "b_kit_test.zig"]
+
+group(
+    name = "refusals",
+    deps = [
+        accepts("unit_that_runs_every_test_file_is_accepted", check_runs_every_test_file, ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig", "b_test.zig"], []]),
+        accepts("test_file_for_a_mac_that_unit_does_not_run_is_accepted", check_runs_every_test_file, ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig"], ["b_test.zig"]]),
+        refuses(
+            "unit_that_leaves_a_test_file_out_is_refused",
+            check_runs_every_test_file,
+            ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig"], []],
+            ["//engine/m:tests: :unit does not run the cases of b_test.zig: name each in test_srcs"],
+        ),
+        refuses(
+            "unit_that_runs_the_root_alone_is_refused",
+            check_runs_every_test_file,
+            ["//engine/m:tests", _FILES, ["m_test.zig"], []],
+            ["//engine/m:tests: :unit does not run the cases of a_test.zig, b_test.zig: name each in test_srcs"],
+        ),
+        refuses(
+            "unit_that_does_not_run_the_root_is_refused",
+            check_runs_every_test_file,
+            ["//engine/m:tests", _FILES, ["a_test.zig", "b_test.zig"], []],
+            ["//engine/m:tests: :unit does not run the cases of m_test.zig: name each in test_srcs"],
+        ),
+    ],
     visibility = ["//ci:"],
 )
 

@@ -27,6 +27,10 @@ engine_module(
         "step_test.zig",
         "values_test.zig",
     ],
+    shards = {
+        "new_test.zig": 4,
+        "step_test.zig": 2,
+    },
     test_deps = [
         "//engine/config:config",
         "//engine/labels:labels",

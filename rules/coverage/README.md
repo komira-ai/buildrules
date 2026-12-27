@@ -62,7 +62,7 @@ without branch rows is refused one ("the coverage has no branches to hold"), as 
 ## Zig coverage
 
 Every package with Zig unit tests has a `zig_coverage(test_targets = [...], expect = [...])` and a `coverage_floor.txt` beside its BUCK file
-(`zig_cover.bzl`). For each `zig_test` named it runs the same compile and the same environment again (the test's root, target, data and tools), but
+(`zig_cover.bzl`). For each `zig_test` named (each file of its `split`: rules/zig/zig.bzl; the whole test once with `whole = True`) it runs the same compile and the same environment again (the test's root, target, data and tools), but
 built with LLVM's code generator and block counters, run under kcov, in one action (`zig_cover`, under `zig_launch run`); `:coverage` is the text of
 `cov_summary` over all of them: lines hit and recorded per file, then the same for branches, then the totals over `expect`, the package's own sources.
 `:coverage_floor` holds that text to the floor file (`cov_floor`), and `//ci:floors` groups every package's, so `//ci:all` builds them.
@@ -70,7 +70,7 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 | target | what |
 |---|---|
 | `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov, writes the Cobertura report (cov_normalize) and the block report |
-| `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block |
+| `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block; with `--shard=<k>/<n>`, the runner of a `zig_test` with `shards` too, which runs every n-th case |
 | `:cov_summary` | with `--blocks`, the branch listing after the line listing; a block counts as hit when any test hit it |
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
 

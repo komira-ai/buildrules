@@ -1,9 +1,9 @@
-//! The evaluator over a configured graph (fixture_test.zig's `configured_memory`): a node is named by its `Id`, so two configurations of
+//! The evaluator over a configured graph (fixture_kit_test.zig's `configured_memory`): a node is named by its `Id`, so two configurations of
 //! one target are two nodes; the sets, the traversals and the output read the configured label; the environments `cquery` and `analysis`
 //! answer as Buck2's do; and `Options.context` is the package a relative literal is read in.
 
 const std = @import("std");
-const fx = @import("fixture_test.zig");
+const fx = @import("fixture_kit_test.zig");
 const query = @import("query.zig");
 const Allocator = std.mem.Allocator;
 const t = std.testing;

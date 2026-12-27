@@ -520,6 +520,12 @@ FAULTY = [
     # control is the same target's `[ungated]`, which waits for neither.
     ("//ci/faulty:zig_exe_behind_a_failing_test", "//ci/faulty:zig_exe_behind_a_failing_test[ungated]", "FailsByDesign"),
     ("//ci/faulty:zig_exe_importing_a_module_with_a_failing_test", "//ci/faulty:zig_exe_importing_a_module_with_a_failing_test[ungated]", "FailsByDesign"),
+    # A `zig_test` whose `shards` spread two cases over two actions, the second case failing; and one with more actions than cases. The control passes.
+    ("//ci/faulty:zig_test_shard_with_a_failing_case", "//ci/faulty:zig_test_shards_that_pass", "FailsByDesign"),
+    ("//ci/faulty:zig_test_shard_with_no_case", "//ci/faulty:zig_test_shards_that_pass", "shard 3/3 holds no case: the file has 2"),
+    # A `zig_test` whose `split` names a file with a failing case, which its src does not import (rules/zig/zig.bzl): red with that case's failure. The control
+    # splits a file that imports the failing one, whose cases are not its own: green.
+    ("//ci/faulty:zig_test_split_with_a_failing_file", "//ci/faulty:zig_test_split_beside_a_failing_import", "FailsByDesign"),
     ("//ci/faulty:pgdemo_row_without_postgres", "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", "PGDEMO_URL names no Postgres server"),
     ("//ci/faulty:lib_behind_a_failing_test", "//examples/hello:hello_lib", "this test fails by design"),
     ("//ci/faulty:mojo_test_that_fails", None, "check marker: TEST FAILED: "),

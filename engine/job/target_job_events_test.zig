@@ -519,8 +519,10 @@ test "target job events: with a stream, every call of the store failing in turn 
     }
 }
 
-test "target job events: with a stream, each allocation refused in turn gives out of memory or a named refusal (defect: an allocation of an event left unchecked)" {
-    for (scenarios) |s| {
+/// Sweeps the allocations of the job over every second of `scenarios` from the `k`-th on: two cases share them, so that they run at once.
+fn sweepShare(k: usize) !void {
+    for (scenarios, 0..) |s, at| {
+        if (at % 2 != k - 1) continue;
         var plan = arena();
         defer plan.deinit();
         var stacks: std.ArrayList(u64) = .empty;
@@ -556,4 +558,12 @@ test "target job events: with a stream, each allocation refused in turn gives ou
             try t.expect(refuser.refused);
         }
     }
+}
+
+test "target job events: with a stream, each allocation refused in turn gives out of memory or a named refusal (scenarios 1 of 2) (defect: an allocation of an event left unchecked)" {
+    try sweepShare(1);
+}
+
+test "target job events: with a stream, each allocation refused in turn gives out of memory or a named refusal (scenarios 2 of 2) (defect: an allocation of an event left unchecked)" {
+    try sweepShare(2);
 }

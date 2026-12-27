@@ -27,6 +27,10 @@ engine_module(
         "set_test.zig",
         "users_test.zig",
     ],
+    shards = {
+        "projection_test.zig": 2,
+        "set_test.zig": 2,
+    },
     test_deps = [
         "//engine/rules_toml:rules_toml",
         "//engine/tree:tree",

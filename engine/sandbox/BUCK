@@ -19,14 +19,17 @@ engine_module(
         "isolation_test.zig",
         "linux_test.zig",
         "macos_fake_test.zig",
-        "macos_isolation_test.zig",
         "macos_outputs_test.zig",
         "macos_test.zig",
         "outputs_test.zig",
         "spec_test.zig",
     ],
+    mac_test_srcs = ["macos_isolation_test.zig"],
     # The program isolation_test.zig runs inside the sandbox, at BUILDRULES_TEST_WORK/escape.
     data = {"escape": ":escape"},
+    # isolation_test.zig forks the test process into the sandbox. Under kcov on the build farm an action that ran that file alone did not end in half an
+    # hour; the module's tests as one program, that file among them, take under a minute.
+    coverage_whole = True,
     # The scratch directory, outside the checkout, of the outputs case with a link loop (tools/testkit/README.md).
     test_deps = ["//tools/testkit:outside_scratch"],
 )

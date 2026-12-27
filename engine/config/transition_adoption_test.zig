@@ -1,6 +1,6 @@
 //! Transitions applied to providers another module made (transition.zig's adoption): engine/analysis replaces providers.zig's
 //! `PlatformInfo` and its kin in a file's globals, so an `impl` returns values providers.zig did not make. The fakes here stand for
-//! them; each test configures `//pkg:t` through an incoming transition that uses them, as transition_test.zig's tests do with
+//! them; each test configures `//pkg:t` through an incoming transition that uses them, as the transition tests do with
 //! providers.zig's own values.
 
 const std = @import("std");
@@ -9,7 +9,7 @@ const kit = @import("kit_test.zig");
 const config = @import("config.zig");
 const attrs = @import("attrs");
 const eval = @import("starlark_eval");
-const tr = @import("transition_test.zig");
+const fx = @import("transition_kit_test.zig");
 const t = std.testing;
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -104,13 +104,13 @@ fn fakeNatives(a: Allocator) !@import("rule").package.Natives {
 
 /// A rule `t` whose incoming transition `TR` is `_tr`, defined by `body`, with the fakes in its globals.
 fn fakeDefs(comptime body: []const u8) []const u8 {
-    return tr.rule_impl ++ body ++ "TR = transition(impl = _tr, refs = {\"p\": \"//cfg:linux_x86_64\", \"v\": \"//cfg:os\"})\nt = rule(impl = _r, attrs = {}, cfg = TR)\n";
+    return fx.rule_impl ++ body ++ "TR = transition(impl = _tr, refs = {\"p\": \"//cfg:linux_x86_64\", \"v\": \"//cfg:os\"})\nt = rule(impl = _r, attrs = {}, cfg = TR)\n";
 }
 
 /// `//pkg:t` configured on `{L}` with the fakes: the name of the configuration it was moved to (`moved`) or is in (with its hash when
 /// `full`), or `error: ` and the graph's refusal.
 fn withFakes(a: Allocator, defs: []const u8, moved: bool, full: bool) ![]const u8 {
-    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", tr.t_build } };
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", fx.t_build } };
     var repo = try kit.Repo.init(a, &files, kit.rules_src);
     var g = config.Graph.init(a, .{ .gpa = a, .rules = repo.rules, .resolver = repo.resolver, .repository = repo.mem.tree(), .natives = try fakeNatives(a) });
     defer g.deinit();
@@ -176,14 +176,14 @@ test "transition adoption: a provider another module made that the ref's target 
 }
 
 test "transition adoption: a host value that is no provider of providers.zig, and a dict that holds itself, are refused as the wrong return type" {
-    try tr.expectRefusal(tr.bad("refs.v", "False"), tr.t_build, &.{ "//pkg:t", tr.on_linux }, tr.bad_header ++ "transition function not marked as `split` must return a `PlatformInfo`");
-    try tr.expectRefusal(tr.bad("K", "False"), tr.t_build, &.{ "//pkg:t", tr.on_linux }, tr.bad_header ++ "transition function not marked as `split` must return a `PlatformInfo`");
-    const loop = tr.rule_impl ++ "def _bad(platform, refs):\n    d = {}\n    d[\"k\"] = d\n    return d\n" ++
+    try fx.expectRefusal(fx.bad("refs.v", "False"), fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function not marked as `split` must return a `PlatformInfo`");
+    try fx.expectRefusal(fx.bad("K", "False"), fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function not marked as `split` must return a `PlatformInfo`");
+    const loop = fx.rule_impl ++ "def _bad(platform, refs):\n    d = {}\n    d[\"k\"] = d\n    return d\n" ++
         "BAD = transition(impl = _bad, refs = {}, split = True)\nt = rule(impl = _r, attrs = {}, cfg = BAD)\n";
-    try tr.expectRefusal(loop, tr.t_build, &.{ "//pkg:t", tr.on_linux }, tr.bad_header ++ "transition function marked `split` must return a dict of `str` to `PlatformInfo`");
+    try fx.expectRefusal(loop, fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function marked `split` must return a dict of `str` to `PlatformInfo`");
 }
 
-const fake_constraint_defs = tr.rule_impl ++
+const fake_constraint_defs = fx.rule_impl ++
     \\def _tr(platform, refs):
     \\    m = refs.m[ConstraintValueInfo]
     \\    label = platform.label if platform.label.endswith("+fc") else platform.label + "+fc"
