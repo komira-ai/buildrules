@@ -554,8 +554,9 @@ test "local_host: a working directory the session cannot open to read is the ope
     try h.tmp.dir.makeDir("shut");
     var shut = try h.tmp.dir.openDir("shut", .{});
     defer shut.close();
-    try std.posix.fchmod(shut.fd, 0);
-    defer std.posix.fchmod(shut.fd, 0o700) catch {};
+    // By name through its parent: `shut` is open without iteration, a handle that cannot change the mode itself.
+    try std.posix.fchmodat(h.tmp.dir.fd, "shut", 0, 0);
+    defer std.posix.fchmodat(h.tmp.dir.fd, "shut", 0o700, 0) catch {};
     var c = h.ctx;
     c.dir = shut;
     var s: local_host.Session = undefined;
