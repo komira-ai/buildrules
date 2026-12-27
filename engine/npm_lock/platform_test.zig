@@ -270,6 +270,11 @@ test "a platform that has no row is refused by name" {
     }
 }
 
+test "platform_names lists the three platforms in the order of their table, and choose knows each" {
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "linux-arm64", "linux-x86_64", "macos-arm64" }), @as([]const []const u8, &npm.platform_names));
+    for (npm.platform_names) |p| try expectChosen(v3(root ++ pkg("node_modules/a", "")), p, &.{ "", "node_modules/a" });
+}
+
 test "the package-lock.json of each npm package of this repository is chosen for the three platforms; fsevents of infra/site only on darwin" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

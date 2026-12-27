@@ -396,3 +396,68 @@ test "npm_script: its arguments are two strings, and it is a build file's only" 
     try refused("npm_script(\"package.json\", None)\n", &.{}, "Type of parameter `script` doesn't match, expected `str`, actual `NoneType (repr: None)`");
     try refused("load(\"//rules:b.bzl\", \"b\")\n", &.{.{ "rules/b.bzl", "npm_script(\"package.json\", \"test\")\nb = 1\n" }}, "`npm_script()` can only be called from a build file context; current file context is Bzl");
 }
+
+// ---- npm_platforms (section 4, Platforms) ----------------------------------------------------------------------------------------
+
+/// A lockfile with a darwin-only optional package `f` and its own dependency `fd`, a package `m` that needs musl and is not optional,
+/// and a plain package `p`.
+const platformed = v3(
+    \\"": {"name": "fixture", "dependencies": {"p": "1"}, "optionalDependencies": {"f": "1"}},
+    \\"node_modules/f": {"version": "1.0.0", "integrity": "
+++ a512 ++
+    \\", "optional": true, "os": ["darwin"], "dependencies": {"fd": "1"}},
+    \\"node_modules/fd": {"version": "1.0.0", "integrity": "
+++ a512 ++
+    \\", "optional": true},
+    \\"node_modules/m": {"version": "1.0.0", "integrity": "
+++ a512 ++
+    \\", "libc": ["musl"]},
+    \\"node_modules/p": {"version": "1.0.0", "integrity": "
+++ a512 ++
+    \\"}
+);
+
+test "npm_platforms: each platform's choice is plain values, the paths it installs or the refusals of the entries it excludes that are not optional, and one platform's refusal does not fail the load (defect: a darwin-only required package refusing the linux build)" {
+    const musl = "package-lock.json: packages[\\\"node_modules/m\\\"]: needs libc [\\\"musl\\\"] and is not optional";
+    try refused("fail(repr(npm_platforms(\"package-lock.json\")))\n", &.{.{ "pkg/package-lock.json", platformed }}, "fail: {" ++
+        "\"linux-arm64\": struct(paths=[], refused=[\"" ++ musl ++ "\"]), " ++
+        "\"linux-x86_64\": struct(paths=[], refused=[\"" ++ musl ++ "\"]), " ++
+        "\"macos-arm64\": struct(paths=[\"\", \"node_modules/f\", \"node_modules/fd\", \"node_modules/m\", \"node_modules/p\"], refused=[])}");
+    // Without m, linux installs neither the darwin-only f nor fd, which only f depends on; native names it too, and the path may be named.
+    const without_m = try std.mem.replaceOwned(u8, t.allocator, platformed, "\"libc\": [\"musl\"]", "\"libc\": [\"glibc\"]");
+    defer t.allocator.free(without_m);
+    try refused("fail(repr({k: v.paths for k, v in native.npm_platforms(path = \"package-lock.json\").items()}))\n", &.{.{ "pkg/package-lock.json", without_m }}, "fail: {" ++
+        "\"linux-arm64\": [\"\", \"node_modules/m\", \"node_modules/p\"], " ++
+        "\"linux-x86_64\": [\"\", \"node_modules/m\", \"node_modules/p\"], " ++
+        "\"macos-arm64\": [\"\", \"node_modules/f\", \"node_modules/fd\", \"node_modules/m\", \"node_modules/p\"]}");
+}
+
+test "npm_platforms: the lockfile is read as npm_lock reads it: through the package's recording, a refusal of the file failing the load, and a failure named npm_platforms" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const build = "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"x\", out = \" \".join(npm_platforms(\"package-lock.json\")[\"linux-x86_64\"].paths))\n";
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", build },
+        .{ "pkg/package-lock.json", one },
+    };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    try t.expectEqualStrings(" node_modules/a", p.node("x").?.get("out").?.string);
+    try t.expect(recorded(p.validity, .read, "pkg/package-lock.json", .{ .digest = tree.sha256(one) }));
+    try t.expect(recorded(p.validity, .stat, "pkg/npm-shrinkwrap.json", .{ .failed = .not_found }));
+
+    try refused(build, &.{ .{ "pkg/package-lock.json", one }, .{ "pkg/npm-shrinkwrap.json", "{}" } }, "npm-shrinkwrap.json is beside package-lock.json; npm ci reads the shrinkwrap, so name it as the lockfile or delete one");
+    try refused(build, &.{}, "npm_platforms: cannot read `package-lock.json`: `pkg/package-lock.json` does not exist in the tree");
+    try refused("npm_platforms()\n", &.{}, "npm_platforms: missing argument for path");
+    try refused("npm_platforms(1)\n", &.{}, "Type of parameter `path` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try refused("load(\"//rules:b.bzl\", \"b\")\n", &.{.{ "rules/b.bzl", "npm_platforms(\"package-lock.json\")\nb = 1\n" }}, "`npm_platforms()` can only be called from a build file context; current file context is Bzl");
+
+    var broken_repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var broken: Broken = .{ .inner = broken_repo.mem.tree(), .broken = "pkg/npm-shrinkwrap.json" };
+    try t.expectError(error.PackageFailed, rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = broken_repo.resolver, .rules = broken_repo.rules, .repository = broken.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure));
+    try t.expectEqualStrings("npm_platforms: cannot look for npm-shrinkwrap.json beside `package-lock.json`: cannot stat `pkg/npm-shrinkwrap.json`: AccessDenied", failure.message);
+}
