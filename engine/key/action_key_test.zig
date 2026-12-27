@@ -226,6 +226,10 @@ const cases = [_]Case{
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "" }} } } }, .inputs = &.{in_a} },
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/m", .target = "packages/m" }, .{ .path = "node_modules/n", .target = "packages/n" } } } } }, .inputs = &.{in_a} },
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/n", .target = "packages/n" }, .{ .path = "node_modules/m", .target = "packages/m" } } } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "x/node_modules/a", .name = "a", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "b", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1.0.1" } } }, .inputs = &.{ in_a, in_h } },
 };
 
 /// The key of `compile` with a dep file `deps` (output 0) that tags the header `out/h/a.h` (input 1), read as `content` says (null: the
@@ -359,6 +363,14 @@ test "action key: an npm_tree whose package names an input past the resolution's
     // A bundled package names none, and one left out of a run's resolution is refused by the kind.
     try expectRefused(cases[24].r, .{ .inputs = &.{ in_a, null } }, error.InputLeftOut, "npm_tree");
     try expectRefused(cases[21].r, .{ .inputs = &.{null} }, error.InputLeftOut, "npm_unpack");
+}
+
+test "action key: an npm_scripts's identifier is not in its key, and one whose node is left out of the resolution is refused" {
+    const before = try keyOf(cases[42].r, .{ .inputs = cases[42].inputs });
+    var renamed = cases[42].r;
+    renamed.identifier = "scripts/elsewhere";
+    try expectSame(before, try keyOf(renamed, .{ .inputs = cases[42].inputs }));
+    try expectRefused(cases[42].r, .{ .inputs = &.{ in_a, null } }, error.InputLeftOut, "npm_scripts");
 }
 
 test "action key: an npm_tree's links are written after its packages only when it has one, so a tree with no link keeps its bytes and its key (defect: every tree's cached record lost to links, or a link left out of the key)" {
