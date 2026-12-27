@@ -42,6 +42,7 @@
 //! | `read_root_config(section, key, default=None)` | `read_config`: Buck2 reads the root cell's configuration, and RULES.toml is the one configuration |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds, and names the value as an assignment of a global does (a rule takes its key as its name) |
 //! | `npm_lock(path)` | the entries of the package-lock.json at `path` in the package, read through the recording (npm.zig); build file only |
+//! | `npm_platforms(path)` | the entries each target platform installs from the package-lock.json at `path` in the package, or the refusals of its entries that are not optional, by platform, read through the recording (npm.zig); build file only |
 //! | `npm_script(path, script)` | the commands of the script `script` of the package.json at `path` in the package, with its `pre` and `post` scripts, read without a shell through the recording (npm.zig); build file only |
 //! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
 //!
@@ -571,6 +572,7 @@ const native_builtins = [_]eval.value.Builtin{
     .{ .name = "implicit_package_symbol", .call = implicitPackageSymbolFn },
     .{ .name = "load_symbols", .call = loadSymbolsFn },
     .{ .name = "npm_lock", .call = @import("npm.zig").npmLockFn },
+    .{ .name = "npm_platforms", .call = @import("npm.zig").npmPlatformsFn },
     .{ .name = "npm_script", .call = @import("npm.zig").npmScriptFn },
     .{ .name = "package", .call = package_file.packageFn },
     .{ .name = "package_name", .call = packageNameFn },
