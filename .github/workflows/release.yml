@@ -183,7 +183,7 @@ jobs:
   # their pins file (`release package-docs`). The linux-x86_64 binary is handed to the beta as the file it will run; the tarballs, the .debs and the docs files
   # are handed to the archive. It runs the buck2 that `tool` handed on, as the literal `./buck2`.
   # `[ungated]` is the files the unit tests of the programs gate, without waiting for those tests: `gate`, which this job waits for (through `plan`), has built
-  # //cli:release_binaries, tests and all, at this commit, and `blackbox`, which the archive waits for, runs the tests of the command line with the number
+  # //cli:release_binaries, tests and all, at this commit, and `blackbox`, which the archive waits for, runs the same `[ungated]` files with the number
   # stamped in (RELEASING.md, "The tests of the released binaries"). It is built here, on a runner in local mode, and not taken from the farm's cache: what is
   # attested was made by this workflow, from this commit.
   build-cli:

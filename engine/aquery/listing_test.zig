@@ -138,6 +138,7 @@ test "listing: each kind of action has Buck2's name, and the engine's npm action
         .{ "run", "run" },
         .{ "npm_unpack", "npmunpack" },
         .{ "npm_tree", "npmtree" },
+        .{ "npm_scripts", "npmscripts" },
     };
     for (want) |w| try t.expectEqualStrings(w[1], listing.kindName(std.meta.stringToEnum(record.Kind, w[0]).?));
 }

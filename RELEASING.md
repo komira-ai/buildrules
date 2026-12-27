@@ -168,7 +168,7 @@ build of this repository runs one. `.github/workflows/blackbox.yml` runs the one
 linux runner, on the farm's Linux and macOS workers:
 
 - **before each release**: the job `blackbox` of `release.yml` calls it with the number the plan chose, as soon as the plan has decided, and `archive` waits for it. The tests that
-  run the command line (`//cli/blackbox`) run the one built in the same build as the test, from `//cli:buildrules_linux_x86_64` and `//cli:buildrules_macos_arm64`, with that number
+  run the command line (`//cli/blackbox`) run the one built in the same build as the test, from `//cli:buildrules_linux_x86_64[ungated]` and `//cli:buildrules_macos_arm64[ungated]`, with that number
   stamped in: `stage blackbox --release-version <number>` adds `-c buildrules.release_version=<number>` to the one `buck2 test` command, the key `build-cli` builds the
   release's binaries with, so what the tests run says `buildrules <number>` and is the program the release will ship (`verify` proves that a second build with that key gives the same
   bytes). No published file or address is needed, and none is passed: there is no release yet;
@@ -323,7 +323,11 @@ command line. Every test the two jobs leave out has run, or runs, in a job the r
 
 - `gate` builds `//ci:all`, and so `//cli:release_binaries`, whole for a push to `main`, at the same commit in the same run, before the `plan` that `build-cli` waits for. That is every test of the
   engine, of the graph store, of the docs tools and of the command line, the last with the unstamped version;
-- `blackbox` builds the command line behind its tests with the planned version stamped in, and `archive` waits for it: a test of the command line that fails only when stamped leaves no tag.
+- `blackbox` builds the command line with the planned version stamped in and runs it, and `archive` waits for it: the packages of `//cli/blackbox` are made of the same `[ungated]` files,
+  and the driver requires that `--version` says the planned number and that `init` and `check` work, so a command line that fails only when stamped leaves no tag. It runs none of the
+  unit tests either: on the farm they ran one after another, each compiling the closure of its module from nothing, for longer than `stage blackbox` lets a command go without
+  finishing an action. Of the unit tests, `//cli:version_unit` alone asserts something of the stamp, and `gate` runs it with the unstamped version; `ci/release_ungated.bzl` holds the two packages to
+  waiting for no test of the programs.
 
 Running them in `build-cli` and in `verify` too made the release wait for the longest chain of the tree twice more, on one runner each: a module's tests wait for those of the modules it imports, so the engine's
 run one after another, however many cores there are.

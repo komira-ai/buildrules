@@ -208,6 +208,7 @@ pub fn kindName(k: record.Kind) []const u8 {
         .run => "run",
         .npm_unpack => "npmunpack",
         .npm_tree => "npmtree",
+        .npm_scripts => "npmscripts",
     };
 }
 
