@@ -226,12 +226,12 @@ fn gRefused(c: *h.Case, ir: []const u8) !void {
 // bounds check is folded away, and the br at 116:21 tests field 0 of the
 // `{ i1, ptr }` `get_or_create_ptr` returns, a call at 94:43 in `add`'s code
 // inlined there, not at 116:21: the call raised. In the second the flag is a
-// phi of that call's flag and `true` from the bounds check's raise (accepted
-// before). Both are the `try` decision of 116:21, one decision per copy, so
+// phi of that call's flag and `true` from the bounds check's raise (the phi
+// rule of 12). Both are the `try` decision of 116:21, one decision per copy, so
 // one record `try:0/1` holding both copies' counts (2 x 400000 returned,
 // none raised); the String destructors at 116:21 stay compiler-made. Catches:
-// the flag of a call in an inlined callee refused (today's refusal at
-// 116:21), or taken as a decision of its own.
+// the flag of a call in an inlined callee refused (as a br in a try body
+// that is no error flag, at 116:21), or taken as a decision of its own.
 test "12d a raising callee's call flag at the try call: g.ll gives g.golden.info byte for byte" {
     var c = try h.Case.init("inlined call flag golden");
     defer c.deinit();
