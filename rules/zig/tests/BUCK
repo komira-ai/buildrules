@@ -4,8 +4,8 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # fails with "expected a refusal"); the accepted forms beside them hold the other side, so a check that refuses everything is red too.
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
-load(":cases.bzl", "every_mode", "mod")
-load("//rules/zig:checks.bzl", "check_c_lib_target", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
+load(":cases.bzl", "every_mode", "filters_are", "mod")
+load("//rules/zig:checks.bzl", "check_c_lib_target", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_split", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
 
 _ALL = []
 
@@ -102,6 +102,30 @@ _ALL.append(accepts("zig_c_lib_of_the_compiles_target_is_accepted", check_c_lib_
 _ALL.append(refuses("zig_c_lib_of_another_libc_is_refused", check_c_lib_target, [_WHO, "//third_party/c:lib", "x86_64-linux-gnu.2.34", "x86_64-linux-musl"], ["//app:tool: the C library //third_party/c:lib is compiled for \"x86_64-linux-gnu.2.34\", not \"x86_64-linux-musl\"", "give the zig_c_library the target of what links it"]))
 
 _ALL.append(refuses("zig_c_lib_of_another_cpu_is_refused", check_c_lib_target, [_WHO, "//third_party/c:lib", "aarch64-linux-musl", "x86_64-linux-musl"], ["is compiled for \"aarch64-linux-musl\", not \"x86_64-linux-musl\""]))
+
+# ---- zig_test split: the test files that each have an action of their own ------------------------------------------------------------------------
+
+_IMPORTS = ["data.txt", "lib.zig", "one_test.zig", "sub/deep_test.zig", "two_test.zig"]
+
+_ALL.append(accepts("zig_split_of_files_beside_the_src_is_accepted", check_split, [_WHO, "all_test.zig", _IMPORTS, ["one_test.zig", "two_test.zig"]]))
+
+_ALL.append(accepts("zig_split_beside_a_src_in_a_directory_is_accepted", check_split, [_WHO, "sub/all_test.zig", _IMPORTS, ["sub/deep_test.zig"]]))
+
+_ALL.append(accepts("zig_split_of_nothing_is_accepted", check_split, [_WHO, "all_test.zig", _IMPORTS, []]))
+
+# The src would be two actions of one name.
+_ALL.append(refuses("zig_split_naming_the_src_is_refused", check_split, [_WHO, "all_test.zig", _IMPORTS, ["all_test.zig"]], ["//app:tool: split names the test's own src all_test.zig"]))
+
+_ALL.append(refuses("zig_split_naming_a_file_twice_is_refused", check_split, [_WHO, "all_test.zig", _IMPORTS, ["one_test.zig", "one_test.zig"]], ["//app:tool: split names one_test.zig twice"]))
+
+_ALL.append(refuses("zig_split_of_a_file_that_is_not_zig_is_refused", check_split, [_WHO, "all_test.zig", _IMPORTS, ["data.txt"]], ["//app:tool: split names data.txt, which is not a Zig file"]))
+
+# zig refuses a root's relative import of a file outside the root's directory.
+_ALL.append(refuses("zig_split_of_a_file_in_another_directory_is_refused", check_split, [_WHO, "all_test.zig", _IMPORTS, ["sub/deep_test.zig"]], ["//app:tool: split names sub/deep_test.zig, which is not beside all_test.zig"]))
+
+_ALL.append(refuses("zig_split_of_a_file_that_is_no_import_is_refused", check_split, [_WHO, "all_test.zig", _IMPORTS, ["three_test.zig"]], ["//app:tool: split names three_test.zig, which is not one of the imports"]))
+
+_ALL.append(accepts("zig_split_filters_by_the_files_stem", filters_are, [{"a_test.zig": "a_test.", "sub/b_test.zig": "b_test."}]))
 
 # Every refusal of this package, for //ci:refusals.
 group(name = "all", deps = _ALL, visibility = ["PUBLIC"])

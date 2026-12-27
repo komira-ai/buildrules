@@ -329,6 +329,7 @@ group(name = "refusals", deps = [
     "//rules/core/tests:all",
     "//rules/zig/tests:all",
     "//cli:version_stamps",
+    "//engine:refusals",
     "//rules/cxx/tests:all",
     "//rules/docs:action_taking_no_page_is_refused",
     "//rules/docs:action_taking_two_pages_is_refused",
@@ -1953,7 +1954,8 @@ zig_test(
 # engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm, and no Zig
 # file of engine/ but its tests and three exact files (engine/tree/dir_tree.zig, engine/sandbox/os.zig, engine/sandbox/fixture/escape.zig)
 # names the parts of the standard library that reach files (engine/README.md):
-# ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. Each rule is
+# ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. It also names each
+# test block in a file whose cases no action runs (engine/defs.bzl): a source, or a kit. Each rule is
 # also tested against an inline text.
 zig_test(
     name = "engine_names_check",

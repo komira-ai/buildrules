@@ -838,6 +838,30 @@ zig_test(
     }.items()
 ]
 
+# A zig_test with a `split` (rules/zig/zig.bzl) whose failing case is in a split file, which its src does not import: red with that case's own failure, so
+# a split file's cases run though nothing imports it. (Control: `zig_test_split_beside_a_failing_import`, whose split file passes and imports the
+# failing file without splitting it: green, since an action runs the cases of its own file alone.)
+zig_test(
+    name = "zig_test_split_with_a_failing_file",
+    src = "passes_test.zig",
+    imports = ["fails_test.zig"],
+    split = ["fails_test.zig"],
+    exec_compatible_with = LINUX_X86_64,
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+zig_test(
+    name = "zig_test_split_beside_a_failing_import",
+    src = "passes_test.zig",
+    imports = [
+        "fails_test.zig",
+        "imports_fails_test.zig",
+    ],
+    split = ["imports_fails_test.zig"],
+    exec_compatible_with = LINUX_X86_64,
+    zig = "buildrules//rules/pins:zig_next",
+)
+
 # A zig_exe behind a test that fails: its own (`unit_tests`), and that of a module it imports. Neither may exist, and the reason is the test's own failure. (Control of
 # each: its `[ungated]`, the file the compile writes before any test, which builds.)
 zig_exe(

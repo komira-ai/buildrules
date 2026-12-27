@@ -62,7 +62,7 @@ without branch rows is refused one ("the coverage has no branches to hold"), as 
 ## Zig coverage
 
 Every package with Zig unit tests has a `zig_coverage(test_targets = [...], expect = [...])` and a `coverage_floor.txt` beside its BUCK file
-(`zig_cover.bzl`). For each `zig_test` named it runs the same compile and the same environment again (the test's root, target, data and tools), but
+(`zig_cover.bzl`). For each `zig_test` named (each file of its `split`: rules/zig/zig.bzl) it runs the same compile and the same environment again (the test's root, target, data and tools), but
 built with LLVM's code generator and block counters, run under kcov, in one action (`zig_cover`, under `zig_launch run`); `:coverage` is the text of
 `cov_summary` over all of them: lines hit and recorded per file, then the same for branches, then the totals over `expect`, the package's own sources.
 `:coverage_floor` holds that text to the floor file (`cov_floor`), and `//ci:floors` groups every package's, so `//ci:all` builds them.

@@ -49,6 +49,29 @@ def check_exec_tool_name(who, name, taken, refuse = fail):
     elif name in taken:
         refuse("{}: exec_tools name {} is set by the action or by env_tools".format(who, name))
 
+def test_filter(path):
+    """The `--test-filter` that keeps the named tests of the file `path`, the root of its compile: zig names a test `<file stem>.test.<name>`
+    (`<file stem>.<container>.test.<name>` inside a container) and keeps one whose name holds the filter. A test of another file the root reaches is kept
+    too when its name holds the filter (a file whose stem ends in this one): it then runs twice, never not at all."""
+    return path.split("/")[-1].removesuffix(".zig") + "."
+
+def check_split(who, src, imports, split, refuse = fail):
+    """Each file of a `zig_test`'s `split` can be a root of its own: a Zig file beside `src`, one of the `imports`, named once, and not `src`, whose
+    cases always have an action of their own. `src`, `imports` and `split` are paths from the package."""
+    seen = {}
+    for f in split:
+        if f == src:
+            refuse("{}: split names the test's own src {}, whose cases always run in an action of their own".format(who, f))
+        elif f in seen:
+            refuse("{}: split names {} twice".format(who, f))
+        elif not f.endswith(".zig"):
+            refuse("{}: split names {}, which is not a Zig file".format(who, f))
+        elif f.split("/")[:-1] != src.split("/")[:-1]:
+            refuse("{}: split names {}, which is not beside {}: as a root it could not import the files {} imports".format(who, f, src, src))
+        elif f not in imports:
+            refuse("{}: split names {}, which is not one of the imports".format(who, f))
+        seen[f] = True
+
 def zig_closure(where, deps, refuse = fail):
     """The modules `deps` (ZigModuleInfo of the direct deps, in order) reach,
     each once, direct ones first. Refuses when two different targets of one

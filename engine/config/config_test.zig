@@ -1,4 +1,4 @@
-//! The tests of the `config` module, one file each; kit_test.zig is what they share.
+//! The tests of the `config` module, one or more files each; the `*kit_test.zig` are what they share.
 
 const std = @import("std");
 const module = @import("config.zig");
@@ -8,6 +8,7 @@ test "config: the module answers to the name engine/modules.bzl lists it by" {
 }
 
 test {
+    _ = @import("configured_execution_test.zig");
     _ = @import("configured_test.zig");
     _ = @import("cquery_test.zig");
     _ = @import("data_test.zig");
@@ -18,5 +19,7 @@ test {
     _ = @import("providers_test.zig");
     _ = @import("resolve_test.zig");
     _ = @import("rules_test.zig");
+    _ = @import("transition_reads_test.zig");
+    _ = @import("transition_refusals_test.zig");
     _ = @import("transition_test.zig");
 }

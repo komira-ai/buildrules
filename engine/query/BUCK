@@ -31,7 +31,7 @@ engine_module(
         "configured_test.zig",
         "eval_test.zig",
         # The graph and helpers the other test files read.
-        "fixture_test.zig",
+        "fixture_kit_test.zig",
         "json_graph_test.zig",
         "output_test.zig",
         "stored_graph_test.zig",

@@ -1,8 +1,8 @@
-//! The evaluator and the functions on the graph of fixture_test.zig: each query's answer, one label or path a line, or its failure's
-//! class and chain. Every case is also run with each allocation failing in turn (fixture_test.zig, `expectAnswer`).
+//! The evaluator and the functions on the graph of fixture_kit_test.zig: each query's answer, one label or path a line, or its failure's
+//! class and chain. Every case is also run with each allocation failing in turn (fixture_kit_test.zig, `expectAnswer`).
 
 const std = @import("std");
-const fx = @import("fixture_test.zig");
+const fx = @import("fixture_kit_test.zig");
 const query = @import("query.zig");
 const Allocator = std.mem.Allocator;
 const t = std.testing;
