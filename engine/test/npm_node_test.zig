@@ -24,7 +24,8 @@ const kit = @import("kit_test.zig");
 const tst = @import("test_record.zig");
 const t = std.testing;
 
-/// RULES.toml: the kit's platforms, with the cell `buildrules`.
+/// RULES.toml: the kit's platforms, with the cell `buildrules`, and the key `url_map` rules/core's `pinned_file` reads (url_map.bzl), with
+/// no mirror.
 const rules_src =
     \\execution_platforms = ["exec"]
     \\globals = "prelude/prelude.bzl"
@@ -36,6 +37,11 @@ const rules_src =
     \\[platforms]
     \\exec = "root//cfg:exec"
     \\linux = "root//cfg:linux"
+    \\
+    \\[config.url_map]
+    \\type = "string"
+    \\default = ""
+    \\doc = "The mirrors of the pinned downloads: none."
     \\
 ;
 
@@ -331,7 +337,8 @@ fn scratch(a: Allocator, tmp: *t.TmpDir) ![]const u8 {
 
 /// The stdout the runner kept for the one test of `rep`, and its record.
 fn ranTest(a: Allocator, r: Repo, target: []const u8) !struct { record: tst.Record, stdout: []const u8 } {
-    try r.k.build(target, "_npm_test", &.{"//web:modules"}, &.{});
+    // Its dependencies: the tree, and the exec_deps whose outputs its command runs, the node directory and npm_run.
+    try r.k.build(target, "_npm_test", &.{ "//web:modules", "buildrules//rules/npm:node", "buildrules//rules/npm:npm_run" }, &.{});
     const rep = try r.k.report(kit.trusted, &.{target});
     const d = try kit.doneOf(rep.results[0]);
     return .{ .record = d.record, .stdout = (try store.records.get_blob(a, r.k.m.store(), d.record.stdout)).? };
