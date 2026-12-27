@@ -783,11 +783,11 @@ fn platformLock(a: Allocator, required: bool) !Scripted {
         "\"os\": [\"darwin\"]",
     };
     var entries: std.ArrayList([]const u8) = .empty;
-    var tarballs: std.ArrayList([2][]const u8) = .empty;
+    var tars: std.ArrayList([2][]const u8) = .empty;
     for (names, fields, 0..) |name, extra, i| {
         if (i == names.len - 1 and !required) break;
         const tgz = try kit.packageTar(a, name, "1.0.0", &.{.{ .path = "package/cli.js", .data = "run()" }});
-        try tarballs.append(a, .{ try std.fmt.allocPrint(a, "{s}-1.0.0.tgz", .{name}), tgz });
+        try tars.append(a, .{ try std.fmt.allocPrint(a, "{s}-1.0.0.tgz", .{name}), tgz });
         try entries.append(a, try std.fmt.allocPrint(a, "\"node_modules/{s}\": {{\"version\": \"1.0.0\", \"resolved\": \"https://registry.npmjs.org/{s}/-/{s}-1.0.0.tgz\", \"integrity\": \"{s}\", {s}}}", .{ name, name, name, try sri(a, tgz), extra }));
     }
     const lock = try std.fmt.allocPrint(a,
@@ -796,7 +796,7 @@ fn platformLock(a: Allocator, required: bool) !Scripted {
         \\  {s}
         \\}}}}
     , .{try std.mem.join(a, ",\n  ", entries.items)});
-    return .{ .lock = lock, .tarballs = tarballs.items };
+    return .{ .lock = lock, .tarballs = tars.items };
 }
 
 /// web/RULES with fsevents' install script skipped.
