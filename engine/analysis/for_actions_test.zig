@@ -85,6 +85,30 @@ test "for actions: the walk of JSON content goes through a transitive set's json
     try at.expectFails("    test_walk_json([test_json_projection([1.5])])\n", "//pkg:plain", "Expected `" ++ json ++ "`, but got `float (repr: 1.5)`", &.{});
 }
 
+test "for actions: a value JSON has no form for is refused in a field of a struct and in one of a record, by its own type" {
+    const refused = "Expected `" ++ analysis.typing.json_text ++ "`, but got `float (repr: 1.5)`";
+    try at.expectFails("    test_walk_json(struct(a = 1, f = 1.5))\n", "//pkg:plain", refused, &.{});
+    const walk = "    test_walk_json(R(f = [], g = 1.5))\n";
+    var fs = at.repo(walk, "None");
+    fs[0][1] = "R = record(f = list, g = float)\n" ++ comptime at.defs(walk, "None");
+    try kit.expectRefusedOf(&fs, "//pkg:plain", refused, true);
+}
+
+test "for actions: JSON content nested past the evaluator's limit is refused, not followed, and content at the limit is walked" {
+    const nested = "    l = [test_artifact(\"a.c\")]\n    for _ in range(";
+    const body = "):\n        l = [l]\n    got = test_walk_json(l)\n";
+    try at.expectFails(nested ++ "999" ++ body, "//pkg:plain", "cmd_args: arguments nested more than 1000 deep", &.{});
+    try at.expectOut(nested ++ "997" ++ body, "got", "//pkg:plain", "[<source artifact a.c>]", &.{});
+}
+
+test "for actions: an artifact that carries an output no action has bound is refused where a command line reads it" {
+    try at.expectFails(
+        \\    u = ctx.actions.declare_output("u")
+        \\    cmd_args(test_associate(test_artifact("a.c"), [u])).inputs
+        \\
+    , "//pkg:plain", "Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?\n  Artifact: (root//pkg:plain ({L}))/u", &.{});
+}
+
 test "for actions: a lenient walk passes over an output not bound yet whose path is fixed, and still refuses one whose path is its content's" {
     try at.expectOut(
         \\    u = ctx.actions.declare_output("u", has_content_based_path = False)
