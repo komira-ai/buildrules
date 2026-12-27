@@ -670,11 +670,17 @@ test "npm_modules: run runs the package's scripts as one npm_scripts action over
     const req = box.seen.items[0];
     // node is the node target's bin/node; the script runs in the package's directory of the tree without scripts.
     try t.expect(std.mem.endsWith(u8, req.argv[0], "/bin/node"));
-    // Its libraries are the lib/ of the same directory, buildrules//rules/npm:node.
-    const libs = try std.mem.concat(a, u8, &.{ "LD_LIBRARY_PATH=", req.argv[0][0 .. req.argv[0].len - "/bin/node".len], "/lib" });
-    var named = false;
-    for (req.env) |e| named = named or std.mem.eql(u8, try std.mem.concat(a, u8, &.{ e.key, "=", e.value }), libs);
-    try t.expect(named);
+    // Its libraries are the lib/ of the same directory, buildrules//rules/npm:node: LD_LIBRARY_PATH, a path from the working directory,
+    // names the directory beside node's bin.
+    var libs: ?[]const u8 = null;
+    for (req.env) |e| {
+        if (std.mem.eql(u8, e.key, "LD_LIBRARY_PATH")) libs = e.value;
+    }
+    try t.expect(libs != null);
+    try t.expectEqualStrings(
+        try std.fs.path.resolve(a, &.{ "/", req.argv[0], "..", "..", "lib" }),
+        try std.fs.path.resolve(a, &.{ "/", req.cwd, libs.? }),
+    );
     try t.expectEqualStrings("post.js", req.argv[1]);
     try t.expect(std.mem.endsWith(u8, req.cwd, "/base/node_modules/s"));
     const list = try listing(a, m.store(), try b.treeDigest());
