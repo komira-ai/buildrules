@@ -105,3 +105,16 @@ test "sandbox bridge: an input the store lacks, a folder record that is not its 
     try c.expectScratchEmpty();
     try t.expectEqual(@as(usize, 0), c.calls);
 }
+
+test "sandbox bridge: a working directory, or a writable directory of an npm_scripts request, with a path too long for the message is refused by its error and the message that says so (defect: a refusal whose message fails the refusal itself)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    const long = try longPath(c);
+    var req = c.request(&.{"tools/act"}, &.{tool}, &.{file("out/o")});
+    req.cwd = try std.fmt.allocPrint(c.a(), "../{s}", .{long});
+    try c.expectRefused(error.CwdBad, too_long, req);
+    req.cwd = "";
+    req.writable = .{ .at = long, .start = try c.tree(0o755, &.{.{ .file = .{ .name = "package.json", .bytes = "{}" } }}) };
+    try c.expectRefused(error.WritableUnsupported, too_long, req);
+}

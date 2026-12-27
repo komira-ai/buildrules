@@ -224,11 +224,8 @@ pub const Bridge = struct {
         for (req.inputs, inputs) |in, *s| s.* = .{
             .path = try std.fs.path.join(a, &.{ b.project_root, in.path }),
             .source = try std.fs.path.join(a, &.{ run_dir, "in", in.path }),
-            .kind = switch (in.what) {
-                .directory => .directory,
-                .file => if (in.mode & 0o111 != 0) .executable else .file,
-                .symlink => unreachable, // refused by `checkInputs`
-            },
+            // A file or a directory: `checkInputs` refused a link.
+            .kind = if (in.what == .directory) .directory else if (in.mode & 0o111 != 0) .executable else .file,
         };
         const outputs = try a.alloc(sb.spec.Output, req.outputs.len);
         for (req.outputs, outputs) |o, *s| s.* = .{
@@ -270,16 +267,15 @@ pub const Bridge = struct {
         for (req.inputs) |in| {
             b.at = in.path;
             if (std.fs.path.dirname(in.path)) |parent| try root.makePath(parent);
-            switch (in.what) {
-                .file => |blob| try b.layFile(root, in.path, in.mode, blob),
-                .directory => |digest| {
-                    try root.makeDir(in.path);
-                    var d = try root.openDir(in.path, .{ .iterate = true }); // `iterate`: `layTree` changes its permissions, which a directory opened without it does not allow
-                    defer d.close();
-                    try b.layTree(d, digest, 0);
-                },
-                .symlink => unreachable, // refused by `checkInputs`
+            // A file or a directory: `checkInputs` refused a link.
+            if (in.what != .directory) {
+                try b.layFile(root, in.path, in.mode, in.what.file);
+                continue;
             }
+            try root.makeDir(in.path);
+            var d = try root.openDir(in.path, .{ .iterate = true }); // `iterate`: `layTree` changes its permissions, which a directory opened without it does not allow
+            defer d.close();
+            try b.layTree(d, in.what.directory, 0);
         }
     }
 
