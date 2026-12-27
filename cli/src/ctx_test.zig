@@ -4,6 +4,7 @@
 //! its exit code wrong makes `sync` run cargo somewhere else or call a failed cargo a success.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const ctxm = @import("ctx.zig");
 const kit = @import("testkit.zig");
 const t = std.testing;
@@ -41,20 +42,24 @@ test "execReal: the child runs in the context's directory, with the added variab
     try t.expectEqualStrings("", quiet.stdout);
 }
 
-test "execReal: a child that exits non-zero is that code, and one that cannot be started is an error" {
+test "execReal: a child that exits non-zero is that code, and one that cannot be started is an error, captured or not, and no child left unwaited (defect: the forked child that reported the error left a zombie)" {
     const h = try kit.Harness.create();
     defer h.destroy();
     const failed = try ctxm.execReal(&h.ctx, .{ .argv = &.{"false"}, .capture = true });
     try t.expectEqual(@as(u8, 1), failed.code);
     try t.expectError(error.FileNotFound, ctxm.execReal(&h.ctx, .{ .argv = &.{"buildrules-no-such-program"}, .capture = true }));
+    try expectNoChild();
+    try t.expectError(error.FileNotFound, ctxm.execReal(&h.ctx, .{ .argv = &.{"buildrules-no-such-program"} }));
+    try expectNoChild();
 }
 
-test "spawn: the exit code of the child is returned, and the context's streams are flushed first" {
+test "spawn: the exit code of the child is returned, and the context's streams are flushed first; a program that cannot be started is an error and leaves no child (defect: a zombie per program not found)" {
     const h = try kit.Harness.create();
     defer h.destroy();
     try t.expectEqual(@as(u8, 0), try ctxm.spawn(&h.ctx, &.{"true"}));
     try t.expectEqual(@as(u8, 1), try ctxm.spawn(&h.ctx, &.{"false"}));
     try t.expectError(error.FileNotFound, ctxm.spawn(&h.ctx, &.{"buildrules-no-such-program"}));
+    try expectNoChild();
 }
 
 test "the helpers: missingLines, sha256Hex, flagValue, readOpt, write and into" {
@@ -124,7 +129,18 @@ test "spawn and execReal: a child that a signal ends is exit 1, not a success an
     try t.expectEqualStrings("", killed.stdout);
 }
 
-test "execReal: an allocation that fails while the environment is copied, a variable added or the output read is the error OutOfMemory, and no result (defect: a child's output cut short called whole)" {
+/// No child of this process is left, ended or running: a wait for any child is ECHILD at once, where a child left behind is waited for and
+/// given. Linux only, where the test reads the system call's answer; elsewhere the sweep holds the error alone.
+fn expectNoChild() !void {
+    if (builtin.os.tag != .linux) return;
+    var status: u32 = 0;
+    const rc = std.os.linux.wait4(-1, &status, 0, null);
+    // The raw system call answers -errno in its word, libc linked or not.
+    const answer: isize = @bitCast(rc);
+    if (answer != -@as(isize, @intFromEnum(std.os.linux.E.CHILD))) return error.AChildWasLeftUnwaited;
+}
+
+test "execReal: an allocation that fails while the environment is copied, a variable added or the output read is the error OutOfMemory, no result and no child left unwaited (defect: a child's output cut short called whole, or a child left a zombie)" {
     const h = try kit.Harness.create();
     defer h.destroy();
     var failures: usize = 0;
@@ -142,6 +158,7 @@ test "execReal: an allocation that fails while the environment is copied, a vari
         }
         failures += 1;
         try t.expectError(error.OutOfMemory, got);
+        try expectNoChild();
     } else return error.SweepDidNotEnd;
     // The environment's copy, the added variable, the child's argument list and the capture each allocate.
     try t.expect(failures >= 3);

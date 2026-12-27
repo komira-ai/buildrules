@@ -421,6 +421,8 @@ pub const Host = struct {
     a: Allocator,
     store: graph.ObjectStore,
     sandbox: executor.Sandbox,
+    /// What the host's `Opened.why` gives: null, a sandbox that says nothing of a failure.
+    sandbox_why: ?*const []const u8 = null,
     co: Checkout,
     clock: events.writer.Clock,
     fetcher: ?executor.Fetcher = null,
@@ -459,7 +461,7 @@ pub const Host = struct {
         h.opens += 1;
         h.opened_dir = dir;
         if (h.fail_open) return error.StoreDirectory;
-        return .{ .store = h.store, .path = "STORE", .sandbox = h.sandbox };
+        return .{ .store = h.store, .path = "STORE", .sandbox = h.sandbox, .why = h.sandbox_why };
     }
 
     fn place(ctx: *anyopaque, _: Allocator, path: []const u8, what: local.Placed) anyerror!void {

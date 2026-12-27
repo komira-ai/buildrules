@@ -45,11 +45,13 @@ pub const principal = "local";
 pub const who: target_job.Who = .{ .principal = .{ .name = principal }, .class = .trusted };
 
 /// A store the host opened: the store, the absolute path of its directory, which a child `buildrules job-build` is given, and the sandbox
-/// `run` actions and tests run in, which lays their inputs out from that store.
+/// `run` actions and tests run in, which lays their inputs out from that store. `why`, when the sandbox has one, is where it says why its
+/// last run failed (empty when it says nothing): a target whose action the sandbox could not run fails with it after the action's name.
 pub const Opened = struct {
     store: ObjectStore,
     path: []const u8,
     sandbox: executor.Sandbox,
+    why: ?*const []const u8 = null,
 };
 
 /// One thing `Host.place` writes at a path below the project's root.

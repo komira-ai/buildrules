@@ -415,7 +415,11 @@ pub const Req = struct {
     /// What an error of a job is to the request: the store's and running out of memory are the runner's own; any other fails the target.
     fn errorText(r: *Req, err: anyerror, failure: target_job.Failure) anyerror![]const u8 {
         if (err == error.OutOfMemory or r.watch.err != null) return err;
-        if (err == error.SandboxFailed) return std.fmt.allocPrint(r.arena.allocator(), "action `{s}` runs a process, and the sandbox could not run it", .{failure.action});
+        if (err == error.SandboxFailed) {
+            const says = if (r.opened.why) |w| w.* else "";
+            if (says.len == 0) return std.fmt.allocPrint(r.arena.allocator(), "action `{s}` runs a process, and the sandbox could not run it", .{failure.action});
+            return std.fmt.allocPrint(r.arena.allocator(), "action `{s}` runs a process, and the sandbox could not run it: {s}", .{ failure.action, says });
+        }
         return std.fmt.allocPrint(r.arena.allocator(), "the job failed ({s}), at the step {s}", .{ @errorName(err), failure.step });
     }
 

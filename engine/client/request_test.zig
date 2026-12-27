@@ -279,6 +279,25 @@ test "request: a sandbox that cannot run a process fails the target, naming the 
     try kit.expectStatusAt(try kit.batchAt(bs, 1), 0, .ran);
 }
 
+test "request: a sandbox that says why it could not run a process fails the target with what it says after the action (defect: the sandbox's reason, such as the directory an npm_scripts command writes, dropped from the target's message)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var s: kit.Setup = undefined;
+    try open(a, &s, &kit.files, .{});
+    defer s.deinit();
+    var broken: Scripted = .{ .status = .{ .exited = 0 }, .broken = true, .says = "the action writes the directory `p/m` of an input" };
+    s.host.sandbox = broken.sandbox();
+    s.host.sandbox_why = &broken.says;
+    const patterns = [_]labels.Pattern{kit.target("p", "a")};
+    const rq = kit.requestOf(.build, &patterns);
+    const bs = try kit.buildAll(a, s.rn(), &rq);
+    const b = try kit.batchAt(bs, 0);
+    try kit.expectStatusAt(b, 0, .failed);
+    try kit.expectMessageAt(b, 0, "action `cc a` runs a process, and the sandbox could not run it: the action writes the directory `p/m` of an input");
+    try kit.expectSummary(b, runner.Summary{ .jobs = 1, .failed = 1 });
+}
+
 test "request: a command ended by a signal or by the clock fails its target, saying how and giving the digests of its log (defect: an end that is not an exit read as one)" {
     var ar = arena();
     defer ar.deinit();

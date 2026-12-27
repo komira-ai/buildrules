@@ -8,6 +8,8 @@ const kit = @import("testkit.zig");
 const local_host = @import("local_host.zig");
 const sandbox_bridge = @import("sandbox_bridge.zig");
 const client = @import("client");
+const bkit = @import("sandbox_bridge_kit_test.zig");
+const executor = @import("job").executor;
 const events = @import("events");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
@@ -57,6 +59,31 @@ test "local_host: open makes the store directory and the directories leading to 
     // An absolute directory is taken as it is.
     const absolute = try lh.host().open(h.a(), second.path);
     try t.expectEqualStrings(second.path, absolute.path);
+}
+
+test "local_host: what the bridge says of a request it refuses is what the opened store's why gives, the package's directory of an npm_scripts command and the reason (defect: the reason kept in the bridge, and the local runner's message naming only the action)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var lh = try hostOf(h);
+    defer lh.deinit();
+    const opened = try lh.host().open(h.a(), "store");
+    const why = opened.why orelse return error.ExpectedTheBridgeToSayWhy;
+    try t.expectEqualStrings("", why.*);
+    const req: executor.Request = .{
+        .argv = &.{"tools/act"},
+        .env = &.{},
+        .inputs = &.{},
+        .tools = &.{},
+        .outputs = &.{bkit.dir("tree/node_modules/a")},
+        .timeout_seconds = null,
+        .writable = .{ .at = "tree/node_modules/a", .start = @splat(0) },
+    };
+    try t.expectError(error.WritableUnsupported, opened.sandbox.run(h.a(), req));
+    try t.expectEqualStrings(
+        "the action writes the directory `tree/node_modules/a` of an input, starting from what it holds (npm_scripts); the sandbox makes its " ++
+            "one writable directory empty and refuses one inside an input, so it runs here once engine/sandbox can start that directory from a tree",
+        why.*,
+    );
 }
 
 test "local_host: with no directory the store is .cache/buildrules of the home, and with no home, or an empty one, opening fails saying to give --store (defect: a store made in the working directory when HOME is unset)" {

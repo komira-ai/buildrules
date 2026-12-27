@@ -1,4 +1,5 @@
-//! act: the program the sandbox bridge's tests (cli/src/sandbox_bridge_test.zig) run inside the sandbox, and the child the local host's tests
+//! act: the program the sandbox bridge's tests (cli/src/sandbox_bridge_test.zig, sandbox_bridge_more_test.zig and
+//! sandbox_bridge_fail_test.zig, over sandbox_bridge_kit_test.zig) run inside the sandbox, and the child the local host's tests
 //! (cli/src/local_host_test.zig) and the context's (cli/src/ctx_test.zig, a child a signal ends) start, in place of a shell and the
 //! system's utilities. It does what its command line says and prints nothing of its own: the tests hold the files it writes and the status
 //! it ends with to what the bridge must give. It is built static, so the sandbox needs nothing but it. It decides nothing.

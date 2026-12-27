@@ -62,6 +62,8 @@ pub const Scripted = struct {
     stderr: []const u8 = "",
     /// Every run is an error that is not a result.
     broken: bool = false,
+    /// What the sandbox says of a broken run, as the host's `Opened.why` gives it (empty: nothing).
+    says: []const u8 = "",
     runs: usize = 0,
 
     pub fn sandbox(x: *Scripted) executor.Sandbox {

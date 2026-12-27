@@ -110,7 +110,7 @@ pub const LocalHost = struct {
         bridge.* = .{ .store = ds.store(), .scratch = try std.fs.path.join(kept, &.{ path, scratch_name }), .project_root = h.root };
         if (h.store_dir) |*old| old.close();
         h.store_dir = d;
-        return .{ .store = ds.store(), .path = path, .sandbox = bridge.sandbox() };
+        return .{ .store = ds.store(), .path = path, .sandbox = bridge.sandbox(), .why = &bridge.message };
     }
 
     fn place(ctx: *anyopaque, a: Allocator, path: []const u8, what: local.Placed) anyerror!void {

@@ -3,7 +3,7 @@
 The table cases hold `pr_labels`, the decision, over answers written out here. The real-graph cases hold `pr_targets`, the shipped
 configuration over Buck2's answers for this repository at the checked-out commit: a pull request that touches only engine/ builds engine's
 targets and the checks that read engine's files, one that touches engine/query also the command line, engine/client and the farm runner's library over
-it (each imports it) but not a module below it, one that touches the command line
+it (each imports it) but not a module below it, one that touches engine/client also the farm runner's library and the command line, one that touches the command line
 nothing of engine; a .bzl no BUCK file loads builds the targets that own it and their dependents; a shared rule file, the list of //ci:all,
 a deleted BUCK file and a file no target owns build //ci:all; a run that is not a pull request, and a pull request that names no file,
 build //ci:all.
@@ -212,6 +212,15 @@ def _real_problems(ctx):
     for gone in [AGGREGATE, "buildrules//engine/graph_use:unit", "buildrules//engine/tree:unit", "buildrules//engine:tests"]:
         if gone in query.labels:
             problems.append("a change to engine/query builds {}, which it cannot affect or which is a group ({})".format(gone, query.why))
+
+    # A change to engine/client reaches the farm runner's library over it and the command line, which import it.
+    client = pr_targets(ctx, "pull_request", ["engine/client/capture_test.zig", "engine/client/kit_test.zig"])
+    for want in ["buildrules//cli:all_unit", "buildrules//engine/client:unit", "buildrules//farmrunner:unit"]:
+        if want not in client.labels:
+            problems.append("a change to engine/client reaches the farm runner's library and the command line that import it: {} is not built ({})".format(want, client.why))
+    for gone in [AGGREGATE, "buildrules//engine/query:unit", "buildrules//engine:tests"]:
+        if gone in client.labels:
+            problems.append("a change to engine/client builds {}, which it cannot affect or which is a group ({})".format(gone, client.why))
 
     # The checks of the documentation of a page: a change to a page of the green docs_site fixture builds that page's block check, the
     # manifest and links checks, the site's group, its skill's bundle, its site, check-dist, the publish bundle and the reproducibility
