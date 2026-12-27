@@ -6,7 +6,7 @@
 //! case fails: none passes without running the executable. A case runs that
 //! executable as a child process, with an empty environment (it does not
 //! inherit COV_BRANCH_CLASSIFY), in a directory of its own:
-//! the library's sources (fixtures/{a,b,c,d,gen,k,r,t}.src) staged as
+//! the library's sources (fixtures/*.src) staged as
 //! `<SRC>/<name>.mojo`, the made-up [src] the fixtures' IR names, and the IR
 //! of the case in `v.ll`. The tool reads the sources under --src (by
 //! default --map's PREFIX, the names case.ll gives them), relative to its
@@ -27,12 +27,17 @@
 //! callee and linkage names shortened (the classifier reads none of them).
 //! fixtures/r.ll is made the same way from r.src by Mojo 1.3.0: `field_write`,
 //! `kind_of` and `try_name`, module path `pkg::r`.
+//! fixtures/g.ll is made the same way by Mojo 1.3.0 from a test of g.src:
+//! `_entry_hammer`, which calls g.src's `try_incr` and `try_add`, its test
+//! file named tests/test_g.mojo (not measured), module path `pkg::g`.
 
 const std = @import("std");
 const Alloc = std.mem.Allocator;
 
 pub const case_ll = @embedFile("fixtures/case.ll");
 pub const case_golden = @embedFile("fixtures/case.golden.info");
+pub const g_golden = @embedFile("fixtures/g.golden.info");
+pub const g_ll = @embedFile("fixtures/g.ll");
 pub const kept_ll = @embedFile("fixtures/kept.ll");
 pub const kept_golden = @embedFile("fixtures/kept.golden.info");
 pub const r_ll = @embedFile("fixtures/r.ll");
@@ -52,6 +57,7 @@ const sources = [_]Source{
     .{ .name = "b", .bytes = @embedFile("fixtures/b.src") },
     .{ .name = "c", .bytes = c_src },
     .{ .name = "d", .bytes = d_src },
+    .{ .name = "g", .bytes = @embedFile("fixtures/g.src") },
     .{ .name = "gen", .bytes = @embedFile("fixtures/gen.src") },
     .{ .name = "k", .bytes = @embedFile("fixtures/k.src") },
     .{ .name = "r", .bytes = @embedFile("fixtures/r.src") },
