@@ -12,7 +12,7 @@ directory name) it declares:
 - `:tests`, the same result as a `buck2 test` target: `./buck2 test buildrules//engine/m/...` builds `:unit` and passes when it passed.
   Its analysis refuses a test file of the directory whose cases `:unit` does not run (checks.bzl).
 - `:coverage` and `:coverage_floor` (rules/coverage/zig_cover.bzl): the module's line and branch coverage, held to `coverage_floor.txt`: each test
-  file run again on its own, their reports added up.
+  file run again on its own (`coverage_whole`: all in one program), their reports added up.
 - `:scrub_files` (tools/scrub/defs.bzl): the package's files, for the scrub, the no-shell lint and `//engine:tree`.
 
 `engine_tree` folds the files of every engine package into one directory, laid out as engine/ is, for the checks of ci/BUCK that read the
@@ -56,13 +56,14 @@ _tests = rule(
     },
 )
 
-def engine_module(deps = [], srcs = [], test_srcs = [], mac_test_srcs = [], shards = {}, test_deps = [], data = {}, visibility = []):
+def engine_module(deps = [], srcs = [], test_srcs = [], mac_test_srcs = [], shards = {}, test_deps = [], data = {}, coverage_whole = False, visibility = []):
     """The targets of one engine module (see the file comment). `deps`: the modules it imports, labels of earlier modules (and, for `store`,
     graphstore's `buck2_graph`: engine/README.md). `srcs`: the module's files beside its root; `test_srcs`: the test files (and files they embed)
     beside `<module>_test.zig`, which imports each (so the whole test is also one program: engine/sandbox's on a Mac); `mac_test_srcs`: the test files it
     imports on a Mac alone, whose cases `:unit` does not run; `shards`: how many actions the cases of a test file are spread over, for one whose
     cases take long (`zig_test`'s; a module's tests run after those of the modules it imports, so its slowest action is waited for by all after it); `test_deps`: the modules
-    only the tests import (//tools/testkit's); `data`: what the tests read from BUILDRULES_TEST_WORK; `visibility`: the packages outside engine/ that may import the module, besides the modules of engine/."""
+    only the tests import (//tools/testkit's); `data`: what the tests read from BUILDRULES_TEST_WORK; `coverage_whole`: `:coverage`
+    runs the tests as one program, not one per file (`zig_coverage`'s `whole`); `visibility`: the packages outside engine/ that may import the module, besides the modules of engine/."""
     package = native.package_name()
     name = package.split("/")[-1]
     zig_module(
@@ -94,6 +95,7 @@ def engine_module(deps = [], srcs = [], test_srcs = [], mac_test_srcs = [], shar
     )
     zig_coverage(
         test_targets = [":unit"],
+        whole = coverage_whole,
         expect = [package + "/" + f for f in native.glob(["*.zig"], exclude = ["*_test.zig"])],
     )
     scrub_files()

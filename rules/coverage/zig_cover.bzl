@@ -76,8 +76,12 @@ def _impl(ctx):
     stamps = []
     check_test_targets(ctx.label.raw_target(), ctx.attrs.test_targets)
     for test in ctx.attrs.test_targets:
-        for part in test[ZigTestInfo].parts:
-            _cover(ctx, test[ZigTestInfo], part, reports, blocks, stamps)
+        info = test[ZigTestInfo]
+
+        # The whole test is one program: its `src` with every file that imports, no filter.
+        parts = [struct(name = test.label.name, src = info.src, root = info.root, filters = [])] if ctx.attrs.whole else info.parts
+        for part in parts:
+            _cover(ctx, info, part, reports, blocks, stamps)
     out = ctx.actions.declare_output("coverage.txt")
     cmd = cmd_args(ctx.attrs._summary[RunInfo], "--out", out.as_output())
     for e in ctx.attrs.expect:
@@ -98,6 +102,9 @@ zig_coverage_rule = rule(
         "blocks": attrs.bool(default = True),
         "expect": attrs.list(attrs.string()),
         "test_targets": attrs.list(attrs.dep(providers = [ZigTestInfo])),
+        # Run each test as one program, in one action, whatever its `split`: for cases that do not run under kcov on their own. The `src`
+        # must import every file of the `split`, or its cases are not in the figure.
+        "whole": attrs.bool(default = False),
         "_cover": attrs.exec_dep(default = "buildrules//rules/coverage:zig_cover", providers = [RunInfo]),
         "_kcov": attrs.exec_dep(default = "buildrules//rules/coverage:kcov"),
         "_launcher": attrs.exec_dep(default = "buildrules//rules/zig:zig_launch", providers = [RunInfo]),
