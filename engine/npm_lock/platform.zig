@@ -30,6 +30,15 @@ const platforms = [_]struct { name: []const u8, platform: Platform }{
     .{ .name = "macos-arm64", .platform = .{ .system = "darwin", .cpu = "arm64", .libc = null } },
 };
 
+/// The names of the platforms `choose` knows, in the order of their table: what it can be asked for without the refusal of a platform
+/// with no row.
+pub const names = blk: {
+    var out: [platforms.len][]const u8 = undefined;
+    for (platforms, &out) |p, *n| n.* = p.name;
+    const done = out;
+    break :blk done;
+};
+
 /// What `choose` gives: the entries the platform installs, or every refusal.
 pub const Choice = union(enum) {
     /// The entries chosen, the root and the members among them, in the order of the lock.

@@ -5,7 +5,9 @@
 //! one name in one directory, a bin naming a file its package lacks, and files of modes 0644, 0600, 0700 and 0755; testdata/npm/tree.txt
 //! is the tree `npm ci --ignore-scripts` made for it (docs/design/npm-from-package-lock.md, section 10, step 6). The workspace fixture
 //! (testdata/npm/workspace) has two members, one scoped, each linked at `node_modules/<name>`, and a member's own nested package; its
-//! tree.txt is the tree `npm ci --ignore-scripts` made for it, below node_modules directories (step 9).
+//! tree.txt is the tree `npm ci --ignore-scripts` made for it, below node_modules directories (step 9). The platform choice (section 4,
+//! Platforms) is built for the platforms of a fixture buildrules//platforms, from a lockfile of packages for darwin, for linux with each
+//! C library, and for every platform.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -65,6 +67,43 @@ fn data(a: Allocator, path: []const u8) ![]const u8 {
     return std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ work, "npm", path }), 1 << 20);
 }
 
+/// The globals of the tests: anon_kit's configuration rules, and `config_setting`, which the platform choice of rules/npm selects by.
+const prelude_bzl = anon_kit.prelude_bzl ++
+    \\config_setting = rule(impl = _impl, is_configuration_rule = True, attrs = {
+    \\    "constraint_values": attrs.list(attrs.dep(providers = [ConstraintValueInfo]), default = []),
+    \\    "values": attrs.dict(attrs.string(), attrs.string(), default = {}),
+    \\})
+    \\
+;
+
+/// buildrules//platforms as the platform choice of rules/npm reads it (platforms/BUCK): the OS and CPU in this package's values and in a
+/// second vocabulary that stands for the prelude's, the three config settings of each (OS, CPU) pair, and a platform of each pair, and
+/// `prelude_linux_x86_64`, linux x86_64 stated in the second vocabulary only.
+const platforms_build =
+    \\constraint_setting(name = "os")
+    \\constraint_setting(name = "cpu")
+    \\constraint_setting(name = "prelude_os")
+    \\constraint_setting(name = "prelude_cpu")
+    \\[constraint_value(name = v, constraint_setting = ":os", visibility = ["PUBLIC"]) for v in ["linux", "macos"]]
+    \\[constraint_value(name = v, constraint_setting = ":cpu", visibility = ["PUBLIC"]) for v in ["x86_64", "aarch64"]]
+    \\[constraint_value(name = "prelude_" + v, constraint_setting = ":prelude_os", visibility = ["PUBLIC"]) for v in ["linux", "macos"]]
+    \\[constraint_value(name = "prelude_" + v, constraint_setting = ":prelude_cpu", visibility = ["PUBLIC"]) for v in ["x86_64", "aarch64"]]
+    \\[
+    \\    [
+    \\        config_setting(name = "is_" + os + "_" + cpu, constraint_values = [":" + os, ":" + cpu], visibility = ["PUBLIC"]),
+    \\        config_setting(name = "is_prelude_" + os + "_" + cpu, constraint_values = [":prelude_" + os, ":prelude_" + cpu], visibility = ["PUBLIC"]),
+    \\        config_setting(name = "is_both_" + os + "_" + cpu, constraint_values = [":" + os, ":" + cpu, ":prelude_" + os, ":prelude_" + cpu], visibility = ["PUBLIC"]),
+    \\        platform(name = os + "_" + cpu, constraint_values = [":" + os, ":" + cpu], visibility = ["PUBLIC"]),
+    \\    ]
+    \\    for os, cpu in [("linux", "x86_64"), ("linux", "aarch64"), ("macos", "aarch64")]
+    \\]
+    \\platform(name = "prelude_linux_x86_64", constraint_values = [":prelude_linux", ":prelude_x86_64"], visibility = ["PUBLIC"])
+    \\
+;
+
+/// The platform the tests configure their targets for unless they name one: it states no OS and CPU of buildrules//platforms.
+const linux = "//cfg:linux";
+
 /// A repository in memory holding `rules/npm/defs.bzl` in the cell `buildrules`, and the package `web` with `lock` as its
 /// package-lock.json; its targets configured for `//cfg:linux`.
 const Repo = struct {
@@ -77,14 +116,15 @@ const Repo = struct {
     cfg: *config.Configuration,
 
     fn init(r: *Repo, a: Allocator, lock: []const u8) !void {
-        return r.initWith(a, lock, web_build, &.{});
+        return r.initWith(a, lock, web_build, &.{}, linux);
     }
 
-    /// `init`, `build` as web/RULES and the files `more` (path, bytes) added.
-    fn initWith(r: *Repo, a: Allocator, lock: []const u8, build_text: []const u8, more: []const [2][]const u8) !void {
+    /// `init`, `build` as web/RULES and the files `more` (path, bytes) added, its targets configured for the platform `platform`.
+    fn initWith(r: *Repo, a: Allocator, lock: []const u8, build_text: []const u8, more: []const [2][]const u8, platform: []const u8) !void {
         r.* = .{ .a = a, .mem = try tree.MemTree.init(a), .rules = try a.create(rules_toml.Rules), .resolver = try a.create(labels.Resolver), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration) };
         try r.mem.addFile("RULES.toml", rules_src);
-        try r.mem.addFile("prelude/prelude.bzl", anon_kit.prelude_bzl);
+        try r.mem.addFile("prelude/prelude.bzl", prelude_bzl);
+        try r.mem.addFile("buildrules/platforms/RULES", platforms_build);
         try r.mem.addFile("cfg/RULES", anon_kit.cfg_build);
         try r.mem.addFile("buildrules/rules/npm/defs.bzl", try data(a, "defs.bzl"));
         try r.mem.addFile("web/RULES", build_text);
@@ -98,7 +138,7 @@ const Repo = struct {
         r.resolver.* = try labels.Resolver.init(a, r.rules, &lf);
         r.graph = config.Graph.init(a, .{ .gpa = a, .rules = r.rules, .resolver = r.resolver, .repository = r.mem.tree(), .natives = try anon.natives(a) });
         r.targets = config.configured.Targets.init(&r.graph);
-        const l = try r.resolver.label(a, "//cfg:linux", .absolute, .{ .cell = "root" }, &lf);
+        const l = try r.resolver.label(a, platform, .absolute, .{ .cell = "root" }, &lf);
         r.cfg.* = config.platform.configurationOf(&r.graph, l) catch |e| return r.said(e);
     }
 
@@ -108,7 +148,7 @@ const Repo = struct {
         return e;
     }
 
-    /// The target `//web:modules`, configured for `//cfg:linux`.
+    /// The target `//web:modules`, configured for the repository's platform.
     fn node(r: *Repo) !*const config.configured.Node {
         var lf: labels.Failure = .{};
         const n = r.graph.node(try r.resolver.label(r.a, "//web:modules", .absolute, .{ .cell = "root" }, &lf)) catch |e| return e;
@@ -267,6 +307,8 @@ const With = struct {
     tarballs: []const [2][]const u8 = &.{},
     /// Set to the refusal's words when an action is refused.
     failure: ?*executor.Failure = null,
+    /// The target platform.
+    platform: []const u8 = linux,
 };
 
 /// `build`, by `w`: the actions of node (its one dependency, when it has one) are run first, and give the inputs of the target's
@@ -274,7 +316,7 @@ const With = struct {
 fn buildWith(a: Allocator, lock: []const u8, s: graph.ObjectStore, w: With) !Built {
     // Its graph is not deinitialised: the records name strings of its sessions, and their memory is `a`'s.
     var r: Repo = undefined;
-    try r.initWith(a, lock, w.build, w.files);
+    try r.initWith(a, lock, w.build, w.files, w.platform);
     const top = try analyseNode(a, try r.node());
     var registry: Registry = .{ .a = a, .more = w.tarballs };
     const ran = try a.alloc(Ran, top.node.deps.len);
@@ -460,19 +502,9 @@ fn loadRefusal(a: Allocator, lock: []const u8) ![]const u8 {
 /// `loadRefusal`, `build_text` as web/RULES and the files `more` added.
 fn loadRefusalWith(a: Allocator, lock: []const u8, build_text: []const u8, more: []const [2][]const u8) ![]const u8 {
     var r: Repo = undefined;
-    try r.initWith(a, lock, build_text, more);
+    try r.initWith(a, lock, build_text, more, linux);
     if (r.node()) |_| return error.Loaded else |e| if (e != error.Refused) return e;
     return r.graph.message;
-}
-
-test "npm_modules: an entry with os, cpu or libc is refused by name when the BUCK file loads (defect: a tree that is not the one npm ci makes, built without a word)" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const fsevents =
-        \\{"name": "w", "lockfileVersion": 3, "packages": {"": {"name": "w"}, "node_modules/f": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/f/-/f-1.0.0.tgz", "integrity": "sha512-EkfEqOAAguSauCUo8xVrmMpeYgt/kF0QduWsXsUocWGGiPM2fpksqw8Vx0TpH03blVzl0a/QYxv6O2HPwXRsDQ==", "optional": true, "os": ["darwin"]}}}
-    ;
-    try t.expect(std.mem.indexOf(u8, try loadRefusal(a, fsevents), "npm_modules: package-lock.json: packages[\"node_modules/f\"] has os, cpu or libc; choosing a target platform's packages is not built yet") != null);
 }
 
 /// The lines of the listing `list` whose path has a `node_modules` name (`in` true), or has none (`in` false).
@@ -733,4 +765,148 @@ test "npm_modules: run of two packages one below the other is refused when the B
         "npm_modules: install_scripts runs both s and plain, and packages[\"node_modules/s/node_modules/plain\"] is below packages[\"node_modules/s\"]; the scripts of a package below another whose scripts run are not run yet (skip one)",
         try loadMessage(a, nested, try withChoices(a, "{\"s\": \"run\", \"plain\": \"run\"}"), &.{}),
     );
+}
+
+// ---- The platform choice (section 4, Platforms) ----------------------------------------------------------------------------------
+
+/// A lockfile whose packages are chosen by platform, and their tarballs: `fsevents`, darwin only and optional, with a bin and an install
+/// script, and `fsdep`, which only it depends on; `gnu` and `musl`, optional, for linux with each C library; and `plain`, for every
+/// platform. `required` adds `needs`, darwin only and not optional.
+fn platformLock(a: Allocator, required: bool) !Scripted {
+    const names = [_][]const u8{ "fsevents", "fsdep", "gnu", "musl", "plain", "needs" };
+    const fields = [_][]const u8{
+        "\"optional\": true, \"os\": [\"darwin\"], \"hasInstallScript\": true, \"bin\": {\"fsevents\": \"cli.js\"}, \"dependencies\": {\"fsdep\": \"1.0.0\"}",
+        "\"optional\": true",
+        "\"optional\": true, \"os\": [\"linux\"], \"libc\": [\"glibc\"]",
+        "\"optional\": true, \"os\": [\"linux\"], \"libc\": [\"musl\"]",
+        "\"bin\": {\"plain\": \"cli.js\"}",
+        "\"os\": [\"darwin\"]",
+    };
+    var entries: std.ArrayList([]const u8) = .empty;
+    var tars: std.ArrayList([2][]const u8) = .empty;
+    for (names, fields, 0..) |name, extra, i| {
+        if (i == names.len - 1 and !required) break;
+        const tgz = try kit.packageTar(a, name, "1.0.0", &.{.{ .path = "package/cli.js", .data = "run()" }});
+        try tars.append(a, .{ try std.fmt.allocPrint(a, "{s}-1.0.0.tgz", .{name}), tgz });
+        try entries.append(a, try std.fmt.allocPrint(a, "\"node_modules/{s}\": {{\"version\": \"1.0.0\", \"resolved\": \"https://registry.npmjs.org/{s}/-/{s}-1.0.0.tgz\", \"integrity\": \"{s}\", {s}}}", .{ name, name, name, try sri(a, tgz), extra }));
+    }
+    const lock = try std.fmt.allocPrint(a,
+        \\{{"name": "w", "lockfileVersion": 3, "packages": {{
+        \\  "": {{"name": "w", "dependencies": {{"plain": "1.0.0"}}, "optionalDependencies": {{"fsevents": "1.0.0", "gnu": "1.0.0", "musl": "1.0.0"}}}},
+        \\  {s}
+        \\}}}}
+    , .{try std.mem.join(a, ",\n  ", entries.items)});
+    return .{ .lock = lock, .tarballs = tars.items };
+}
+
+/// web/RULES with fsevents' install script skipped.
+const skip_fsevents = "{\"fsevents\": \"skip\"}";
+
+/// The paths of the listing `list` that are the package.json of a package, in the listing's order.
+fn installed(a: Allocator, list: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, list, '\n');
+    while (it.next()) |line| {
+        const path = line[0..std.mem.indexOfScalar(u8, line, ' ').?];
+        if (std.mem.endsWith(u8, path, "/package.json")) try out.append(a, path[0 .. path.len - "/package.json".len]);
+    }
+    return out.items;
+}
+
+/// The tree of the platform lockfile built for `platform`, `choices` its install_scripts, into `s`.
+fn platformBuild(a: Allocator, s: graph.ObjectStore, platform: []const u8, choices: []const u8, box: *scripts_kit.Box) !Built {
+    const x = try platformLock(a, false);
+    return buildWith(a, x.lock, s, .{ .sandbox = box.sandbox(), .build = try withChoices(a, choices), .tarballs = x.tarballs, .platform = platform });
+}
+
+test "npm_modules: a darwin-only optional package, and the package only it depends on, are left out of the tree on linux, with their downloads, bin and install script, and are in the tree on macOS (defect: the lockfile refused, or fsevents installed on linux)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    // fsevents' scripts run where it is installed: not on linux, where it is not.
+    const run_fsevents = "{\"fsevents\": \"run\"}";
+    const on_linux = try platformBuild(a, m.store(), "buildrules//platforms:linux_x86_64", run_fsevents, &box);
+    const linux_list = try listing(a, m.store(), try on_linux.treeDigest());
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "node_modules/gnu", "node_modules/plain" }), try installed(a, linux_list));
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "tarballs/gnu-1.0.0.tgz", "tarballs/plain-1.0.0.tgz" }), try on_linux.identifiers(a, "download_file"));
+    try t.expect(lineOf(linux_list, "node_modules/.bin/fsevents") == null);
+    try t.expectEqualStrings("link ../plain/cli.js", lineOf(linux_list, "node_modules/.bin/plain").?);
+    try t.expectEqual(@as(usize, 0), (try on_linux.identifiers(a, "npm_scripts")).len);
+    try t.expectEqual(@as(usize, 0), box.seen.items.len);
+
+    const on_mac = try platformBuild(a, m.store(), "buildrules//platforms:macos_aarch64", skip_fsevents, &box);
+    const mac_list = try listing(a, m.store(), try on_mac.treeDigest());
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "node_modules/fsdep", "node_modules/fsevents", "node_modules/plain" }), try installed(a, mac_list));
+    try t.expectEqualStrings("link ../fsevents/cli.js", lineOf(mac_list, "node_modules/.bin/fsevents").?);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "tarballs/fsevents-1.0.0.tgz", "tarballs/fsdep-1.0.0.tgz", "tarballs/plain-1.0.0.tgz" }), try on_mac.identifiers(a, "download_file"));
+}
+
+test "npm_modules: a package for linux with one C library is chosen by libc: glibc's on linux x86_64 and arm64, neither on macOS, in either vocabulary of a target platform (defect: libc not checked, or checked on darwin)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    for ([_][2][]const u8{
+        .{ "buildrules//platforms:linux_x86_64", "node_modules/gnu node_modules/plain" },
+        .{ "buildrules//platforms:linux_aarch64", "node_modules/gnu node_modules/plain" },
+        .{ "buildrules//platforms:prelude_linux_x86_64", "node_modules/gnu node_modules/plain" },
+        .{ "buildrules//platforms:macos_aarch64", "node_modules/fsdep node_modules/fsevents node_modules/plain" },
+    }) |c| {
+        errdefer std.debug.print("platform {s}\n", .{c[0]});
+        const b = try platformBuild(a, m.store(), c[0], skip_fsevents, &box);
+        const got = try installed(a, try listing(a, m.store(), try b.treeDigest()));
+        try t.expectEqualStrings(c[1], try std.mem.join(a, " ", got));
+    }
+}
+
+/// The message the analysis of `//web:modules` fails with when its lockfile is `lock`, configured for `platform`.
+fn analysisRefusal(a: Allocator, lock: []const u8, build_text: []const u8, platform: []const u8) ![]const u8 {
+    var r: Repo = undefined;
+    try r.initWith(a, lock, build_text, &.{}, platform);
+    const n = try r.node();
+    const o = try a.create(analysis.Outputs);
+    o.* = try analysis.Outputs.init(a, n.label);
+    const x = try actions.Actions.make(a, o, anon_kit.options);
+    var failure: analysis.Failure = .{};
+    var none: Analysed = .{};
+    _ = analysis.run(a, .{ .node = n, .deps = .{ .ctx = &none, .get = Analysed.get }, .actions = x.value(), .outputs = o, .finish = x.finishHook() }, &failure) catch |e| {
+        if (e != error.AnalysisFailed) return e;
+        return std.mem.concat(a, u8, &.{ failure.message, "\n", failure.rendered });
+    };
+    return error.Analysed;
+}
+
+test "npm_modules: a required package for another os is refused by the analysis on linux, naming its path, and the same lockfile builds on macOS (defect: a tree without a package the lockfile needs, built without a word, or the load refused on every platform)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = try platformLock(a, true);
+    const build_text = try withChoices(a, skip_fsevents);
+    const words = "npm_modules: package-lock.json: packages[\"node_modules/needs\"]: needs os [\"darwin\"] and is not optional";
+    for ([_][]const u8{ "buildrules//platforms:linux_x86_64", "buildrules//platforms:linux_aarch64" }) |p| {
+        const got = try analysisRefusal(a, x.lock, build_text, p);
+        errdefer std.debug.print("{s}: {s}\n", .{ p, got });
+        try t.expect(std.mem.indexOf(u8, got, words) != null);
+    }
+    var m: kit.MemStore = .{ .a = a };
+    var box: scripts_kit.Box = .{ .a = a, .s = m.store(), .decide = scriptRun };
+    const b = try buildWith(a, x.lock, m.store(), .{ .sandbox = box.sandbox(), .build = build_text, .tarballs = x.tarballs, .platform = "buildrules//platforms:macos_aarch64" });
+    try t.expect(lineOf(try listing(a, m.store(), try b.treeDigest()), "node_modules/needs/package.json") != null);
+}
+
+test "npm_modules: a target platform that states no OS and CPU of buildrules//platforms is refused by name when the lockfile has an entry with os, cpu or libc, and builds as before when it has none (defect: a platform guessed)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = try platformLock(a, false);
+    const got = try analysisRefusal(a, x.lock, try withChoices(a, skip_fsevents), linux);
+    errdefer std.debug.print("{s}\n", .{got});
+    try t.expect(std.mem.indexOf(u8, got, "npm_modules: the target platform root//cfg:linux has no npm os, cpu and libc") != null);
+    // Without platform entries, //cfg:linux builds the tree, as every test above does.
+    var m: kit.MemStore = .{ .a = a };
+    const b = try build(a, try data(a, "package-lock.json"), m.store());
+    try t.expect(lineOf(try listing(a, m.store(), try b.treeDigest()), "node_modules/alpha/package.json") != null);
 }
