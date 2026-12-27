@@ -1,8 +1,11 @@
 # farmrunner
 
-The farm runner of the build engine (`engine/client`, `farm.zig`) and its input tree encoder (`engine/store`, `input_tree.zig`) behind a C
-ABI: a program in another language loads `//farmrunner:libfarmrunner` and sends the targets of a repository to the farm, each as one job.
-[`farmrunner.h`](farmrunner.h) declares every function with its ownership rule, every code and every option.
+The build engine's one C library: the farm runner (`engine/client`, `farm.zig`), its input tree encoder (`engine/store`, `input_tree.zig`)
+and the targets an edit affects in a stored build graph (`engine/query`, `affected.zig`), behind a C ABI. A program in another language
+loads `//farmrunner:libfarmrunner`, sends the targets of a repository to the farm, each as one job, and asks which targets an edit reaches,
+in the order a build takes them. [`farmrunner.h`](farmrunner.h) declares every function with its ownership rule, every code and every
+option; [`docs/engine-api.md`](docs/engine-api.md) gives the library's version, the rule that moves it, and the meaning of each symbol of
+[`symbols.txt`](symbols.txt).
 
 ## Use
 
@@ -41,10 +44,17 @@ int32_t build(const char *root, const char *principal, const char *pattern, uint
   namespace is a part of each job's id, so two principals never share a job. `trusted` writes the shared namespace.
 - **An input tree.** `fr_tree_open` takes the digest of a captured tree (`fr_run_tree`), `fr_tree_add_path` and `fr_tree_add_file` its
   contents, and `fr_tree_encode` gives the bytes and the digest of the list. The caller stores them under `cas/l/<digest>`.
-- **Handles and codes.** A run and a tree are opaque 64-bit handles; every call returns a code; a closed or wrong handle is a code, not a
+- **The affected targets.** `fr_graph_open_head`, `fr_graph_open_trunk` or `fr_graph_open_digest` opens a reader of the build graph of a
+  space in a directory store; `fr_affected` takes the edited paths (each there or deleted) and, optionally, a target to build, and gives a
+  plan: the trunk read, the waves (wave 0 depends on no affected target, wave k only on the waves before it), each target with its rule
+  type and tests, and the notes, read with the `fr_plan_` accessors and closed with `fr_close`. A plan owns copies of what it says and
+  outlives its graph. An edited rule file marks what table `loads` records and is not evaluated; `fr_plan_rule_files` says whether the graph
+  records loads, the same for every plan of that graph.
+- **Handles and codes.** A run, a tree, a graph and a plan are opaque 64-bit handles; every call returns a code; a closed or wrong handle is a code, not a
   crash. `fr_message` says what a failed call was about, and which targets were not built.
-- **The version.** `fr_abi_version()` is the library's; both opens refuse a caller built for another. It changes only when an existing caller
-  would misread the library: new functions, codes and options leave it as it is.
+- **The version.** `fr_abi_version()` is the library's; every open refuses a caller built for another. It changes only when an existing
+  caller would misread the library: new functions, codes and options leave it as it is. It is the major part of the library's semantic
+  version (docs/engine-api.md).
 
 ## Limits
 
@@ -60,9 +70,12 @@ int32_t build(const char *root, const char *principal, const char *pattern, uint
 |---|---|
 | `farmrunner.h` | the C declarations, written by hand and held to the library by `:unit` |
 | `capi.zig` | the exported functions, the codes and the handles (`//graphstore:handles`) |
+| `plan.zig` | a graph and a plan, over engine/query's stored graph and `affected` |
 | `run.zig` | a run and an input tree list, over the engine's modules |
-| `testkit.zig`, `c_kit.zig` | what the tests share: a repository, a store and a gateway on the loopback interface; the C compiler |
+| `symbols.txt` | every symbol the library exports, kept by hand (`docs/engine-api.md`) |
+| `testkit.zig`, `c_kit.zig`, `plan_kit.zig`, `symbols_kit.zig` | what the tests share: a repository, a store and a gateway on the loopback interface; the C compiler; a stored graph and the two ways of reading its answer; the symbol list's check |
 
-`:unit` runs the tests and `:coverage_floor` holds their coverage; `:c_program_builds_and_encodes` compiles a C program against the header,
-links it with the built library and calls every function. `:libfarmrunner` is Linux x86_64 with a glibc 2.34 floor;
+`:unit` runs the tests and `:coverage_floor` holds their coverage; `:c_program_builds_and_encodes` and `:c_program_plans` compile C programs
+against the header, link them with the built library and call every function between them, the second under an allocator that counts what
+a program leaves live; `:symbol_list_matches_exports` holds `symbols.txt` to the built library's dynamic symbol table. `:libfarmrunner` is Linux x86_64 with a glibc 2.34 floor;
 `:libfarmrunner_macos_arm64` is cross-built after a merge.

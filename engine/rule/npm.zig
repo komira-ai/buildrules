@@ -39,7 +39,15 @@
 //! as its `scripts`, fails the load with the message of `script.plan` (`the script "<text>" cannot be run without a shell: <why> at byte
 //! <n>`); `rules/npm`'s `npm_test` and `npm_build` run the commands.
 //!
-//! Both are natives of the build file only, as `glob()` is (a macro the build file calls runs in its context).
+//! `npm_platforms(path)`: the platform choice of the package-lock.json at `path` (docs/design/npm-from-package-lock.md, section 4,
+//! Platforms; engine/npm_lock's `choose`), read as `npm_lock` reads it, through the same recording and with the same refusals. It gives a
+//! dict with one key for each platform `choose` knows (`linux-arm64`, `linux-x86_64`, `macos-arm64`, in that order), each a struct with the
+//! fields `paths` (the paths of the entries the platform installs, in the order of the file, the root's `""` among them) and `refused` (the
+//! messages of the entries the platform excludes that are not optional, each `package-lock.json: packages["<path>"]: needs <field>
+//! <list> and is not optional`, in the order of the file); one of the two is empty. A refusal for one platform does not fail the load:
+//! `rules/npm`'s `npm_modules` fails the analysis of a target configured for that platform with it.
+//!
+//! The three are natives of the build file only, as `glob()` is (a macro the build file calls runs in its context).
 
 const std = @import("std");
 const eval = @import("starlark_eval");
@@ -59,39 +67,75 @@ pub fn npmLockFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const h = package.Host.of(self);
     var out: [1]?Value = undefined;
     try eval.args.bind(ev, "npm_lock", args, &.{.{ .name = "path", .required = true }}, &out);
-    const path = out[0].?;
-    if (path != .string) return spec.paramType(ev, "path", "str", path);
-    try package.requireBuild(ev, h, "npm_lock");
-    const t = h.recording.tree();
-    const file = try package.join(ev.arena, h.repo_dir, path.string);
-    var tf: tree.Failure = .{};
-    const bytes = t.read(ev.arena, file, &tf) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.TreeFailed => return ev.fail("npm_lock: cannot read `{}`: {}", &.{ .{ .s = path.string }, .{ .s = tf.message } }),
-    };
-    const dir = if (std.mem.lastIndexOfScalar(u8, file, '/')) |i| file[0..i] else "";
-    const beside = if (t.stat(ev.arena, try package.join(ev.arena, dir, shrinkwrap), &tf)) |_| true else |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.TreeFailed => if (tf.class == .not_found) false else {
-            return ev.fail("npm_lock: cannot look for " ++ shrinkwrap ++ " beside `{}`: {}", &.{ .{ .s = path.string }, .{ .s = tf.message } });
-        },
-    };
-    const lock = switch (try npm.read(ev.arena, bytes, beside)) {
-        .lock => |l| l,
-        .refused => |messages| return ev.fail("{}", &.{.{ .s = try std.mem.join(ev.arena, "\n", messages) }}),
-    };
+    const read = try readLock(ev, h, "npm_lock", out[0].?);
     const l = try ev.arena.create(eval.value.List);
     l.* = .{};
-    try l.items.ensureTotalCapacity(ev.arena, lock.entries.len);
-    const rel = if (std.mem.lastIndexOfScalar(u8, path.string, '/')) |i| path.string[0 .. i + 1] else "";
-    for (lock.entries) |e| {
+    try l.items.ensureTotalCapacity(ev.arena, read.lock.entries.len);
+    const rel = if (std.mem.lastIndexOfScalar(u8, read.path, '/')) |i| read.path[0 .. i + 1] else "";
+    for (read.lock.entries) |e| {
         const scripts: []const npm.Pair = switch (e.kind) {
-            .root, .member => try lifecycle(ev, t, dir, rel, e.path),
+            .root, .member => try lifecycle(ev, h.recording.tree(), read.dir, rel, e.path),
             else => &.{},
         };
         l.items.appendAssumeCapacity(try entry(ev, e, h.rules.npm.registry, scripts));
     }
     return .{ .list = l };
+}
+
+pub fn npmPlatformsFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = package.Host.of(self);
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "npm_platforms", args, &.{.{ .name = "path", .required = true }}, &out);
+    const read = try readLock(ev, h, "npm_platforms", out[0].?);
+    const d = try ev.arena.create(eval.value.Dict);
+    d.* = .{};
+    for (npm.platform_names) |name| {
+        var paths: []const []const u8 = &.{};
+        var refused: []const []const u8 = &.{};
+        switch (try npm.choose(ev.arena, read.lock, name)) {
+            .entries => |chosen| {
+                const p = try ev.arena.alloc([]const u8, chosen.len);
+                for (chosen, p) |e, *x| x.* = e.path;
+                paths = p;
+            },
+            .refused => |messages| refused = messages,
+        }
+        const s = try ev.arena.create(eval.value.Struct);
+        s.* = .{ .names = &choice_fields, .values = try ev.arena.dupe(Value, &[_]Value{ try package.list(ev, paths), try package.list(ev, refused) }) };
+        try d.put(ev, .{ .string = name }, .{ .structure = s });
+    }
+    return .{ .dict = d };
+}
+
+/// The names of a platform's choice's fields, in their order (the module comment).
+const choice_fields = [_][]const u8{ "paths", "refused" };
+
+/// A lockfile read for a native: the lock, its path relative to the package's directory, and its directory in the tree.
+const Read = struct { lock: npm.Lock, path: []const u8, dir: []const u8 };
+
+/// The lockfile at `path` (the argument of the native named `native`, which a failure names) read through the package's recording,
+/// with the look for npm-shrinkwrap.json beside it; a refusal fails the load (see the module comment).
+fn readLock(ev: *Eval, h: *package.Host, native: []const u8, path: Value) Error!Read {
+    if (path != .string) return spec.paramType(ev, "path", "str", path);
+    try package.requireBuild(ev, h, native);
+    const t = h.recording.tree();
+    const file = try package.join(ev.arena, h.repo_dir, path.string);
+    var tf: tree.Failure = .{};
+    const bytes = t.read(ev.arena, file, &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return ev.fail("{}: cannot read `{}`: {}", &.{ .{ .s = native }, .{ .s = path.string }, .{ .s = tf.message } }),
+    };
+    const dir = if (std.mem.lastIndexOfScalar(u8, file, '/')) |i| file[0..i] else "";
+    const beside = if (t.stat(ev.arena, try package.join(ev.arena, dir, shrinkwrap), &tf)) |_| true else |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => if (tf.class == .not_found) false else {
+            return ev.fail("{}: cannot look for " ++ shrinkwrap ++ " beside `{}`: {}", &.{ .{ .s = native }, .{ .s = path.string }, .{ .s = tf.message } });
+        },
+    };
+    return switch (try npm.read(ev.arena, bytes, beside)) {
+        .lock => |l| .{ .lock = l, .path = path.string, .dir = dir },
+        .refused => |messages| ev.fail("{}", &.{.{ .s = try std.mem.join(ev.arena, "\n", messages) }}),
+    };
 }
 
 /// The lifecycle scripts of the package.json in the directory `member` below the lockfile's: `dir` is the lockfile's directory in the

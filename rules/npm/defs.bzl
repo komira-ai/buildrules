@@ -51,9 +51,19 @@ Workspaces (section 4, Workspaces): one lockfile, at the workspace root, makes o
 resolves where the tree is placed beside the members' files; and the member's own `node_modules/...` entries are in the tree at their
 paths below the member. A link outside the directory of the lockfile is refused when the lockfile is read (`npm_lock`).
 
-Not built yet, and refused by name when the lockfile needs them: a member's `bin` (npm links it in `.bin` and makes its file, one of
-the member's sources, 0755) and the choice of a target platform's packages (an entry with `os`, `cpu` or `libc`: section 4,
-Platforms). The install-script choices below are checked first, so a member's script is named before the member is refused.
+Platforms (section 4, Platforms): when an entry has `os`, `cpu` or `libc`, the engine chooses each platform's entries when it loads the
+BUCK file (`npm_platforms`, engine/rule/npm.zig, over engine/npm_lock's `choose`), and the analysis of the target declares the downloads,
+unpacks, bins and install scripts of the entries its target platform installs, and no other. An entry the platform excludes is left
+out when it is `optional`, as npm ci leaves it out, and with it what only it reaches; one that is not optional fails the analysis on that
+platform, and loads and builds on the others: `npm_modules: package-lock.json: packages["<path>"]: needs <field> <list> and is not
+optional`. The target platform is `linux-x86_64`, `linux-arm64` or `macos-arm64` by the config settings of buildrules//platforms
+(`is_<os>_<cpu>`, `is_prelude_<os>_<cpu>`, `is_both_<os>_<cpu>`); any other fails the analysis: `npm_modules: the target platform <label>
+has no npm os, cpu and libc`. A lockfile with no such entry builds the same tree on every platform, as before.
+
+Not built yet, and refused by name when the lockfile needs it: a member's `bin` (npm links it in `.bin` and makes its file, one of
+the member's sources, 0755). The install-script choices below are checked first, so a member's script is named before the member is
+refused. They are checked over every entry of the lockfile, whatever the platform: a package left out on one platform still needs its
+choice, and its `"run"` runs nothing there.
 
 Install scripts (section 5) run only when `install_scripts` says so. Each package the lockfile marks `hasInstallScript`, by its name,
 and the root (`"."`) and each workspace member (by its path) whose package.json has a `preinstall`, `install`, `postinstall` or `prepare`
@@ -80,16 +90,33 @@ a scratch `HOME` and `TMPDIR`, `TZ=UTC`, a `PATH` of node's directory and the tr
 `lib` beside node's `bin`, with the command's own assignments; nothing is inherited. `npm_test` is a test (`ExternalRunnerTestInfo`): it passes when every command exits 0. `npm_build`
 is one action whose output is the directory `out`, relative to package.json, that its commands wrote; one that writes no `out` fails.
 
-These rules run in the engine only: `npm_lock`, `npm_script`, `ctx.actions.npm_unpack`, `ctx.actions.npm_tree` and `ctx.actions.npm_scripts`
-are the engine's own. The node of all three is the pinned node toolchain (section 10, step 0), `buildrules//rules/npm:node` (rules/npm/node.bzl):
+These rules run in the engine only: `npm_lock`, `npm_platforms`, `npm_script`, `ctx.actions.npm_unpack`, `ctx.actions.npm_tree` and
+`ctx.actions.npm_scripts` are the engine's own. The node of all three is the pinned node toolchain (section 10, step 0), `buildrules//rules/npm:node` (rules/npm/node.bzl):
 one directory holding `bin/node` and the `lib/` it loads. `npm_test` and `npm_build` take its `RunInfo`, `bin/node`; `npm_modules` hands
 the directory to each `npm_scripts` action.
 """
 
+def _chosen(ctx):
+    """The paths the target platform installs, by `ctx.attrs.choices`; None when the lockfile has no entry with `os`, `cpu` or `libc`,
+    and every path is installed. Fails the analysis for a platform with no npm names, or with the refusals of the target platform."""
+    if not ctx.attrs.choices:
+        return None
+    platform = ctx.attrs.platform
+    if platform == None:
+        # The configuration of the label, `cell//pkg:name (<platform>#<hash>)`, names the target platform.
+        configuration = str(ctx.label).partition(" (")[2].rstrip(")").partition("#")[0]
+        fail("npm_modules: the target platform {} has no npm os, cpu and libc".format(configuration))
+    if ctx.attrs.refusals[platform]:
+        fail("\n".join(["npm_modules: " + m for m in ctx.attrs.refusals[platform]]))
+    return {path: True for path in ctx.attrs.choices[platform]}
+
 def _npm_modules_impl(ctx):
+    chosen = _chosen(ctx)
     unpacked = {}
     packages = {}
     for path, name, version, integrity, url in ctx.attrs.packages:
+        if chosen != None and path not in chosen:
+            continue
         if integrity == "":
             # Bundled: its files come from the tarball of the package it is below.
             packages[path] = None
@@ -100,22 +127,24 @@ def _npm_modules_impl(ctx):
             tarball = ctx.actions.download_file("tarballs/" + name + "-" + version + ".tgz", url, **{integrity.split("-")[0]: integrity})
             unpacked[key] = ctx.actions.npm_unpack("packages/" + key, tarball, name = name, version = version)
         packages[path] = unpacked[key]
-    if not ctx.attrs.runs:
-        return [DefaultInfo(default_output = ctx.actions.npm_tree("tree", packages, bins = ctx.attrs.bins, links = ctx.attrs.links))]
+    bins = {path: bin for path, bin in ctx.attrs.bins.items() if path in packages}
+    runs = [run for run in ctx.attrs.runs if run[0] in packages]
+    if not runs:
+        return [DefaultInfo(default_output = ctx.actions.npm_tree("tree", packages, bins = bins, links = ctx.attrs.links))]
 
     # The tree without any script run; each run of a package's scripts sees it, and gives the package's directory as they leave it.
-    base = ctx.actions.npm_tree("base", packages, bins = ctx.attrs.bins, links = ctx.attrs.links)
+    base = ctx.actions.npm_tree("base", packages, bins = bins, links = ctx.attrs.links)
 
     # node as the scripts run it: its bin/node, and beside it the libraries it links beyond the C library.
     node = ctx.attrs.node[DefaultInfo].default_outputs[0]
-    for path, name, version in ctx.attrs.runs:
+    for path, name, version in runs:
         packages[path] = ctx.actions.npm_scripts("scripts/" + path, base, node, path = path, name = name, version = version)
 
         # What is below the package is in its directory as the scripts left it: each package there is taken from it, as a bundled one is.
         for below in list(packages):
             if below.startswith(path + "/"):
                 packages[below] = None
-    return [DefaultInfo(default_output = ctx.actions.npm_tree("tree", packages, bins = ctx.attrs.bins, links = ctx.attrs.links))]
+    return [DefaultInfo(default_output = ctx.actions.npm_tree("tree", packages, bins = bins, links = ctx.attrs.links))]
 
 _npm_modules = rule(
     impl = _npm_modules_impl,
@@ -133,8 +162,28 @@ _npm_modules = rule(
         # The node the scripts run with (`buildrules//rules/npm:node`): a directory holding bin/node and the lib/ of the libraries it
         # links beyond the C library; set when `runs` is not empty.
         "node": attrs.option(attrs.exec_dep(), default = None),
+        # The platform choice (`npm_platforms`), set when an entry has `os`, `cpu` or `libc`: by npm platform name, the paths it installs
+        # and the refusals of its excluded entries that are not optional; and the npm platform name of the target platform, None for a
+        # platform that has none.
+        "choices": attrs.dict(attrs.string(), attrs.list(attrs.string()), default = {}),
+        "refusals": attrs.dict(attrs.string(), attrs.list(attrs.string()), default = {}),
+        "platform": attrs.option(attrs.string(), default = None),
     },
 )
+
+# The npm platform name (engine/npm_lock's platform table) of each (OS, CPU) pair of buildrules//platforms, and the three config
+# settings of a pair there, one per vocabulary a target platform can state it in (platforms/BUCK). rules/core/platform.bzl's `by_os_cpu`
+# keys a select the same way; it is not loaded here, as its file reads `[buildrules_re]` keys a repository using these rules need not declare.
+_NPM_PLATFORMS = {"linux_aarch64": "linux-arm64", "linux_x86_64": "linux-x86_64", "macos_aarch64": "macos-arm64"}
+_VOCABULARIES = ["is_", "is_prelude_", "is_both_"]
+
+def _target_platform():
+    """A select of the target platform's npm platform name, None for a platform that states no pair of `_NPM_PLATFORMS`."""
+    branches = {"DEFAULT": None}
+    for pair, name in _NPM_PLATFORMS.items():
+        for v in _VOCABULARIES:
+            branches["buildrules//platforms:" + v + pair] = name
+    return select(branches)
 
 # The choices of `install_scripts`.
 _CHOICES = ("skip", "run")
@@ -200,14 +249,18 @@ def npm_modules(name, lockfile, install_scripts = {}, visibility = None):
         if e.kind == "link":
             links[e.path] = e.link
             continue
-        if e.os or e.cpu or e.libc:
-            fail("npm_modules: {}: packages[\"{}\"] has os, cpu or libc; choosing a target platform's packages is not built yet".format(lockfile, e.path))
         if e.kind == "registry":
             packages.append((e.path, e.name, e.version, e.pin, e.url))
         else:
             packages.append((e.path, e.name, e.version, "", ""))
         if e.bin:
             bins[e.path] = e.bin
+    choices = {}
+    refusals = {}
+    if [e for e in entries if e.os or e.cpu or e.libc]:
+        for platform, choice in native.npm_platforms(lockfile).items():
+            choices[platform] = choice.paths
+            refusals[platform] = choice.refused
     _npm_modules(
         name = name,
         packages = packages,
@@ -215,6 +268,9 @@ def npm_modules(name, lockfile, install_scripts = {}, visibility = None):
         links = links,
         runs = runs,
         node = "buildrules//rules/npm:node" if runs else None,
+        choices = choices,
+        refusals = refusals,
+        platform = _target_platform() if choices else None,
         visibility = visibility,
     )
 

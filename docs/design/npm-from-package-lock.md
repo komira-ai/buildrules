@@ -15,9 +15,13 @@ Running a script in the tree; each runs the commands as one command of `npm_run`
 the command of its `ExternalRunnerTestInfo` for `npm_test`. node is `buildrules//rules/npm:node`, the pinned node toolchain of step 0
 (`rules/npm/node.bzl`): rules/node's node 24.21.0, unpacked from the archive `rules/node/pins.bzl` pins by sha256 and size, beside the
 libraries it loads, one directory of `bin/node` and `lib/`; `npm_run` runs it with `LD_LIBRARY_PATH` naming that `lib`, and
-`npm_scripts` is handed the directory. It is built for linux x86_64 only, where rules/node unpacks it. Not built yet,
-and refused by name by `npm_modules`: the platform choice of the tree (an entry with
-`os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
+`npm_scripts` is handed the directory. It is built for linux x86_64 only, where rules/node unpacks it. `npm_modules`
+makes the platform choice of the tree when an entry has `os`, `cpu` or `libc`: `npm_platforms(path)`, a native of the build file in
+`engine/rule` over `engine/npm_lock`'s `choose`, gives each platform's entries at load time, and the target's analysis declares the
+downloads, unpacks and tree of the entries its target platform chooses, that platform named by the config settings of
+`buildrules//platforms` (each (OS, CPU) pair in either vocabulary); it fails with that platform's refusals, or, for a platform with none of
+the three pairs, with `npm_modules: the target platform <label> has no npm os, cpu and libc`. Not built yet, and refused by name by `npm_modules`: a workspace
+member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
 Install scripts (step 8, section 5) need a choice in `npm_modules`' `install_scripts`, checked when the BUCK file loads: `"skip"`,
 or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the same pinned node, each read without a shell by
 `engine/npm_lock`'s `script.read` (section 4's reading, as `script.plan` reads step 7's), a node-gyp package refused by that action.
