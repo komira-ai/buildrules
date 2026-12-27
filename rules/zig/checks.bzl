@@ -52,12 +52,15 @@ def check_exec_tool_name(who, name, taken, refuse = fail):
 def test_filter(path):
     """The `--test-filter` that keeps the named tests of the file `path`, the root of its compile: zig names a test `<file stem>.test.<name>`
     (`<file stem>.<container>.test.<name>` inside a container) and keeps one whose name holds the filter. A test of another file the root reaches is kept
-    too when its name holds the filter (a file whose stem ends in this one): it then runs twice, never not at all."""
+    too when its name holds the filter (a file whose stem ends in this one): it then runs twice. A test of any other file is not kept."""
     return path.split("/")[-1].removesuffix(".zig") + "."
 
-def check_split(who, src, imports, split, refuse = fail):
+def check_split(who, src, imports, split, tools, refuse = fail):
     """Each file of a `zig_test`'s `split` can be a root of its own: a Zig file beside `src`, one of the `imports`, named once, and not `src`, whose
-    cases always have an action of their own. `src`, `imports` and `split` are paths from the package."""
+    cases always have an action of their own. `src`, `imports` and `split` are paths from the package. `tools`: the names of the
+    tools the test runs (`env_tools`, `exec_tools`), of which a test with a `split` has none: a test that runs tools is a validation, one result."""
+    if split and tools:
+        refuse("{}: split, in a test that runs tools ({}): such a test is a validation, whose result is of one action".format(who, ", ".join(tools)))
     seen = {}
     for f in split:
         if f == src:

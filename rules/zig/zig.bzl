@@ -353,7 +353,6 @@ def _zig_test_impl(ctx):
     # result is then a validation result; a test without tools writes
     # `passed`, as it always did.
     validation = bool(ctx.attrs.env_tools or ctx.attrs.exec_tools)
-    suffix = ".json" if validation else ".passed"
     stamp = '{"version": 1, "data": {"status": "success", "message": "zig test passed"}}\n' if validation else "passed\n"
     check_target_triple(ctx.label, ctx.attrs.target)
     # The launcher (tools/zig_launch.zig; no shell) gives the tests the busybox
@@ -419,17 +418,17 @@ def _zig_test_impl(ctx):
     if ctx.attrs.split:
         # One action per file, all at once. The target's output is the directory of their stamps, which Buck2 makes itself: it exists only if they
         # all passed, and no action of its own waits for a worker between this test and what is built behind it.
-        check_split(ctx.label.raw_target(), ctx.attrs.src.short_path, [i.short_path for i in ctx.attrs.imports], [f.short_path for f in ctx.attrs.split])
+        check_split(ctx.label.raw_target(), ctx.attrs.src.short_path, [i.short_path for i in ctx.attrs.imports], [f.short_path for f in ctx.attrs.split], sorted(ctx.attrs.env_tools.keys() + ctx.attrs.exec_tools.keys()))
         parts = []
         for f in [ctx.attrs.src] + ctx.attrs.split:
             name = "{}.{}".format(ctx.label.name, _stem(f))
             part_root = root if f == ctx.attrs.src else _zig_root(ctx, src = f, name = name)[0]
-            passed = ctx.actions.declare_output("parts/" + name + suffix)
+            passed = ctx.actions.declare_output("parts/" + name + ".passed")
             parts.append(struct(name = name, src = _repo_path(ctx.label.package, f), root = part_root, filters = [test_filter(f.short_path)], passed = passed))
             run_part(parts[-1], name)
         out = ctx.actions.copied_dir(ctx.label.name + ".passed", {p.name: p.passed for p in parts})
     else:
-        out = ctx.actions.declare_output(ctx.label.name + suffix)
+        out = ctx.actions.declare_output(ctx.label.name + (".json" if validation else ".passed"))
         parts = [struct(name = ctx.label.name, src = src_path, root = root, filters = [], passed = out)]
         run_part(parts[0], None)
     info = ZigTestInfo(
@@ -448,16 +447,17 @@ def _zig_test_impl(ctx):
     if validation:
         return [
             DefaultInfo(default_output = out),
-            ValidationInfo(validations = [ValidationSpec(name = p.name, validation_result = p.passed) for p in parts]),
+            ValidationInfo(validations = [ValidationSpec(name = ctx.label.name, validation_result = out)]),
             rerun_info(ctx),
             info,
         ]
     return [DefaultInfo(default_output = out), rerun_info(ctx), info]
 
 # `zig test` of `src` (and the `test` blocks of the files it imports, the
-# `imports`), run as a build action: the target exists only if every test
-# passed. A `zig_exe` names it in `unit_tests` to be built behind it. A test
-# that runs tools names them in `env_tools`; it is then also a validation,
+# `imports`), run as a build action, or one per file with a `split`: the
+# target exists only if every test passed. A `zig_exe` names it in
+# `unit_tests` to be built behind it. A test that runs tools
+# names them in `env_tools`; it is then also a validation,
 # which a target that hands a tool out lists (`kcov_tool`'s `cases`), as it
 # cannot be an input of the executable it runs. It can still be in the
 # `unit_tests` of an executable it does not run (cov_zig's unit tests run a
@@ -489,7 +489,7 @@ zig_test_rule = rule(
         # Test files among the `imports`, beside `src`, that are each compiled as a root of their own and run in an action of their own, all at once,
         # beside the one that runs the cases of `src`: the target's output is the directory of their stamps, and it is there only if every action passed. Each action
         # runs the named cases of its own file alone, so a case runs once however many files import its own. A case in a file that is neither `src` nor
-        # named here is not run. zig 0.15 (its names of the tests).
+        # named here is not run. Not for a test that runs tools. zig 0.15 (its names of the tests).
         "split": attrs.list(attrs.source(), default = []),
         "src": attrs.source(),
         # zig's -target. The tests run as part of the action, so it must be a
