@@ -7,7 +7,8 @@ engine_module(
     # writes, and the object store interface they go through; for the target job, the tree, RULES.toml, the labels, the configured graph,
     # the analysis, the dynamic steps it runs once what they read is made, and the target key; the event log the job writes its events to;
     # the anon targets of a job whose results it finds and stores (anon_results.zig), the key they are stored under, the providers they
-    # give and the evaluator those are values of.
+    # give and the evaluator those are values of; the reading of a package.json script without a shell, for the install scripts of an
+    # npm package (npm.zig).
     deps = [
         "//engine/actions:actions",
         "//engine/analysis:analysis",
@@ -18,6 +19,7 @@ engine_module(
         "//engine/events:events",
         "//engine/key:key",
         "//engine/labels:labels",
+        "//engine/npm_lock:npm_lock",
         "//engine/rules_toml:rules_toml",
         "//engine/store:store",
         "//engine/tree:tree",
@@ -46,6 +48,7 @@ engine_module(
         "input_paths_test.zig",
         "kit_test.zig",
         "npm_modules_test.zig",
+        "npm_scripts_test.zig",
         "npm_tree_test.zig",
         "npm_unpack_test.zig",
         "repo_kit_test.zig",

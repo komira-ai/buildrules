@@ -2,7 +2,8 @@
 //! store, or finds its result there, and says which on stdout; a caller (a runner here, or the farm's job service) runs one per target.
 //!
 //! The command runs the actions that run in-process (writes, copies, directories of links) itself, and a `run` action not found in the
-//! action cache in the sandbox (engine/sandbox, through the bridge of sandbox_bridge.zig, whose scratch directory is `.run` in the store).
+//! action cache in the sandbox (engine/sandbox, through the bridge of sandbox_bridge.zig, whose scratch directory is `.run` in a directory
+//! store; over an S3 front, which keeps none, such an action is refused with exit 1, naming it).
 //! It holds no table of providers: it reads the providers of each dependency by analysing the dependency itself, with the key `--dep`
 //! gives for it (engine/client/analyses.zig), and a dependency that cannot be analysed so, or whose key is not the one given, is refused
 //! with exit 1, naming it.
@@ -13,6 +14,8 @@
 //! connection the network refuses) stores nothing and is exit 1, naming the action and its URL, then saying what was refused. The command
 //! keeps no list of hosts: where the job may connect is the rule of the network it runs on.
 //!
+//! The store is a directory, or an S3 front over HTTP (job_store.zig, which opens it and says what a failed call of it was).
+//!
 //! With `--request ID` the job writes its events (engine/events/docs/events.md) to the request's log in the store, under the job id the
 //! key's hexadecimal, stamped with this machine's clock; `buildrules log ID` reads them.
 
@@ -21,26 +24,24 @@ const ctxm = @import("ctx.zig");
 const local_host = @import("local_host.zig");
 const sandbox_bridge = @import("sandbox_bridge.zig");
 const client = @import("client");
+const job_store = @import("job_store.zig");
 const job = @import("job");
 const events = @import("events");
 const fetch = @import("fetch");
 const tree = @import("query").tree;
-const graph = @import("buck2_graph").graph;
 const target_job = job.target_job;
 const Ctx = ctxm.Ctx;
 
-/// The exit code of an error of the store: a caller retries the job on this code alone.
-pub const exit_store: u8 = 3;
-/// The exit code of an error that is neither the build's nor the store's: an object the store gave that is not one, or a defect.
-pub const exit_job: u8 = 4;
+const exit_job = job_store.exit_job;
 
 pub const usage_text =
-    \\usage: buildrules job-build --tree DIR --store DIR --target LABEL --platform LABEL
+    \\usage: buildrules job-build --tree DIR STORE --target LABEL --platform LABEL
     \\                            --principal NAME --class trusted|untrusted --key HEX
     \\                            [--dep 'LABEL=HEX']... [--trunk HEX] [--engine VERSION]
     \\                            [--dynamic-max-rounds N] [--request ID]
+    \\STORE is --store DIR, or --endpoint URL --bucket NAME [--credentials-file FILE [--region NAME]]
     \\
-    \\Builds the target LABEL, configured for the platform, at the tree DIR (RULES.toml at its root) into the store DIR,
+    \\Builds the target LABEL, configured for the platform, at the tree DIR (RULES.toml at its root) into the store STORE,
     \\or finds its result there: the result record under the key HEX, which the caller made for it. Prints one line:
     \\  hit HEX NAMESPACE      the record was there: nothing was evaluated or run
     \\  built HEX NAMESPACE written|existed ran N
@@ -51,6 +52,12 @@ pub const usage_text =
     \\
     \\  --tree DIR          the repository at the tree to build
     \\  --store DIR         the store: a directory with the store's layout
+    \\  --endpoint URL      the store: an S3 front, http://HOST[:PORT] or https://HOST[:PORT], with the same layout
+    \\  --bucket NAME       the bucket of the front the store is in
+    \\  --credentials-file FILE
+    \\                      the access key that signs the requests to the front: a JSON object with access_key_id and
+    \\                      secret_access_key, or two lines, the id and then the secret (without it: anonymous requests)
+    \\  --region NAME       the region the requests are signed for (default us-east-1)
     \\  --target LABEL      the target to build, e.g. //pkg:name
     \\  --platform LABEL    the platform it is configured for
     \\  --principal NAME    who asked for the job (lowercase letters, digits, - _ .)
@@ -69,15 +76,18 @@ pub const usage_text =
     \\A dynamic step that cannot run (a file it reads has no bytes in the store) stops the build: each step not run
     \\and what it waits for, and each action not run, are printed, and no result is stored.
     \\
+    \\Every write to the store is create-only. A blob or folder record already in a front must hold the same bytes, or the
+    \\job stops (exit 4), naming it; a result or action record already under its key stays, and is the answer.
+    \\
     \\Exit codes: 0 built or found, 1 the build failed (a failed action's log digests are printed) or was refused,
     \\2 usage (a key that is not the target's too), 3 a call of the store failed (retry), 4 any other error, such as an
-    \\object the store gave that is not one (not a retry).
+    \\object the store gave that is not one, or a front that refused the access key or the request (not a retry).
 ;
 
 /// The flags, as given.
 const Flags = struct {
     tree: ?[]const u8 = null,
-    store: ?[]const u8 = null,
+    store: job_store.Flags = .{},
     target: ?[]const u8 = null,
     platform: ?[]const u8 = null,
     principal: ?[]const u8 = null,
@@ -104,9 +114,14 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     const a = ar.allocator();
     var f: Flags = .{};
     const slots = [_]Slot{
-        .{ "--tree", &f.tree },         .{ "--store", &f.store },         .{ "--target", &f.target },
-        .{ "--platform", &f.platform }, .{ "--principal", &f.principal }, .{ "--class", &f.class },
-        .{ "--key", &f.key },           .{ "--trunk", &f.trunk },         .{ "--engine", &f.engine },
+        .{ "--tree", &f.tree },           .{ "--target", &f.target }, .{ "--platform", &f.platform },
+        .{ "--principal", &f.principal }, .{ "--class", &f.class },   .{ "--key", &f.key },
+        .{ "--trunk", &f.trunk },         .{ "--engine", &f.engine },
+        .{ "--store", &f.store.dir },
+        .{ "--endpoint", &f.store.endpoint },
+        .{ "--bucket", &f.store.bucket },
+        .{ "--region", &f.store.region },
+        .{ "--credentials-file", &f.store.credentials_file },
         .{ target_job.max_rounds_flag, &f.rounds },
         .{ "--request", &f.request },
     };
@@ -130,7 +145,9 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
             s[1].* = argv[i];
         }
     }
-    for (slots[0..7]) |s| if (s[1].* == null) return usage(ctx, "{s} is required", .{s[0]});
+    if (f.store.wrong()) |why| return usage(ctx, "{s}", .{why});
+    // The first six are required.
+    for (slots[0..6]) |s| if (s[1].* == null) return usage(ctx, "{s} is required", .{s[0]});
     const class = std.meta.stringToEnum(target_job.Class, f.class.?) orelse return usage(ctx, "--class {s}: trusted or untrusted", .{f.class.?});
     const principal = target_job.Principal.init(f.principal.?) catch return usage(ctx, "--principal {s}: lowercase letters, digits, -, _ and ., not first .", .{f.principal.?});
     const expected = hexKey(f.key.?) orelse return usage(ctx, "--key {s}: not 64 hexadecimal digits", .{f.key.?});
@@ -141,20 +158,27 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     var tree_dir = ctx.dir.openDir(f.tree.?, .{}) catch |e| return ctx.fail("job-build: cannot open the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
     defer tree_dir.close();
     const root = tree_dir.realpathAlloc(a, ".") catch |e| return ctx.fail("job-build: cannot resolve the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
-    // The store is resolved to an absolute path first and opened by it, so one failure path covers a store that is missing and one that is not a directory.
-    const opened = openStore(a, ctx.dir, f.store.?) catch |e| {
-        ctx.err.print("buildrules: job-build: cannot open the store {s}: {s}\n", .{ f.store.?, @errorName(e) }) catch {};
-        return exit_store;
+    var opened = switch (job_store.open(ctx, a, f.store)) {
+        .opened => |o| o,
+        .exit => |code| return code,
     };
-    var store_dir = opened.dir;
-    defer store_dir.close();
-    const store_root = opened.root;
+    defer opened.deinit();
     var files = tree.DirTree.init(tree_dir);
-    var ds = graph.DirStore.init(a, store_dir);
     // The job's store errors are told apart from its other errors by whether a call of the store failed.
-    var watch: job.store_watch.StoreWatch = .{ .inner = ds.store() };
-    const scratch = std.fs.path.join(a, &.{ store_root, local_host.scratch_name }) catch return outOfMemory(ctx);
-    var bridge: sandbox_bridge.Bridge = .{ .store = watch.store(), .scratch = scratch, .project_root = root };
+    var watch: job.store_watch.StoreWatch = .{ .inner = opened.store() };
+    // A directory store keeps the sandbox's scratch directory, `.run` in it; an S3 front keeps none, so over one a process does not run.
+    const scratch: ?[]const u8 = switch (opened) {
+        .dir => |*d| scratch: {
+            // A store whose path cannot be resolved is one that cannot be opened: the store's exit 3, as one that is missing.
+            const store_root = d.dir.realpathAlloc(a, ".") catch |e| {
+                ctx.err.print("buildrules: job-build: cannot open the store {s}: {s}\n", .{ f.store.dir.?, @errorName(e) }) catch {};
+                return job_store.exit_store;
+            };
+            break :scratch std.fs.path.join(a, &.{ store_root, local_host.scratch_name }) catch return outOfMemory(ctx);
+        },
+        .front => null,
+    };
+    var bridge: sandbox_bridge.Bridge = .{ .store = watch.store(), .scratch = scratch orelse "", .project_root = root };
     // The job's id in the request is its key; the events go through the same watch, so a store error writing one is exit 3 too.
     const job_id = std.fmt.bytesToHex(expected, .lower);
     var stream: events.Writer = .{ .store = watch.store(), .request = request orelse .{ .name = "" }, .job = .{ .name = &job_id }, .clock = clock };
@@ -170,7 +194,7 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         .trunk = trunk,
         .engine = f.engine orelse version,
         .project_root = root,
-        .sandbox = sandbox orelse bridge.sandbox(),
+        .sandbox = sandbox orelse if (scratch != null) bridge.sandbox() else no_sandbox,
         .providers = undefined,
         .max_rounds = rounds,
         .events = if (request != null) &stream else null,
@@ -184,15 +208,14 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     const outcome = target_job.run(a, in, &failure) catch |e| switch (e) {
         error.OutOfMemory => return outOfMemory(ctx),
         error.SandboxFailed => {
+            if (sandbox == null and scratch == null)
+                return ctx.fail("job-build: action `{s}` runs a process, and over an S3 front there is no scratch directory to run it in (give --store DIR)", .{failure.action});
             const why = bridge.why();
             if (why.len == 0) return ctx.fail("job-build: action `{s}` could not run its process in the sandbox", .{failure.action});
             return ctx.fail("job-build: action `{s}` could not run its process in the sandbox: {s}", .{ failure.action, why });
         },
         else => {
-            if (watch.err != null) {
-                ctx.err.print("buildrules: job-build: the store failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
-                return exit_store;
-            }
+            if (watch.err != null) return opened.failed(ctx, e, failure.step);
             ctx.err.print("buildrules: job-build: the job failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
             return exit_job;
         },
@@ -242,11 +265,12 @@ fn roundsOf(text: []const u8) ?u32 {
 /// A flag that takes one value: its name, and where the value goes.
 const Slot = struct { []const u8, *?[]const u8 };
 
-const OpenedStore = struct { dir: std.fs.Dir, root: []const u8 };
+/// The sandbox over an S3 front: none. A `run` action that must run fails with `error.NoSandbox`, which the job gives as
+/// `error.SandboxFailed`.
+const no_sandbox: job.executor.Sandbox = .{ .ctx = undefined, .vtable = &.{ .run = noRun } };
 
-fn openStore(a: std.mem.Allocator, base: std.fs.Dir, path: []const u8) !OpenedStore {
-    const root = try base.realpathAlloc(a, path);
-    return .{ .dir = try base.openDir(root, .{}), .root = root };
+fn noRun(_: *anyopaque, _: std.mem.Allocator, _: job.executor.Request) anyerror!job.executor.Finished {
+    return error.NoSandbox;
 }
 
 fn known(slots: []const Slot, arg: []const u8) bool {
