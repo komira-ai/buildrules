@@ -1,6 +1,6 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 7 and 9 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+Status: design, being built. Steps 1 to 9 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
 every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
 Platforms); `engine/fetch` reads an SRI string into a pin (`sriPin`) and hashes a download with SHA-256 and the pin's kind in one
 pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); `npm_lock(path)`, a native of the build file in
@@ -15,8 +15,11 @@ Running a script in the tree; each runs the commands as one command of `npm_run`
 the command of its `ExternalRunnerTestInfo` for `npm_test`. node is named by `buildrules//rules/npm:node`, which the pinned node
 toolchain of step 0 provides; no target of that name exists yet, so neither rule builds in a repository until it does. Not built yet,
 and refused by name by `npm_modules`: the platform choice of the tree (an entry with
-`os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files;
-no install script runs (step 8). The downloads, unpacks and tree are actions of the
+`os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
+Install scripts (step 8, section 5) need a choice in `npm_modules`' `install_scripts`, checked when the BUCK file loads: `"skip"`,
+or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the pinned node, each read without a shell by
+`engine/npm_lock`'s `script.read` (section 4's reading, as `script.plan` reads step 7's), a node-gyp package refused by that action.
+The downloads, unpacks and tree are actions of the
 `npm_modules` target, so one tree and its downloads are shared by every build of that target, not yet by two targets: an action's
 key holds its output's path, which is the target's. The other steps are not code yet.
 
@@ -330,12 +333,12 @@ npm_modules(
 - The root and each workspace member count too, when their package.json has a `preinstall`, `install`,
   `postinstall` or `prepare` script (npm ci runs those). They are named `"."` and by the member's path, and only
   `"skip"` is allowed for them: a project that needs such a script runs it as its own `npm_build`.
-- An installed entry with `hasInstallScript`, or a root or member script, and no choice fails the analysis of the
-  tree target. The message lists every such package once: `npm_modules: <n> packages have install scripts and no
+- An installed entry with `hasInstallScript`, or a root or member script, and no choice fails the load of the
+  BUCK file that declares the tree target, as the other refusals of `npm_modules` do. The message lists every such package once: `npm_modules: <n> packages have install scripts and no
   choice in install_scripts: <list>; add "skip" (install without the script, as npm ci --ignore-scripts) or "run"
   for each`.
 - `"skip"` installs the package without running its scripts.
-- `"run"` runs the package's lifecycle scripts as one action per package, after the tree below it exists. The
+- `"run"` runs the package's lifecycle scripts as one action per path of the package, after the tree below it exists. The
   action runs the pinned node with the shell-free reading of section 4. It has no network, only the package's
   directory is writable, and its inputs are the tree it can see and node. Its output replaces the package's
   directory in the tree. A script that needs the network fails there.

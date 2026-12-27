@@ -28,6 +28,7 @@
 //!                                     the record's order; then, when it has one at least, each link to a workspace member, its path
 //!                                     and the member's directory, in the record's order: a tree with no link has the bytes it had
 //!                                     before links)
+//!              npm_scripts:           path str  name str  version str
 //!     pin:     kind u8 (1 sha1, 2 sha256, 3 sha512, 4 sha384)  digest str
 //!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.  Every varint in its shortest form.
@@ -306,6 +307,11 @@ fn emit(w: *Out, r: record.Record, res: Resolution, s: Sorted) void {
                     w.str(l.target);
                 }
             }
+        },
+        .npm_scripts => |x| {
+            w.str(x.path);
+            w.str(x.name);
+            w.str(x.version);
         },
     }
 }

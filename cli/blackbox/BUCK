@@ -1,7 +1,10 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The release's command line as black-box tests on a farm (rules/blackbox/README.md): the command line this build produces, for macOS arm64 and for linux
 # x86_64, put onto a fresh root as the package a release ships it in and run by the driver (release_driver.zig) as its first commands. The packages are
-# built here, in the same build as the tests, from `//cli:buildrules_macos_arm64` and `//cli:buildrules_linux_x86_64`; no published file is downloaded.
+# built here, in the same build as the tests, from `//cli:buildrules_macos_arm64[ungated]` and `//cli:buildrules_linux_x86_64[ungated]`; no published file
+# is downloaded. `[ungated]` is the compile alone, the bytes the release ships (`build-cli` builds the same files), without the unit tests of the command line
+# and of the engine: `gate` runs those at the same commit, and of them only //cli:version_unit asserts something of the stamp, which the driver checks
+# of the stamped program (RELEASING.md, "The tests of the released binaries"). ci/release_ungated.bzl holds the two packages to waiting for none of them.
 # The release workflow builds the tests with `-c buildrules.release_version=N`, so the command line they run says N, the version the release will
 # publish (.github/workflows/release.yml, the `blackbox` job, which runs before the release is tagged). Any other build says `<MAJOR.MINOR>-dev` (cli/version.bzl).
 # `buck2 test` runs them on the farm, and `.github/workflows/blackbox.yml` runs them daily and before each release. The Mac test is incompatible while no
@@ -41,7 +44,7 @@ zig_exe(
 toy_package(
     name = "release_macos_arm64_tar_gz",
     path = "buildrules-cli-{}-macos-arm64/buildrules".format(_VERSION),
-    program = "//cli:buildrules_macos_arm64",
+    program = "//cli:buildrules_macos_arm64[ungated]",
     tar_gz = True,
     visibility = ["PUBLIC"],
 )
@@ -49,7 +52,7 @@ toy_package(
 toy_package(
     name = "release_linux_x86_64_deb",
     path = "buildrules-cli-{}-linux-x86_64/buildrules".format(_VERSION),
-    program = "//cli:buildrules_linux_x86_64",
+    program = "//cli:buildrules_linux_x86_64[ungated]",
     visibility = ["PUBLIC"],
 )
 

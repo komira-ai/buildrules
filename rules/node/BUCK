@@ -104,8 +104,9 @@ conda_libs(
         "lib/libstdc++.so.6": "buildrules//rules/pins:" + PINS["libstdcxx"]["name"],
     },
     unpacker = "buildrules//rules/zig:conda_unpack",
-    # The tests of docblocks' typescript runner bind the pinned node with these libraries (tools/docs/docblocks/BUCK, langs_integration).
-    visibility = ["//tools/docs/docblocks:"],
+    # The tests of docblocks' typescript runner bind the pinned node with these libraries (tools/docs/docblocks/BUCK, langs_integration),
+    # and rules/npm's npm_modules runs install scripts with them, from the package that declares it.
+    visibility = ["PUBLIC"],
 )
 
 # `:node`; its sub-target `:node[include]` is the Node-API headers.
