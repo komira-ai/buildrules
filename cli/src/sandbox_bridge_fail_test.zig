@@ -128,7 +128,10 @@ fn sweepCase(c: *Case) !executor.Request {
     const inputs = try c.a().dupe(executor.Input, &.{ try c.fileIn("tools/act", 0o755, "bin"), Case.dirIn("data/dir", top) });
     c.make = writeKinds;
     c.states = &.{ .present, .wrong_kind };
-    return c.request(&.{"tools/act"}, inputs, try c.a().dupe(Out, &.{ file("out/plain"), either("out/d") }));
+    var req = c.request(&.{"tools/act"}, inputs, try c.a().dupe(Out, &.{ file("out/plain"), either("out/d") }));
+    // A working directory, so the sweep reaches the allocation of its path too.
+    req.cwd = "data/dir";
+    return req;
 }
 
 test "sandbox bridge: a read of the store that fails fails the run with that error, whichever read it is, and leaves no run directory (defect: a half-laid-out input run, a directory left behind)" {

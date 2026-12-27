@@ -11,13 +11,17 @@
 //! - `sb`: the sandbox's own directory (`Spec.dir`), where it makes the outputs directory.
 //!
 //! The command sees the project's root at the path it has on this machine (`project_root`), so a command that names it finds it, and starts
-//! there. Each input is at `project_root/<path>`, read-only. The outputs directory (`Spec.out_path`) is the deepest directory below the
+//! in the request's directory below it (`Request.cwd`; the root itself when it is empty), so a relative path of its environment resolves
+//! from there. Each input is at `project_root/<path>`, read-only. The outputs directory (`Spec.out_path`) is the deepest directory below the
 //! project's root that holds every output of the action: for one output, its parent directory. It is the one writable directory; the
 //! command's `HOME` is `<out_path>/.home` and its `TMPDIR` `<out_path>/.tmp`, which the sandbox sets, so a `HOME` or `TMPDIR` of the
 //! request is dropped. The directory is removed when the run is over, after a failure too.
 //!
 //! **What the bridge refuses**, before it lays out an input or starts a process, each an error whose name says what and `why` the details
-//! (the input and the directory, the path of `argv[0]`): an action that declares no output (`NoOutputs`) or no command (`NoCommand`); an
+//! (the input and the directory, the path of `argv[0]`): an action that declares no output (`NoOutputs`) or no command (`NoCommand`); a
+//! request that asks to write a directory of an input, starting from what it holds (`WritableUnsupported`: an `npm_scripts` command;
+//! the sandbox makes its one writable directory empty and refuses one inside an input, so such a command cannot run here until
+//! engine/sandbox can start that directory from a tree); a working directory that is not a path below the project's root (`CwdBad`); an
 //! input that is a symbolic link (`InputIsSymlink`: the sandbox mounts files and directories); an input inside the outputs directory or
 //! holding it (`InputInOutputDir`: the sandbox mounts inputs read-only and its outputs directory is one writable mount, so the two cannot
 //! meet); an `argv[0]` that is not an input, or below a directory input (`ArgvNotInput`: the sandbox holds nothing else to run, and there
@@ -61,6 +65,8 @@ pub const Error = error{
     ProjectRootNotAbsolute,
     NoCommand,
     NoOutputs,
+    WritableUnsupported,
+    CwdBad,
     InputPathBad,
     InputIsSymlink,
     InputInOutputDir,
@@ -128,6 +134,15 @@ pub const Bridge = struct {
         }
         if (req.argv.len == 0) return b.refuse(error.NoCommand, "the action has no command", .{});
         if (req.outputs.len == 0) return b.refuse(error.NoOutputs, "the action declares no output", .{});
+        if (req.writable) |w| return b.refuse(
+            error.WritableUnsupported,
+            "the action writes the directory `{s}` of an input, starting from what it holds (npm_scripts); the sandbox makes its one writable " ++
+                "directory empty and refuses one inside an input, so it runs here once engine/sandbox can start that directory from a tree",
+            .{w.at},
+        );
+        if (req.cwd.len != 0 and !sb.spec.isRelative(req.cwd)) {
+            return b.refuse(error.CwdBad, "the working directory `{s}` is not a path below the project's root in its one spelling", .{req.cwd});
+        }
 
         const out_dir = outputDir(req);
         const out_path = if (out_dir.len == 0) b.project_root else try std.fs.path.join(a, &.{ b.project_root, out_dir });
@@ -233,7 +248,7 @@ pub const Bridge = struct {
             .outputs = outputs,
             .dir = try std.fs.path.join(a, &.{ run_dir, "sb" }),
             .out_path = out_path,
-            .cwd = b.project_root,
+            .cwd = if (req.cwd.len == 0) b.project_root else try std.fs.path.join(a, &.{ b.project_root, req.cwd }),
             .timeout_ns = if (req.timeout_seconds) |s| @as(u64, s) * std.time.ns_per_s else null,
         };
     }

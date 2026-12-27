@@ -142,6 +142,17 @@ test "sandbox bridge: HOME and TMPDIR of the request are dropped, the sandbox se
     try t.expectEqualStrings("A=1\nHOME=/project/out/dir/.home\nTMPDIR=/project/out/dir/.tmp\n/project\n", done.stdout);
 }
 
+test "sandbox bridge: a command whose request names a working directory starts in it, below the project's root, so a relative path of its environment resolves from there (defect: every command started at the root, an npm script's relative PATH read from the wrong directory)" {
+    const c = try Case.real();
+    defer c.destroy();
+    const inputs = [_]executor.Input{try c.actIn()};
+    var req = c.request(try c.commands(&.{&.{"cwd"}}), &inputs, &.{file("out/dir/x")});
+    req.cwd = "out/dir";
+    const done = try c.run(req);
+    try expectStatus(.{ .exited = 0 }, done);
+    try t.expectEqualStrings("/project/out/dir\n", done.stdout);
+}
+
 test "sandbox bridge: an output declared either way that is a directory is read as a directory, and one declared a file or a directory that is the other is missing (defect: a directory output of no declared type refused)" {
     const c = try Case.real();
     defer c.destroy();
@@ -262,6 +273,46 @@ test "sandbox bridge: the spec holds the command at an absolute path, the reques
     try t.expectEqual(@as(?u64, null), again.timeout_ns);
     try t.expectEqual(@as(usize, 1), again.argv.len);
     try t.expectEqualStrings("/project/tools/act", again.argv[0]);
+}
+
+test "sandbox bridge: the spec starts the command in the request's working directory below the project's root, and at the root when it names none (defect: Request.cwd dropped)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const inputs = [_]executor.Input{try c.fileIn("tools/act", 0o755, "bin")};
+    var req = c.request(&.{"tools/act"}, &inputs, &.{file("out/o")});
+    req.cwd = "pkg/sub";
+    _ = try c.run(req);
+    try t.expectEqualStrings("/project/pkg/sub", (try c.specOf()).cwd);
+    req.cwd = "";
+    _ = try c.run(req);
+    try t.expectEqualStrings("/project", (try c.specOf()).cwd);
+}
+
+test "sandbox bridge: a working directory that is not a path below the project's root is refused naming it, and nothing runs (defect: a command started above the root, or at a path in two spellings)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const inputs = [_]executor.Input{try c.fileIn("tools/act", 0o755, "bin")};
+    for ([_][]const u8{ "../up", "/abs", "a//b", "a/" }) |bad| {
+        var req = c.request(&.{"tools/act"}, &inputs, &.{file("out/o")});
+        req.cwd = bad;
+        try c.expectRefused(error.CwdBad, try std.fmt.allocPrint(c.a(), "the working directory `{s}` is not a path below the project's root in its one spelling", .{bad}), req);
+    }
+}
+
+test "sandbox bridge: a request that writes a directory of an input from what it holds (npm_scripts) is refused naming the directory, and nothing is laid out or run (defect: an install script run in an empty directory, or its package's files lost)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const pkg = try c.tree(0o755, &.{.{ .file = .{ .name = "package.json", .bytes = "{}" } }});
+    const inputs = [_]executor.Input{ try c.fileIn("tools/act", 0o755, "bin"), Case.dirIn("tree", pkg) };
+    var req = c.request(&.{"tools/act"}, &inputs, &.{dir("tree/node_modules/a")});
+    req.cwd = "tree/node_modules/a";
+    req.writable = .{ .at = "tree/node_modules/a", .start = pkg };
+    try c.expectRefused(
+        error.WritableUnsupported,
+        "the action writes the directory `tree/node_modules/a` of an input, starting from what it holds (npm_scripts); the sandbox makes its " ++
+            "one writable directory empty and refuses one inside an input, so it runs here once engine/sandbox can start that directory from a tree",
+        req,
+    );
 }
 
 test "sandbox bridge: the output directory is the parent of one output and what the parents of several share (defect: an output directory above or below the outputs, which an input could then be in)" {
