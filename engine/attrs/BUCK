@@ -30,6 +30,10 @@ engine_module(
         "query_test.zig",
         "transition_test.zig",
     ],
+    shards = {
+        "deps_test.zig": 3,
+        "macros_test.zig": 2,
+    },
     test_deps = [
         "//engine/rules_toml:rules_toml",
         "//starlark/syntax:starlark_syntax",

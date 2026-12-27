@@ -40,23 +40,24 @@ _FILES = ["m.zig", "m_test.zig", "a_test.zig", "b_test.zig", "kit_test.zig", "b_
 group(
     name = "refusals",
     deps = [
-        accepts("unit_that_runs_every_test_file_is_accepted", check_runs_every_test_file, ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig", "b_test.zig"]]),
+        accepts("unit_that_runs_every_test_file_is_accepted", check_runs_every_test_file, ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig", "b_test.zig"], []]),
+        accepts("test_file_for_a_mac_that_unit_does_not_run_is_accepted", check_runs_every_test_file, ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig"], ["b_test.zig"]]),
         refuses(
             "unit_that_leaves_a_test_file_out_is_refused",
             check_runs_every_test_file,
-            ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig"]],
+            ["//engine/m:tests", _FILES, ["m_test.zig", "a_test.zig"], []],
             ["//engine/m:tests: :unit does not run the cases of b_test.zig: name each in test_srcs"],
         ),
         refuses(
             "unit_that_runs_the_root_alone_is_refused",
             check_runs_every_test_file,
-            ["//engine/m:tests", _FILES, ["m_test.zig"]],
+            ["//engine/m:tests", _FILES, ["m_test.zig"], []],
             ["//engine/m:tests: :unit does not run the cases of a_test.zig, b_test.zig: name each in test_srcs"],
         ),
         refuses(
             "unit_that_does_not_run_the_root_is_refused",
             check_runs_every_test_file,
-            ["//engine/m:tests", _FILES, ["a_test.zig", "b_test.zig"]],
+            ["//engine/m:tests", _FILES, ["a_test.zig", "b_test.zig"], []],
             ["//engine/m:tests: :unit does not run the cases of m_test.zig: name each in test_srcs"],
         ),
     ],

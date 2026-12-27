@@ -428,7 +428,8 @@ test "key: the key of a target and its validity set: it holds at the tree it was
     try t.expectEqualStrings("p/main.c defs.bzl prelude/prelude.bzl ", paths.items);
 }
 
-test "key: a key is made whole, or fails with OutOfMemory, at any allocation, over a directory and a target of a second cell (defect: a part cut short when memory runs out)" {
+/// The keys of a repository in a directory, made with each allocation of the `k`-th of two shares refused (kit `sweepShare`).
+fn sweepDirectory(k: usize) !void {
     var tmp = t.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     try kit.writeFiles(tmp.dir, &repo);
@@ -456,5 +457,13 @@ test "key: a key is made whole, or fails with OutOfMemory, at any allocation, ov
             if (!refused) try t.expectEqualStrings("sub/t.c prelude/prelude.bzl sub/leaf.bzl ", paths.items);
         }
     };
-    try kit.sweepRuns(tmp.dir, Run.run);
+    try kit.sweepShare(tmp.dir, Run.run, k, 2);
+}
+
+test "key: a key is made whole, or fails with OutOfMemory, at any allocation, over a directory and a target of a second cell (allocations 1 of 2) (defect: a part cut short when memory runs out)" {
+    try sweepDirectory(1);
+}
+
+test "key: a key is made whole, or fails with OutOfMemory, at any allocation, over a directory and a target of a second cell (allocations 2 of 2) (defect: a part cut short when memory runs out)" {
+    try sweepDirectory(2);
 }

@@ -22,6 +22,9 @@ engine_module(
         "json_test.zig",
         "kit_test.zig",
     ],
+    shards = {
+        "functions_test.zig": 3,
+    },
     test_deps = [
         "//engine/labels:labels",
         "//engine/rules_toml:rules_toml",

@@ -70,7 +70,7 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 | target | what |
 |---|---|
 | `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov, writes the Cobertura report (cov_normalize) and the block report |
-| `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block |
+| `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block; with `--shard=<k>/<n>`, the runner of a `zig_test` with `shards` too, which runs every n-th case |
 | `:cov_summary` | with `--blocks`, the branch listing after the line listing; a block counts as hit when any test hit it |
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
 

@@ -19,12 +19,12 @@ engine_module(
         "isolation_test.zig",
         "linux_test.zig",
         "macos_fake_test.zig",
-        "macos_isolation_test.zig",
         "macos_outputs_test.zig",
         "macos_test.zig",
         "outputs_test.zig",
         "spec_test.zig",
     ],
+    mac_test_srcs = ["macos_isolation_test.zig"],
     # The program isolation_test.zig runs inside the sandbox, at BUILDRULES_TEST_WORK/escape.
     data = {"escape": ":escape"},
     # The scratch directory, outside the checkout, of the outputs case with a link loop (tools/testkit/README.md).

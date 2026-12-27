@@ -31,14 +31,14 @@ _ZIG = "buildrules//rules/pins:zig_next"
 
 def _tests_impl(ctx):
     ran = [p.src.removeprefix(ctx.label.package + "/") for p in ctx.attrs.unit[ZigTestInfo].parts]
-    check_runs_every_test_file(ctx.label.raw_target(), ctx.attrs.files, ran)
+    check_runs_every_test_file(ctx.label.raw_target(), ctx.attrs.files, ran, ctx.attrs.mac)
     return [
         DefaultInfo(default_output = ctx.attrs.unit[DefaultInfo].default_outputs[0]),
         # The command reads the stamps `:unit`'s actions write only when their tests passed: running it builds `:unit` first, so a failing test
-        # fails `buck2 test` at that build, and a passing one prints a stamp per test file and exits 0.
+        # fails `buck2 test` at that build, and a passing one prints a stamp per action and exits 0.
         ExternalRunnerTestInfo(
             type = "custom",
-            command = [cmd_args(ctx.attrs._toolbox[RunInfo], "cat", [p.passed for p in ctx.attrs.unit[ZigTestInfo].parts])],
+            command = [cmd_args(ctx.attrs._toolbox[RunInfo], "cat", [s for p in ctx.attrs.unit[ZigTestInfo].parts for s in p.passed])],
             labels = ["test", "engine"],
         ),
     ]
@@ -49,15 +49,19 @@ _tests = rule(
     attrs = {
         # The Zig files of the module's directory, from the package.
         "files": attrs.list(attrs.string()),
+        # Those whose cases are for a Mac alone (`mac_test_srcs`).
+        "mac": attrs.list(attrs.string(), default = []),
         "unit": attrs.dep(providers = [ZigTestInfo]),
         "_toolbox": attrs.exec_dep(default = "buildrules//rules/toolbox:toolbox", providers = [RunInfo]),
     },
 )
 
-def engine_module(deps = [], srcs = [], test_srcs = [], test_deps = [], data = {}, visibility = []):
+def engine_module(deps = [], srcs = [], test_srcs = [], mac_test_srcs = [], shards = {}, test_deps = [], data = {}, visibility = []):
     """The targets of one engine module (see the file comment). `deps`: the modules it imports, labels of earlier modules (and, for `store`,
     graphstore's `buck2_graph`: engine/README.md). `srcs`: the module's files beside its root; `test_srcs`: the test files (and files they embed)
-    beside `<module>_test.zig`, which imports each (so the whole test is also one program: engine/sandbox's on a Mac); `test_deps`: the modules
+    beside `<module>_test.zig`, which imports each (so the whole test is also one program: engine/sandbox's on a Mac); `mac_test_srcs`: the test files it
+    imports on a Mac alone, whose cases `:unit` does not run; `shards`: how many actions the cases of a test file are spread over, for one whose
+    cases take long (`zig_test`'s; a module's tests run after those of the modules it imports, so its slowest action is waited for by all after it); `test_deps`: the modules
     only the tests import (//tools/testkit's); `data`: what the tests read from BUILDRULES_TEST_WORK; `visibility`: the packages outside engine/ that may import the module, besides the modules of engine/."""
     package = native.package_name()
     name = package.split("/")[-1]
@@ -73,15 +77,17 @@ def engine_module(deps = [], srcs = [], test_srcs = [], test_deps = [], data = {
         name = "unit",
         exec_compatible_with = LINUX_X86_64,
         src = name + "_test.zig",
-        imports = [name + ".zig"] + srcs + test_srcs,
+        imports = [name + ".zig"] + srcs + test_srcs + mac_test_srcs,
         data = data,
         deps = deps + test_deps,
         split = case_files(test_srcs),
+        shards = shards,
         zig = _ZIG,
     )
     _tests(
         name = "tests",
         files = native.glob(["*.zig"]),
+        mac = mac_test_srcs,
         unit = ":unit",
         exec_compatible_with = LINUX_X86_64,
         visibility = ["//engine:"],

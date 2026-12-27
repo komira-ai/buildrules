@@ -12,7 +12,7 @@ One module is one directory and one Buck2 package, `engine/<module>/`. Its BUCK 
 | target | what |
 |---|---|
 | `:<module>` | the Zig module (root `<module>.zig`, and the files beside it that it imports: `srcs`), imported by that name |
-| `:unit` | its tests (`<module>_test.zig`, and the test files beside it: `test_srcs`), each file run in a build action of its own, all at once, with the files of `data` in its directory: the target exists only if every test passed. A file named `*kit_test.zig` is what the test files share: it holds no case and has no action |
+| `:unit` | its tests (`<module>_test.zig`, and the test files beside it: `test_srcs`), each file run in a build action of its own, all at once, with the files of `data` in its directory: the target exists only if every test passed. The cases of a file that takes long are spread over the actions `shards` gives it. A file named `*kit_test.zig` is what the test files share: it holds no case and has no action |
 | `:tests` | the same result as a `buck2 test` target; refused while it is analysed when a test file of the directory is not one `:unit` runs |
 | `:coverage`, `:coverage_floor` | its line and branch coverage, held to `coverage_floor.txt` (99.00 and 99.00 at least) |
 

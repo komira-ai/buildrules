@@ -44,6 +44,18 @@ engine_module(
         "transition_refusals_test.zig",
         "transition_test.zig",
     ],
+    shards = {
+        "configured_test.zig": 6,
+        "configured_execution_test.zig": 5,
+        "modifier_test.zig": 5,
+        "plugins_test.zig": 7,
+        "providers_test.zig": 3,
+        "resolve_test.zig": 7,
+        "rules_test.zig": 2,
+        "transition_test.zig": 5,
+        "transition_reads_test.zig": 3,
+        "transition_refusals_test.zig": 7,
+    },
     data = {
         "minicfg/rules.bzl": "//rules/minicfg:rules.bzl",
     },

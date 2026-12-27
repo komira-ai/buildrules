@@ -75,6 +75,17 @@ def check_split(who, src, imports, split, tools, refuse = fail):
             refuse("{}: split names {}, which is not one of the imports".format(who, f))
         seen[f] = True
 
+def check_shards(who, src, split, shards, refuse = fail):
+    """`shards` ({file: how many actions its cases are spread over}) names files that have an action of their own, `src` or one of a not empty `split`,
+    each with a number of actions that makes sense: 2 or more."""
+    for f, n in shards.items():
+        if not split:
+            refuse("{}: shards names {}, and the test has no split: without one it is one action".format(who, f))
+        elif f != src and f not in split:
+            refuse("{}: shards names {}, which is neither the test's src nor one of its split".format(who, f))
+        elif n < 2:
+            refuse("{}: shards gives {} {} action(s): it is for a file whose cases take 2 or more".format(who, f, n))
+
 def zig_closure(where, deps, refuse = fail):
     """The modules `deps` (ZigModuleInfo of the direct deps, in order) reach,
     each once, direct ones first. Refuses when two different targets of one
