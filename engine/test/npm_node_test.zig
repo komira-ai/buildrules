@@ -509,7 +509,12 @@ test "the node archive's pin: a pins.bzl whose sha256 is not the archive's fails
     const pins = try std.mem.replaceOwned(u8, a, try data(a, "node/pins.bzl"), right, wrong);
     const x = try archiveKit(a, pins);
     const blobs = x.k.m.count(store.ac_record.blob_prefix);
-    try t.expectError(error.PinMismatch, x.k.job("buildrules//rules/node:archive", "//cfg:linux"));
+    // The job refuses the download's action with the fetch's error and the URL; the fetch says why, naming both digests.
+    const o = try x.k.job("buildrules//rules/node:archive", "//cfg:linux");
+    try t.expect(o == .refused);
+    try t.expect(o.refused.kind == .action);
+    try t.expect(std.mem.startsWith(u8, o.refused.message, "buildrules//rules/node:archive ("));
+    try t.expect(std.mem.endsWith(u8, o.refused.message, try std.fmt.allocPrint(a, "): action `download_file archive`: PinMismatch `{s}`", .{x.url})));
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "the bytes at {s} have sha256 {s}; the pin says {s}. Nothing was stored", .{ x.url, right, wrong }), x.f.why);
     try t.expectEqual(blobs, x.k.m.count(store.ac_record.blob_prefix));
 }
