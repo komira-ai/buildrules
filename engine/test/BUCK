@@ -1,6 +1,7 @@
 # The `test` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/node:pins.bzl", "NODE")
 
 engine_module(
     # The analysis's providers and command lines a test's command is rendered from, and the evaluator and dialect it is rendered in; the
@@ -46,7 +47,7 @@ engine_module(
         "core/pinned_file.bzl": "//rules/core:pinned_file.bzl",
         "core/url_map.bzl": "//rules/core:url_map.bzl",
         # The node archive and its pin, and the real node, its libraries and npm_run, which npm_node_test.zig builds and runs in the engine.
-        "node/archive": "//rules/node:node-v24.21.0-linux-x64.tar.gz",
+        "node/archive": "//rules/node:" + NODE["archive"],
         "node/dist": "//rules/node:node",
         "node/libs": "//rules/node:native_libs",
         "node/npm_run": "//rules/npm:npm_run",

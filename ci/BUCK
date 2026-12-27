@@ -1806,6 +1806,7 @@ group(name = "all", deps = [
     "//rules/docs/tests:listed_file_passes",
     "//rules/docs:proto_descriptors_run",
     "//rules/docs:rule_e2e",
+    "//rules/npm:node",
     "//rules/npm:npm_run",
     "//rules/postgres:pg_prefix",
     "//rules/postgres:pg_run",

@@ -339,7 +339,7 @@ fn ranTest(a: Allocator, r: Repo, target: []const u8) !struct { record: tst.Reco
 
 // ---- The tests -------------------------------------------------------------------------------------------------------------------------
 
-test "npm_node: the engine builds buildrules//rules/npm:node as one directory holding the pinned bin/node, executable, and the lib/ it loads, and its RunInfo is that bin/node" {
+test "npm_node: the engine builds buildrules//rules/npm:node as one directory holding the pinned bin/node, executable, and the lib/ it loads" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
