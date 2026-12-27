@@ -368,10 +368,18 @@ pub const Fn = struct {
                 v = x;
                 continue;
             }
-            const c = self.flagCall(v) orelse return false;
-            return ctx.inlinedAt(self.dbgOf(c) orelse return false, dbg);
+            return self.calleeFlag(v, dbg, ctx);
         }
         return false;
+    }
+
+    /// Whether `v` is field 0 of the `{ i1, ... }` a call returns, the
+    /// call's location inlined at `dbg` (directly or through another inlined
+    /// call): the error flag of a raising call in the code of a callee
+    /// inlined at `dbg`.
+    fn calleeFlag(self: *const Fn, v: []const u8, dbg: u32, ctx: anytype) bool {
+        const c = self.flagCall(v) orelse return false;
+        return ctx.inlinedAt(self.dbgOf(c) orelse return false, dbg);
     }
 
     /// Whether `v` is field 0 of the `{ i1, ... }` a call returns, both at
@@ -384,7 +392,10 @@ pub const Fn = struct {
 
     /// Whether `cond`, tested by a br at `dbg`, is true exactly when a
     /// raising call at `dbg` raised (README.md, "try"): the call's own flag
-    /// (raisingFlag), or a `phi i1` whose incoming values are `true`,
+    /// (raisingFlag), the flag of a raising call in the code of a callee
+    /// inlined at `dbg` (calleeFlag: what Mojo 1.3.0 tests at the call when
+    /// no other raise of the callee is left to join it in a phi), or a
+    /// `phi i1` whose incoming values are `true`,
     /// `false`, such flags or phis, or code of a callee inlined at `dbg`
     /// (its location's inlinedAt chain holds `dbg`: the callee's test of
     /// its own `raise`), one at least such a value or a constant arriving
@@ -396,7 +407,7 @@ pub const Fn = struct {
 
     fn errorFlagAt(self: *const Fn, v: []const u8, dbg: u32, ctx: anytype, depth: usize) bool {
         if (depth > 16) return false;
-        if (self.raisingFlag(v, dbg, true)) return true;
+        if (self.raisingFlag(v, dbg, true) or self.calleeFlag(v, dbg, ctx)) return true;
         const r = after(self.body(v) orelse return false, "phi i1 ") orelse return false;
         var some = false;
         var value = false; // a non-constant incoming value
