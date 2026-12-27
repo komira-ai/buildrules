@@ -15,6 +15,13 @@ export_file(
     visibility = ["//engine/anon/..."],
 )
 
+# The pinned download and the mirror map it loads, read by engine/test/npm_node_test.zig, whose engine fetches the node archive with them.
+export_file(
+    name = "pinned_file.bzl",
+    src = "pinned_file.bzl",
+    visibility = ["//engine/test:"],
+)
+
 export_file(
     name = "platform.bzl",
     src = "platform.bzl",
@@ -37,6 +44,12 @@ export_file(
     name = "unpack.bzl",
     src = "unpack.bzl",
     visibility = ["//engine/anon/..."],
+)
+
+export_file(
+    name = "url_map.bzl",
+    src = "url_map.bzl",
+    visibility = ["//engine/test:"],
 )
 
 scrub_files()

@@ -21,6 +21,8 @@ engine_module(
         "//starlark/eval:starlark_eval",
         "//starlark/syntax:starlark_syntax",
     ],
+    # The fetch npm_node_test.zig's builds download the node with, its pins checked.
+    test_deps = ["//engine/fetch:fetch"],
     srcs = [
         "runner.zig",
         "selection.zig",
@@ -29,6 +31,7 @@ engine_module(
     ],
     test_srcs = [
         "kit_test.zig",
+        "npm_node_test.zig",
         "npm_rules_test.zig",
         "runner_events_test.zig",
         "runner_failures_test.zig",
@@ -39,7 +42,17 @@ engine_module(
         "test_record_test.zig",
     ],
     data = {
-        # The rules npm_rules_test.zig builds and tests in a repository in memory.
+        # The pinned download npm_node_test.zig's engine fetches the node archive with.
+        "core/pinned_file.bzl": "//rules/core:pinned_file.bzl",
+        "core/url_map.bzl": "//rules/core:url_map.bzl",
+        # The node archive and its pin, and the real node, its libraries and npm_run, which npm_node_test.zig builds and runs in the engine.
+        "node/archive": "//rules/node:node-v24.21.0-linux-x64.tar.gz",
+        "node/dist": "//rules/node:node",
+        "node/libs": "//rules/node:native_libs",
+        "node/npm_run": "//rules/npm:npm_run",
+        "node/pins.bzl": "//rules/node:pins.bzl",
+        # The rules npm_rules_test.zig and npm_node_test.zig build and test in a repository in memory.
         "npm/defs.bzl": "//rules/npm:defs.bzl",
+        "npm/node.bzl": "//rules/npm:node.bzl",
     },
 )

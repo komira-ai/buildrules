@@ -58,7 +58,7 @@ Platforms). The install-script choices below are checked first, so a member's sc
 Install scripts (section 5) run only when `install_scripts` says so. Each package the lockfile marks `hasInstallScript`, by its name,
 and the root (`"."`) and each workspace member (by its path) whose package.json has a `preinstall`, `install`, `postinstall` or `prepare`
 script, needs a choice: `"skip"` installs it as `npm ci --ignore-scripts` does; `"run"` (an installed package only) runs its
-`preinstall`, `install` and `postinstall` with the pinned node (`buildrules//rules/node:node`) as one `npm_scripts` action for each of
+`preinstall`, `install` and `postinstall` with the pinned node (`buildrules//rules/npm:node`) as one `npm_scripts` action for each of
 its paths, over the tree without any script run, with no network and only the package's directory writable; the tree is then laid out
 again with each such directory in place of the package's, and what is below it taken from that directory. Packages whose scripts run
 at two paths one below the other are refused. The BUCK file fails to load, every refusal one line of one message, when a
@@ -76,14 +76,14 @@ commands joined by `&&`, quotes, a backslash and leading `NAME=value` words. A s
 Both run the commands with `npm_run` (rules/npm/run.zig), one process that copies package.json and `srcs` into a scratch directory, links
 the `modules` tree beside package.json, and runs each command in order with the pinned node, in the directory of package.json, the first
 that fails ending the run. A command is `node` or a bin of the tree's `node_modules/.bin`, which is run by node. The environment is fixed:
-a scratch `HOME` and `TMPDIR`, `TZ=UTC`, and a `PATH` of node's directory and the tree's `node_modules/.bin`, with the command's own
-assignments; nothing is inherited. `npm_test` is a test (`ExternalRunnerTestInfo`): it passes when every command exits 0. `npm_build`
+a scratch `HOME` and `TMPDIR`, `TZ=UTC`, a `PATH` of node's directory and the tree's `node_modules/.bin`, and an `LD_LIBRARY_PATH` of the
+`lib` beside node's `bin`, with the command's own assignments; nothing is inherited. `npm_test` is a test (`ExternalRunnerTestInfo`): it passes when every command exits 0. `npm_build`
 is one action whose output is the directory `out`, relative to package.json, that its commands wrote; one that writes no `out` fails.
 
 These rules run in the engine only: `npm_lock`, `npm_script`, `ctx.actions.npm_unpack`, `ctx.actions.npm_tree` and `ctx.actions.npm_scripts`
-are the engine's own. The node of `npm_test` and `npm_build` is the engine's pinned node toolchain (section 10, step 0), which they take as
-the `RunInfo` of `buildrules//rules/npm:node`.
-No target of that name exists yet: until the toolchain gives it, neither rule builds in a repository.
+are the engine's own. The node of all three is the pinned node toolchain (section 10, step 0), `buildrules//rules/npm:node` (rules/npm/node.bzl):
+one directory holding `bin/node` and the `lib/` it loads. `npm_test` and `npm_build` take its `RunInfo`, `bin/node`; `npm_modules` hands
+the directory to each `npm_scripts` action.
 """
 
 def _npm_modules_impl(ctx):
@@ -107,9 +107,7 @@ def _npm_modules_impl(ctx):
     base = ctx.actions.npm_tree("base", packages, bins = ctx.attrs.bins, links = ctx.attrs.links)
 
     # node as the scripts run it: its bin/node, and beside it the libraries it links beyond the C library.
-    dist = ctx.attrs.node[DefaultInfo].default_outputs[0]
-    libs = ctx.attrs.node_libs[DefaultInfo].default_outputs[0]
-    node = ctx.actions.copied_dir("node", {"bin": dist.project("bin"), "lib": libs.project("lib")})
+    node = ctx.attrs.node[DefaultInfo].default_outputs[0]
     for path, name, version in ctx.attrs.runs:
         packages[path] = ctx.actions.npm_scripts("scripts/" + path, base, node, path = path, name = name, version = version)
 
@@ -132,10 +130,9 @@ _npm_modules = rule(
         "links": attrs.dict(attrs.string(), attrs.string(), default = {}),
         # Each path whose package's scripts run, with its name and version, in the lockfile's order.
         "runs": attrs.list(attrs.tuple(attrs.string(), attrs.string(), attrs.string()), default = []),
-        # The node the scripts run with, a directory holding bin/node, and a directory whose lib/ holds the libraries it links beyond
-        # the C library; set when `runs` is not empty.
+        # The node the scripts run with (`buildrules//rules/npm:node`): a directory holding bin/node and the lib/ of the libraries it
+        # links beyond the C library; set when `runs` is not empty.
         "node": attrs.option(attrs.exec_dep(), default = None),
-        "node_libs": attrs.option(attrs.exec_dep(), default = None),
     },
 )
 
@@ -217,8 +214,7 @@ def npm_modules(name, lockfile, install_scripts = {}, visibility = None):
         bins = bins,
         links = links,
         runs = runs,
-        node = "buildrules//rules/node:node" if runs else None,
-        node_libs = "buildrules//rules/node:native_libs" if runs else None,
+        node = "buildrules//rules/npm:node" if runs else None,
         visibility = visibility,
     )
 

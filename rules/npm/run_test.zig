@@ -90,6 +90,7 @@ const Fx = struct {
         var vars = std.ArrayList([]const u8).empty;
         for ([_][]const u8{
             std.mem.concat(a, u8, &.{ "HOME=", fx.at("scratch/home") }) catch @panic("oom"),
+            std.mem.concat(a, u8, &.{ "LD_LIBRARY_PATH=", std.fs.path.dirname(std.fs.path.dirname(fx.stub).?).?, "/lib" }) catch @panic("oom"),
             std.mem.concat(a, u8, &.{ "PATH=", std.fs.path.dirname(fx.stub).?, ":", work, cwd, "/node_modules/.bin" }) catch @panic("oom"),
             std.mem.concat(a, u8, &.{ "TMPDIR=", fx.at("scratch/tmp") }) catch @panic("oom"),
             "TZ=UTC",
@@ -203,8 +204,33 @@ fn inOrder(a: Allocator, io: *run.Io, check: bool) anyerror!void {
     try t.expect(fx.scratchEmpty());
 }
 
-test "npm_run: pre, main and post commands run in order in package.json's directory, a bin as node and its path, with HOME, TMPDIR, TZ and PATH fixed and each command's own assignments for it alone" {
+test "npm_run: pre, main and post commands run in order in package.json's directory, a bin as node and its path, with HOME, TMPDIR, TZ, PATH and LD_LIBRARY_PATH fixed and each command's own assignments for it alone" {
     try all(inOrder);
+}
+
+fn libraries(a: Allocator, io: *run.Io, check: bool) anyerror!void {
+    var fx = try Fx.init(true);
+    defer fx.deinit();
+    const log = fx.logEnv();
+    const r = try go(&fx, a, io, fx.spec(&.{
+        cmd("test", &.{log}, &.{ "node", "fixed" }),
+        cmd("test", &.{ log, "LD_LIBRARY_PATH=/own" }, &.{ "node", "own" }),
+    }));
+    if (!check) return;
+    try expectRan(r, 0, "");
+    const fa = fx.arena.allocator();
+    // The toolchain's layout: node at <dir>/bin/node, the libraries it loads at <dir>/lib.
+    const lib = try std.fs.path.join(fa, &.{ std.fs.path.dirname(std.fs.path.dirname(fx.stub).?).?, "lib" });
+    const fixed = try std.mem.concat(fa, u8, &.{ "LD_LIBRARY_PATH=", lib, " " });
+    const first = fx.line("fixed", "/web", &.{log});
+    try t.expect(std.mem.indexOf(u8, first, fixed) != null);
+    const own = try std.mem.replaceOwned(u8, fa, fx.line("own", "/web", &.{log}), fixed, "LD_LIBRARY_PATH=/own ");
+    try t.expectEqualStrings(try std.mem.concat(fa, u8, &.{ first, "\n", own, "\n" }), fx.log());
+    try t.expect(fx.scratchEmpty());
+}
+
+test "npm_run: node runs with LD_LIBRARY_PATH naming the lib directory beside node's bin directory, and a command's own LD_LIBRARY_PATH replaces it" {
+    try all(libraries);
 }
 
 fn copiesOut(a: Allocator, io: *run.Io, check: bool) anyerror!void {

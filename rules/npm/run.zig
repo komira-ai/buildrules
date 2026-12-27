@@ -15,8 +15,9 @@
 //! `work/<path>` (a file 0644, or 0755 when it has an execute bit; a directory with everything below it), links `node_modules` beside
 //! package.json to TREE's, and checks that each command's program is `node` or a bin of that `node_modules/.bin` before it starts any. A
 //! bin is run as `NODE <bin>`, never by its `#!` line: the sandbox has no `/usr/bin/env`. Each command runs in package.json's directory,
-//! its standard input empty, with HOME and TMPDIR empty directories of the scratch, TZ=UTC and a PATH of NODE's directory and the
-//! `node_modules/.bin`, then its own assignments; nothing is inherited. The first command that does not exit 0 ends the run with its
+//! its standard input empty, with HOME and TMPDIR empty directories of the scratch, TZ=UTC, a PATH of NODE's directory and the
+//! `node_modules/.bin`, and an LD_LIBRARY_PATH of the `lib` beside NODE's directory (the pinned node toolchain, rules/npm/node.bzl, is
+//! `bin/node` with the libraries it loads in `lib/`), then its own assignments; nothing is inherited. The first command that does not exit 0 ends the run with its
 //! status. With `--out`, the directory NAME beside package.json is copied to DIR once every command passed. The copy is removed on every
 //! path.
 //!
@@ -279,12 +280,14 @@ pub fn run(a: Allocator, spec: Spec, scratch: []const u8, io: *Io, w: *std.Io.Wr
     }
 
     const path = try std.mem.concat(a, u8, &.{ std.fs.path.dirname(spec.node) orelse "/", ":", bin });
+    const libs = try std.fs.path.resolve(a, &.{ spec.node, "..", "..", "lib" });
     for (spec.commands, argvs) |c, argv| {
         var env = std.process.EnvMap.init(a);
         try env.put("HOME", dirs[1]);
         try env.put("TMPDIR", dirs[2]);
         try env.put("TZ", "UTC");
         try env.put("PATH", path);
+        try env.put("LD_LIBRARY_PATH", libs);
         for (c.env) |e| {
             var it = std.mem.splitScalar(u8, e, '=');
             try env.put(it.first(), it.rest());

@@ -2,6 +2,7 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":node.bzl", "npm_node")
 
 # The npm rules of the build engine (docs/design/npm-from-package-lock.md): Buck2 does not load them; the tests of engine/job
 # (npm_modules_test.zig) and of engine/test (npm_rules_test.zig) evaluate them in the engine.
@@ -12,6 +13,22 @@ export_file(
         "//engine/job:",
         "//engine/test:",
     ],
+)
+
+# The node the npm rules run with (node.bzl): rules/node's pinned node and the libraries it loads, one directory holding bin/node and lib/.
+# npm_test and npm_build name it by this label (`_node`), and npm_modules' install scripts (`node`).
+npm_node(
+    name = "node",
+    dist = "//rules/node:node",
+    libs = "//rules/node:native_libs",
+    visibility = ["PUBLIC"],
+)
+
+# The rule, for engine/test/npm_node_test.zig, which builds it in the engine with the real node.
+export_file(
+    name = "node.bzl",
+    src = "node.bzl",
+    visibility = ["//engine/test:"],
 )
 
 # npm_run (run.zig): what the action of an npm_test or npm_build runs, the commands of a package.json script, already read by the engine,

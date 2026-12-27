@@ -12,12 +12,14 @@ to its members and the members' own nested entries included (section 4, Workspac
 `npm ci --ignore-scripts` makes. `npm_test` and `npm_build` (`rules/npm/defs.bzl`) read their script with `npm_script(path, script)`, a
 native of the build file in `engine/rule` over `engine/npm_lock`'s `script.plan`, which refuses at load time each shape of section 4,
 Running a script in the tree; each runs the commands as one command of `npm_run` (`rules/npm/run.zig`), a run action for `npm_build` and
-the command of its `ExternalRunnerTestInfo` for `npm_test`. node is named by `buildrules//rules/npm:node`, which the pinned node
-toolchain of step 0 provides; no target of that name exists yet, so neither rule builds in a repository until it does. Not built yet,
+the command of its `ExternalRunnerTestInfo` for `npm_test`. node is `buildrules//rules/npm:node`, the pinned node toolchain of step 0
+(`rules/npm/node.bzl`): rules/node's node 24.21.0, unpacked from the archive `rules/node/pins.bzl` pins by sha256 and size, beside the
+libraries it loads, one directory of `bin/node` and `lib/`; `npm_run` runs it with `LD_LIBRARY_PATH` naming that `lib`, and
+`npm_scripts` is handed the directory. It is built for linux x86_64 only, where rules/node unpacks it. Not built yet,
 and refused by name by `npm_modules`: the platform choice of the tree (an entry with
 `os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
 Install scripts (step 8, section 5) need a choice in `npm_modules`' `install_scripts`, checked when the BUCK file loads: `"skip"`,
-or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the pinned node, each read without a shell by
+or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the same pinned node, each read without a shell by
 `engine/npm_lock`'s `script.read` (section 4's reading, as `script.plan` reads step 7's), a node-gyp package refused by that action.
 The downloads, unpacks and tree are actions of the
 `npm_modules` target, so one tree and its downloads are shared by every build of that target, not yet by two targets: an action's
@@ -301,7 +303,8 @@ workspace root, makes one tree. A BUCK file of a member uses the root's `:module
 
 `npm_test` and `npm_build` copy their `srcs` into a scratch directory, place the tree beside package.json (a link to
 the tree's `node_modules`), and run the script with the pinned node. The environment is fixed: a scratch `HOME` and
-`TMPDIR`, `TZ=UTC`, and a `PATH` of node and the tree's `node_modules/.bin`. Nothing is inherited. A command is `node`
+`TMPDIR`, `TZ=UTC`, a `PATH` of node and the tree's `node_modules/.bin`, and an `LD_LIBRARY_PATH` of the toolchain's
+`lib`, beside node's `bin`. Nothing is inherited. A command is `node`
 or a bin of `node_modules/.bin`, which node runs: the sandbox has no `/usr/bin/env` for a bin's `#!` line.
 
 A script is read without a shell, because an action runs no shell: commands joined by `&&`, quotes, a backslash
@@ -458,7 +461,10 @@ tests in the module they belong to, run on the farm.
 
 **Step 0, built elsewhere.** These steps need the engine to evaluate Starlark, analyse a target, record and run
 actions in the sandbox, store action records and run tests; a pinned node toolchain; and the download action keyed
-by its pin. Until these exist, the steps below that run in the engine wait for them.
+by its pin. Until these exist, the steps below that run in the engine wait for them. The node toolchain is built:
+`buildrules//rules/npm:node` (section 1). `engine/test/npm_node_test.zig` builds it in the engine from the real node, and runs an
+`npm_test` and an `npm_build` with it; those commands run as processes of the test, since the engine's sandbox is not yet
+reached from a build. node links the C library of the machine, which that sandbox does not mount.
 
 1. **`engine/npm_lock`: read package-lock.json.** A new module, before `rule`. It parses lockfileVersion 2 and 3
    and returns the entries, or every refusal of section 3 with its message. It is pure: bytes in, values out.
