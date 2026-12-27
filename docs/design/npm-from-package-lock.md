@@ -13,9 +13,13 @@ to its members and the members' own nested entries included (section 4, Workspac
 native of the build file in `engine/rule` over `engine/npm_lock`'s `script.plan`, which refuses at load time each shape of section 4,
 Running a script in the tree; each runs the commands as one command of `npm_run` (`rules/npm/run.zig`), a run action for `npm_build` and
 the command of its `ExternalRunnerTestInfo` for `npm_test`. node is named by `buildrules//rules/npm:node`, which the pinned node
-toolchain of step 0 provides; no target of that name exists yet, so neither rule builds in a repository until it does. Not built yet,
-and refused by name by `npm_modules`: the platform choice of the tree (an entry with
-`os`, `cpu` or `libc`) and a workspace member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
+toolchain of step 0 provides; no target of that name exists yet, so neither rule builds in a repository until it does. `npm_modules`
+makes the platform choice of the tree when an entry has `os`, `cpu` or `libc`: `npm_platforms(path)`, a native of the build file in
+`engine/rule` over `engine/npm_lock`'s `choose`, gives each platform's entries at load time, and the target's analysis declares the
+downloads, unpacks and tree of the entries its target platform chooses, that platform named by the config settings of
+`buildrules//platforms` (each (OS, CPU) pair in either vocabulary); it fails with that platform's refusals, or, for a platform with none of
+the three pairs, with `npm_modules: the target platform <label> has no npm os, cpu and libc`. Not built yet, and refused by name by `npm_modules`: a workspace
+member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
 Install scripts (step 8, section 5) need a choice in `npm_modules`' `install_scripts`, checked when the BUCK file loads: `"skip"`,
 or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the pinned node, each read without a shell by
 `engine/npm_lock`'s `script.read` (section 4's reading, as `script.plan` reads step 7's), a node-gyp package refused by that action.

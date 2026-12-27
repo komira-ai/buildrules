@@ -39,9 +39,11 @@ engine_module(
         "stored_kit_test.zig",
         "write_graph_test.zig",
     ],
-    # The `buildrules` program runs the commands of command.zig; the checks of tools/guards evaluate their queries over json_graph.zig's graph.
+    # The `buildrules` program runs the commands of command.zig; the checks of tools/guards evaluate their queries over json_graph.zig's graph;
+    # the engine's C library answers affected.zig's walk.
     visibility = [
         "//cli:",
+        "//farmrunner:",
         "//tools/guards:",
     ],
 )

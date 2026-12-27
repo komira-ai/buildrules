@@ -1,5 +1,5 @@
-//! The version check and the header: both opens refuse a caller of another version before anything else is read, and farmrunner.h agrees with
-//! the library, number for number and function for function.
+//! The version check and the header: every open refuses a caller of another version before anything else is read, and farmrunner.h agrees
+//! with the library, number for number and function for function.
 const std = @import("std");
 const capi = @import("capi.zig");
 const run = @import("run.zig");
@@ -7,7 +7,7 @@ const t = std.testing;
 
 const header = @embedFile("farmrunner.h");
 
-test "farmrunner abi: a caller of another version is refused by both opens before anything else is read, and no handle is made" {
+test "farmrunner abi: a caller of another version is refused by every open before anything else is read, and no handle is made" {
     var api = capi.Api{ .gpa = t.allocator };
     defer api.deinit();
     const root: [32]u8 = @splat(0);
@@ -18,6 +18,11 @@ test "farmrunner abi: a caller of another version is refused by both opens befor
         try t.expectEqual(refused, api.runOpen(v, &h));
         try t.expectEqual(refused, api.treeOpen(v, null, 3, null, null));
         try t.expectEqual(refused, api.treeOpen(v, ".", 1, &root, &h));
+        // A graph open reads neither its store nor its digest first: neither is there.
+        const nowhere: capi.Api.Where = .{ .store = null, .store_len = 5, .space = null, .space_len = 4, .cell = null, .cell_len = 4 };
+        try t.expectEqual(refused, api.graphOpen(v, nowhere, .head, &h));
+        try t.expectEqual(refused, api.graphOpen(v, nowhere, .{ .trunk = 1 }, null));
+        try t.expectEqual(refused, api.graphOpenDigest(v, nowhere, null, &h));
         try t.expectEqualStrings("AbiVersion", std.mem.span(capi.lastError()));
         try t.expectEqual(@as(u64, 7), h);
     }
@@ -85,6 +90,11 @@ fn codeName(buf: []u8, c: capi.Code) []const u8 {
     return buf[0 .. prefix.len + tag.len];
 }
 
+/// The header name of a way rule files mark targets.
+fn ruleFilesName(buf: []u8, r: capi.RuleFiles) []const u8 {
+    return std.ascii.upperString(buf, std.fmt.bufPrint(buf[32..], "fr_rule_files_{s}", .{@tagName(r)}) catch unreachable);
+}
+
 /// The header's `FR_` constant that is no code and no option, and its value.
 const digest_len = "FR_DIGEST_LEN";
 
@@ -107,6 +117,11 @@ fn problems(gpa: std.mem.Allocator, text: []const u8, out: *std.ArrayList(u8)) !
         const name = optionName(&buf, x);
         if (define(text, name) != @intFromEnum(x)) try out.print(gpa, "{s} is not {d}\n", .{ name, @intFromEnum(x) });
     }
+    // ...and each way rule files mark targets its own...
+    for (std.enums.values(capi.RuleFiles)) |x| {
+        const name = ruleFilesName(&buf, x);
+        if (define(text, name) != @intFromEnum(x)) try out.print(gpa, "{s} is not {d}\n", .{ name, @intFromEnum(x) });
+    }
     // ...and every other FR_ #define is the length of a digest.
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |l| {
@@ -118,6 +133,8 @@ fn problems(gpa: std.mem.Allocator, text: []const u8, out: *std.ArrayList(u8)) !
             if (std.mem.eql(u8, codeName(&buf, c), name)) break true;
         } else for (std.enums.values(run.Option)) |x| {
             if (std.mem.eql(u8, optionName(&buf, x), name)) break true;
+        } else for (std.enums.values(capi.RuleFiles)) |x| {
+            if (std.mem.eql(u8, ruleFilesName(&buf, x), name)) break true;
         } else false;
         if (!known) try out.print(gpa, "{s} is no number of the library\n", .{name});
     }
@@ -160,6 +177,7 @@ test "farmrunner abi: the header check reports a moved version, a renumbered cod
         .{ "#define FARMRUNNER_ABI_VERSION 1\n", "#define FARMRUNNER_ABI_VERSION 2\n" },
         .{ "#define FR_E_BAD_FILE 41\n", "#define FR_E_BAD_FILE 47\n" },
         .{ "#define FR_OPT_TOKEN 4\n", "#define FR_OPT_TOKEN 5\n" },
+        .{ "#define FR_RULE_FILES_UNRECORDED 2\n", "#define FR_RULE_FILES_UNRECORDED 3\n" },
         .{ "#define FR_DIGEST_LEN 32\n", "#define FR_DIGEST_LEN 20\n" },
         .{ "#define FR_E_OTHER 99\n", "#define FR_E_OTHER 99\n#define FR_E_NEW 98\n" },
         .{ "int32_t fr_run_tree(", "int32_t fr_run_tree_v2(" },
@@ -176,6 +194,7 @@ test "farmrunner abi: the header check reports a moved version, a renumbered cod
         \\FARMRUNNER_ABI_VERSION is not 1
         \\FR_E_BAD_FILE is not 41
         \\FR_OPT_TOKEN is not 4
+        \\FR_RULE_FILES_UNRECORDED is not 2
         \\FR_E_NEW is no number of the library
         \\FR_DIGEST_LEN is not 32
         \\fr_run_tree is declared 0 times
@@ -184,4 +203,36 @@ test "farmrunner abi: the header check reports a moved version, a renumbered cod
         \\
     , out.items);
     try t.expectError(error.UnclosedComment, stripComments(t.allocator, "a /* b"));
+}
+
+const symbols = @import("symbols_kit.zig");
+
+test "symbols.txt lists every exported function of capi.zig, sorted, and nothing else" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(t.allocator);
+    try symbols.problems(t.allocator, symbols.listed_text, exported, &out);
+    try t.expectEqualStrings("", out.items);
+}
+
+test "the symbol list check reports a symbol not listed, one listed and not exported, and a line out of order or given twice" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(t.allocator);
+    const listed =
+        \\# a comment, and an empty line
+        \\
+        \\fr_b
+        \\fr_a
+        \\fr_c
+        \\fr_c
+        \\fr_gone
+        \\
+    ;
+    try symbols.problems(t.allocator, listed, &.{ "fr_c", "fr_new", "fr_a", "fr_b" }, &out);
+    try t.expectEqualStrings(
+        \\fr_a is not after fr_b: the list is sorted, each once
+        \\fr_c is not after fr_c: the list is sorted, each once
+        \\fr_new is exported and not listed
+        \\fr_gone is listed and not exported
+        \\
+    , out.items);
 }
