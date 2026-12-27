@@ -53,8 +53,11 @@ pub const Graph = struct {
             .message_arena = .init(gpa),
         };
         errdefer g.arena.deinit();
-        const a = g.arena.allocator();
-        const name = try a.dupe(u8, cell);
+        // The cell's name and the space's, in one allocation.
+        const names = try g.arena.allocator().alloc(u8, cell.len + space.len);
+        @memcpy(names[0..cell.len], cell);
+        @memcpy(names[cell.len..], space);
+        const name = names[0..cell.len];
         g.cells = .{.{ .name = name, .path = "" }};
         g.aliases = .{.{ .name = name, .cell = name }};
         g.resolver = .{ .root = name, .cells = &g.cells, .aliases = &g.aliases, .ignore = .{} };
@@ -62,7 +65,7 @@ pub const Graph = struct {
         var scratch = std.heap.ArenaAllocator.init(gpa);
         defer scratch.deinit();
         var why: []const u8 = "";
-        g.stored = try query.Stored.open(gpa, scratch.allocator(), g.objects.store(), try a.dupe(u8, space), at, &g.resolver, &why);
+        g.stored = try query.Stored.open(gpa, scratch.allocator(), g.objects.store(), names[cell.len..], at, &g.resolver, &why);
         return g;
     }
 
@@ -97,7 +100,7 @@ pub const Graph = struct {
             error.OutOfMemory => return e,
             error.QueryFailed => return g.refuse(if (failure.class == .missing) error.UnknownTarget else error.GraphRefused, "\n", failure.chain),
         };
-        return Plan.of(g.gpa, s, answer);
+        return Plan.of(g.gpa, answer);
     }
 
     /// Fails with `e`, `message` the `parts` joined by `sep`.
@@ -117,41 +120,76 @@ pub const Target = struct {
     tests: []const []const u8,
 };
 
-/// One answer of `affected`, held in memory of its own.
+/// One answer of `affected`, held in memory of its own: the waves, their targets, the targets' tests and the texts, one allocation each.
 pub const Plan = struct {
     gpa: Allocator,
-    arena: std.heap.ArenaAllocator,
     trunk: u64,
     rule_files: RuleFiles,
     waves: []const []const Target,
     notes: []const []const u8,
+    targets: []Target,
+    tests: [][]const u8,
+    texts: []u8,
 
-    /// A copy of `answer`, whose texts `s` holds.
-    fn of(gpa: Allocator, s: Allocator, answer: affected.Answer) Allocator.Error!*Plan {
+    /// A copy of `answer`. A stored graph holds no configurations, so the text of each of its targets is its label's.
+    pub fn of(gpa: Allocator, answer: affected.Answer) Allocator.Error!*Plan {
+        var targets: usize = 0;
+        var tests: usize = 0;
+        var bytes: usize = 0;
+        for (answer.waves) |wave| {
+            for (wave) |x| {
+                targets += 1;
+                tests += x.tests.len;
+                bytes += labelLen(x.label) + x.kind.len;
+                for (x.tests) |l| bytes += labelLen(l);
+            }
+        }
+        for (answer.notes) |n| bytes += n.len;
         const p = try gpa.create(Plan);
         errdefer gpa.destroy(p);
-        p.* = .{ .gpa = gpa, .arena = .init(gpa), .trunk = answer.trunk, .rule_files = answer.rule_files, .waves = &.{}, .notes = &.{} };
-        errdefer p.arena.deinit();
-        const a = p.arena.allocator();
-        const waves = try a.alloc([]const Target, answer.waves.len);
+        const waves = try gpa.alloc([]const Target, answer.waves.len);
+        errdefer gpa.free(waves);
+        const notes = try gpa.alloc([]const u8, answer.notes.len);
+        errdefer gpa.free(notes);
+        p.* = .{
+            .gpa = gpa,
+            .trunk = answer.trunk,
+            .rule_files = answer.rule_files,
+            .waves = waves,
+            .notes = notes,
+            .targets = try gpa.alloc(Target, targets),
+            .tests = &.{},
+            .texts = &.{},
+        };
+        errdefer gpa.free(p.targets);
+        p.tests = try gpa.alloc([]const u8, tests);
+        errdefer gpa.free(p.tests);
+        p.texts = try gpa.alloc(u8, bytes);
+        var w: Writer = .{ .buf = p.texts };
+        var ti: usize = 0;
+        var li: usize = 0;
         for (answer.waves, waves) |wave, *out| {
-            const targets = try a.alloc(Target, wave.len);
-            for (wave, targets) |x, *o| {
-                const tests = try a.alloc([]const u8, x.tests.len);
-                for (x.tests, tests) |l, *to| to.* = try a.dupe(u8, try l.text(s));
-                o.* = .{ .label = try a.dupe(u8, try x.label.text(s)), .kind = try a.dupe(u8, x.kind), .tests = tests };
+            out.* = p.targets[ti..][0..wave.len];
+            for (wave) |x| {
+                const first = li;
+                for (x.tests) |l| {
+                    p.tests[li] = w.label(l);
+                    li += 1;
+                }
+                p.targets[ti] = .{ .label = w.label(x.label), .kind = w.put(x.kind), .tests = p.tests[first..li] };
+                ti += 1;
             }
-            out.* = targets;
         }
-        const notes = try a.alloc([]const u8, answer.notes.len);
-        for (answer.notes, notes) |n, *o| o.* = try a.dupe(u8, n);
-        p.waves = waves;
-        p.notes = notes;
+        for (answer.notes, notes) |n, *o| o.* = w.put(n);
         return p;
     }
 
     pub fn close(p: *Plan) void {
-        p.arena.deinit();
+        p.gpa.free(p.texts);
+        p.gpa.free(p.tests);
+        p.gpa.free(p.targets);
+        p.gpa.free(p.notes);
+        p.gpa.free(p.waves);
         p.gpa.destroy(p);
     }
 
@@ -172,5 +210,38 @@ pub const Plan = struct {
     pub fn noteAt(p: *const Plan, index: usize) error{IndexOutOfRange}![]const u8 {
         if (index >= p.notes.len) return error.IndexOutOfRange;
         return p.notes[index];
+    }
+};
+
+/// The length of the text of `id`, a target of a stored graph: `cell//package:name` and one `[s]` per sub-target name.
+fn labelLen(id: query.Id) usize {
+    std.debug.assert(id.cfg == null);
+    const l = id.label;
+    var n = l.cell.len + "//".len + l.package.len + ":".len + l.name.len;
+    for (l.sub) |x| n += x.len + "[]".len;
+    return n;
+}
+
+/// Texts written one after another into a buffer of the length they need (`labelLen`, and the length of each other text).
+const Writer = struct {
+    buf: []u8,
+    at: usize = 0,
+
+    fn put(w: *Writer, text: []const u8) []const u8 {
+        const out = w.buf[w.at..][0..text.len];
+        @memcpy(out, text);
+        w.at += text.len;
+        return out;
+    }
+
+    /// The text of `id`, as `labels.Label.text` writes it.
+    fn label(w: *Writer, id: query.Id) []const u8 {
+        const start = w.at;
+        const l = id.label;
+        for ([_][]const u8{ l.cell, "//", l.package, ":", l.name }) |part| _ = w.put(part);
+        for (l.sub) |x| {
+            for ([_][]const u8{ "[", x, "]" }) |part| _ = w.put(part);
+        }
+        return w.buf[start..w.at];
     }
 };

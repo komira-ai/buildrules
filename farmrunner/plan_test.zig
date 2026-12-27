@@ -4,7 +4,9 @@
 const std = @import("std");
 const capi = @import("capi.zig");
 const kit = @import("plan_kit.zig");
-const Edit = @import("query").affected.Edit;
+const plans = @import("plan.zig");
+const query = @import("query");
+const Edit = query.affected.Edit;
 const t = std.testing;
 
 fn expect(code: capi.Code, got: i32) !void {
@@ -477,4 +479,29 @@ test "graph_tables_and_handles_refused: a table at a version the reader does not
     try t.expectEqual(@as(usize, 1), f.api.handles.live);
     f.api.handles.limit = 2;
     try t.expectEqualStrings("trunk 1\nrule files: loads\n0 root//tool:gen genrule\n", try f.c(.{ .edits = &.{.{ .path = "tool/gen.sh" }} }));
+}
+
+/// A plan of one wave of `app` (rule type `kind`, testing `test_name` of `app`), and one note.
+fn sample(gpa: std.mem.Allocator, test_name: []const u8, sub: []const []const u8) std.mem.Allocator.Error!*plans.Plan {
+    const tests = [_]query.Id{.{ .label = .{ .cell = "root", .package = "app", .name = test_name, .sub = sub } }};
+    const wave = [_]query.affected.Target{.{ .label = .{ .label = .{ .cell = "root", .package = "app", .name = "bin" } }, .kind = "kind", .tests = &tests }};
+    return plans.Plan.of(gpa, .{ .trunk = 3, .rule_files = .loads, .waves = &.{&wave}, .notes = &.{"a note"} });
+}
+
+test "plan_copies_labels_with_sub_targets: a plan writes each label as its text, sub-target names in brackets, and fails each allocation cleanly" {
+    const p = try sample(t.allocator, "bin_test", &.{ "a", "bc" });
+    defer p.close();
+    try t.expectEqual(@as(u64, 3), p.trunk);
+    const x = try p.targetAt(0, 0);
+    try t.expectEqualStrings("root//app:bin", x.label);
+    try t.expectEqualStrings("kind", x.kind);
+    try t.expectEqual(@as(usize, 1), x.tests.len);
+    try t.expectEqualStrings("root//app:bin_test[a][bc]", x.tests[0]);
+    try t.expectEqualStrings("a note", try p.noteAt(0));
+    try t.expectEqual(p.texts.len, x.label.len + x.kind.len + x.tests[0].len + "a note".len);
+    try t.checkAllAllocationFailures(t.allocator, struct {
+        fn whole(gpa: std.mem.Allocator) !void {
+            (try sample(gpa, "t", &.{"s"})).close();
+        }
+    }.whole, .{});
 }
