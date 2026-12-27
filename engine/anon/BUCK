@@ -46,6 +46,11 @@ engine_module(
         "step_request_test.zig",
         "stored_test.zig",
     ],
+    shards = {
+        "attr_test.zig": 4,
+        "registry_test.zig": 3,
+        "step_request_test.zig": 2,
+    },
     # The rules the tests of cargo_unit and of the derived form (the cargo_*_test.zig above) load. No label here may be of a cell that only this
     # repository's .buckconfig declares: the command line is built with this module, and a repository that has buildrules as an external cell
     # builds it (tests/external_cell).

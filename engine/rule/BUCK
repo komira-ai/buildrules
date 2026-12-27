@@ -43,5 +43,11 @@ engine_module(
         "transition_test.zig",
         "visibility_test.zig",
     ],
+    shards = {
+        "natives_test.zig": 2,
+        "package_file_test.zig": 3,
+        "plugins_test.zig": 3,
+        "spec_test.zig": 2,
+    },
     visibility = ["//cli:"],
 )

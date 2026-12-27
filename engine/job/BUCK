@@ -59,6 +59,10 @@ engine_module(
         "target_job_sweep_test.zig",
         "target_job_test.zig",
     ],
+    shards = {
+        "target_job_events_test.zig": 3,
+        "target_job_sweep_test.zig": 9,
+    },
     # What the tests of anon_results.zig and npm_modules_test.zig evaluate, configure and analyse their targets with (anon_kit_test.zig),
     # besides the modules above.
     test_deps = [

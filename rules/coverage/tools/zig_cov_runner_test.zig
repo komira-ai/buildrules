@@ -1,4 +1,4 @@
-//! The pure part of zig_cov_runner.zig: where a block's counter increment ends, in machine code a zig 0.15 Debug build with `-ffuzz` wrote
+//! The pure parts of zig_cov_runner.zig: the shares `--shard` makes of a list of cases, and where a block's counter increment ends, in machine code a zig 0.15 Debug build with `-ffuzz` wrote
 //! (x86_64; the bytes are copied from such a build, with the addresses they had there).
 
 const std = @import("std");
@@ -77,4 +77,31 @@ test "the window: to the end of the executable segment that holds the address, a
     try std.testing.expectEqual(@as(usize, 0), runner.windowAt(&segments, 0x5000));
     try std.testing.expectEqual(@as(usize, 0), runner.windowAt(&segments, 0));
     try std.testing.expectEqual(@as(usize, 0), runner.windowAt(&.{}, 0x1000));
+}
+
+test "--shard: the shares of a list hold every case once, whatever the number of shares and of cases" {
+    for (1..9) |n| {
+        for (0..20) |index| {
+            var held: usize = 0;
+            for (1..n + 1) |k| held += @intFromBool((runner.Shard{ .k = k, .n = n }).holds(index));
+            try std.testing.expectEqual(@as(usize, 1), held);
+        }
+    }
+}
+
+test "--shard: a share holds every n-th case from its own, and is empty when its number is past the last case" {
+    const second: runner.Shard = .{ .k = 2, .n = 3 };
+    for (0..7, [_]bool{ false, true, false, false, true, false, false }) |index, want| try std.testing.expectEqual(want, second.holds(index));
+    // Three cases in four shares: the fourth has none, the third one.
+    for (0..3) |index| try std.testing.expect(!(runner.Shard{ .k = 4, .n = 4 }).holds(index));
+    try std.testing.expect((runner.Shard{ .k = 3, .n = 4 }).holds(2));
+}
+
+test "--shard: k/n is read, and a text that is not one, a share of 0 and a share past the number of shares are not" {
+    try std.testing.expectEqual(@as(?runner.Shard, .{ .k = 2, .n = 7 }), runner.parseShard("2/7"));
+    try std.testing.expectEqual(@as(?runner.Shard, .{ .k = 1, .n = 1 }), runner.parseShard("1/1"));
+    try std.testing.expectEqual(@as(?runner.Shard, .{ .k = 7, .n = 7 }), runner.parseShard("7/7"));
+    for ([_][]const u8{ "", "2", "/", "2/", "/7", "0/7", "8/7", "0/0", "-1/7", "2/7/9", "a/b" }) |text| {
+        try std.testing.expectEqual(@as(?runner.Shard, null), runner.parseShard(text));
+    }
 }

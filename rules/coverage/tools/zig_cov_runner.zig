@@ -13,6 +13,10 @@
 //! are blocks of the control-flow graph (the entry of every function, both arms of every branch, the join points), the nearest
 //! thing to branch coverage the compiler gives; zig_cover.zig turns the rows into the package's report.
 //!
+//! `--shard=<k>/<n>` runs the k-th of n shares of the cases alone: the cases at k, k + n, k + 2n ... of the build's list, so each case is in
+//! exactly one share. A share that holds no case fails the run. `zig_test` runs a file of its `shards` so (rules/zig/zig.bzl), in a build
+//! without the instrumentation, where the runner is zig's own and this flag.
+//!
 //! The position of a block is that of the instruction after its counter's increment (`afterCounter`), not that of the block's address. The compiler
 //! puts the increment at the start of the block, before the block's first statement, and the increment (with any register it reloads first) carries
 //! the source position of the code compiled just before it: for the error arm of `try f()` on one line, the `return g()` of the next line, which
@@ -84,18 +88,52 @@ export fn __sanitizer_cov_pcs_init(start: usize, end: usize) void {
     _ = .{ start, end };
 }
 
+/// The k-th of n shares of the cases (`--shard=<k>/<n>`, k from 1).
+pub const Shard = struct {
+    k: usize,
+    n: usize,
+
+    /// Whether the case at `index` of the build's list is in this share.
+    pub fn holds(s: Shard, index: usize) bool {
+        @disableInstrumentation();
+        return index % s.n == s.k - 1;
+    }
+};
+
+/// `<k>/<n>`, two decimal numbers with 1 <= k <= n; null for any other text.
+pub fn parseShard(text: []const u8) ?Shard {
+    @disableInstrumentation();
+    const slash = std.mem.indexOfScalar(u8, text, '/') orelse return null;
+    const k = std.fmt.parseUnsigned(usize, text[0..slash], 10) catch return null;
+    const n = std.fmt.parseUnsigned(usize, text[slash + 1 ..], 10) catch return null;
+    if (k == 0 or k > n) return null;
+    return .{ .k = k, .n = n };
+}
+
 pub fn main() void {
     @disableInstrumentation();
     var out_path: ?[]const u8 = null;
+    var shard: Shard = .{ .k = 1, .n = 1 };
     var args = std.process.args();
     _ = args.skip();
     while (args.next()) |a| {
         if (std.mem.startsWith(u8, a, "--cov-out=")) {
             out_path = a["--cov-out=".len..];
+        } else if (std.mem.startsWith(u8, a, "--shard=")) {
+            shard = parseShard(a["--shard=".len..]) orelse {
+                std.debug.print("zig_cov_runner: {s} is not --shard=<k>/<n> with 1 <= k <= n\n", .{a});
+                std.process.exit(2);
+            };
         } else {
             std.debug.print("zig_cov_runner: unknown argument {s}\n", .{a});
             std.process.exit(2);
         }
+    }
+
+    // A share with no case would pass having run nothing.
+    if (shard.k > builtin.test_functions.len and shard.n > 1) {
+        std.debug.print("zig_cov_runner: shard {d}/{d} holds no case: the file has {d}\n", .{ shard.k, shard.n, builtin.test_functions.len });
+        std.process.exit(2);
     }
 
     var passed: usize = 0;
@@ -103,6 +141,7 @@ pub fn main() void {
     var failed: usize = 0;
     var leaks: usize = 0;
     for (builtin.test_functions, 0..) |test_fn, i| {
+        if (!shard.holds(i)) continue;
         testing.allocator_instance = .{};
         testing.log_level = .warn;
         std.debug.print("{d}/{d} {s}...", .{ i + 1, builtin.test_functions.len, test_fn.name });
@@ -140,6 +179,8 @@ pub fn main() void {
 
 fn writeBlocks(path: []const u8) !void {
     @disableInstrumentation();
+    // Without the instrumentation there are no counters, and zig's own linker takes no reference to a section that is not there, weak or not.
+    if (!builtin.fuzz) return error.NotBuiltWithFuzz;
     const cs = @extern([*]u8, .{ .name = "__start___sancov_cntrs", .linkage = .weak }) orelse return error.NotBuiltWithFuzz;
     const ce = @extern([*]u8, .{ .name = "__stop___sancov_cntrs", .linkage = .weak }) orelse return error.NotBuiltWithFuzz;
     const ps = @extern([*]usize, .{ .name = "__start___sancov_pcs1", .linkage = .weak }) orelse return error.NotBuiltWithFuzz;
@@ -259,6 +300,7 @@ pub fn log(
 /// behind `@hasDecl` (zig's own runner has no such function), so its counters are set to one as between tests (starlark/eval/testkit.zig).
 pub fn saturateCounters() void {
     @disableInstrumentation();
+    if (!builtin.fuzz) return;
     const cs = @extern([*]u8, .{ .name = "__start___sancov_cntrs", .linkage = .weak }) orelse return;
     const ce = @extern([*]u8, .{ .name = "__stop___sancov_cntrs", .linkage = .weak }) orelse return;
     for (cs[0 .. ce - cs]) |*b| {

@@ -588,12 +588,3 @@ pub fn saturateCounters() void {
         if (b.* != 0) b.* = 1;
     }
 }
-
-test "kit: every target of the repository is built, and a suite's member is its configured label" {
-    var ar = std.heap.ArenaAllocator.init(t.allocator);
-    defer ar.deinit();
-    const k = try Kit.init(ar.allocator(), &files, null);
-    try t.expectEqual(@as(usize, 10), k.nodes.items.len);
-    try t.expectEqualStrings(k.label("//t:t1"), k.node("//t:all").deps[0]);
-    try t.expectEqual(@as(usize, 0), k.builds.runs);
-}

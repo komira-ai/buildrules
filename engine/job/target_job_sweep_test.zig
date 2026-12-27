@@ -387,8 +387,44 @@ const store_cases = [_]Case{
     .{ .name = "the key of a target with dependencies", .target = "//p:app", .prep = buildDeps, .mode = .final_key, .want = .key },
 };
 
-test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (defect: an allocation failure swallowed or answered as another refusal)" {
-    for (allocation_cases) |c| try sweepAllocations(c);
+/// How many cases share `allocation_cases`, each a share of its own, so that they run at once (engine/job/BUCK, `shards`).
+const allocation_shares = 8;
+
+/// Sweeps every `allocation_shares`-th scenario of `allocation_cases` from the `k`-th on.
+fn sweepShare(k: usize) !void {
+    for (allocation_cases, 0..) |c, i| if (i % allocation_shares == k - 1) try sweepAllocations(c);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 1 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(1);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 2 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(2);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 3 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(3);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 4 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(4);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 5 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(5);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 6 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(6);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 7 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(7);
+}
+
+test "target job failures: with each allocation refused in turn, a run gives error.OutOfMemory or the refusal of the interpreter that names it, never a partial answer (scenarios 8 of 8) (defect: an allocation failure swallowed or answered as another refusal)" {
+    try sweepShare(8);
 }
 
 test "target job failures: with each call of the store failing in turn, a run gives the store's error unchanged until the first that meets no failure, which gives the scenario's outcome (defect: a store error turned into a miss or a refusal)" {

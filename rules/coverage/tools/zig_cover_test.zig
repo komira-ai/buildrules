@@ -95,6 +95,25 @@ test "zigArgv: LLVM's code generator, block counters, the coverage runner, and n
     for (want, v) |w, g| try t.expectEqualStrings(w, g);
 }
 
+test "--test-filter: each is given to zig, in both builds, in the order given; an empty one is refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: []const u8 = "";
+    var r = try parseWith(a, &.{ "--test-filter", "a_test.", "--test-filter", "b_test." }, &d);
+    const want = [_][]const u8{ "/z/zig", "test", "-fllvm", "-ffuzz", "--test-runner", "r.zig", "--test-no-exec", "-target", "x86_64-linux-musl", "--test-filter", "a_test.", "--test-filter", "b_test.", "-femit-bin=/w/test", "pkg/a_test.zig" };
+    const v = try Z.zigArgv(a, r, "/w/test");
+    try t.expectEqual(want.len, v.len);
+    for (want, v) |w, g| try t.expectEqualStrings(w, g);
+    r.blocks = false;
+    const plain = [_][]const u8{ "/z/zig", "test", "--test-no-exec", "-target", "x86_64-linux-musl", "--test-filter", "a_test.", "--test-filter", "b_test.", "-femit-bin=/w/test", "pkg/a_test.zig" };
+    const p = try Z.zigArgv(a, r, "/w/test");
+    try t.expectEqual(plain.len, p.len);
+    for (plain, p) |w, g| try t.expectEqualStrings(w, g);
+    try t.expectError(error.Usage, parseWith(a, &.{ "--test-filter", "" }, &d));
+    try t.expectEqualStrings("--test-filter must not be empty", d);
+}
+
 test "includeDirs: the directories of the files, once each, in order; a file with no directory is itself" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

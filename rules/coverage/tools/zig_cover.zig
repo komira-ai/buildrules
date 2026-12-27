@@ -3,11 +3,13 @@
 //!
 //!   zig_cover --zig <dir> --runner <zig_cov_runner.zig> --target <triple> --root <zig root: a file or @argfile>
 //!             --kcov <dir> --normalize <exe> --out-lines <cobertura.xml> --out-blocks <file>
-//!             --must-contain <repository path> --include <repository path>... [--no-blocks]
+//!             --must-contain <repository path> --include <repository path>... [--no-blocks] [--test-filter <text>]...
 //!
 //! `--no-blocks` is for a test built by zig 0.12, which has no `-ffuzz` (and not `-fllvm`, which is its only code generator for x86_64):
 //! the executable is built plainly, run under kcov with zig's own test runner, and only the line report is written (`--runner` and `--out-blocks`
 //! are then not taken).
+//!
+//! `--test-filter` is zig's: only the tests whose name holds one of the texts are built and run (a file of a `zig_test`'s `split`).
 //!
 //! Lines are kcov's: the executable is built `-fllvm` (the self-hosted backend writes line tables kcov finds no lines in) and run under
 //! kcov, whose Cobertura report cov_normalize maps to repository paths. Blocks are the compiler's: `-ffuzz` has LLVM count the runs of
@@ -46,6 +48,7 @@ pub const Args = struct {
     out_blocks: []const u8 = "",
     must_contain: []const u8 = "",
     includes: []const []const u8 = &.{},
+    filters: []const []const u8 = &.{},
     /// Build with block counters and write the block report; false for `--no-blocks`.
     blocks: bool = true,
 };
@@ -55,6 +58,7 @@ pub const UsageError = error{Usage};
 pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) (UsageError || std.mem.Allocator.Error)!Args {
     var r = Args{};
     var includes = std.ArrayList([]const u8).empty;
+    var filters = std.ArrayList([]const u8).empty;
     var i: usize = 0;
     while (i < argv.len) {
         const flag = argv[i];
@@ -87,6 +91,13 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
             r.out_blocks = v;
         } else if (std.mem.eql(u8, flag, "--must-contain")) {
             r.must_contain = v;
+        } else if (std.mem.eql(u8, flag, "--test-filter")) {
+            // The empty text is in every name: it would keep every test, which is what no filter does.
+            if (v.len == 0) {
+                diag.* = "--test-filter must not be empty";
+                return error.Usage;
+            }
+            try filters.append(a, v);
         } else if (std.mem.eql(u8, flag, "--include")) {
             // A repository path: kcov's option splits on a comma and a colon, and a path with `..` or a leading slash names no file of the tree.
             if (v.len == 0 or v[0] == '/' or std.mem.indexOfAny(u8, v, ",: ") != null or std.mem.indexOf(u8, v, "..") != null) {
@@ -125,6 +136,7 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
         return error.Usage;
     }
     r.includes = try includes.toOwnedSlice(a);
+    r.filters = try filters.toOwnedSlice(a);
     return r;
 }
 
@@ -133,8 +145,13 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
 pub fn zigArgv(a: std.mem.Allocator, r: Args, bin: []const u8) ![]const []const u8 {
     const zig = try std.fs.path.join(a, &.{ r.zig, "zig" });
     const emit = try std.fmt.allocPrint(a, "-femit-bin={s}", .{bin});
-    if (!r.blocks) return a.dupe([]const u8, &.{ zig, "test", "--test-no-exec", "-target", r.target, emit, r.root });
-    return a.dupe([]const u8, &.{ zig, "test", "-fllvm", "-ffuzz", "--test-runner", r.runner, "--test-no-exec", "-target", r.target, emit, r.root });
+    var argv = std.ArrayList([]const u8).empty;
+    try argv.appendSlice(a, &.{ zig, "test" });
+    if (r.blocks) try argv.appendSlice(a, &.{ "-fllvm", "-ffuzz", "--test-runner", r.runner });
+    try argv.appendSlice(a, &.{ "--test-no-exec", "-target", r.target });
+    for (r.filters) |f| try argv.appendSlice(a, &.{ "--test-filter", f });
+    try argv.appendSlice(a, &.{ emit, r.root });
+    return argv.toOwnedSlice(a);
 }
 
 /// What kcov is told to measure: the directories of the included files, once each (a file with no directory stays itself). kcov refuses an

@@ -323,6 +323,11 @@ pub const FaultTree = struct {
 /// hits a refused allocation must fail with `error.OutOfMemory` (or `error.WriteFailed`) or pass. `f` is told whether an allocation was
 /// refused in its run.
 pub fn sweepRuns(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) anyerror!void) !void {
+    return sweepShare(ctx, f, 1, 1);
+}
+
+/// `sweepRuns` over the `k`-th of `n` shares of those allocations, every `n`-th from the `k`-th on: `n` cases, one per share, refuse them all.
+pub fn sweepShare(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) anyerror!void, k: usize, n: usize) !void {
     var plan = std.heap.ArenaAllocator.init(t.allocator);
     defer plan.deinit();
     var stacks: std.ArrayList(u64) = .empty;
@@ -337,6 +342,7 @@ pub fn sweepRuns(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) an
     var seen: std.AutoHashMapUnmanaged(u64, void) = .empty;
     for (stacks.items, 0..) |stack, i| {
         if ((try seen.getOrPut(plan.allocator(), stack)).found_existing) continue;
+        if ((seen.count() - 1) % n != k - 1) continue;
         betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();

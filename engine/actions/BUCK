@@ -32,6 +32,13 @@ engine_module(
         "run_test.zig",
         "write_test.zig",
     ],
+    shards = {
+        "download_test.zig": 4,
+        "json_test.zig": 2,
+        "npm_test.zig": 5,
+        "run_test.zig": 5,
+        "write_test.zig": 3,
+    },
     # The table of run's arguments; docs_test.zig holds it to run.zig's parameters.
     data = {
         "run-arguments.md": "docs/run-arguments.md",

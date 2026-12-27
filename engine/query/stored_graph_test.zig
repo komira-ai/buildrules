@@ -1,4 +1,4 @@
-//! The stored graph (stored_graph.zig): the graph of fixture_test.zig written as the build graph tables to a store in memory
+//! The stored graph (stored_graph.zig): the graph of fixture_kit_test.zig written as the build graph tables to a store in memory
 //! (stored_kit_test.zig) and read back through `Stored`.
 //!
 //! - stored_equals_memory: each query of `queries` answers, in every output format, what it answers over `Memory` on the same packages.
@@ -23,7 +23,7 @@
 const std = @import("std");
 const labels = @import("labels");
 const bg = @import("buck2_graph");
-const fx = @import("fixture_test.zig");
+const fx = @import("fixture_kit_test.zig");
 const K = @import("stored_kit_test.zig");
 const query = @import("query.zig");
 const graph = query.graph;
@@ -90,7 +90,7 @@ const formats = [_]query.output.Options{
     .{ .format = .dot },
 };
 
-/// The answer of `q` over `view` written in `out`, or the failure's text (fixture_test.zig `failureText`).
+/// The answer of `q` over `view` written in `out`, or the failure's text (fixture_kit_test.zig `failureText`).
 fn answerOver(a: Allocator, view: query.GraphView, q: []const u8, out: query.output.Options) Allocator.Error![]const u8 {
     var f: query.Failure = .{};
     const options: query.Options = .{ .view = view, .resolver = &fx.resolver, .project_root = "/repo" };

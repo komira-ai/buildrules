@@ -30,6 +30,7 @@ engine_module(
     test_srcs = [
         "kit_test.zig",
         "npm_rules_test.zig",
+        "repository_test.zig",
         "runner_events_test.zig",
         "runner_failures_test.zig",
         "runner_sweep_test.zig",
