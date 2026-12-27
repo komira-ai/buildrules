@@ -9,7 +9,8 @@
 //! the request's inputs below a fresh directory, runs `argv` there with the request's environment and a fresh HOME and TMPDIR (as
 //! engine/sandbox gives them), and reads each output back.
 //!
-//! The last two tests hold the pin of the node archive (rules/node/pins.bzl) as the engine fetches it with rules/core's `pinned_file`:
+//! The last two tests hold the pin of the node archive (rules/node/pins.bzl) as the engine fetches it with one `download_file`, the action
+//! of rules/core's `pinned_file`:
 //! the archive's bytes are its pin's, and a pin whose sha256 is not theirs is refused, with nothing stored.
 
 const std = @import("std");
@@ -24,8 +25,7 @@ const kit = @import("kit_test.zig");
 const tst = @import("test_record.zig");
 const t = std.testing;
 
-/// RULES.toml: the kit's platforms, with the cell `buildrules`, and the key `url_map` rules/core's `pinned_file` reads (url_map.bzl), with
-/// no mirror.
+/// RULES.toml: the kit's platforms, with the cell `buildrules`.
 const rules_src =
     \\execution_platforms = ["exec"]
     \\globals = "prelude/prelude.bzl"
@@ -37,11 +37,6 @@ const rules_src =
     \\[platforms]
     \\exec = "root//cfg:exec"
     \\linux = "root//cfg:linux"
-    \\
-    \\[config.url_map]
-    \\type = "string"
-    \\default = ""
-    \\doc = "The mirrors of the pinned downloads: none."
     \\
 ;
 
@@ -346,13 +341,12 @@ fn ranTest(a: Allocator, r: Repo, target: []const u8) !struct { record: tst.Reco
 
 // ---- The tests -------------------------------------------------------------------------------------------------------------------------
 
-test "npm_node: the engine builds buildrules//rules/npm:node as one directory holding the pinned bin/node, executable, and the lib/ it loads" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const r = try repo(a, try scratch(a, &tmp));
+// Each check below is one behaviour of the pinned node in a built repository. The test after them builds the repository once and runs
+// them all: building it fetches, hashes and stores the real node, and once is enough to show each behaviour.
+
+/// npm_node: buildrules//rules/npm:node is one directory holding the pinned bin/node, executable, and the lib/ it loads; every download
+/// went through the fetch, which checked its pin, and nothing ran: the directory is a copy.
+fn expectLayout(a: Allocator, r: Repo) !void {
     const node = r.k.node("buildrules//rules/npm:node");
     try t.expectEqual(1, node.outputs[0].len);
     const out = node.outputs[0][0];
@@ -368,34 +362,23 @@ test "npm_node: the engine builds buildrules//rules/npm:node as one directory ho
     const lib_key = tstr.keyOf(top.child("lib").?.dir.digest);
     const lib = try tstr.parse(a, try r.k.m.store().get(a, &lib_key));
     try t.expect(lib.child("libstdc++.so.6") != null);
-    // Every download went through the fetch, which checked its pin; nothing ran in a sandbox: the directory is a copy.
     try t.expectEqual(0, r.host.runs);
     try t.expect(r.files.gets > 0);
 }
 
-test "npm_test with the pinned node: a script `node -e \"console.log(process.version)\"` prints the version rules/node/pins.bzl pins, and the test passes" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const r = try repo(a, try scratch(a, &tmp));
+/// npm_test: a script `node -e "console.log(process.version)"` prints the version rules/node/pins.bzl pins, and the test passes.
+fn expectVersion(a: Allocator, r: Repo) !void {
     const got = try ranTest(a, r, "//web:version");
     try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ try pinnedVersion(a), "\n" }), got.stdout);
     try t.expectEqual(tst.Status.pass, got.record.status);
     try t.expectEqual(tst.End{ .exited = 0 }, got.record.end);
 }
 
-test "npm_test with the pinned node: node loads its C++ runtime from the toolchain's lib/, not from the machine" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const r = try repo(a, try scratch(a, &tmp));
+/// npm_test: node loads its C++ runtime from the toolchain's lib/, not from the machine: each library is below the directory the
+/// engine laid buildrules//rules/npm:node out at, in its lib/.
+fn expectLibraries(a: Allocator, r: Repo) !void {
     const got = try ranTest(a, r, "//web:libs");
     try t.expectEqual(tst.Status.pass, got.record.status);
-    // Each library is below the directory the engine laid buildrules//rules/npm:node out at, in its lib/.
     const node_dir = r.k.node("buildrules//rules/npm:node").outputs[0][0].path;
     const want_dir = try std.mem.concat(a, u8, &.{ "/project/", node_dir, "/lib/" });
     var lines = std.mem.splitScalar(u8, std.mem.trimRight(u8, got.stdout, "\n"), '\n');
@@ -407,25 +390,15 @@ test "npm_test with the pinned node: node loads its C++ runtime from the toolcha
     try t.expect(stdcxx);
 }
 
-test "npm_test with the pinned node: a script whose node exits 3 fails the test with that status" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const r = try repo(a, try scratch(a, &tmp));
+/// npm_test: a script whose node exits 3 fails the test with that status.
+fn expectExit(a: Allocator, r: Repo) !void {
     const got = try ranTest(a, r, "//web:exits");
     try t.expectEqual(tst.Status.fail, got.record.status);
     try t.expectEqual(tst.End{ .exited = 3 }, got.record.end);
 }
 
-test "npm_build with the pinned node: the file the script writes into out is in the target's output, its bytes the script's" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const r = try repo(a, try scratch(a, &tmp));
+/// npm_build: the file the script writes into out is in the target's output, the only one, its bytes the script's; one command ran.
+fn expectBuild(a: Allocator, r: Repo) !void {
     const runs = r.host.runs;
     try r.k.build("//web:dist", "_npm_build", &.{"//web:modules"}, &.{});
     try t.expectEqual(runs + 1, r.host.runs);
@@ -439,18 +412,44 @@ test "npm_build with the pinned node: the file the script writes into out is in 
     try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ "Hello from ", try pinnedVersion(a), "\n" }), bytes);
 }
 
+test "the pinned node in a repository: npm_node builds one directory of bin/node and its lib/; npm_test prints the pinned version, loads the C++ runtime from that lib/ and fails with node's exit 3; npm_build's file is in its output" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const r = try repo(a, try scratch(a, &tmp));
+    // The layout first: it holds that nothing has run yet.
+    try expectLayout(a, r);
+    try expectVersion(a, r);
+    try expectLibraries(a, r);
+    try expectExit(a, r);
+    try expectBuild(a, r);
+}
+
 // ---- The pin of the archive ------------------------------------------------------------------------------------------------------------
 
-/// The build file of a package that downloads the node archive with rules/core's `pinned_file` and the row of `pins.bzl`.
-const archive_build =
-    \\load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
-    \\load(":pins.bzl", "NODE")
+/// A download pinned by its sha256 and size, as rules/core's `pinned_file` makes it: the one action `download_file`, named by the target.
+const pinned_bzl =
+    \\def _pinned(ctx):
+    \\    out = ctx.actions.declare_output(ctx.label.name)
+    \\    ctx.actions.download_file(out.as_output(), ctx.attrs.url, sha256 = ctx.attrs.sha256, size_bytes = ctx.attrs.size_bytes)
+    \\    return [DefaultInfo(default_output = out)]
     \\
-    \\pinned_file(name = "archive", url = NODE["url"], sha256 = NODE["sha256"], size_bytes = NODE["size"])
+    \\pinned = rule(impl = _pinned, attrs = {"url": attrs.string(), "sha256": attrs.string(), "size_bytes": attrs.int()})
     \\
 ;
 
-/// A kit over rules/core's `pinned_file` and `pins`, as the text of rules/node/pins.bzl; its fetch serves the staged archive at the URL
+/// The build file of a package that downloads the node archive by the row of `pins.bzl`.
+const archive_build =
+    \\load(":pinned.bzl", "pinned")
+    \\load(":pins.bzl", "NODE")
+    \\
+    \\pinned(name = "archive", url = NODE["url"], sha256 = NODE["sha256"], size_bytes = NODE["size"])
+    \\
+;
+
+/// A kit over that download and `pins`, as the text of rules/node/pins.bzl; its fetch serves the staged archive at the URL
 /// the real pins.bzl names.
 fn archiveKit(a: Allocator, pins: []const u8) !struct { k: *kit.Kit, f: *fetch.Fetch, url: []const u8 } {
     const real = try data(a, "node/pins.bzl");
@@ -461,9 +460,7 @@ fn archiveKit(a: Allocator, pins: []const u8) !struct { k: *kit.Kit, f: *fetch.F
         .{ "RULES.toml", rules_src },
         .{ "prelude/prelude.bzl", kit.prelude_bzl },
         .{ "cfg/RULES", kit.cfg_build },
-        .{ "buildrules/rules/core/pinned_file.bzl", try data(a, "core/pinned_file.bzl") },
-        .{ "buildrules/rules/core/url_map.bzl", try data(a, "core/url_map.bzl") },
-        .{ "buildrules/rules/core/RULES", "" },
+        .{ "buildrules/rules/node/pinned.bzl", pinned_bzl },
         .{ "buildrules/rules/node/pins.bzl", pins },
         .{ "buildrules/rules/node/RULES", archive_build },
     }, null);
@@ -485,12 +482,12 @@ fn pinnedSha(a: Allocator) ![]const u8 {
     return real[at .. at + 64];
 }
 
-test "the node archive's pin: the engine fetches rules/node/pins.bzl's archive with pinned_file, and its bytes are the ones the sha256 and size pin" {
+test "the node archive's pin: the engine downloads rules/node/pins.bzl's archive by its row, and its bytes are the ones the sha256 and size pin" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const x = try archiveKit(a, try data(a, "node/pins.bzl"));
-    try x.k.build("buildrules//rules/node:archive", "_pinned_file", &.{}, &.{});
+    try x.k.build("buildrules//rules/node:archive", "pinned", &.{}, &.{});
     const out = x.k.node("buildrules//rules/node:archive").outputs[0][0];
     const blob = out.what.file.blob;
     try t.expectEqualStrings(try pinnedSha(a), &kit.hex(blob.sha256));

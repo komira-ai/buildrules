@@ -43,9 +43,6 @@ engine_module(
         "test_record_test.zig",
     ],
     data = {
-        # The pinned download npm_node_test.zig's engine fetches the node archive with.
-        "core/pinned_file.bzl": "//rules/core:pinned_file.bzl",
-        "core/url_map.bzl": "//rules/core:url_map.bzl",
         # The node archive and its pin, and the real node, its libraries and npm_run, which npm_node_test.zig builds and runs in the engine.
         "node/archive": "//rules/node:" + NODE["archive"],
         "node/dist": "//rules/node:node",
