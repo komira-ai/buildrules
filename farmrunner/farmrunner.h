@@ -1,9 +1,11 @@
-/* farmrunner.h: the C ABI of buildrules' farm runner and of its input tree encoder (farmrunner/capi.zig, built as
- * //farmrunner:libfarmrunner).
+/* farmrunner.h: the C ABI of buildrules' build engine library: the farm runner, its input tree encoder, and the targets an edit affects
+ * (farmrunner/capi.zig, built as //farmrunner:libfarmrunner).
  *
  * A program opens a run, sets its options, begins it (which captures the repository into the store), builds the targets of patterns on the
- * farm and reads how many jobs were found in the store, ran and failed (fr_run_*). And it makes the input tree of a job: the bytes of the
- * list of the paths of a captured tree and of files beside them (fr_tree_*). farmrunner/README.md is the guide.
+ * farm and reads how many jobs were found in the store, ran and failed (fr_run_*). It makes the input tree of a job: the bytes of the
+ * list of the paths of a captured tree and of files beside them (fr_tree_*). And it opens a stored build graph and reads which targets an
+ * edit of a set of paths affects, in the order a build takes them (fr_graph_*, fr_affected, fr_plan_*). farmrunner/README.md is the guide;
+ * farmrunner/docs/engine-api.md gives the version and the meaning of every symbol, and farmrunner/symbols.txt lists them.
  *
  * The rules every function keeps:
  *  - Objects are handles, 64-bit numbers. A handle that is closed, was never opened, or is of another kind is FR_E_INVALID_HANDLE: a use
@@ -16,8 +18,8 @@
  *  - One thread at a time uses a handle. fr_run_build returns once every job of the pattern ended.
  *
  * Hand-written, kept beside the library: //farmrunner:unit fails when the version or a number here differs from the library, or a function
- * is declared here that the library does not export (or the other way round); the C program of //farmrunner:c_program_builds_and_encodes
- * calls every function through these declarations.
+ * is declared here that the library does not export (or the other way round); the C programs of //farmrunner:c_program_builds_and_encodes
+ * and //farmrunner:c_program_plans call every function through these declarations.
  */
 #ifndef FARMRUNNER_H
 #define FARMRUNNER_H
@@ -29,7 +31,8 @@
 extern "C" {
 #endif
 
-/* The ABI version this header describes. fr_run_open and fr_tree_open take it and refuse another with FR_E_ABI_VERSION. */
+/* The ABI version this header describes. Every open (fr_run_open, fr_tree_open, fr_graph_open_head, fr_graph_open_trunk,
+   fr_graph_open_digest) takes it and refuses another with FR_E_ABI_VERSION. */
 #define FARMRUNNER_ABI_VERSION 1
 
 /* Answers. */
@@ -43,6 +46,8 @@ extern "C" {
 #define FR_E_WRONG_STATE 13
 #define FR_E_TOO_MANY_HANDLES 14
 #define FR_E_OUT_OF_MEMORY 15
+/* A wave, a target, a test or a note past the last of a plan. */
+#define FR_E_INDEX_OUT_OF_RANGE 16
 
 /* What a run refuses: an option, the repository, a pattern. fr_message says why. */
 #define FR_E_BAD_OPTION 20
@@ -60,6 +65,16 @@ extern "C" {
 #define FR_E_BAD_FILE 41
 #define FR_E_BAD_RECORD 42
 #define FR_E_TOO_LARGE 43
+
+/* What a graph refuses. A graph open: the space has no head (no graph was written to it); fr_graph_open_trunk: no manifest of that trunk
+   is on the chain of parents from the head. The graph cannot answer: its manifest lacks a table the reader reads or has one at a version it
+   does not read, a read of a table failed, a row does not decode, or the affected targets hold a dependency cycle (fr_message of the graph
+   says which; an open that fails makes no handle, and fr_last_error() names its error). fr_affected: the target to build is not one of the
+   graph (fr_message of the graph names it). */
+#define FR_E_NO_GRAPH 50
+#define FR_E_UNKNOWN_TRUNK 51
+#define FR_E_GRAPH_REFUSED 52
+#define FR_E_UNKNOWN_TARGET 53
 
 /* Any other error (file system, store, network): fr_last_error() names it. */
 #define FR_E_OTHER 99
@@ -101,8 +116,19 @@ extern "C" {
 /* Optional: the id of the request, to go on with one another client left. */
 #define FR_OPT_REQUEST 17
 
+/* How the edited rule files of a plan mark targets (fr_plan_rule_files). It is a property of the graph, not of the edits: the same for every
+   plan of one graph, whether or not an edit was a rule file.
+   LOADS: the graph's manifest lists table `loads`; a rule file (a .bzl file) marks every target of each package whose build file loads it,
+   directly or through other rule files. UNRECORDED: it does not; the graph records no loads, and a rule file marks only the targets whose
+   sources hold it, and a note says so. In both, a rule file is not evaluated, and a build file (RULES, BUCK, TARGETS) marks every target of
+   its package. A plan does not say whether an edit was a rule file: a caller that must refuse such edits checks the paths it passes. */
+#define FR_RULE_FILES_LOADS 1
+#define FR_RULE_FILES_UNRECORDED 2
+
 typedef uint64_t fr_run;
 typedef uint64_t fr_tree;
+typedef uint64_t fr_graph;
+typedef uint64_t fr_plan;
 
 /* The library's ABI version: compare it with FARMRUNNER_ABI_VERSION after loading the library. */
 uint32_t fr_abi_version(void);
@@ -152,12 +178,65 @@ int32_t fr_tree_add_file(fr_tree tree, const uint8_t *path, size_t path_len, con
    stored: the list's key in the store is `cas/l/<lowercase hex of digest>`. */
 int32_t fr_tree_encode(fr_tree tree, const uint8_t **list, size_t *list_len, uint8_t digest[FR_DIGEST_LEN]);
 
-/* What the last fr_run_begin or fr_run_build of a run, or fr_tree_encode of a tree, has to say (a view the handle owns): why it failed, or a
+/* Opens a reader of the build graph of space in the directory store at path store, at the manifest its head names now. cell is the name of
+   the repository's root cell, the cell of the graph's labels: an edited path is read from the root of the repository, in that cell. The
+   reader reads the store and nothing else; the graph handle owns it until fr_close. */
+int32_t fr_graph_open_head(uint32_t abi_version, const uint8_t *store, size_t store_len, const uint8_t *space, size_t space_len,
+                           const uint8_t *cell, size_t cell_len, fr_graph *graph);
+
+/* As fr_graph_open_head, at the manifest of trunk trunk, on the chain of parents from the head: FR_E_UNKNOWN_TRUNK when there is none. */
+int32_t fr_graph_open_trunk(uint32_t abi_version, const uint8_t *store, size_t store_len, const uint8_t *space, size_t space_len,
+                            const uint8_t *cell, size_t cell_len, uint64_t trunk, fr_graph *graph);
+
+/* As fr_graph_open_head, at the manifest with this digest (read during the call). */
+int32_t fr_graph_open_digest(uint32_t abi_version, const uint8_t *store, size_t store_len, const uint8_t *space, size_t space_len,
+                             const uint8_t *cell, size_t cell_len, const uint8_t digest[FR_DIGEST_LEN], fr_graph *graph);
+
+/* The targets an edit of edit_count paths affects in graph, as a new plan handle in *plan, which the caller closes with fr_close. Edit i is
+   the path paths[i] of path_lens[i] bytes, from the root of the repository; present[i] is 1 when the tree holds it and 0 when it was
+   deleted; present NULL: every path is there. With needed_for_len above 0, needed_for names a target (`cell//package:name` or
+   `//package:name`; a sub-target names its target) and the plan keeps only the affected targets it needs. Every array and text is read
+   during the call only. A plan owns copies of everything it answers: it stays valid after its graph is closed. FR_E_BAD_PATTERN: needed_for
+   is no target; FR_E_UNKNOWN_TARGET: the graph does not hold it; FR_E_GRAPH_REFUSED: the graph cannot answer. fr_message of the graph says
+   why. */
+int32_t fr_affected(fr_graph graph, size_t edit_count, const uint8_t *const *paths, const size_t *path_lens, const uint8_t *present,
+                    const uint8_t *needed_for, size_t needed_for_len, fr_plan *plan);
+
+/* The trunk of the graph the plan was read from. */
+int32_t fr_plan_trunk(fr_plan plan, uint64_t *trunk);
+
+/* How the plan's graph marks targets for an edited rule file: FR_RULE_FILES_LOADS or FR_RULE_FILES_UNRECORDED. */
+int32_t fr_plan_rule_files(fr_plan plan, uint32_t *rule_files);
+
+/* The number of waves. Wave 0 holds the affected targets that depend on no affected target; wave k those whose longest chain of affected
+   dependencies has k edges, so a build takes the waves in order. 0 when the edits affect nothing. */
+int32_t fr_plan_wave_count(fr_plan plan, size_t *waves);
+
+/* The number of targets of a wave, at least 1. */
+int32_t fr_plan_wave_size(fr_plan plan, size_t wave, size_t *targets);
+
+/* Target index of wave wave (the targets of a wave sorted by label): its label (`cell//package:name`), its rule type, and the number of
+   targets its `tests` attribute names. The texts are views the plan owns, valid until its close. */
+int32_t fr_plan_target(fr_plan plan, size_t wave, size_t index, const uint8_t **label, size_t *label_len, const uint8_t **kind,
+                       size_t *kind_len, size_t *tests);
+
+/* Test test of that target, in the order of its `tests` attribute: its label, a view the plan owns. */
+int32_t fr_plan_test(fr_plan plan, size_t wave, size_t index, size_t test, const uint8_t **label, size_t *label_len);
+
+/* The number of notes: what an edit marked when it was not in the tree, why an edit marked no target, what a rule file could not be
+   followed by, in the order of the edits sorted by path; then why needed_for keeps nothing. */
+int32_t fr_plan_note_count(fr_plan plan, size_t *notes);
+
+/* Note index, a view the plan owns. */
+int32_t fr_plan_note(fr_plan plan, size_t index, const uint8_t **text, size_t *text_len);
+
+/* What the last fr_run_begin or fr_run_build of a run, or fr_tree_encode of a tree, or fr_affected of a graph, has to say (a view the handle owns): why it failed, or a
    line for each target that was not built; empty when there is nothing. */
 int32_t fr_message(uint64_t handle, const uint8_t **text, size_t *text_len);
 
-/* Closes any handle and frees what it holds. Closing a run ends its request's log: a failure from 10 up other than FR_E_INVALID_HANDLE is
-   the store's, and the handle is closed all the same. */
+/* Closes any handle and frees what it holds: the one free function of the library. Closing a run ends its request's log: a failure from 10
+   up other than FR_E_INVALID_HANDLE is the store's, and the handle is closed all the same. A graph and the plans read from it are closed
+   in any order; a closed handle again is FR_E_INVALID_HANDLE. */
 int32_t fr_close(uint64_t handle);
 
 #ifdef __cplusplus
