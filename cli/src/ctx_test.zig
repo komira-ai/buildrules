@@ -146,3 +146,33 @@ test "execReal: an allocation that fails while the environment is copied, a vari
     // The environment's copy, the added variable, the child's argument list and the capture each allocate.
     try t.expect(failures >= 3);
 }
+
+/// The drain of a stream that cannot be written: every write and flush of it fails.
+fn refuseDrain(_: *std.Io.Writer, _: []const []const u8, _: usize) std.Io.Writer.Error!usize {
+    return error.WriteFailed;
+}
+
+test "the printers, spawn and execReal: streams that hold bytes and cannot be written are passed over; the exit code is still returned and the child still runs (defect: a failed write of a message ending the command, or a child not run for want of a flush)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var out_buf: [4]u8 = undefined;
+    var err_buf: [4]u8 = undefined;
+    var out: std.Io.Writer = .{ .vtable = &.{ .drain = refuseDrain }, .buffer = &out_buf };
+    var err: std.Io.Writer = .{ .vtable = &.{ .drain = refuseDrain }, .buffer = &err_buf };
+    var c = h.ctx;
+    c.out = &out;
+    c.err = &err;
+    // Each message is longer than the buffer, so its write reaches the drain and fails. The arguments are those of the test of the
+    // helpers above, so these are the same printers.
+    try t.expectEqual(ctxm.exit_fail, c.fail("a {s}", .{"failure"}));
+    try t.expectEqual(ctxm.exit_usage, c.usage("a {s}", .{"usage"}));
+    c.say("said {d}", .{1});
+    // Bytes held in each buffer: the flush before a child starts fails, and the child runs.
+    out.end = 3;
+    err.end = 3;
+    try t.expectEqual(@as(u8, 0), try ctxm.spawn(&c, try act(h.a(), &.{})));
+    out.end = 3;
+    err.end = 3;
+    const ran = try ctxm.execReal(&c, .{ .argv = try act(h.a(), &.{}), .capture = true });
+    try t.expectEqual(@as(u8, 0), ran.code);
+}

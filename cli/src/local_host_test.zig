@@ -543,3 +543,21 @@ test "local_host: an allocation that fails while a session is opened is the open
     defer h.destroy();
     try kit.sweepOom(SessionCall{ .ctx = h.ctx }, true);
 }
+
+test "local_host: a working directory the session cannot open to read is the open's error, AccessDenied, and nothing is opened (defect: a session over a directory it cannot list)" {
+    if (std.posix.geteuid() == 0) {
+        std.debug.print("skipped: the superuser is not held back by a directory with no permissions ", .{});
+        return error.SkipZigTest;
+    }
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try h.tmp.dir.makeDir("shut");
+    var shut = try h.tmp.dir.openDir("shut", .{});
+    defer shut.close();
+    try std.posix.fchmod(shut.fd, 0);
+    defer std.posix.fchmod(shut.fd, 0o700) catch {};
+    var c = h.ctx;
+    c.dir = shut;
+    var s: local_host.Session = undefined;
+    try t.expectError(error.AccessDenied, s.open(&c, "v"));
+}

@@ -232,7 +232,8 @@ pub const Bridge = struct {
         };
         const outputs = try a.alloc(sb.spec.Output, req.outputs.len);
         for (req.outputs, outputs) |o, *s| s.* = .{
-            .path = if (out_dir.len == 0) o.path else o.path[out_dir.len + 1 ..],
+            // `out_dir` is not empty here: when it is, `checkInputs` refuses every input, and with none `commandLine` finds no command.
+            .path = o.path[out_dir.len + 1 ..],
             // The sandbox judges a kind; an output of either kind is judged a file, and read as a directory by `readOutput` when it is one.
             .kind = if (o.type == .directory) .directory else .file,
         };

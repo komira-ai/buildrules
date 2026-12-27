@@ -1,7 +1,8 @@
 //! The tests of the sandbox bridge (sandbox_bridge.zig) where something fails: an input the store lacks or holds wrongly, a read of the
-//! store or an allocation that fails, whichever it is, a scratch directory or a run directory that cannot be made, an output that cannot
-//! be read; and the states a run is read in without the real sandbox. Each runs the bridge's own code against a runner of its own
-//! (`Case.bridge.runner`, sandbox_bridge_kit_test.zig) and checks that no run directory is left.
+//! store or an allocation that fails, whichever it is, a scratch directory or a run directory that cannot be made, a directory, file or
+//! link of an input that the file system will not make while the inputs are laid out, an output that cannot be read; and the states a
+//! run is read in without the real sandbox. Each runs the bridge's own code against a runner of its own (`Case.bridge.runner`,
+//! sandbox_bridge_kit_test.zig) and checks that no run directory is left.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -129,8 +130,9 @@ fn sweepCase(c: *Case) !executor.Request {
     c.make = writeKinds;
     c.states = &.{ .present, .wrong_kind };
     var req = c.request(&.{"tools/act"}, inputs, try c.a().dupe(Out, &.{ file("out/plain"), either("out/d") }));
-    // A working directory, so the sweep reaches the allocation of its path too.
+    // A working directory and an environment, so the sweep reaches the allocations of their copies too.
     req.cwd = "data/dir";
+    req.env = try c.a().dupe(Pair, &.{ .{ .key = "A", .value = "1" }, .{ .key = "B", .value = "2" } });
     return req;
 }
 
@@ -306,4 +308,113 @@ test "sandbox bridge: an output that cannot be read fails the run with the file 
         try t.expectError(error.AccessDenied, c.run(c.request(&.{"tools/act"}, &.{tool}, &.{o})));
         try c.expectScratchEmpty();
     }
+}
+
+/// A store that, at its `at`th read, makes the directory `sub` of the run's directory (the one entry of `scratch`) read-only: a file
+/// system that refuses the next thing the bridge makes there, in the middle of laying the inputs out.
+const Locking = struct {
+    inner: ObjectStore,
+    scratch: []const u8,
+    at: usize,
+    sub: []const u8,
+    reads: usize = 0,
+    locked: ?[]const u8 = null,
+    buf: [std.fs.max_path_bytes]u8 = undefined,
+
+    fn store(l: *Locking) ObjectStore {
+        return .{ .ctx = l, .vtable = &.{ .get = get, .get_range = getRange, .put_create_only = putCreateOnly, .put_replace = putReplace } };
+    }
+
+    fn of(ctx: *anyopaque) *Locking {
+        return @ptrCast(@alignCast(ctx));
+    }
+
+    fn get(ctx: *anyopaque, gpa: Allocator, key: []const u8) anyerror![]u8 {
+        const l = of(ctx);
+        l.reads += 1;
+        if (l.reads - 1 == l.at) {
+            var d = try std.fs.cwd().openDir(l.scratch, .{ .iterate = true });
+            defer d.close();
+            var it = d.iterate();
+            const run = (try it.next()) orelse return error.NoRunDirectory;
+            const path = try std.fmt.bufPrint(&l.buf, "{s}/{s}/{s}", .{ l.scratch, run.name, l.sub });
+            try chmodPath(path, 0o500);
+            l.locked = path;
+        }
+        return l.inner.get(gpa, key);
+    }
+
+    fn getRange(ctx: *anyopaque, key: []const u8, offset: u64, out: []u8) anyerror!void {
+        return of(ctx).inner.get_range(key, offset, out);
+    }
+
+    fn putCreateOnly(ctx: *anyopaque, key: []const u8, bytes: []const u8) anyerror!void {
+        return of(ctx).inner.put_create_only(key, bytes);
+    }
+
+    fn putReplace(ctx: *anyopaque, key: []const u8, bytes: []const u8, if_match: graph.object_store.Tag) anyerror!void {
+        return of(ctx).inner.put_replace(key, bytes, if_match);
+    }
+
+    /// Gives the locked directory its owner's permissions back and removes the run's directory, which the bridge could not remove.
+    fn unlock(l: *Locking) !void {
+        const path = l.locked orelse return;
+        // The bridge's removal of the run may have taken the locked directory away already, when nothing was in it.
+        chmodPath(path, 0o700) catch |e| if (e != error.FileNotFound) return e;
+        l.locked = null;
+        var d = try std.fs.cwd().openDir(l.scratch, .{ .iterate = true });
+        defer d.close();
+        var it = d.iterate();
+        while (try it.next()) |e| try d.deleteTree(e.name);
+    }
+};
+
+/// Runs `req` over a store that locks `sub` of the run's directory at its `at`th read; the run fails with `want` and runs nothing.
+fn runLocked(c: *Case, req: executor.Request, at: usize, sub: []const u8, want: anyerror) !void {
+    var l: Locking = .{ .inner = c.ds.store(), .scratch = c.scratch, .at = at, .sub = sub };
+    c.bridge.store = l.store();
+    defer c.bridge.store = c.ds.store();
+    const got = c.run(req);
+    defer l.unlock() catch {};
+    if (l.locked == null) return fail("the store was read {d} times, and the read that locks `{s}` never came", .{ l.reads, sub });
+    try t.expectError(want, got);
+    try t.expectEqual(@as(usize, 0), c.calls);
+    try l.unlock();
+    try c.expectScratchEmpty();
+}
+
+test "sandbox bridge: a directory of an input the file system will not make, a file it will not create, and a directory or a link of a folder record it will not make each fail the run with the file system's error, and nothing runs (defect: a run started with an input half laid out)" {
+    try notSuperuser();
+    const c = try Case.create();
+    defer c.destroy();
+    const tool = try c.fileIn("tools/act", 0o755, "bin");
+    const plain = try c.fileIn("data/a", 0o644, "a");
+    const out = [_]Out{file("out/o")};
+
+    // The parent directory of the second input: `in` is locked when the first input's bytes are read.
+    try runLocked(c, c.request(&.{"tools/act"}, &.{ tool, plain }, &out), 0, "in", error.AccessDenied);
+    // The file of an input: its directory is locked when its own bytes are read.
+    try runLocked(c, c.request(&.{"tools/act"}, &.{tool}, &out), 0, "in/tools", error.AccessDenied);
+    // The directory of a directory input, in a parent that the input before it made.
+    const empty = try c.tree(0o755, &.{});
+    try runLocked(c, c.request(&.{"tools/act"}, &.{ plain, tool, Case.dirIn("data/dir", empty) }, &out), 1, "in/data", error.AccessDenied);
+    // A directory, and a link, of a folder record: the input's directory is locked when its record is read.
+    const nested = try c.tree(0o755, &.{.{ .dir = .{ .name = "n", .digest = empty } }});
+    try runLocked(c, c.request(&.{"tools/act"}, &.{ tool, Case.dirIn("data/dir", nested) }, &out), 1, "in/data/dir", error.AccessDenied);
+    const linked = try c.tree(0o755, &.{.{ .link = .{ .name = "l", .target = "x" } }});
+    try runLocked(c, c.request(&.{"tools/act"}, &.{ tool, Case.dirIn("data/dir", linked) }, &out), 1, "in/data/dir", error.AccessDenied);
+}
+
+test "sandbox bridge: an input at the project's root itself, a name with no directory, is laid out at the root of the inputs and runs (defect: an input with no parent directory refused, or laid out nowhere)" {
+    const c = try Case.create();
+    defer c.destroy();
+    const tool = try c.fileIn("act", 0o755, "bin");
+    c.states = &.{.present};
+    c.make = writeOutputs;
+    const done = try c.run(c.request(&.{"act"}, &.{tool}, &.{file("out/f")}));
+    try expectStatus(.{ .exited = 0 }, done);
+    const spec = try c.specOf();
+    try t.expectEqualStrings("/project/act", spec.inputs[0].path);
+    try t.expect(std.mem.endsWith(u8, spec.inputs[0].source, "/in/act"));
+    try c.expectScratchEmpty();
 }

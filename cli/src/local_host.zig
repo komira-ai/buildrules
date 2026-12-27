@@ -264,8 +264,8 @@ pub const Session = struct {
         const clock = systemClock();
         const request = try requestId(ctx.a, clock);
         s.files = tree.DirTree.init(s.dir);
+        // Nothing after this point fails, so the host needs no cleanup on an error of this call.
         s.host = LocalHost.init(ctx.a, s.dir, root);
-        errdefer s.host.deinit();
         s.downloads.init(ctx.a);
         s.local = local.Local.init(.{
             .gpa = ctx.a,
