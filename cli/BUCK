@@ -140,6 +140,7 @@ _TESTS = [
     "sandbox_bridge",
     "sandbox_bridge_fail",
     "sandbox_bridge_more",
+    "sandbox_bridge_writable",
     "sources",
     "sync_check",
     "toml",
@@ -159,7 +160,7 @@ _ACT = {"act": ":act"}
         src = "src/" + name + "_test.zig",
         imports = _SRCS,
         deps = _DEPS + _TEST_DEPS,
-        data = _ACT if name in ["ctx", "local_host", "sandbox_bridge"] else {},
+        data = _ACT if name in ["ctx", "local_host", "sandbox_bridge", "sandbox_bridge_writable"] else {},
         zig = _ZIG,
     )
     for name in _TESTS

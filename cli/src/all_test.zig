@@ -58,6 +58,7 @@ test {
     _ = @import("sandbox_bridge_fail_test.zig");
     _ = @import("sandbox_bridge_more_test.zig");
     _ = @import("sandbox_bridge_test.zig");
+    _ = @import("sandbox_bridge_writable_test.zig");
     _ = @import("sources_test.zig");
     _ = @import("sync_check_test.zig");
     _ = @import("toml_test.zig");

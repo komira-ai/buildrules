@@ -299,22 +299,6 @@ test "sandbox bridge: a working directory that is not a path below the project's
     }
 }
 
-test "sandbox bridge: a request that writes a directory of an input from what it holds (npm_scripts) is refused naming the directory, and nothing is laid out or run (defect: an install script run in an empty directory, or its package's files lost)" {
-    const c = try Case.create();
-    defer c.destroy();
-    const pkg = try c.tree(0o755, &.{.{ .file = .{ .name = "package.json", .bytes = "{}" } }});
-    const inputs = [_]executor.Input{ try c.fileIn("tools/act", 0o755, "bin"), Case.dirIn("tree", pkg) };
-    var req = c.request(&.{"tools/act"}, &inputs, &.{dir("tree/node_modules/a")});
-    req.cwd = "tree/node_modules/a";
-    req.writable = .{ .at = "tree/node_modules/a", .start = pkg };
-    try c.expectRefused(
-        error.WritableUnsupported,
-        "the action writes the directory `tree/node_modules/a` of an input, starting from what it holds (npm_scripts); the sandbox makes its " ++
-            "one writable directory empty and refuses one inside an input, so it runs here once engine/sandbox can start that directory from a tree",
-        req,
-    );
-}
-
 test "sandbox bridge: the output directory is the parent of one output and what the parents of several share (defect: an output directory above or below the outputs, which an input could then be in)" {
     const Probe = struct { paths: []const []const u8, want: []const u8 };
     const cases = [_]Probe{

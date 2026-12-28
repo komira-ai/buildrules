@@ -50,13 +50,21 @@ every package of the working directory first. That is slow in a big repository; 
 
 The target job hands a sandbox a request whose inputs are store digests at paths below the project's root, and whose outputs are paths
 below it too (`executor.Request`). engine/sandbox runs a command with inputs at absolute paths, read-only, and one writable output
-directory that no input may lie in (`sandbox.Spec`). The bridge lays each input out from the store in a scratch directory of the store,
-names it at its path below the project's root (the sandbox path of the project's root is its path on this machine, so a command that
-names it finds it), makes the output directory the deepest directory that holds every output of the action, and reads the outputs back.
+directory that no input may lie in, and that may itself be below a directory input (`sandbox.Spec`). The bridge lays each input out from
+the store in a scratch directory of the store, names it at its path below the project's root (the sandbox path of the project's root is
+its path on this machine, so a command that names it finds it), makes the output directory the deepest directory that holds every output
+of the action, and reads the outputs back.
 
 An action that reads a file inside that directory cannot run so: the sandbox refuses an input in its output directory. The bridge refuses
 such an action by name. A target whose actions write each to a directory of its own, or whose one action writes what it reads from
 elsewhere, runs.
+
+An `npm_scripts` command writes the directory of its package, which is inside its tree input and starts as the package's files
+(`Request.writable`). The bridge lays that start out beside the inputs, and hands it to the sandbox as `Spec.out_start`, with the
+package's directory as `Spec.out_path` and the whole tree as an input. The sandbox moves the start into place as its output directory and
+puts that over what the tree holds there, so the links beside the package (a workspace member's, a bin's) resolve as they do in the tree.
+What the command leaves in the directory, but for the sandbox's `.home` and `.tmp`, is the one output. A start that holds either name is
+refused.
 
 ## 4. Failure
 
@@ -86,3 +94,7 @@ runs every command block of docs/local.md; and a test on the farm runs the binar
 - The events of a local request go to the store directory, so `buildrules log ID` reads a local request as it reads any other.
 - The bridge's output directory rule (section 3) is the one this sandbox can hold; a sandbox that mounts inputs inside its output
   directory read-only would lift it, and that is engine/sandbox's change, not this one's.
+- A `run` whose output directory is below a directory input stays refused, though the sandbox could run it: its output directory starts
+  empty, and would hide what the input holds there from the command without a word.
+- The tree input of an `npm_scripts` command is passed whole. Split into its entries around the package's directory, no input would hold
+  the output directory, but each symbolic link on the way would be an input of its own, which the sandbox does not take.

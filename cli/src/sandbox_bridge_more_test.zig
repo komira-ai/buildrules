@@ -115,6 +115,15 @@ test "sandbox bridge: a working directory, or a writable directory of an npm_scr
     req.cwd = try std.fmt.allocPrint(c.a(), "../{s}", .{long});
     try c.expectRefused(error.CwdBad, too_long, req);
     req.cwd = "";
-    req.writable = .{ .at = long, .start = try c.tree(0o755, &.{.{ .file = .{ .name = "package.json", .bytes = "{}" } }}) };
-    try c.expectRefused(error.WritableUnsupported, too_long, req);
+    const pkg = try c.tree(0o755, &.{.{ .file = .{ .name = ".tmp", .bytes = "{}" } }});
+    const at = try std.fmt.allocPrint(c.a(), "tree/{s}", .{long});
+    req.writable = .{ .at = at, .start = pkg };
+    try c.expectRefused(error.WritableNotInInput, too_long, req);
+    req.inputs = &.{ tool, Case.dirIn("tree", pkg) };
+    try c.expectRefused(error.WritableNotOutput, too_long, req);
+    req.outputs = &.{kit.dir(at)};
+    try t.expectError(error.WritableReserved, c.run(req));
+    try t.expectEqualStrings(too_long, c.bridge.why());
+    try t.expectEqual(@as(usize, 0), c.calls);
+    try c.expectScratchEmpty();
 }
