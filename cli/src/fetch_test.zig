@@ -93,6 +93,23 @@ test "Digest: sha256 as hex, sha512 as npm writes it, the count; the limit is on
     try d3.sink().write("abc");
 }
 
+test "Collect and Digest: memory that runs out keeping a body or its digests is OutOfMemory, and nothing is kept (defect: a failed allocation read as a body or a pin)" {
+    var fc = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    var c = fetch.Collect{ .a = fc.allocator(), .max = 10 };
+    try t.expectError(error.OutOfMemory, c.sink().write("abc"));
+    try t.expectEqual(@as(usize, 0), c.buf.items.len);
+    // The first copy is not freed when the second fails: an arena holds both.
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    for (0..2) |i| {
+        var fd = t.FailingAllocator.init(ar.allocator(), .{ .fail_index = i });
+        var d = fetch.Digest{ .max = 10 };
+        try d.sink().write("abc");
+        try t.expectError(error.OutOfMemory, d.finish(fd.allocator()));
+        try t.expect(fd.has_induced_failure);
+    }
+}
+
 // ---- a server on loopback ---------------------------------------------------------------------------------------
 
 /// `n` bytes of a body that is not all one byte, so a chunk read out of order or twice is a different hash.

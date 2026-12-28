@@ -240,7 +240,7 @@ pub const Farm = struct {
         return .{ .ctx = f, .vtable = &vtable };
     }
 
-    const vtable = runner_api.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .report = report };
+    const vtable = runner_api.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .end = endOf, .report = report };
 
     fn cast(ctx: *anyopaque) *Farm {
         return @ptrCast(@alignCast(ctx));
@@ -348,8 +348,12 @@ pub const Farm = struct {
         return events.report.render(a, f.seams.store, &fo);
     }
 
-    /// Writes the request's end to its log, once: what `report` does first, and a caller that asks for no report calls when the
-    /// request is done.
+    /// The runner interface's `end`: the command calls it once every pattern was handed in.
+    fn endOf(ctx: *anyopaque, a: Allocator) anyerror!void {
+        return cast(ctx).end(a);
+    }
+
+    /// Writes the request's end to its log, once: what `report` does first, and what the runner interface's `end` does.
     pub fn end(f: *Farm, a: Allocator) anyerror!void {
         if (f.begun == null or f.ended) return;
         try f.client.emit(a, .request_end);

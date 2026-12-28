@@ -66,7 +66,7 @@ pub fn resolve(a: Allocator, parsed: *const args.Args, rules_text: []const u8, f
     }
 
     return .{
-        .request = .{ .verb = parsed.verb, .platform = platform, .config = settings, .tree = parsed.tree, .keep_going = parsed.keep_going },
+        .request = .{ .verb = parsed.verb, .patterns = patterns, .jobs = parsed.jobs orelse 1, .store = parsed.store, .platform = platform, .config = settings, .tree = parsed.tree, .keep_going = parsed.keep_going },
         .patterns = patterns,
     };
 }

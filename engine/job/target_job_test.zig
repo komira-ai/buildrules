@@ -39,6 +39,28 @@ test "target job: a hit reads no file of the tree and runs no process (defect: t
     try t.expectEqual(@as(?bool, null), o.hit.cutoff);
 }
 
+test "target job: a dependent builds from the providers finalKey gives for its dependencies (defect: a runner whose dependencies were hits has no providers to hand their dependents)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try r.init(a, &rk.files);
+    const lib_a = try r.build("//p:a", rk.trusted);
+    const lib_b = try r.build("//p:b", rk.trusted);
+    // A runner that found both libraries as hits holds no `Built.providers`: it keys each one, and hands its dependents the providers the
+    // key's analysis gave.
+    r.table.entries.items.len = 0;
+    for ([_]target_job.Built{ lib_a, lib_b }, [_][]const u8{ "//p:a", "//p:b" }) |built, target| {
+        var failure: target_job.Failure = .{};
+        const k = try target_job.finalKey(a, r.inputs(target, rk.trusted, undefined), &failure);
+        try t.expectEqualStrings(built.label, k.key.label);
+        try t.expectEqualSlices(u8, &built.record.key, &k.key.digest);
+        try r.table.entries.append(a, .{ .sha256 = built.record.providers.sha256, .collection = k.key.providers });
+    }
+    const app = try r.build("//p:app", rk.trusted);
+    try t.expectEqual(records.Put.written, app.put);
+}
+
 test "target job: a key that is not the target's is refused before anything runs or is written (defect: a stale key's record written)" {
     var ar = arena();
     defer ar.deinit();

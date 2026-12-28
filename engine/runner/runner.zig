@@ -2,9 +2,10 @@
 //! A runner that builds here and one that sends each build to the farm both answer this interface, so a command is the same code for
 //! either. The command reads the command line and RULES.toml; the runner builds.
 //!
-//! A command opens a request with `begin` (the verb, the target platform, the config keys the command line sets, the tree, whether to keep
-//! going past a failure), then hands each pattern of the command line to `build` or `testPattern`, in the order the command line gives them,
-//! and, when the command line asks for a build report, asks `report` for it once every pattern was handed in.
+//! A command opens a request with `begin` (the verb, the patterns, the target platform, the config keys the command line sets, the tree,
+//! whether to keep going past a failure, how many target jobs run at once, and where the runner keeps what it built), then hands each
+//! pattern of the command line to `build` or `testPattern`, in the order the command line gives them, closes the request with `end` once
+//! every pattern was handed in, and, when the command line asks for a build report, asks `report` for it.
 
 const std = @import("std");
 const events = @import("events");
@@ -29,6 +30,8 @@ pub const Setting = struct { key: []const u8, value: rules_toml.ConfigValue };
 /// What every pattern of a request is built with.
 pub const Request = struct {
     verb: Verb,
+    /// Every pattern the command hands in after `begin`, in its order: a runner may plan them all before it sends a job.
+    patterns: []const Pattern = &.{},
     /// The target platform (`--platform`); null when the command line names none (RULES.toml's platform detectors decide).
     platform: ?labels.Label = null,
     /// The config keys the command line sets, in its order; a key it does not set keeps RULES.toml's default.
@@ -37,6 +40,10 @@ pub const Request = struct {
     tree: ?[32]u8 = null,
     /// Whether a failed target stops the request: false stops it at the first pattern that failed.
     keep_going: bool = true,
+    /// How many target jobs run at once (`--jobs N`), at least 1.
+    jobs: u32 = 1,
+    /// Where the runner keeps what it builds (`--store DIR`); null: the runner's own place.
+    store: ?[]const u8 = null,
 };
 
 /// How a target ended: its result found (`hit`), built (`ran`), failed or refused (`failed`), or not built because an earlier target
@@ -109,6 +116,7 @@ pub const Runner = struct {
         begin: *const fn (ctx: *anyopaque, a: Allocator, request: *const Request) anyerror![]const u8,
         build: *const fn (ctx: *anyopaque, a: Allocator, pattern: Pattern) anyerror!Batch,
         testPattern: *const fn (ctx: *anyopaque, a: Allocator, pattern: Pattern) anyerror!Tested,
+        end: *const fn (ctx: *anyopaque, a: Allocator) anyerror!void,
         report: *const fn (ctx: *anyopaque, a: Allocator) anyerror![]const u8,
     };
 
@@ -125,6 +133,11 @@ pub const Runner = struct {
     /// Builds and runs the tests `pattern` selects.
     pub fn testPattern(r: Runner, a: Allocator, pattern: Pattern) anyerror!Tested {
         return r.vtable.testPattern(r.ctx, a, pattern);
+    }
+
+    /// Closes the request: every pattern was handed in. A reader of its events (`buildrules log`) then knows it has ended.
+    pub fn end(r: Runner, a: Allocator) anyerror!void {
+        return r.vtable.end(r.ctx, a);
     }
 
     /// The build report of the request (engine/events/docs/events.md): a JSON object with an entry per target.

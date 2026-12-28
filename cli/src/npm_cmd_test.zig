@@ -395,6 +395,7 @@ test "sync: a lockfile that is not a lockfile, and an entry of it that cannot be
     defer h.destroy();
     const a = h.a();
     const whole = [_]struct { text: []const u8, needle: []const u8 }{
+        .{ .text = "{\"lockfileVersion\":3,\"x\":" ++ "[" ** 40 ++ "]" ** 40 ++ "}", .needle = "package-lock.json nests deeper than 32 levels" },
         .{ .text = "not json", .needle = "package-lock.json is not valid JSON" },
         .{ .text = "[]", .needle = "package-lock.json is not a JSON object" },
         .{ .text = "{\"packages\":{}}", .needle = "not lockfileVersion 3" },

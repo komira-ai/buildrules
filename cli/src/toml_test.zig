@@ -169,7 +169,13 @@ test "numbers: underscores, signs, hex, octal, binary, floats, inf, nan, and dat
     try t.expect(val.get(doc, "r").?.bool);
     try t.expect(!val.get(doc, "s").?.bool);
     try t.expectEqual(@as(i64, 0), val.get(doc, "u").?.integer);
+    // A prefixed word whose digits are not its base's, or too large for an integer, is not a number: it is kept as text.
+    const bad = try ok(&e, "x = 0xZZ\ny = 0b2\nz = 0xFFFFFFFFFFFFFFFFF\n");
+    try t.expectEqualStrings("0xZZ", str(bad, "x"));
+    try t.expectEqualStrings("0b2", str(bad, "y"));
+    try t.expectEqualStrings("0xFFFFFFFFFFFFFFFFF", str(bad, "z"));
     try refused(&e, "a = what\n", 1, "`what` is not a TOML value");
+    try refused(&e, "a = _\n", 1, "`_` is not a TOML value");
     try refused(&e, "a = \n", 1, "a value was expected");
     try refused(&e, "a =", 1, "a value was expected");
     try refused(&e, "a = ,\n", 1, "a value was expected");

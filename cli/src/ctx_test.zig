@@ -1,11 +1,20 @@
 //! ctx.zig: what every command runs in. The real child-process seams (`spawn`, `execReal`) are run here against the pinned busybox's applets, which the test
-//! action puts on PATH; every other test gives the commands a fake. A seam that runs the child in the wrong directory, loses its output or reports
+//! action puts on PATH, and against the test program `act` (src/fixture/act.zig, at BUILDRULES_TEST_WORK/act) for a child that a signal ends; every other
+//! test gives the commands a fake. A seam that runs the child in the wrong directory, loses its output or reports
 //! its exit code wrong makes `sync` run cargo somewhere else or call a failed cargo a success.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const ctxm = @import("ctx.zig");
 const kit = @import("testkit.zig");
 const t = std.testing;
+
+/// The command line of the test program `act` with `args`.
+fn act(a: std.mem.Allocator, args: []const []const u8) ![]const []const u8 {
+    const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
+    const path = try std.fs.cwd().realpathAlloc(a, try std.fs.path.join(a, &.{ work, "act" }));
+    return std.mem.concat(a, []const u8, &.{ &.{path}, args });
+}
 
 test "execReal: the child runs in the context's directory, with the added variables on top of the inherited ones, and its stdout is captured whole" {
     const h = try kit.Harness.create();
@@ -33,20 +42,24 @@ test "execReal: the child runs in the context's directory, with the added variab
     try t.expectEqualStrings("", quiet.stdout);
 }
 
-test "execReal: a child that exits non-zero is that code, and one that cannot be started is an error" {
+test "execReal: a child that exits non-zero is that code, and one that cannot be started is an error, captured or not, and no child left unwaited (defect: the forked child that reported the error left a zombie)" {
     const h = try kit.Harness.create();
     defer h.destroy();
     const failed = try ctxm.execReal(&h.ctx, .{ .argv = &.{"false"}, .capture = true });
     try t.expectEqual(@as(u8, 1), failed.code);
     try t.expectError(error.FileNotFound, ctxm.execReal(&h.ctx, .{ .argv = &.{"buildrules-no-such-program"}, .capture = true }));
+    try expectNoChild();
+    try t.expectError(error.FileNotFound, ctxm.execReal(&h.ctx, .{ .argv = &.{"buildrules-no-such-program"} }));
+    try expectNoChild();
 }
 
-test "spawn: the exit code of the child is returned, and the context's streams are flushed first" {
+test "spawn: the exit code of the child is returned, and the context's streams are flushed first; a program that cannot be started is an error and leaves no child (defect: a zombie per program not found)" {
     const h = try kit.Harness.create();
     defer h.destroy();
     try t.expectEqual(@as(u8, 0), try ctxm.spawn(&h.ctx, &.{"true"}));
     try t.expectEqual(@as(u8, 1), try ctxm.spawn(&h.ctx, &.{"false"}));
     try t.expectError(error.FileNotFound, ctxm.spawn(&h.ctx, &.{"buildrules-no-such-program"}));
+    try expectNoChild();
 }
 
 test "the helpers: missingLines, sha256Hex, flagValue, readOpt, write and into" {
@@ -104,4 +117,79 @@ test "write: a parent that is a file, a temporary name that is a directory and a
     if (h.ctx.write("full", "data")) |_| return error.WroteOverADirectory else |_| {}
     // The directory is as it was.
     try t.expectEqualStrings("x", h.read("full/dir/file"));
+}
+
+test "spawn and execReal: a child that a signal ends is exit 1, not a success and not an error (defect: a killed cargo called a success)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const argv = try act(h.a(), &.{"kill"});
+    try t.expectEqual(@as(u8, 1), try ctxm.spawn(&h.ctx, argv));
+    const killed = try ctxm.execReal(&h.ctx, .{ .argv = argv, .capture = true });
+    try t.expectEqual(@as(u8, 1), killed.code);
+    try t.expectEqualStrings("", killed.stdout);
+}
+
+/// No child of this process is left, ended or running: a wait for any child is ECHILD at once, where a child left behind is waited for and
+/// given. Linux only, where the test reads the system call's answer; elsewhere the sweep holds the error alone.
+fn expectNoChild() !void {
+    if (builtin.os.tag != .linux) return;
+    var status: u32 = 0;
+    const rc = std.os.linux.wait4(-1, &status, 0, null);
+    // The raw system call answers -errno in its word, libc linked or not.
+    const answer: isize = @bitCast(rc);
+    if (answer != -@as(isize, @intFromEnum(std.os.linux.E.CHILD))) return error.AChildWasLeftUnwaited;
+}
+
+test "execReal: an allocation that fails while the environment is copied, a variable added or the output read is the error OutOfMemory, no result and no child left unwaited (defect: a child's output cut short called whole, or a child left a zombie)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var failures: usize = 0;
+    var i: usize = 0;
+    while (i < 10_000) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var fa = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        var c = h.ctx;
+        c.a = fa.allocator();
+        const got = ctxm.execReal(&c, .{ .argv = &.{ "echo", "captured" }, .env = &.{.{ "BUILDRULES_CTX_PROBE", "1" }}, .capture = true });
+        if (!fa.has_induced_failure) {
+            try t.expectEqualStrings("captured\n", (try got).stdout);
+            break;
+        }
+        failures += 1;
+        try t.expectError(error.OutOfMemory, got);
+        try expectNoChild();
+    } else return error.SweepDidNotEnd;
+    // The environment's copy, the added variable, the child's argument list and the capture each allocate.
+    try t.expect(failures >= 3);
+}
+
+/// The drain of a stream that cannot be written: every write and flush of it fails.
+fn refuseDrain(_: *std.Io.Writer, _: []const []const u8, _: usize) std.Io.Writer.Error!usize {
+    return error.WriteFailed;
+}
+
+test "the printers, spawn and execReal: streams that hold bytes and cannot be written are passed over; the exit code is still returned and the child still runs (defect: a failed write of a message ending the command, or a child not run for want of a flush)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var out_buf: [4]u8 = undefined;
+    var err_buf: [4]u8 = undefined;
+    var out: std.Io.Writer = .{ .vtable = &.{ .drain = refuseDrain }, .buffer = &out_buf };
+    var err: std.Io.Writer = .{ .vtable = &.{ .drain = refuseDrain }, .buffer = &err_buf };
+    var c = h.ctx;
+    c.out = &out;
+    c.err = &err;
+    // Each message is longer than the buffer, so its write reaches the drain and fails. The arguments are those of the test of the
+    // helpers above, so these are the same printers.
+    try t.expectEqual(ctxm.exit_fail, c.fail("a {s}", .{"failure"}));
+    try t.expectEqual(ctxm.exit_usage, c.usage("a {s}", .{"usage"}));
+    c.say("said {d}", .{1});
+    // Bytes held in each buffer: the flush before a child starts fails, and the child runs.
+    out.end = 3;
+    err.end = 3;
+    try t.expectEqual(@as(u8, 0), try ctxm.spawn(&c, try act(h.a(), &.{})));
+    out.end = 3;
+    err.end = 3;
+    const ran = try ctxm.execReal(&c, .{ .argv = try act(h.a(), &.{}), .capture = true });
+    try t.expectEqual(@as(u8, 0), ran.code);
 }
