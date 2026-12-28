@@ -17,6 +17,7 @@ consumer fixture reaches the command line, the engine and the graph store in the
 alone: `buck2 bxl //ci:pr_targets.bxl:check`.
 """
 
+load("@buildrules//ci:all.bzl", "COVERAGE_ONLY")
 load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "built_as", "expect_problems", "group_members", "pr_labels", "pr_shard", "pr_targets")
 load("@buildrules//ci:shards.bzl", "DOCS_CONSUMER_TEST", "SHARDS", "configuration_problems", "flatten", "shard_labels", "shard_names", "shard_of", "shards_problems")
 load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "BROKEN", "EMPTY", "VACUOUS", "WIDENED")
@@ -178,6 +179,18 @@ def _real_problems(ctx):
     for label in cli.labels:
         if label == AGGREGATE or label.startswith("buildrules//engine"):
             problems.append("a change to the command line builds {}, which depends on nothing of it ({})".format(label, cli.why))
+
+    # A change to the graph store builds its scenario tests, its libraries and its coverage, and not its coverage program as a test of its
+    # own: //ci:all builds that program only as the package's coverage (COVERAGE_ONLY of ci/all.bzl). No coverage program is in any answer.
+    store = pr_targets(ctx, "pull_request", ["graphstore/merge.zig"])
+    name = "a change to the graph store builds its scenario tests and its coverage, not its coverage program"
+    for want in ["buildrules//graphstore:merge_newest_wins_and_tombstone", "buildrules//graphstore:graph", "buildrules//graphstore:coverage_floor"]:
+        if want not in store.labels:
+            problems.append("{}: {} is not built ({})".format(name, want, store.why))
+    for answer in [store, cli]:
+        for label in answer.labels:
+            if label in COVERAGE_ONLY:
+                problems.append("a pull request builds the coverage program {} as a test of its own ({})".format(label, answer.why))
 
     # A target //ci:all reaches only through sub-targets is built as those sub-targets: the sync patch of examples/gitcrates whose own output
     # is a refusal by design, which //rules/rust/tests:sync_patch_new_member reads by its `[sources]` and `[workspace]`, is never built
