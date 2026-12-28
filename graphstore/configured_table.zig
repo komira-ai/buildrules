@@ -1,6 +1,6 @@
-//! The `configured` table of the build graph (docs/build-graph-tables.md, "configured"): what engine/key's `gather.of` reads of each
-//! configured target to make its predicted key, so that a reader of the graph makes that key again from the store alone. Two kinds of row,
-//! told apart by the first byte of the key:
+//! The `configured` table of the build graph (docs/build-graph-tables.md, "configured"): the parts of each configured target's predicted key
+//! that engine/key's encoding takes (what its `gather.parts` gives of a configured node), so that a reader of the graph makes the key from the
+//! store alone. Two kinds of row, told apart by the first byte of the key:
 //!
 //! - a node row, under `0x01 ‖ h64(configured label)`: the configured label, the label, the rule's file and name, each attribute's configured
 //!   value in engine/attrs's canonical text, the reads of its sources and of the `.bzl` modules its package loaded (each with what it saw),

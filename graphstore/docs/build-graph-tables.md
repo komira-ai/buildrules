@@ -3,9 +3,9 @@
 A repository's build graph as five graph tables ([table-format.md](table-format.md)) in a space of an object store
 ([manifest-and-head.md](manifest-and-head.md)): `attrs`, `targets`, `edges`, `edges_rev` and `files`. Their first producer reads Buck2's graph of one
 commit (`from_buck2.zig`); `buildrules graph` writes them and checks them against Buck2 (`graph_cmd.zig`). The layouts are in
-`graph_tables.zig` and `attrs_table.zig`, the verifier in `verify.zig`. A sixth table, `loads`, holds which files load which rule files; only
+`graph_tables.zig`, `attrs_table.zig` and `configured_table.zig`, the verifier in `verify.zig`. A sixth table, `loads`, holds which files load which rule files; only
 a producer that records loads writes it (see `loads` below). A seventh, `configured`, holds what each configured target's predicted key is
-made from; only a producer that configures the targets writes it (see `configured` below).
+made from; only a producer that configures the targets writes it, and none in this repository does yet (see `configured` below).
 
 ## Where the rows come from
 
@@ -202,9 +202,10 @@ files.
 
 What engine/key makes a target's predicted key of (engine/key/docs/target-key.md), for each configured target: a reader of the graph makes
 that key again from the store alone, with no repository and no evaluation. Buck2's uquery output holds no configured target, so the producer
-of this document writes no `configured` table and does not list it in the schema; engine/client's `local_graph.write`, given the platform
-to configure for, writes it (`engine/client/configured_rows.zig`) and lists `configured` at version 1, with or without rows. The layout is
-in `configured_table.zig`; the farm runner's `fr_graph_predicted_key` reads it (`farmrunner/keys.zig`).
+of this document writes no `configured` table and does not list it in the schema. A producer that configures its targets gives the rows to
+`writeBase` and `writeDelta` (`Graph.configured` of `from_buck2.zig`), which list `configured` at version 1, with or without rows; no
+producer in this repository does yet. The layout is in `configured_table.zig`; the farm runner's `fr_graph_predicted_key` reads it
+(`farmrunner/keys.zig`).
 
 Two kinds of row, told apart by the first byte of the key:
 

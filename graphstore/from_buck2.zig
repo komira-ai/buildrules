@@ -16,7 +16,7 @@
 //! head. The same input gives the same bytes: rows are sorted, and nothing depends on time or on the order of a hash map.
 //!
 //! A graph may also carry the rows of table `configured` (configured_table.zig), which this producer never makes: a producer that configures
-//! its targets (engine/client's configured_rows.zig) sets them, and both writes then list `configured` at version 1 in the schema.
+//! its targets sets them, and both writes then list `configured` at version 1 in the schema.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;

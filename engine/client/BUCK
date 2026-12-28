@@ -14,7 +14,6 @@ engine_module(
         "//engine/cquery:cquery",
         "//engine/events:events",
         "//engine/job:job",
-        "//engine/key:key",
         "//engine/labels:labels",
         "//engine/query:query",
         "//engine/rule:rule",
@@ -29,7 +28,6 @@ engine_module(
     srcs = [
         "analyses.zig",
         "capture.zig",
-        "configured_rows.zig",
         "digest_cache.zig",
         "farm.zig",
         "farm_http.zig",
@@ -46,7 +44,6 @@ engine_module(
     test_srcs = [
         "analyses_test.zig",
         "capture_test.zig",
-        "configured_rows_test.zig",
         "digest_cache_test.zig",
         "farm_http_test.zig",
         "farm_ids_test.zig",

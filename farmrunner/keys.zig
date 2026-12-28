@@ -10,7 +10,7 @@
 //!
 //! Failures, each with its reason: `UnknownTarget`, a label the graph has no target of (the reason is engine/query's); `NoConfiguredNode`,
 //! a graph with no table `configured` (one written before configured targets were recorded, or by a producer that records none), a
-//! target with no configured node (one its producer could not configure or key: configured_rows.zig in engine/client says which), and a
+//! target with no configured node (one its producer could not configure, or whose key's parts it could not make), and a
 //! configured node with no row of its own; `GraphRefused`, table `configured` at a version this reader does not read, a read of it that
 //! failed, a row that does not decode or that holds another label than the one its key hashes, a failed read of a class this reader does
 //! not know, and a dependency cycle among configured nodes. No key is given for any of them.

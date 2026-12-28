@@ -45,8 +45,7 @@ zig_test(
         "testkit.zig",
         "tree_test.zig",
     ],
-    # engine/analyze: the tests make the keys engine/key makes of the configured nodes the graph holds, with the natives a build has.
-    deps = _DEPS + ["//engine/analyze:analyze"],
+    deps = _DEPS,
     exec_compatible_with = LINUX_X86_64,
     zig = "buildrules//rules/pins:zig_next",
 )

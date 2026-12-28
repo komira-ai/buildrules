@@ -1,8 +1,8 @@
-//! The predicted key of a target of a stored graph through the C ABI's `Api` (keys.zig, plan.zig, capi.zig): the key of each target of a
-//! graph the engine wrote equals the key engine/key makes of the same configured node in the same process, for a target of each rule kind
-//! and one moved to the execution platform's configuration by an execution dependency; an edit of one attribute changes the key of that target and
-//! of each target that depends on it, and of no other; and every refusal, by its code and its full message, among them a graph written
-//! before configured targets were recorded, which gives a named error and no key.
+//! The predicted key of a target of a stored graph through the C ABI's `Api` (keys.zig, plan.zig, capi.zig), over rows of table
+//! `configured` written by hand (key_kit.zig): a target with a row gives exactly the key engine/key's encoding makes of that row, each
+//! dependency contributing its own, a dependency in the execution platform's configuration among them; a change of one attribute of a row
+//! changes the key of that node and of each that depends on it, and of no other; and every refusal, by its code and its full message, among
+//! them a graph written before configured targets were recorded, which gives a named error and no key.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const capi = @import("capi.zig");
@@ -15,7 +15,6 @@ const key = @import("key");
 const bg = @import("buck2_graph");
 const gs = bg.graph;
 const ct = bg.configured;
-const target_key = key.target_key;
 const t = std.testing;
 
 fn expect(code: capi.Code, got: i32) !void {
@@ -34,55 +33,45 @@ fn changed(a: Allocator, names: []const []const u8, x: []const key.Digest, y: []
     return out.items;
 }
 
-test "predicted_key_equals_engine_key: each target's key from the graph is the key engine/key makes of its configured node in the same build" {
+/// A directory store holding plan_kit.zig's graph with the rows of `specs` as its table `configured`.
+fn chainStore(store: *plan_kit.Store, a: Allocator, specs: []const kit.Spec) !void {
+    try store.init(.{ .configured = .{ .rows = try kit.rowsOfSpecs(a, specs) } });
+}
+
+test "predicted_key_of_each_row: each target with a row gives exactly the key of its row, each dependency contributing its own" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var store: kit.Store = undefined;
-    try store.init(&kit.repo, true);
+    var store: plan_kit.Store = undefined;
+    try chainStore(&store, a, &kit.chain);
     defer store.deinit();
-    const want = try kit.engineKeys(a, &kit.repo, &kit.targets);
-    const got = try kit.cKeys(a, store.path, &kit.targets);
-    for (kit.targets, want, got) |name, w, g| {
-        if (!std.mem.eql(u8, &w, &g)) std.debug.print("{s}: engine/key {x}, the graph {x}\n", .{ name, w, g });
+    const want = try kit.wantKeys(a, &kit.chain, &kit.chain_targets);
+    const got = try kit.cKeys(a, store.path, &kit.chain_targets);
+    for (kit.chain_targets, want, got) |name, w, g| {
+        if (!std.mem.eql(u8, &w, &g)) std.debug.print("{s}: from its row {x}, the call {x}\n", .{ name, w, g });
         try t.expectEqualSlices(u8, &w, &g);
     }
     // Every target has a key of its own.
     for (got, 0..) |x, i| for (got[i + 1 ..]) |y| try t.expect(!std.mem.eql(u8, &x, &y));
-
-    // `//p:base` has two configured nodes, each with a node row: the target's, and the one `//p:gen`'s execution dependency made, for the
-    // execution platform's configuration. `//p:lib` has one.
-    var objects = gs.DirStore.init(t.allocator, store.tmp.dir);
-    var r = try gs.GraphReader.open(t.allocator, objects.store(), "main", .head);
-    defer r.deinit();
-    var s = try r.scan(ct.name, &[_]u8{ct.node_row}, &[_]u8{ct.node_row + 1});
-    defer s.deinit();
-    var configs: std.ArrayList([]const u8) = .empty;
-    while (try s.next()) |e| {
-        const n = try ct.decodeNode(a, e.value);
-        if (!std.mem.eql(u8, n.label, "root//p:base") and !std.mem.eql(u8, n.label, "root//p:lib")) continue;
-        try configs.append(a, try std.fmt.allocPrint(a, "{s} {s}", .{ n.label, n.configuration.name }));
-    }
-    std.mem.sort([]const u8, configs.items, {}, struct {
-        fn less(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.less);
-    try t.expectEqualStrings("root//p:base root//cfg:exec\nroot//p:base root//cfg:linux\nroot//p:lib root//cfg:linux", try std.mem.join(a, "\n", configs.items));
+    // `//tool:gen`'s dependency contributes the key of base's node for the execution platform, which is not the key of base's target.
+    const exec_base = try kit.want(a, &kit.chain, "root//lib:base (root//cfg:e#01)");
+    try t.expect(!std.mem.eql(u8, &exec_base, &want[0]));
+    const gen = try kit.nodeOf(a, kit.chain[6]);
+    try t.expectEqualSlices(u8, &(try kit.keyOf(a, gen, &.{.{ .label = "root//lib:base (root//cfg:e#01)", .key = exec_base }})), &got[5]);
 }
 
-test "predicted_key_of_plan_targets: the key of each target of a plan is asked of its graph by the label the plan gives, in any spelling" {
+test "predicted_key_of_plan_targets: the key of each target and test of a plan is asked of its graph by the label the plan gives, in any spelling" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var store: kit.Store = undefined;
-    try store.init(&kit.repo, true);
+    var store: plan_kit.Store = undefined;
+    try chainStore(&store, a, &kit.chain);
     defer store.deinit();
     var api: capi.Api = .{ .gpa = t.allocator };
     defer api.deinit();
     const g = try kit.open(&api, store.path);
     defer _ = api.close(g);
-    const plan = try plan_kit.planOf(&api, g, .{ .edits = &.{.{ .path = "p/base.c" }} });
+    const plan = try plan_kit.planOf(&api, g, .{ .edits = &.{.{ .path = "lib/base.c" }} });
     defer _ = api.close(plan);
     var waves: usize = 0;
     try kit.expectOk(api.planWaveCount(plan, &waves));
@@ -97,44 +86,55 @@ test "predicted_key_of_plan_targets: the key of each target of a plan is asked o
             var kind_len: usize = 0;
             var tests: usize = 0;
             try kit.expectOk(api.planTarget(plan, k, i, .{ .label = &label, .label_len = &label_len, .kind = &kind, .kind_len = &kind_len, .tests = &tests }));
-            const text = label.?[0..label_len];
-            const want = (try kit.engineKeys(a, &kit.repo, &.{text}))[0];
-            try t.expectEqualSlices(u8, &want, &try kit.cKey(&api, g, text));
-            try seen.append(a, text);
+            try seen.append(a, label.?[0..label_len]);
+            for (0..tests) |j| {
+                var test_label: ?[*]const u8 = null;
+                var test_len: usize = 0;
+                try kit.expectOk(api.planTest(plan, k, i, j, &test_label, &test_len));
+                try seen.append(a, test_label.?[0..test_len]);
+            }
         }
     }
-    // The edit of base.c reaches base and every target that depends on it, through the execution dependency too.
-    try t.expectEqualStrings("root//p:base root//p:gen root//p:lib root//q:top", try std.mem.join(a, " ", seen.items));
+    // The edit of base.c reaches base and every target that depends on it, each wave's targets followed by their tests (util_test and
+    // bin_test are each a test of a target and a target of a later wave); each has its row's key.
+    try t.expectEqualStrings("root//lib:base root//lib:util root//lib:util_test root//app:bin root//app:bin_test root//lib:util_test root//app:bin_test", try std.mem.join(a, " ", seen.items));
+    for (seen.items) |text| {
+        try t.expectEqualSlices(u8, &(try kit.wantKeys(a, &kit.chain, &.{text}))[0], &try kit.cKey(&api, g, text));
+    }
     try t.expectEqualStrings("", try kit.message(&api, g));
     // A label without its cell and one with a sub-target name the same target.
-    const lib = try kit.cKey(&api, g, "root//p:lib");
-    try t.expectEqualSlices(u8, &lib, &try kit.cKey(&api, g, "//p:lib"));
-    try t.expectEqualSlices(u8, &lib, &try kit.cKey(&api, g, "root//p:lib[out]"));
+    const util = try kit.cKey(&api, g, "root//lib:util");
+    try t.expectEqualSlices(u8, &util, &try kit.cKey(&api, g, "//lib:util"));
+    try t.expectEqualSlices(u8, &util, &try kit.cKey(&api, g, "root//lib:util[out]"));
 }
 
-test "predicted_key_changes_with_one_attribute: a target's key and its dependents' change with its attribute, and no other target's" {
+test "predicted_key_changes_with_one_attribute: a node's key and its dependents' change with one attribute of its row, and no other's" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var before: kit.Store = undefined;
-    try before.init(&kit.repo, true);
+    var before: plan_kit.Store = undefined;
+    try chainStore(&before, a, &kit.chain);
     defer before.deinit();
-    const keys = try kit.cKeys(a, before.path, &kit.targets);
-    // `//p:lib`'s flags: lib, and top, which depends on it. Not base, below it, nor gen, which depends on base alone.
-    // `//p:base`'s flags: base, lib above it, gen through its execution dependency, and top. Not g, tc or solo.
-    const edits = [_][3][]const u8{
-        .{ "lib(name = \"lib\", src = \"lib.c\", deps = [\":base\"]", "lib(name = \"lib\", src = \"lib.c\", deps = [\":base\"], flags = [\"-O2\"]", "root//p:lib root//q:top" },
-        .{ "lib(name = \"base\", src = \"base.c\")", "lib(name = \"base\", src = \"base.c\", flags = [\"-O2\"])", "root//p:base root//p:lib root//p:gen root//q:top" },
+    const keys = try kit.cKeys(a, before.path, &kit.chain_targets);
+    const edits = [_]struct { label: []const u8, cfg: kit.Cfg, changed: []const u8 }{
+        // util: util, and the targets above it. Not base, below it, nor gen, defs_export or d.
+        .{ .label = "root//lib:util", .cfg = .target, .changed = "root//lib:util root//lib:util_test root//app:bin root//app:bin_test" },
+        // base's node for the target platform: base and all above it, but not gen, which depends on base's other node.
+        .{ .label = "root//lib:base", .cfg = .target, .changed = "root//lib:base root//lib:util root//lib:util_test root//app:bin root//app:bin_test" },
+        // base's node for the execution platform: gen alone, and not base's target.
+        .{ .label = "root//lib:base", .cfg = .exec, .changed = "root//tool:gen" },
+        // A target on nothing, that nothing depends on: itself alone.
+        .{ .label = "root//deep:d", .cfg = .target, .changed = "root//deep:d" },
     };
     for (edits) |e| {
-        const fs = try kit.edited(a, &kit.repo, "p/RULES", e[0], e[1]);
-        var after: kit.Store = undefined;
-        try after.init(fs, true);
+        const specs = try kit.edited(a, &kit.chain, e.label, e.cfg);
+        var after: plan_kit.Store = undefined;
+        try chainStore(&after, a, specs);
         defer after.deinit();
-        const now = try kit.cKeys(a, after.path, &kit.targets);
-        try t.expectEqualStrings(e[2], try changed(a, &kit.targets, keys, now));
-        // And each is still the key engine/key makes of the edited repository.
-        const want = try kit.engineKeys(a, fs, &kit.targets);
+        const now = try kit.cKeys(a, after.path, &kit.chain_targets);
+        try t.expectEqualStrings(e.changed, try changed(a, &kit.chain_targets, keys, now));
+        // And each is still exactly the key of its edited row.
+        const want = try kit.wantKeys(a, specs, &kit.chain_targets);
         for (want, now) |w, g| try t.expectEqualSlices(u8, &w, &g);
     }
 }
@@ -142,37 +142,48 @@ test "predicted_key_changes_with_one_attribute: a target's key and its dependent
 test "predicted_key_refused_by_name: a graph with no table configured, a target with no configured node, a label of no target" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
+    const a = arena.allocator();
     var api: capi.Api = .{ .gpa = t.allocator };
     defer api.deinit();
     var d: key.Digest = @splat(7);
     const untouched = d;
 
-    // A graph the engine wrote with no table configured, and one written as a producer before configured targets were recorded writes
-    // it (plan_kit.zig's): the named error, and no key.
-    var plain: kit.Store = undefined;
-    try plain.init(&kit.repo, false);
-    defer plain.deinit();
+    // A graph written as the uquery producer writes it, before configured targets were recorded (plan_kit.zig's): the named error, and
+    // no key; at its head and at trunk 2.
     var old: plan_kit.Store = undefined;
     try old.init(.{});
     defer old.deinit();
-    for ([_][2][]const u8{ .{ plain.path, "root//p:lib" }, .{ old.path, "root//lib:base" } }) |x| {
-        const g = try kit.open(&api, x[0]);
+    try old.second();
+    for ([_][]const u8{ "root//lib:base", "root//app:bin" }) |x| {
+        const g = try kit.open(&api, old.path);
         defer _ = api.close(g);
-        try expect(.no_configured_node, api.graphPredictedKey(g, x[1].ptr, x[1].len, &d));
-        try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "`{s}` has no configured node in the graph at trunk 1: the graph records no configured target (its manifest lists no table `configured`)", .{x[1]}), try kit.message(&api, g));
+        try expect(.no_configured_node, api.graphPredictedKey(g, x.ptr, x.len, &d));
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "`{s}` has no configured node in the graph at trunk 2: the graph records no configured target (its manifest lists no table `configured`)", .{x}), try kit.message(&api, g));
         try t.expectEqualStrings("NoConfiguredNode", std.mem.span(capi.lastError()));
         try t.expectEqualSlices(u8, &untouched, &d);
     }
 
-    var store: kit.Store = undefined;
-    try store.init(&kit.repo, true);
+    // Table `configured` listed with no rows: no target has a configured node.
+    var empty: plan_kit.Store = undefined;
+    try empty.init(.{ .configured = .{} });
+    defer empty.deinit();
+    {
+        const g = try kit.open(&api, empty.path);
+        defer _ = api.close(g);
+        try expect(.no_configured_node, api.graphPredictedKey(g, "root//lib:base", 14, &d));
+        try t.expectEqualStrings("`root//lib:base` has no configured node in the graph at trunk 1", try kit.message(&api, g));
+        try t.expectEqualSlices(u8, &untouched, &d);
+    }
+
+    var store: plan_kit.Store = undefined;
+    try chainStore(&store, a, &kit.chain);
     defer store.deinit();
     const g = try kit.open(&api, store.path);
     defer _ = api.close(g);
     const cases = [_]struct { target: []const u8, code: capi.Code, message: []const u8 }{
-        // Incompatible with `//cfg:linux`: its producer configured no node of it.
-        .{ .target = "root//p:never", .code = .no_configured_node, .message = "`root//p:never` has no configured node in the graph at trunk 1" },
-        .{ .target = "root//p:nothing", .code = .unknown_target, .message = "Unknown target `nothing` from package `root//p`." },
+        // A target of the graph its producer configured no node of.
+        .{ .target = "root//cyc:x", .code = .no_configured_node, .message = "`root//cyc:x` has no configured node in the graph at trunk 1" },
+        .{ .target = "root//lib:nothing", .code = .unknown_target, .message = "Unknown target `nothing` from package `root//lib`." },
         .{ .target = "root//nowhere:x", .code = .unknown_target, .message = "No package `root//nowhere`: no build file in its directory." },
     };
     for (cases) |c| {
@@ -180,13 +191,14 @@ test "predicted_key_refused_by_name: a graph with no table configured, a target 
         try t.expectEqualStrings(c.message, try kit.message(&api, g));
         try t.expectEqualSlices(u8, &untouched, &d);
     }
-    for ([_][]const u8{ "", "not a label", "other//p:lib" }) |x| {
+    for ([_][]const u8{ "", "not a label", "other//lib:base" }) |x| {
         try expect(.bad_pattern, api.graphPredictedKey(g, x.ptr, x.len, &d));
         const m = try kit.message(&api, g);
-        try t.expect(std.mem.startsWith(u8, m, try std.fmt.allocPrint(arena.allocator(), "`{s}` is not a target: ", .{x})));
+        try t.expect(std.mem.startsWith(u8, m, try std.fmt.allocPrint(a, "`{s}` is not a target: ", .{x})));
+        try t.expectEqualSlices(u8, &untouched, &d);
     }
     // After a refusal, an answer: the message is empty again.
-    _ = try kit.cKey(&api, g, "root//p:lib");
+    _ = try kit.cKey(&api, g, "root//lib:base");
     try t.expectEqualStrings("", try kit.message(&api, g));
 }
 
@@ -211,59 +223,19 @@ test "predicted_key_null_and_wrong_handle_refused: 0, a closed handle and a plan
 
 const cfg = " (root//cfg:l#00)";
 
-/// A node row of the graph of plan_kit.zig: the target `label`, configured as `cfg`, depending on `deps` (labels, configured the same).
+/// A node row of the target `label`, configured for the target platform, depending on `deps` (labels, configured the same).
 fn node(a: Allocator, label: []const u8, deps: []const []const u8) !ct.Node {
-    const ds = try a.alloc([]const u8, deps.len);
-    for (deps, ds) |x, *y| y.* = try std.mem.concat(a, u8, &.{ x, cfg });
-    return .{
-        .configured = try std.mem.concat(a, u8, &.{ label, cfg }),
-        .label = label,
-        .rule = "root//rules/defs.bzl:r",
-        .attributes = &.{ .{ .name = "name", .canonical = "\"x\"" }, .{ .name = "srcs", .canonical = "[]" } },
-        .sources = &.{ .{ .path = "lib/a.c", .seen = .{ .file = @splat(1) } }, .{ .path = "lib/d", .seen = .{ .directory = @splat(2) } }, .{ .path = "lib/gone", .seen = .{ .failed = "not_found" } }, .{ .path = "lib/l", .seen = .{ .other = @splat(3) } } },
-        .modules = &.{.{ .path = "rules/defs.bzl", .seen = .{ .file = @splat(4) } }},
-        .config_keys = @splat(5),
-        .configuration = .{ .name = "root//cfg:l", .hash = "00" },
-        .engine = "engine 1",
-        .execution = .{ .name = "exec", .configuration = .{ .name = "root//cfg:e", .hash = "01" } },
-        .deps = ds,
-    };
+    const ds = try a.alloc(kit.Dep, deps.len);
+    for (deps, ds) |x, *y| y.* = .{ .label = x };
+    return kit.nodeOf(a, .{ .label = label, .deps = ds });
 }
 
-/// The target row of `label`, naming its node configured as `cfg`.
+/// The target row of `label`, naming its node configured for the target platform.
 fn targetRow(a: Allocator, label: []const u8) !ct.Target {
-    return .{ .label = label, .configured = try std.mem.concat(a, u8, &.{ label, cfg }) };
+    return .{ .label = label, .configured = try kit.configured(a, label, .target) };
 }
 
-/// The key `n` has when each of its dependencies contributes the key `deps` gives it, made with engine/key's encoding alone.
-fn keyOf(a: Allocator, n: ct.Node, deps: []const target_key.Dep) !key.Digest {
-    const attributes = try a.alloc(target_key.Attribute, n.attributes.len);
-    for (n.attributes, attributes) |x, *y| y.* = .{ .name = x.name, .canonical = x.canonical };
-    const reads = try a.alloc(key.validity.Read, n.sources.len);
-    for (n.sources, reads) |x, *y| y.* = .{ .path = x.path, .seen = switch (x.seen) {
-        .file => |v| .{ .file = v },
-        .directory => |v| .{ .directory = v },
-        .other => |v| .{ .other = v },
-        .failed => .{ .failed = .not_found },
-    } };
-    const k = try target_key.key(a, .{
-        .label = n.label,
-        .rule = n.rule,
-        .attributes = attributes,
-        .sources = reads,
-        .modules = &.{.{ .path = "rules/defs.bzl", .seen = .{ .file = @splat(4) } }},
-        .toolchains = &.{},
-        .config_keys = n.config_keys,
-        .configuration = .{ .name = "root//cfg:l", .hash = "00" },
-        .engine = n.engine,
-        .execution = .{ .name = "exec", .configuration = .{ .name = "root//cfg:e", .hash = "01" } },
-        .deps = deps,
-    }, false);
-    try t.expect(!k.final);
-    return k.digest;
-}
-
-/// The rows of plan_kit.zig's graph that tests by hand: base, util on base, bin on util and base, each as the producer writes it; util_test
+/// The rows of plan_kit.zig's graph that tests by hand: base, util on base, bin on util and base, each in the table's layout; util_test
 /// with a read whose class no reader knows; gen on a configured node with no row; defs_export whose node row holds another label; d with
 /// no node row; x and y on each other; bin_test whose target row holds another label.
 fn handRows(a: Allocator) ![]const gs.table.Entry {
@@ -313,9 +285,9 @@ test "predicted_key_from_rows_by_hand: each dependency contributes its key, once
 
     // bin first: its dependencies' keys are made on the way (base once, though two paths reach it), then asked for again.
     const bin = try kit.cKey(&api, g, "root//app:bin");
-    const base = try keyOf(a, try node(a, "root//lib:base", &.{}), &.{});
-    const util = try keyOf(a, try node(a, "root//lib:util", &.{"root//lib:base"}), &.{.{ .label = "root//lib:base" ++ cfg, .key = base }});
-    const want_bin = try keyOf(a, try node(a, "root//app:bin", &.{ "root//lib:util", "root//lib:base" }), &.{ .{ .label = "root//lib:base" ++ cfg, .key = base }, .{ .label = "root//lib:util" ++ cfg, .key = util } });
+    const base = try kit.keyOf(a, try node(a, "root//lib:base", &.{}), &.{});
+    const util = try kit.keyOf(a, try node(a, "root//lib:util", &.{"root//lib:base"}), &.{.{ .label = "root//lib:base" ++ cfg, .key = base }});
+    const want_bin = try kit.keyOf(a, try node(a, "root//app:bin", &.{ "root//lib:util", "root//lib:base" }), &.{ .{ .label = "root//lib:base" ++ cfg, .key = base }, .{ .label = "root//lib:util" ++ cfg, .key = util } });
     try t.expectEqualSlices(u8, &want_bin, &bin);
     try t.expectEqualSlices(u8, &util, &try kit.cKey(&api, g, "root//lib:util"));
     try t.expectEqualSlices(u8, &base, &try kit.cKey(&api, g, "root//lib:base"));
@@ -396,9 +368,50 @@ test "predicted_key_table_refused_by_name: table configured at another version, 
     }
 }
 
+test "predicted_key_of_a_long_chain_and_a_self_dependency: a chain of dependencies far longer than recursion would take, and a node on itself" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `//deep:d` on `n0`, each `n<i>` on `n<i+1>`, the last on nothing: node rows alone, which need no target of the graph.
+    const depth = 20000;
+    const specs = try a.alloc(kit.Spec, depth + 1);
+    const names = try a.alloc([]const u8, depth + 1);
+    names[0] = "root//deep:d";
+    for (1..depth + 1) |i| names[i] = try std.fmt.allocPrint(a, "root//deep:n{d}", .{i - 1});
+    for (specs, 0..) |*sp, i| sp.* = .{ .label = names[i], .deps = if (i < depth) try a.dupe(kit.Dep, &.{.{ .label = names[i + 1] }}) else &.{} };
+    // The keys from the last up, each made of the one below it.
+    var below: ?key.Digest = null;
+    var i: usize = depth + 1;
+    while (i > 0) {
+        i -= 1;
+        const n = try kit.nodeOf(a, specs[i]);
+        below = if (below) |b| try kit.keyOf(a, n, &.{.{ .label = n.deps[0], .key = b }}) else try kit.keyOf(a, n, &.{});
+    }
+    var nodes: std.ArrayList(ct.Node) = .empty;
+    for (specs) |sp| try nodes.append(a, try kit.nodeOf(a, sp));
+    var store: plan_kit.Store = undefined;
+    try store.init(.{ .configured = .{ .rows = try kit.rowsOf(a, nodes.items, &.{try targetRow(a, "root//deep:d")}) } });
+    defer store.deinit();
+    try t.expectEqualSlices(u8, &below.?, &(try kit.cKeys(a, store.path, &.{"root//deep:d"}))[0]);
+
+    // A node row naming itself among its dependencies is a cycle, named.
+    var api: capi.Api = .{ .gpa = t.allocator };
+    defer api.deinit();
+    const self = try node(a, "root//rules:defs_export", &.{"root//rules:defs_export"});
+    var looped: plan_kit.Store = undefined;
+    try looped.init(.{ .configured = .{ .rows = try kit.rowsOf(a, &.{self}, &.{try targetRow(a, "root//rules:defs_export")}) } });
+    defer looped.deinit();
+    const g = try kit.open(&api, looped.path);
+    defer _ = api.close(g);
+    var d: key.Digest = undefined;
+    try expect(.graph_refused, api.graphPredictedKey(g, "root//rules:defs_export", 23, &d));
+    try t.expectEqualStrings("`root//rules:defs_export`: the configured node `root//rules:defs_export (root//cfg:l#00)` depends on itself through `root//rules:defs_export (root//cfg:l#00)`", try kit.message(&api, g));
+}
+
 /// Opens a graph of the store at `path` with `api`, sets the allocator to refuse its allocations from the `i`-th on, asks the key of
 /// `target`, and closes the graph; answers whether an allocation was refused, and expects a call that met one to have failed with
-/// `FR_E_OUT_OF_MEMORY` and one that met none to answer `code`, with the key `want` when that is `ok`.
+/// `FR_E_OUT_OF_MEMORY` and one that met none to answer `code`, with the key `want` when that is `ok`. After a refusal the same graph is
+/// asked again with nothing refused, and answers as a call that met none: a refusal at any point leaves no key half made.
 fn keyRefusing(failing: *std.testing.FailingAllocator, path: []const u8, target: []const u8, i: usize, code: capi.Code, want: key.Digest) !bool {
     var api: capi.Api = .{ .gpa = failing.allocator() };
     defer api.deinit();
@@ -412,56 +425,50 @@ fn keyRefusing(failing: *std.testing.FailingAllocator, path: []const u8, target:
     failing.fail_index = std.math.maxInt(usize);
     if (failing.has_induced_failure) {
         try expect(.out_of_memory, got);
+        try expectAnswer(api.graphPredictedKey(g, target.ptr, target.len, &d), code, want, d);
         return true;
     }
-    try expect(code, got);
-    if (code == .ok) try t.expectEqualSlices(u8, &want, &d);
+    try expectAnswer(got, code, want, d);
     return false;
 }
 
-test "predicted_key_out_of_memory: each allocation of a call, refused in turn, is FR_E_OUT_OF_MEMORY, and the graph answers after" {
-    var store: kit.Store = undefined;
-    try store.init(&kit.repo, true);
-    defer store.deinit();
+fn expectAnswer(got: i32, code: capi.Code, want: key.Digest, d: key.Digest) !void {
+    try expect(code, got);
+    if (code == .ok) try t.expectEqualSlices(u8, &want, &d);
+}
+
+test "predicted_key_out_of_memory: each allocation of a call, refused in turn, is FR_E_OUT_OF_MEMORY, and the same graph answers after it" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const want = (try kit.cKeys(arena.allocator(), store.path, &.{"root//p:gen"}))[0];
+    var store: plan_kit.Store = undefined;
+    try chainStore(&store, arena.allocator(), &kit.chain);
+    defer store.deinit();
+    const want = (try kit.wantKeys(arena.allocator(), &kit.chain, &.{"root//app:bin"}))[0];
     var failing = std.testing.FailingAllocator.init(t.allocator, .{});
-    // A key, and a target that is no target, whose refusal allocates its message.
-    for ([_]struct { target: []const u8, code: capi.Code }{ .{ .target = "root//p:gen", .code = .ok }, .{ .target = "not a label", .code = .bad_pattern } }) |c| {
+    // A key made through dependencies, and a target that is no target, whose refusal allocates its message.
+    for ([_]struct { target: []const u8, code: capi.Code }{ .{ .target = "root//app:bin", .code = .ok }, .{ .target = "not a label", .code = .bad_pattern } }) |c| {
         var i: usize = 0;
         while (try keyRefusing(&failing, store.path, c.target, i, c.code, want)) : (i += 1) {}
         try t.expect(i > 0);
     }
-
-    // A refusal half way leaves the graph's keys as they were: the call again, with nothing refused, gives the key.
-    var api: capi.Api = .{ .gpa = failing.allocator() };
-    defer api.deinit();
-    const g = try kit.open(&api, store.path);
-    defer _ = api.close(g);
-    failing.fail_index = failing.alloc_index + 2;
-    var d: key.Digest = undefined;
-    try expect(.out_of_memory, api.graphPredictedKey(g, "root//p:gen", 11, &d));
-    failing.fail_index = std.math.maxInt(usize);
-    try t.expectEqualSlices(u8, &want, &try kit.cKey(&api, g, "root//p:gen"));
 }
 
 test "predicted_key_reader_out_of_memory: each allocation the reader makes, refused in turn, is error.OutOfMemory, for a key and each refusal" {
-    var store: kit.Store = undefined;
-    try store.init(&kit.repo, true);
-    defer store.deinit();
     var keep = std.heap.ArenaAllocator.init(t.allocator);
     defer keep.deinit();
+    var store: plan_kit.Store = undefined;
+    try chainStore(&store, keep.allocator(), &kit.chain);
+    defer store.deinit();
     var objects = gs.DirStore.init(t.allocator, store.tmp.dir);
     var why: []const u8 = "";
     var stored = try query.Stored.open(t.allocator, keep.allocator(), objects.store(), "main", .head, &plan_kit.resolver, &why);
     defer stored.deinit();
-    const want = (try kit.cKeys(keep.allocator(), store.path, &.{"root//p:gen"}))[0];
-    // A key made through a dependency and an execution dependency; a target with no configured node; a label of no target.
-    const cases = [_]struct { name: []const u8, end: ?anyerror }{
-        .{ .name = "gen", .end = null },
-        .{ .name = "never", .end = error.NoConfiguredNode },
-        .{ .name = "nothing", .end = error.UnknownTarget },
+    const want = (try kit.wantKeys(keep.allocator(), &kit.chain, &.{"root//app:bin"}))[0];
+    // A key made through dependencies; a target with no configured node; a label of no target.
+    const cases = [_]struct { package: []const u8, name: []const u8, end: ?anyerror }{
+        .{ .package = "app", .name = "bin", .end = null },
+        .{ .package = "cyc", .name = "x", .end = error.NoConfiguredNode },
+        .{ .package = "lib", .name = "nothing", .end = error.UnknownTarget },
     };
     for (cases) |c| {
         var i: usize = 0;
@@ -472,7 +479,7 @@ test "predicted_key_reader_out_of_memory: each allocation the reader makes, refu
             var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
             var k = reader.Keys.init(t.allocator);
             defer k.deinit();
-            const label: labels.Label = .{ .cell = "root", .package = "p", .name = c.name };
+            const label: labels.Label = .{ .cell = "root", .package = c.package, .name = c.name };
             const got = k.of(failing.allocator(), &stored, label, &why);
             if (failing.has_induced_failure) {
                 try t.expectError(error.OutOfMemory, got);

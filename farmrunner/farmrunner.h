@@ -235,9 +235,9 @@ int32_t fr_plan_note_count(fr_plan plan, size_t *notes);
 int32_t fr_plan_note(fr_plan plan, size_t index, const uint8_t **text, size_t *text_len);
 
 /* The predicted key of the target target (`cell//package:name` or `//package:name`; a sub-target names its target) of graph, read during the
-   call, into key: the target key engine/key makes of the target's configured node before it is analysed, each dependency contributing its
-   own predicted key (engine/key/docs/target-key.md, "What a dependency contributes"), made from the graph's table `configured` and nothing
-   else. A key is never the name of a stored result: it says which targets an edit reaches and in which order. The key of a target of a plan
+   call, into key: engine/key's encoding, before an analysis, of the parts the row of the target's configured node holds, each dependency
+   contributing its own predicted key (engine/key/docs/target-key.md, "What a dependency contributes"), made from the graph's table
+   `configured` and nothing else. A key is never the name of a stored result: it says which targets an edit reaches and in which order. The key of a target of a plan
    is asked of the graph the plan was read from, by the label fr_plan_target gives. FR_E_BAD_PATTERN: target is no target;
    FR_E_UNKNOWN_TARGET: the graph does not hold it; FR_E_NO_CONFIGURED_NODE: the graph holds no configured node of it or of one it depends on,
    or records no configured target; FR_E_GRAPH_REFUSED: the graph cannot answer. fr_message of the graph says why. */

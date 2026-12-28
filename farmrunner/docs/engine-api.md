@@ -86,10 +86,11 @@ waves in dependency order (each target with its label, rule type and tests), the
 ## The predicted key of a target
 
 `fr_graph_predicted_key` gives the predicted key of one target of a graph (engine/key/docs/target-key.md, "What a dependency
-contributes"): the key engine/key's `gather.of` makes of the target's configured node before it is analysed, each dependency contributing
-its own predicted key. The library makes it from the graph's table `configured` (graphstore/docs/build-graph-tables.md, "configured")
-alone, reading nothing of the repository (farmrunner/keys.zig): the target's row names its configured node, whose row holds every part of
-the key but its dependencies' contributions; each dependency's key is made first, from its own row. A graph handle keeps every key it
+contributes"): engine/key's encoding (`target_key.key`, before an analysis) of the parts the target's configured node has in the graph's
+table `configured` (graphstore/docs/build-graph-tables.md, "configured"), each dependency contributing its own predicted key. The library
+reads nothing of the repository (farmrunner/keys.zig): the target's row names its configured node, whose row holds every part of the key
+but its dependencies' contributions (what engine/key's `gather.parts` gives of a configured node); each dependency's key is made first,
+from its own row. No producer in this repository writes table `configured` yet, so every graph it writes gives `FR_E_NO_CONFIGURED_NODE`. A graph handle keeps every key it
 made, so a second call for a target, or for one that shares dependencies, reads only what it has not read.
 
 - The target is a label, `cell//package:name` or `//package:name` (the graph's cell); a sub-target names its target. Anything else is

@@ -1,232 +1,201 @@
-//! What the tests of the predicted keys share: a repository in memory whose graph the engine writes (engine/client's `local_graph.write`,
-//! with table `configured`) into a directory store in a scratch directory; the keys engine/key makes of the same configured nodes in the
-//! same process (`engineKeys`: `key.of` before an analysis, each target after its dependencies); and the key the C ABI gives.
+//! What the tests of the predicted keys share: rows of table `configured` for the targets of plan_kit.zig's graph, made by hand and written
+//! with graphstore's encoder (configured_table.zig, whose bytes graphstore's configured_rows_test.zig holds to docs/build-graph-tables.md);
+//! the key each configured node has, made from its row with engine/key's encoding alone (`want`), each dependency contributing the key made
+//! of it first; and the key the C ABI gives.
 //!
-//! The repository, of cell `root`, its targets configured for `//cfg:linux`, `//cfg:exec` its one execution platform:
+//! The rows of `chain` (each configured for `root//cfg:l`, unless said):
 //!
-//! - `defs.bzl`: `lib` (a source, dependencies and flags), `group` (sources), `tool` (a toolchain rule), and `gen`, with a toolchain
-//!   dependency on `//p:tc` and an execution dependency on `//p:base`, which moves `//p:base` to the execution platform's configuration:
-//!   one target in two configurations.
-//! - `p` (RULES): `base` (lib), `lib` (lib, on `base`), `g` (group), `tc` (tool), `gen` (gen), and `never` (lib, compatible with `mac_os`
-//!   only, so it has no configured node for `//cfg:linux`).
-//! - `q` (RULES): `solo` (lib) and `top` (lib, on `//p:lib`, which is visible to every package).
+//! - `//lib:base`, with no execution platform; and a second node of it, configured for the execution platform's `root//cfg:e`, which no
+//!   target row names: `//tool:gen` depends on it, as a build's execution dependency does.
+//! - `//lib:util` on base; `//lib:util_test` on util; `//app:bin` on util and base; `//app:bin_test` on bin.
+//! - `//tool:gen`, on base for the execution platform; `//rules:defs_export` and `//deep:d`, on nothing.
+//!
+//! `//cyc:x` and `//cyc:y`, targets of the graph, have no rows: a target the producer could not configure.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tree = @import("tree");
-const labels = @import("labels");
-const rules_toml = @import("rules_toml");
-const config = @import("config");
-const analyze = @import("analyze");
 const key = @import("key");
 const bg = @import("buck2_graph");
-const client = @import("client");
 const capi = @import("capi.zig");
 const gs = bg.graph;
 const ct = bg.configured;
+const target_key = key.target_key;
 const t = std.testing;
 
-pub const rules_src =
-    \\execution_platforms = ["exec"]
-    \\globals = "prelude/prelude.bzl"
-    \\
-    \\[cells]
-    \\root = "."
-    \\
-    \\[platforms]
-    \\exec = "root//cfg:exec"
-    \\linux = "root//cfg:linux"
-    \\
-    \\[config]
-    \\mode = { type = "string", default = "opt", doc = "mode" }
-    \\
-;
+/// A configuration a node is made for: the target platform's, or the execution platform's.
+pub const Cfg = enum {
+    target,
+    exec,
 
-pub const prelude_bzl =
-    \\def _impl(ctx):
-    \\    return [DefaultInfo()]
-    \\
-    \\constraint_setting = rule(impl = _impl, is_configuration_rule = True, attrs = {})
-    \\constraint_value = rule(impl = _impl, is_configuration_rule = True, attrs = {
-    \\    "constraint_setting": attrs.dep(providers = [ConstraintSettingInfo]),
-    \\})
-    \\platform = rule(impl = _impl, is_configuration_rule = True, attrs = {
-    \\    "constraint_values": attrs.list(attrs.dep(providers = [ConfigurationInfo]), default = []),
-    \\})
-    \\
-;
-
-pub const cfg_build =
-    \\constraint_setting(name = "os")
-    \\constraint_value(name = "linux_os", constraint_setting = ":os")
-    \\constraint_value(name = "exec_os", constraint_setting = ":os")
-    \\constraint_value(name = "mac_os", constraint_setting = ":os")
-    \\platform(name = "linux", constraint_values = [":linux_os"])
-    \\platform(name = "exec", constraint_values = [":exec_os"])
-    \\
-;
-
-pub const defs_bzl =
-    \\def _lib(ctx):
-    \\    return [DefaultInfo(default_outputs = [ctx.actions.copy_file(ctx.label.name + ".o", ctx.attrs.src)])]
-    \\lib = rule(impl = _lib, attrs = {
-    \\    "src": attrs.source(),
-    \\    "deps": attrs.list(attrs.dep(), default = []),
-    \\    "flags": attrs.list(attrs.string(), default = []),
-    \\})
-    \\def _group(ctx):
-    \\    return [DefaultInfo(default_outputs = ctx.attrs.srcs)]
-    \\group = rule(impl = _group, attrs = {"srcs": attrs.list(attrs.source())})
-    \\def _none(ctx):
-    \\    return [DefaultInfo()]
-    \\tool = rule(impl = _none, attrs = {}, is_toolchain_rule = True)
-    \\gen = rule(impl = _none, attrs = {
-    \\    "tc": attrs.toolchain_dep(default = "//p:tc"),
-    \\    "runner": attrs.exec_dep(default = "//p:base"),
-    \\})
-    \\
-;
-
-pub const p_build =
-    \\load("//:defs.bzl", "gen", "group", "lib", "tool")
-    \\lib(name = "base", src = "base.c")
-    \\lib(name = "lib", src = "lib.c", deps = [":base"], visibility = ["PUBLIC"])
-    \\group(name = "g", srcs = ["g.txt"])
-    \\tool(name = "tc")
-    \\gen(name = "gen")
-    \\lib(name = "never", src = "never.c", target_compatible_with = ["//cfg:mac_os"])
-    \\
-;
-
-pub const q_build =
-    \\load("//:defs.bzl", "lib")
-    \\lib(name = "solo", src = "solo.c")
-    \\lib(name = "top", src = "top.c", deps = ["//p:lib"])
-    \\
-;
-
-pub const repo = [_][2][]const u8{
-    .{ "RULES.toml", rules_src },
-    .{ "prelude/prelude.bzl", prelude_bzl },
-    .{ "cfg/RULES", cfg_build },
-    .{ "defs.bzl", defs_bzl },
-    .{ "p/RULES", p_build },
-    .{ "p/base.c", "int base;\n" },
-    .{ "p/lib.c", "int lib;\n" },
-    .{ "p/g.txt", "g\n" },
-    .{ "p/never.c", "int never;\n" },
-    .{ "q/RULES", q_build },
-    .{ "q/solo.c", "int solo;\n" },
-    .{ "q/top.c", "int top;\n" },
-};
-
-/// Every target of the repository that has a configured node for `//cfg:linux`, by its label.
-pub const targets = [_][]const u8{ "root//p:base", "root//p:lib", "root//p:g", "root//p:tc", "root//p:gen", "root//q:solo", "root//q:top" };
-
-/// The engine's version every key of the tests is made with.
-pub const engine = "engine 1";
-
-/// The platform the tests configure every target for.
-pub const linux: labels.Label = .{ .cell = "root", .package = "cfg", .name = "linux" };
-
-/// `fs` with the text `from` of the file `path` replaced by `to`, made in `a`.
-pub fn edited(a: Allocator, fs: []const [2][]const u8, path: []const u8, from: []const u8, to: []const u8) ![]const [2][]const u8 {
-    const out = try a.dupe([2][]const u8, fs);
-    for (out) |*x| {
-        if (!std.mem.eql(u8, x[0], path)) continue;
-        if (std.mem.indexOf(u8, x[1], from) == null) return error.EditNotFound;
-        x[1] = try std.mem.replaceOwned(u8, a, x[1], from, to);
-    }
-    return out;
-}
-
-/// A tree in memory holding `fs`, made in `a`.
-pub fn memTree(a: Allocator, fs: []const [2][]const u8) !*tree.MemTree {
-    const m = try a.create(tree.MemTree);
-    m.* = try tree.MemTree.init(a);
-    for (fs) |x| try m.addFile(x[0], x[1]);
-    return m;
-}
-
-/// A directory store in a scratch directory holding the graph of a repository as trunk 1 of space `main`, written by the engine.
-pub const Store = struct {
-    tmp: t.TmpDir,
-    /// The absolute path of the store.
-    path: []u8,
-
-    /// The graph of `fs`, its targets configured for `//cfg:linux` (table `configured`) when `configure`.
-    pub fn init(s: *Store, fs: []const [2][]const u8, configure: bool) !void {
-        s.tmp = t.tmpDir(.{});
-        errdefer s.tmp.cleanup();
-        s.path = try s.tmp.dir.realpathAlloc(t.allocator, ".");
-        errdefer t.allocator.free(s.path);
-        var arena = std.heap.ArenaAllocator.init(t.allocator);
-        defer arena.deinit();
-        const m = try memTree(arena.allocator(), fs);
-        var objects = gs.DirStore.init(t.allocator, s.tmp.dir);
-        var why: []const u8 = "";
-        const options: ?client.configured_rows.Options = if (configure) .{ .platform = linux, .engine = engine } else null;
-        _ = client.local_graph.write(arena.allocator(), t.allocator, m.tree(), objects.store(), .{ .configure = options }, &why) catch |e| {
-            std.debug.print("the graph was not written: {s}\n", .{why});
-            return e;
+    /// The text a configured label ends with.
+    pub fn suffix(c: Cfg) []const u8 {
+        return switch (c) {
+            .target => " (root//cfg:l#00)",
+            .exec => " (root//cfg:e#01)",
         };
     }
 
-    pub fn deinit(s: *Store) void {
-        t.allocator.free(s.path);
-        s.tmp.cleanup();
+    fn configuration(c: Cfg) ct.Configuration {
+        return switch (c) {
+            .target => .{ .name = "root//cfg:l", .hash = "00" },
+            .exec => .{ .name = "root//cfg:e", .hash = "01" },
+        };
     }
 };
 
-/// The keys engine/key makes of the configured nodes of `names` (labels), each configured for `//cfg:linux` as a pattern names it, over
-/// the repository `fs`: `key.of` before an analysis, each dependency contributing the key made of it first. In `a`.
-pub fn engineKeys(a: Allocator, fs: []const [2][]const u8, names: []const []const u8) ![]const key.Digest {
-    const m = try memTree(a, fs);
-    var tf: tree.Failure = .{};
-    var refusal: rules_toml.Refusal = .{};
-    const rules = try a.create(rules_toml.Rules);
-    rules.* = try rules_toml.load(a, "RULES.toml", try m.tree().read(a, "RULES.toml", &tf), &refusal);
-    var lf: labels.Failure = .{};
-    const resolver = try a.create(labels.Resolver);
-    resolver.* = try labels.Resolver.init(a, rules, &lf);
-    var g = config.Graph.init(a, .{ .gpa = a, .rules = rules, .resolver = resolver, .repository = m.tree(), .natives = try analyze.natives(a) });
-    defer g.deinit();
-    var targets_of = config.configured.Targets.init(&g);
-    const cfg = try a.create(config.Configuration);
-    cfg.* = try config.platform.configurationOf(&g, linux);
-    var made: Made = .{ .a = a, .ctx = .{ .tree = m.tree(), .resolver = resolver, .config_keys = rules_toml.configKeysDigest(rules), .engine = engine } };
-    const out = try a.alloc(key.Digest, names.len);
-    for (names, out) |name, *o| {
-        const l = try resolver.label(a, name, .absolute, .{ .cell = "root" }, &lf);
-        const node = (try targets_of.requested(try g.node(l), cfg, .named)).?;
-        o.* = try made.keyOf(node);
+/// A dependency of a node: a target, in a configuration.
+pub const Dep = struct { label: []const u8, cfg: Cfg = .target };
+
+/// What a node row is made from.
+pub const Spec = struct {
+    label: []const u8,
+    cfg: Cfg = .target,
+    deps: []const Dep = &.{},
+    /// Whether the node has an execution platform.
+    execution: bool = true,
+    /// The canonical text of its attribute `flags`.
+    flags: []const u8 = "[]",
+};
+
+/// The text of the configured label of `label` in `c`, in `a`.
+pub fn configured(a: Allocator, label: []const u8, c: Cfg) ![]const u8 {
+    return std.mem.concat(a, u8, &.{ label, c.suffix() });
+}
+
+/// The node row of `s`, made in `a`: its dependencies sorted by configured label, as the table's layout lists them; a read of each kind among its
+/// sources; one module.
+pub fn nodeOf(a: Allocator, s: Spec) !ct.Node {
+    const deps = try a.alloc([]const u8, s.deps.len);
+    for (s.deps, deps) |d, *y| y.* = try configured(a, d.label, d.cfg);
+    std.mem.sort([]const u8, deps, {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.less);
+    const attributes = try a.dupe(ct.Attribute, &.{ .{ .name = "flags", .canonical = s.flags }, .{ .name = "name", .canonical = "\"x\"" }, .{ .name = "srcs", .canonical = "[]" } });
+    return .{
+        .configured = try configured(a, s.label, s.cfg),
+        .label = s.label,
+        .rule = "root//rules/defs.bzl:r",
+        .attributes = attributes,
+        .sources = &.{ .{ .path = "lib/a.c", .seen = .{ .file = @splat(1) } }, .{ .path = "lib/d", .seen = .{ .directory = @splat(2) } }, .{ .path = "lib/gone", .seen = .{ .failed = "not_found" } }, .{ .path = "lib/l", .seen = .{ .other = @splat(3) } } },
+        .modules = &.{.{ .path = "rules/defs.bzl", .seen = .{ .file = @splat(4) } }},
+        .config_keys = @splat(5),
+        .configuration = s.cfg.configuration(),
+        .engine = "engine 1",
+        .execution = if (s.execution) .{ .name = "exec", .configuration = Cfg.exec.configuration() } else null,
+        .deps = deps,
+    };
+}
+
+/// The rows of `chain` (the module comment).
+pub const chain = [_]Spec{
+    .{ .label = "root//lib:base", .execution = false },
+    .{ .label = "root//lib:base", .cfg = .exec, .execution = false },
+    .{ .label = "root//lib:util", .deps = &.{.{ .label = "root//lib:base" }} },
+    .{ .label = "root//lib:util_test", .deps = &.{.{ .label = "root//lib:util" }} },
+    .{ .label = "root//app:bin", .deps = &.{ .{ .label = "root//lib:util" }, .{ .label = "root//lib:base" } } },
+    .{ .label = "root//app:bin_test", .deps = &.{.{ .label = "root//app:bin" }} },
+    .{ .label = "root//tool:gen", .deps = &.{.{ .label = "root//lib:base", .cfg = .exec }} },
+    .{ .label = "root//rules:defs_export" },
+    .{ .label = "root//deep:d" },
+};
+
+/// Every target of `chain` with a target row, by its label.
+pub const chain_targets = [_][]const u8{ "root//lib:base", "root//lib:util", "root//lib:util_test", "root//app:bin", "root//app:bin_test", "root//tool:gen", "root//rules:defs_export", "root//deep:d" };
+
+/// `specs` with the attribute `flags` of the node of `label` in `c` given another value, in `a`.
+pub fn edited(a: Allocator, specs: []const Spec, label: []const u8, c: Cfg) ![]const Spec {
+    const out = try a.dupe(Spec, specs);
+    var found = false;
+    for (out) |*s| {
+        if (!std.mem.eql(u8, s.label, label) or s.cfg != c) continue;
+        s.flags = "[\"-O2\"]";
+        found = true;
     }
+    try t.expect(found);
     return out;
 }
 
-/// The keys made so far, by configured label.
-const Made = struct {
-    a: Allocator,
-    ctx: key.Context,
-    done: std.StringHashMapUnmanaged(key.Digest) = .empty,
-    failure: key.Failure = .{},
-
-    /// The key of `n`, made after its dependencies'. Its error set is named, since it calls itself.
-    fn keyOf(m: *Made, n: *const config.configured.Node) anyerror!key.Digest {
-        const text = try n.label.text(m.a);
-        if (m.done.get(text)) |d| return d;
-        for (n.deps) |d| _ = try m.keyOf(d);
-        const g = try key.of(m.a, m.ctx, n, null, .{ .ctx = m, .get = get }, &m.failure);
-        try t.expect(!g.key.final);
-        try m.done.put(m.a, text, g.key.digest);
-        return g.key.digest;
+/// The rows of table `configured` for `specs`, sorted by key, in `a`: a node row of each, and a target row of each made for the target
+/// platform, naming it.
+pub fn rowsOfSpecs(a: Allocator, specs: []const Spec) ![]const gs.table.Entry {
+    var nodes: std.ArrayList(ct.Node) = .empty;
+    var targets: std.ArrayList(ct.Target) = .empty;
+    for (specs) |s| {
+        const n = try nodeOf(a, s);
+        try nodes.append(a, n);
+        if (s.cfg == .target) try targets.append(a, .{ .label = s.label, .configured = n.configured });
     }
+    return rowsOf(a, nodes.items, targets.items);
+}
 
-    fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?key.DepKey {
-        const m: *Made = @ptrCast(@alignCast(ctx));
-        return .{ .key = m.done.get(try l.text(m.a)) orelse return null };
+/// The rows of table `configured` for `nodes` and `targets`, sorted by key, in `a`: what a test writes into a graph by hand.
+pub fn rowsOf(a: Allocator, nodes: []const ct.Node, target_rows: []const ct.Target) ![]const gs.table.Entry {
+    var out: std.ArrayList(gs.table.Entry) = .empty;
+    for (nodes) |n| try out.append(a, .{ .key = try a.dupe(u8, &ct.key(ct.node_row, gs.table.keys.h64(n.configured))), .value = try ct.encodeNode(a, n) });
+    for (target_rows) |x| try out.append(a, .{ .key = try a.dupe(u8, &ct.key(ct.target_row, gs.table.keys.h64(x.label))), .value = try ct.encodeTarget(a, x) });
+    std.mem.sort(gs.table.Entry, out.items, {}, struct {
+        fn less(_: void, x: gs.table.Entry, y: gs.table.Entry) bool {
+            return std.mem.lessThan(u8, x.key, y.key);
+        }
+    }.less);
+    return out.items;
+}
+
+/// The predicted key of the node row `n` when each of its dependencies contributes the key `deps` gives it (sorted by label), made with
+/// engine/key's encoding alone (docs/target-key.md): every field of the row as an input, no toolchains, before an analysis.
+pub fn keyOf(a: Allocator, n: ct.Node, deps: []const target_key.Dep) !key.Digest {
+    const attributes = try a.alloc(target_key.Attribute, n.attributes.len);
+    for (n.attributes, attributes) |x, *y| y.* = .{ .name = x.name, .canonical = x.canonical };
+    const k = try target_key.key(a, .{
+        .label = n.label,
+        .rule = n.rule,
+        .attributes = attributes,
+        .sources = try readsOf(a, n.sources),
+        .modules = try readsOf(a, n.modules),
+        .toolchains = &.{},
+        .config_keys = n.config_keys,
+        .configuration = .{ .name = n.configuration.name, .hash = n.configuration.hash },
+        .engine = n.engine,
+        .execution = if (n.execution) |x| .{ .name = x.name, .configuration = .{ .name = x.configuration.name, .hash = x.configuration.hash } } else null,
+        .deps = deps,
+    }, false);
+    try t.expect(!k.final);
+    return k.digest;
+}
+
+fn readsOf(a: Allocator, rs: []const ct.Read) ![]const key.validity.Read {
+    const out = try a.alloc(key.validity.Read, rs.len);
+    for (rs, out) |x, *y| y.* = .{ .path = x.path, .seen = switch (x.seen) {
+        .file => |v| .{ .file = v },
+        .directory => |v| .{ .directory = v },
+        .other => |v| .{ .other = v },
+        .failed => |c| .{ .failed = std.meta.stringToEnum(tree.Class, c) orelse return error.TestUnexpectedResult },
+    } };
+    return out;
+}
+
+/// The predicted key of the node `configured_label` of `specs`, each dependency's made first and contributing it. In `a`. Its error set is
+/// named, since it calls itself.
+pub fn want(a: Allocator, specs: []const Spec, configured_label: []const u8) anyerror!key.Digest {
+    for (specs) |s| {
+        const n = try nodeOf(a, s);
+        if (!std.mem.eql(u8, n.configured, configured_label)) continue;
+        const deps = try a.alloc(target_key.Dep, n.deps.len);
+        for (n.deps, deps) |d, *y| y.* = .{ .label = d, .key = try want(a, specs, d) };
+        return keyOf(a, n, deps);
     }
-};
+    return error.TestUnexpectedResult;
+}
+
+/// `want` of each target `names` of `specs`, configured for the target platform, in `a`.
+pub fn wantKeys(a: Allocator, specs: []const Spec, names: []const []const u8) ![]const key.Digest {
+    const out = try a.alloc(key.Digest, names.len);
+    for (names, out) |name, *o| o.* = try want(a, specs, try configured(a, name, .target));
+    return out;
+}
 
 pub fn expectOk(got: i32) !void {
     if (got != 0) std.debug.print("the last error is {s}\n", .{capi.lastError()});
@@ -264,17 +233,4 @@ pub fn message(api: *capi.Api, handle: u64) ![]const u8 {
     var n: usize = 0;
     try expectOk(api.message(handle, &p, &n));
     return p.?[0..n];
-}
-
-/// The rows of table `configured` for `nodes` and `targets`, sorted by key, in `a`: what a test writes into a graph by hand.
-pub fn rowsOf(a: Allocator, nodes: []const ct.Node, target_rows: []const ct.Target) ![]const gs.table.Entry {
-    var out: std.ArrayList(gs.table.Entry) = .empty;
-    for (nodes) |n| try out.append(a, .{ .key = try a.dupe(u8, &ct.key(ct.node_row, gs.table.keys.h64(n.configured))), .value = try ct.encodeNode(a, n) });
-    for (target_rows) |x| try out.append(a, .{ .key = try a.dupe(u8, &ct.key(ct.target_row, gs.table.keys.h64(x.label))), .value = try ct.encodeTarget(a, x) });
-    std.mem.sort(gs.table.Entry, out.items, {}, struct {
-        fn less(_: void, x: gs.table.Entry, y: gs.table.Entry) bool {
-            return std.mem.lessThan(u8, x.key, y.key);
-        }
-    }.less);
-    return out.items;
 }

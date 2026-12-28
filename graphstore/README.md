@@ -12,7 +12,7 @@ manifest for the same trunk that names them, deleting nothing ([docs/compaction.
 A repository's build graph is kept in it as five tables, `attrs`, `targets`, `edges`, `edges_rev` and `files`, whose first producer reads Buck2's graph
 of one commit and whose verifier compares them with Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)). Two
 more are optional: `loads`, which files load which rule files, and `configured`, what each configured target's predicted key is made from,
-which the engine writes when it configures the targets.
+written by a producer that configures the targets (none in this repository does yet).
 
 The modules are `//graphstore:table` (`table.zig`), `//graphstore:graph` (`graph.zig`, which re-exports `table`) and
 `//graphstore:buck2_graph` (`buck2_graph.zig`, the build graph tables and the `buildrules graph` command, which re-exports `graph`); they

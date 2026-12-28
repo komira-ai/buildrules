@@ -1,7 +1,7 @@
 //! `of`: the key of one configured target, its inputs (target_key.zig's `Inputs`) gathered from its node, its analysis when it has one,
 //! the keys and results of its dependencies, and the repository's tree; and the key's validity set (validity.zig). `parts` is its first
-//! half: every input but what the dependencies contribute, which a stored graph keeps of each configured target so that a reader of it makes
-//! the predicted key again (graphstore/docs/build-graph-tables.md, "configured").
+//! half: every input but what the dependencies contribute, the parts a node row of the graph's table `configured` holds
+//! (graphstore/docs/build-graph-tables.md, "configured").
 //!
 //! What each part is made from (docs/target-key.md, "Inputs"):
 //!
