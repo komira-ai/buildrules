@@ -107,12 +107,14 @@ pub const Fake = struct {
     reported: std.ArrayList(u8) = .empty,
     /// Every other write, in order.
     written: std.ArrayList(u8) = .empty,
-    /// The paths of mkdir, clonefile and symlink (`<source> -> <target>`), and chdir, in order, joined by newlines.
+    /// The paths of mkdir, rename, clonefile and symlink (`<source> -> <target>`), and chdir, in order, joined by newlines.
     paths: std.ArrayList(u8) = .empty,
     /// The paths made by mkdir.
     made: std.ArrayList([]const u8) = .empty,
     /// The profile applied, the last one (the fake's copy).
     applied: ?[]const u8 = null,
+    /// The environment each execve was given, a variable a line.
+    environment: std.ArrayList(u8) = .empty,
     exit_code: ?usize = null,
     /// The signals sent, in order: [pid, signal]. A process sent SIGSTOP is stopped; one sent SIGKILL is left out of later lists.
     killed: std.ArrayList([2]usize) = .empty,
@@ -136,6 +138,7 @@ pub const Fake = struct {
         f.reported.deinit(f.gpa);
         f.written.deinit(f.gpa);
         f.paths.deinit(f.gpa);
+        f.environment.deinit(f.gpa);
         for (f.made.items) |p| f.gpa.free(p);
         f.made.deinit(f.gpa);
         f.killed.deinit(f.gpa);
@@ -295,7 +298,7 @@ pub const Fake = struct {
                 try f.made.append(f.gpa, try f.gpa.dupe(u8, p));
                 return 0;
             },
-            .symlink, .clonefile => {
+            .rename, .symlink, .clonefile => {
                 try f.paths.appendSlice(f.gpa, str(a[0]));
                 try f.paths.appendSlice(f.gpa, " -> ");
                 try f.path(str(a[1]));
@@ -356,7 +359,14 @@ pub const Fake = struct {
                 return @intCast(off);
             },
             .fork => return f.forks[@min(f.count(.fork) - 1, f.forks.len - 1)],
-            .execve => return f.exec_rc,
+            .execve => {
+                var envp: [*:null]const ?[*:0]const u8 = @ptrFromInt(a[2]);
+                while (envp[0]) |v| : (envp += 1) {
+                    try f.environment.appendSlice(f.gpa, std.mem.span(v));
+                    try f.environment.append(f.gpa, '\n');
+                }
+                return f.exec_rc;
+            },
             .exit => {
                 f.exit_code = a[0];
                 return 0;

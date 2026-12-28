@@ -136,8 +136,9 @@ process of the command. A target whose result is in the store starts no process.
 
 What a target's actions run, they run in the sandbox of buildrules: a namespace of its own, with only the action's inputs in it and no
 network. A target fails with the exit and the log of its action; a target whose dependency failed is not built.
-The install scripts of an npm package (`npm_modules` with `"run"`) do not run locally yet: their action fails, naming the package's
-directory, because the sandbox's one writable directory starts empty and a script needs its package's files in it.
+An install script of an npm package (`npm_modules` with `"run"`) starts in its package's directory, which holds the package's files and
+is the one directory it may write. On Linux such a script does not run locally yet: the pinned node needs the C library of the machine,
+which the sandbox does not hold, so the action fails as node starts.
 
 ## 5. Queries
 

@@ -20,6 +20,7 @@ const tree = [_]Node{
     .{ .path = "/w/tool", .mode = m.S_IFREG | 0o755 },
     .{ .path = "/w/src", .mode = m.S_IFDIR | 0o755 },
     .{ .path = "/w/file", .mode = m.S_IFREG | 0o644 },
+    .{ .path = "/w/link", .mode = m.S_IFLNK | 0o777, .link = "/w/src" },
 };
 
 fn base() spec.Spec {
@@ -482,6 +483,139 @@ test "macos: a report that is too long or not a record is the runner's failure, 
     }
 }
 
+/// `base()` with the outputs directory below the input /src, started from /w/start.
+fn placed() spec.Spec {
+    var s = base();
+    s.out_path = "/src/pkg/a";
+    s.out_start = "/w/start";
+    s.cwd = "/src/pkg/a";
+    return s;
+}
+
+/// The directories `placed()` needs, beside `tree`; and the outputs directory where it is once the run is over, which the fake does not
+/// move, holding what the command left.
+const placed_tree = tree ++ [_]Node{
+    .{ .path = "/w/src/pkg", .mode = m.S_IFDIR | 0o755 },
+    .{ .path = "/w/src/pkg/a", .mode = m.S_IFDIR | 0o755 },
+    .{ .path = "/w/start", .mode = m.S_IFDIR | 0o700 },
+    .{ .path = "/w/sb/out", .mode = m.S_IFDIR | 0o700 },
+    .{ .path = "/w/sb/out/built", .mode = m.S_IFREG | 0o644 },
+};
+
+/// The moves of `placed()`: the start to the outputs directory, the input's directory away, the outputs directory in and back out.
+const start_move = "/w/start -> /w/sb/out\n";
+const cover_moves = "/w/src -> /w/sb/root/src\n/w/sb/root/src/pkg/a -> /w/sb/covered\n/w/sb/out -> /w/sb/root/src/pkg/a\n";
+const back_move = "/w/sb/root/src/pkg/a -> /w/sb/out\n";
+
+test "macos: the start of the outputs directory is moved into its place, and an outputs directory below an input is moved over its copy for the run, then back, where its outputs are judged" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f = newFake();
+    defer f.deinit();
+    f.tree = &placed_tree;
+    var s = placed();
+    s.outputs = &.{.{ .path = "built", .kind = .file }};
+    const r = try success(runOn(arena.allocator(), &f, s));
+    try t.expectEqualSlices(spec.OutputState, &.{.present}, r.outputs);
+    try t.expect(std.mem.startsWith(u8, f.paths.items, "/w/sb\n/w/sb/root\n" ++ start_move ++ "/w/sb/out/.home\n/w/sb/out/.tmp\n"));
+    try t.expect(std.mem.endsWith(u8, f.paths.items, cover_moves ++ back_move));
+    try t.expectEqual(@as(usize, 0), f.count(.symlink));
+}
+
+test "macos: over an input the command starts in the outputs directory itself, and its HOME, TMPDIR and the profile's one writable directory are there" {
+    var f = newFake();
+    defer f.deinit();
+    f.tree = &placed_tree;
+    try runChild(&f, placed());
+    const want = try sandbox.profile(t.allocator, "/w/sb", "/w/sb/root/src/pkg/a");
+    defer t.allocator.free(want);
+    try t.expectEqualStrings(want, f.applied.?);
+    const line = "(allow file-read* file-write* file-link file-clone file-map-executable process-exec (subpath \"/w/sb/root/src/pkg/a\"))\n";
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, want, line));
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, want, "file-write* "));
+    try t.expect(std.mem.endsWith(u8, f.paths.items, cover_moves ++ "/w/sb/root/src/pkg/a\n" ++ back_move));
+    try t.expectEqualStrings("HOME=/w/sb/root/src/pkg/a/.home\nTMPDIR=/w/sb/root/src/pkg/a/.tmp\n", f.environment.items);
+}
+
+test "macos: an outputs directory below an input that holds no directory there, or a link or a file on the way, is refused before anything is made" {
+    const noent = @intFromEnum(m.E.NOENT);
+    const cases = [_]struct { []const Node, u16 }{
+        .{ &.{}, noent },
+        .{ &.{.{ .path = "/w/src/pkg", .mode = m.S_IFDIR | 0o755 }}, noent },
+        .{ &.{.{ .path = "/w/src/pkg", .mode = m.S_IFLNK | 0o777, .link = "x" }}, 0 },
+        .{ &.{ .{ .path = "/w/src/pkg", .mode = m.S_IFDIR | 0o755 }, .{ .path = "/w/src/pkg/a", .mode = m.S_IFLNK | 0o777, .link = "x" } }, 0 },
+        .{ &.{ .{ .path = "/w/src/pkg", .mode = m.S_IFDIR | 0o755 }, .{ .path = "/w/src/pkg/a", .mode = m.S_IFREG | 0o644 } }, 0 },
+    };
+    for (cases) |c| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var f = newFake();
+        defer f.deinit();
+        f.tree = try std.mem.concat(arena.allocator(), Node, &.{ &tree, c[0] });
+        const o = runOn(arena.allocator(), &f, placed());
+        try expectFailure(error.InputUnusable, o);
+        try t.expectEqual(sandbox.Diagnostic{ .out_path = .{ .index = 1, .errno = c[1] } }, o.diag);
+        try t.expectEqual(@as(usize, 0), f.count(.mkdir) + f.count(.rename));
+    }
+}
+
+test "macos: an outputs directory below an input at a path the profile cannot hold is refused by name" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f = newFake();
+    defer f.deinit();
+    f.tree = &(tree ++ [_]Node{.{ .path = "/w/src/a\"b", .mode = m.S_IFDIR | 0o755 }});
+    var s = base();
+    s.out_path = "/src/a\"b";
+    const o = runOn(arena.allocator(), &f, s);
+    try expectFailure(error.Unsupported, o);
+    try t.expectEqual(sandbox.Diagnostic{ .unsupported = .out_path }, o.diag);
+    try t.expectEqual(@as(usize, 0), f.count(.mkdir));
+}
+
+test "macos: a start of the outputs directory that is missing, a file or a link is refused before anything is made" {
+    for ([_]struct { []const u8, u16 }{ .{ "/w/none", @intFromEnum(m.E.NOENT) }, .{ "/w/file", 0 }, .{ "/w/link", 0 } }) |c| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var f = newFake();
+        defer f.deinit();
+        var s = base();
+        s.out_start = c[0];
+        const o = runOn(arena.allocator(), &f, s);
+        try expectFailure(error.InputUnusable, o);
+        try t.expectEqual(sandbox.Diagnostic{ .out_start = .{ .errno = c[1] } }, o.diag);
+        try t.expectEqual(@as(usize, 0), f.count(.mkdir));
+    }
+}
+
+test "macos: each move of the outputs directory that fails is named, and a run that fails is still followed by the move back" {
+    for ([_]sandbox.Call{ .make_out, .cover_input, .cover_input, .uncover_out }, 0..) |want, k| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var f = newFake();
+        defer f.deinit();
+        f.tree = &placed_tree;
+        f.fail_fn = .rename;
+        f.fail_nth = k;
+        const o = runOn(arena.allocator(), &f, placed());
+        try expectFailure(error.RunFailed, o);
+        try t.expectEqual(sandbox.Diagnostic{ .call = .{ .what = want, .errno = io() } }, o.diag);
+        try t.expectEqual(@as(usize, 0), f.open.items.len);
+        // The command runs only once the outputs directory is in place.
+        try t.expectEqual(@as(usize, @intFromBool(want == .uncover_out)), f.count(.fork));
+    }
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f = newFake();
+    defer f.deinit();
+    f.tree = &placed_tree;
+    f.fail_fn = .kqueue;
+    const o = runOn(arena.allocator(), &f, placed());
+    try expectFailure(error.RunFailed, o);
+    try t.expectEqual(sandbox.Diagnostic{ .call = .{ .what = .kqueue, .errno = io() } }, o.diag);
+    try t.expect(std.mem.endsWith(u8, f.paths.items, cover_moves ++ back_move));
+}
+
 /// The set-up's calls, in order, with the step and index each one's failure is reported as (null: the exec, which reports its own).
 fn setupCalls(list: *std.ArrayList(struct { Step, u16 })) !void {
     const a = t.allocator;
@@ -516,7 +650,7 @@ test "macos: the set-up sets the descriptors, limits and signals, enters the roo
     try t.expectEqualSlices(i32, &.{ 1000, 1001, 1003, 1004, 1005, 1006, 1007 }, f.cloexec.items[6..]);
     try t.expectEqualSlices([2]u64, &.{.{ m.RLIMIT_NPROC, 64 }}, f.limits.items);
     try t.expect(std.mem.endsWith(u8, f.paths.items, "/w/sb/root/src\n"));
-    const want = try sandbox.profile(t.allocator, "/w/sb");
+    const want = try sandbox.profile(t.allocator, "/w/sb", "/w/sb/out");
     defer t.allocator.free(want);
     try t.expectEqualStrings(want, f.applied.?);
     try t.expectEqual(@as(usize, 29), f.count(.default_signal));
@@ -581,7 +715,7 @@ test "macos: every limit of the spec but the address space is set" {
 }
 
 test "macos: the profile denies by default, allows the root and the outputs by their real paths, and ends with its denies" {
-    const p = try sandbox.profile(t.allocator, "/w/me/sb");
+    const p = try sandbox.profile(t.allocator, "/w/me/sb", "/w/me/sb/out");
     defer t.allocator.free(p);
     try t.expect(std.mem.startsWith(u8, p, "(version 1)\n(deny default)\n"));
     try t.expect(std.mem.endsWith(u8, p, "(deny network*)\n(deny file-write-setugid)\n"));
@@ -595,17 +729,16 @@ test "macos: the profile denies by default, allows the root and the outputs by t
     try t.expectEqual(@as(usize, 4), std.mem.count(u8, p, "/w/me"));
     try t.expectEqual(@as(usize, 0), std.mem.count(u8, p, "(allow network"));
     try t.expectEqual(@as(usize, 0), std.mem.count(u8, p, "(allow mach"));
-    const top = try sandbox.profile(t.allocator, "/sb");
+    const top = try sandbox.profile(t.allocator, "/sb", "/sb/out");
     defer t.allocator.free(top);
     try t.expect(std.mem.indexOf(u8, top, "(allow file-read-metadata (literal \"/\") (literal \"/sb\"))\n") != null);
 }
 
 test "macos: a run out of memory at any allocation fails with OutOfMemory and nothing else" {
-    var s = base();
+    var s = placed();
     s.env = &.{.{ .name = "A", .value = "1" }};
     s.outputs = &.{.{ .path = "o", .kind = .file }};
     s.limits = .{ .file_size = 2, .processes = 3 };
-    s.cwd = "/src";
     // How many allocations a whole run makes, each run on a fresh arena so the number is the same every time: the loop fails each of
     // them once.
     var whole_arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -613,6 +746,7 @@ test "macos: a run out of memory at any allocation fails with OutOfMemory and no
     var counting = t.FailingAllocator.init(whole_arena.allocator(), .{});
     var whole = newFake();
     defer whole.deinit();
+    whole.tree = &placed_tree;
     whole.stdout = &.{ "a", "b", "c", "d", "e" };
     try t.expect(runOn(counting.allocator(), &whole, s).result != null);
     var i: usize = 0;
@@ -621,6 +755,7 @@ test "macos: a run out of memory at any allocation fails with OutOfMemory and no
         defer arena.deinit();
         var f = newFake();
         defer f.deinit();
+        f.tree = &placed_tree;
         f.stdout = &.{ "a", "b", "c", "d", "e" };
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
         const o = runOn(failing.allocator(), &f, s);
@@ -637,9 +772,9 @@ test "macos: a run out of memory at any allocation fails with OutOfMemory and no
 
 test "macos: a profile out of memory fails with OutOfMemory, and it makes one allocation" {
     var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
-    try t.expectError(error.OutOfMemory, sandbox.profile(failing.allocator(), "/w/me/sb"));
+    try t.expectError(error.OutOfMemory, sandbox.profile(failing.allocator(), "/w/me/sb", "/w/me/sb/out"));
     var counting = t.FailingAllocator.init(t.allocator, .{});
-    const p = try sandbox.profile(counting.allocator(), "/w/me/sb");
+    const p = try sandbox.profile(counting.allocator(), "/w/me/sb", "/w/me/sb/out");
     defer t.allocator.free(p);
     try t.expectEqual(@as(usize, 1), counting.allocations);
 }

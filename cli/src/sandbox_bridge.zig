@@ -8,6 +8,8 @@
 //!   gives (readable by its owner; executable when any execute bit is set); a directory is its folder record (`trees/<digest>`, engine/store/
 //!   tstr.zig) walked, its files from their blobs and its links as links. A directory is made with its record's permissions and the owner's
 //!   read, write and search bits, so the run directory can be removed.
+//! - `start`: for a request that writes a directory of an input (`Request.writable`), what that directory starts as, laid out as a
+//!   directory input is. The sandbox moves it into place as its outputs directory (`Spec.out_start`).
 //! - `sb`: the sandbox's own directory (`Spec.dir`), where it makes the outputs directory.
 //!
 //! The command sees the project's root at the path it has on this machine (`project_root`), so a command that names it finds it, and starts
@@ -17,17 +19,22 @@
 //! command's `HOME` is `<out_path>/.home` and its `TMPDIR` `<out_path>/.tmp`, which the sandbox sets, so a `HOME` or `TMPDIR` of the
 //! request is dropped. The directory is removed when the run is over, after a failure too.
 //!
+//! **A request with `writable`** (an `npm_scripts` command: the package's directory in the tree that is its first input) has that directory
+//! as the outputs directory: the whole tree is an input, and the sandbox puts the outputs directory over what the tree holds there, so
+//! what is beside it, links included, is as the tree has it. What the command leaves there, but for the sandbox's `.home` and `.tmp`, is
+//! the request's one output.
+//!
 //! **What the bridge refuses**, before it lays out an input or starts a process, each an error whose name says what and `why` the details
 //! (the input and the directory, the path of `argv[0]`): an action that declares no output (`NoOutputs`) or no command (`NoCommand`); a
-//! request that asks to write a directory of an input, starting from what it holds (`WritableUnsupported`: an `npm_scripts` command;
-//! the sandbox makes its one writable directory empty and refuses one inside an input, so such a command cannot run here until
-//! engine/sandbox can start that directory from a tree); a working directory that is not a path below the project's root (`CwdBad`); an
-//! input that is a symbolic link (`InputIsSymlink`: the sandbox mounts files and directories); an input inside the outputs directory or
-//! holding it (`InputInOutputDir`: the sandbox mounts inputs read-only and its outputs directory is one writable mount, so the two cannot
-//! meet); an `argv[0]` that is not an input, or below a directory input (`ArgvNotInput`: the sandbox holds nothing else to run, and there
-//! is no search of a path); and whatever else `sandbox.spec.validate` refuses (`SandboxRefused`: two inputs one inside the other, an
-//! output named `.home`, a path that is not in its one spelling). The target job reports an error of the bridge as a sandbox failure
-//! naming the action.
+//! `writable` that is not a path below a directory input (`WritableNotInInput`) or not the request's one output (`WritableNotOutput`); a
+//! working directory that is not a path below the project's root (`CwdBad`); an input that is a symbolic link (`InputIsSymlink`: the
+//! sandbox mounts files and directories); an input inside the outputs directory or holding it (`InputInOutputDir`: the sandbox mounts
+//! inputs read-only, and an outputs directory over an input would hide what the input holds there; the input that holds a `writable` is the
+//! exception); an `argv[0]` that is not an input, or below a directory input (`ArgvNotInput`: the sandbox holds nothing else to run, and
+//! there is no search of a path); and whatever else `sandbox.spec.validate` refuses (`SandboxRefused`: two inputs one inside the other, an
+//! output named `.home`, a path that is not in its one spelling). The target job reports an error of the bridge as a sandbox failure naming
+//! the action. A `writable.start` that holds `.home` or `.tmp` is refused once it is laid out (`WritableReserved`): the sandbox makes both
+//! there, and the output would lack them.
 //!
 //! **What comes back.** The status is the sandbox's; stdout and stderr are what it kept. The outputs are read from `sb/out` only when the
 //! command exited 0, and only the ones the sandbox found present: a file is its bytes, a directory its entries (files, directories and links,
@@ -53,6 +60,9 @@ const records = store_mod.records;
 /// The sandbox of this system: engine/sandbox has one for each, with the same spec and result.
 const os_sandbox = if (builtin.os.tag == .macos) sb.macos else sb.linux;
 
+/// What the sandbox makes in its outputs directory.
+const reserved = [_][]const u8{ sb.spec.home_name, sb.spec.tmp_name };
+
 /// How deep a directory input is laid out: a record chain longer than this is refused, which bounds the walk's stack.
 pub const max_input_depth = 128;
 
@@ -65,7 +75,9 @@ pub const Error = error{
     ProjectRootNotAbsolute,
     NoCommand,
     NoOutputs,
-    WritableUnsupported,
+    WritableNotInInput,
+    WritableNotOutput,
+    WritableReserved,
     CwdBad,
     InputPathBad,
     InputIsSymlink,
@@ -134,17 +146,12 @@ pub const Bridge = struct {
         }
         if (req.argv.len == 0) return b.refuse(error.NoCommand, "the action has no command", .{});
         if (req.outputs.len == 0) return b.refuse(error.NoOutputs, "the action declares no output", .{});
-        if (req.writable) |w| return b.refuse(
-            error.WritableUnsupported,
-            "the action writes the directory `{s}` of an input, starting from what it holds (npm_scripts); the sandbox makes its one writable " ++
-                "directory empty and refuses one inside an input, so it runs here once engine/sandbox can start that directory from a tree",
-            .{w.at},
-        );
+        if (req.writable) |w| try b.checkWritable(req, w);
         if (req.cwd.len != 0 and !sb.spec.isRelative(req.cwd)) {
             return b.refuse(error.CwdBad, "the working directory `{s}` is not a path below the project's root in its one spelling", .{req.cwd});
         }
 
-        const out_dir = outputDir(req);
+        const out_dir = if (req.writable) |w| w.at else outputDir(req);
         const out_path = if (out_dir.len == 0) b.project_root else try std.fs.path.join(a, &.{ b.project_root, out_dir });
         try b.checkInputs(req, out_dir);
         const argv = try b.commandLine(a, req);
@@ -174,16 +181,32 @@ pub const Bridge = struct {
         @memset(outputs, .missing);
         if (status == .exited and status.exited == 0) {
             const out_root = try std.fs.path.join(a, &.{ spec.dir, "out" });
-            var root = try std.fs.cwd().openDir(out_root, .{});
+            var root = try std.fs.cwd().openDir(out_root, .{ .iterate = req.writable != null });
             defer root.close();
-            for (req.outputs, spec.outputs, res.outputs, outputs) |o, declared, state, *p| {
+            if (req.writable != null) {
+                outputs[0] = try readWritable(a, root);
+            } else for (req.outputs, spec.outputs, res.outputs, outputs) |o, declared, state, *p| {
                 p.* = try readOutput(a, root, declared.path, state, o.type == .file_or_directory);
             }
         }
         return .{ .status = status, .stdout = res.stdout, .stderr = res.stderr, .duration_us = took_us, .outputs = outputs };
     }
 
-    /// Refuses an input that is not a file, a directory or a path below the project's root, one inside the outputs directory or holding it.
+    /// Refuses a writable directory that is not below a directory input, or is not the one output of `req`.
+    fn checkWritable(b: *Bridge, req: executor.Request, w: executor.Writable) anyerror!void {
+        const held = for (req.inputs) |in| {
+            if (in.what == .directory and in.path.len < w.at.len and sb.spec.within(w.at, in.path)) break true;
+        } else false;
+        if (!held or !sb.spec.isRelative(w.at)) {
+            return b.refuse(error.WritableNotInInput, "the writable directory `{s}` is not a path below a directory input of the action, in its one spelling", .{w.at});
+        }
+        if (req.outputs.len != 1 or !std.mem.eql(u8, req.outputs[0].path, w.at)) {
+            return b.refuse(error.WritableNotOutput, "the writable directory `{s}` is not the one output of the action", .{w.at});
+        }
+    }
+
+    /// Refuses an input that is not a file, a directory or a path below the project's root, one inside the outputs directory or holding it;
+    /// a request's writable directory may be in an input that holds it (`checkWritable`).
     fn checkInputs(b: *Bridge, req: executor.Request, out_dir: []const u8) anyerror!void {
         for (req.inputs) |in| {
             if (!sb.spec.isRelative(in.path)) {
@@ -192,7 +215,8 @@ pub const Bridge = struct {
             if (in.what == .symlink) {
                 return b.refuse(error.InputIsSymlink, "the input `{s}` is a symbolic link, and the sandbox mounts files and directories", .{in.path});
             }
-            if (out_dir.len == 0 or sb.spec.within(in.path, out_dir) or sb.spec.within(out_dir, in.path)) {
+            const holds = sb.spec.within(out_dir, in.path) and req.writable == null;
+            if (out_dir.len == 0 or sb.spec.within(in.path, out_dir) or holds) {
                 return b.refuse(
                     error.InputInOutputDir,
                     "the input `{s}` is inside the outputs directory `{s}` or holds it, and the sandbox mounts its inputs read-only apart from it: " ++
@@ -227,8 +251,10 @@ pub const Bridge = struct {
             // A file or a directory: `checkInputs` refused a link.
             .kind = if (in.what == .directory) .directory else if (in.mode & 0o111 != 0) .executable else .file,
         };
-        const outputs = try a.alloc(sb.spec.Output, req.outputs.len);
-        for (req.outputs, outputs) |o, *s| s.* = .{
+        // The writable directory is the outputs directory itself, which `readWritable` reads: no output below it is declared.
+        const declared = req.outputs[0..if (req.writable == null) req.outputs.len else 0];
+        const outputs = try a.alloc(sb.spec.Output, declared.len);
+        for (declared, outputs) |o, *s| s.* = .{
             // `out_dir` is not empty here: when it is, `checkInputs` refuses every input, and with none `commandLine` finds no command.
             .path = o.path[out_dir.len + 1 ..],
             // The sandbox judges a kind; an output of either kind is judged a file, and read as a directory by `readOutput` when it is one.
@@ -246,6 +272,7 @@ pub const Bridge = struct {
             .outputs = outputs,
             .dir = try std.fs.path.join(a, &.{ run_dir, "sb" }),
             .out_path = out_path,
+            .out_start = if (req.writable == null) null else try std.fs.path.join(a, &.{ run_dir, "start" }),
             .cwd = if (req.cwd.len == 0) b.project_root else try std.fs.path.join(a, &.{ b.project_root, req.cwd }),
             .timeout_ns = if (req.timeout_seconds) |s| @as(u64, s) * std.time.ns_per_s else null,
         };
@@ -258,7 +285,7 @@ pub const Bridge = struct {
         return b.refuse(error.SandboxRefused, "the sandbox refuses the action: {s} (`{s}`)", .{ reason, named });
     }
 
-    /// Lays each input of `req` out under `<run_dir>/in`.
+    /// Lays each input of `req` out under `<run_dir>/in`, and what its writable directory starts as at `<run_dir>/start`.
     fn layOut(b: *Bridge, a: Allocator, req: executor.Request, run_dir: []const u8) anyerror!void {
         const in_dir = try std.fs.path.join(a, &.{ run_dir, "in" });
         try std.fs.cwd().makeDir(in_dir);
@@ -276,6 +303,22 @@ pub const Bridge = struct {
             var d = try root.openDir(in.path, .{ .iterate = true }); // `iterate`: `layTree` changes its permissions, which a directory opened without it does not allow
             defer d.close();
             try b.layTree(d, in.what.directory, 0);
+        }
+        if (req.writable) |w| try b.layStart(a, w, run_dir);
+    }
+
+    /// Lays what the writable directory `w` starts as out at `<run_dir>/start`.
+    fn layStart(b: *Bridge, a: Allocator, w: executor.Writable, run_dir: []const u8) anyerror!void {
+        b.at = w.at;
+        const path = try std.fs.path.join(a, &.{ run_dir, "start" });
+        try std.fs.cwd().makeDir(path);
+        var d = try std.fs.cwd().openDir(path, .{ .iterate = true });
+        defer d.close();
+        try b.layTree(d, w.start, 0);
+        for (reserved) |name| {
+            // Absent, as it must be. A look that fails otherwise hides nothing: the sandbox then fails to make the name.
+            _ = std.posix.fstatat(d.fd, name, std.posix.AT.SYMLINK_NOFOLLOW) catch continue;
+            return b.refuse(error.WritableReserved, "the directory `{s}` holds `{s}`, which the sandbox makes there for HOME or TMPDIR", .{ w.at, name });
         }
     }
 
@@ -368,13 +411,24 @@ fn readNode(a: Allocator, dir: std.fs.Dir, name: []const u8, climb: usize, nest:
     if (!std.posix.S.ISDIR(st.mode)) return .missing;
     var sub = try dir.openDir(name, .{ .iterate = true, .no_follow = true });
     defer sub.close();
+    return readEntries(a, sub, nest, &.{});
+}
+
+/// The directory open at `dir`, `nest` levels below the output, without its entries named in `skip`.
+fn readEntries(a: Allocator, dir: std.fs.Dir, nest: usize, skip: []const []const u8) anyerror!executor.Produced {
     var entries: std.ArrayList(executor.Entry) = .empty;
-    var it = sub.iterate();
-    while (try it.next()) |e| {
+    var it = dir.iterate();
+    next: while (try it.next()) |e| {
+        for (skip) |name| if (std.mem.eql(u8, e.name, name)) continue :next;
         const own = try a.dupe(u8, e.name);
-        try entries.append(a, .{ .name = own, .node = try readNode(a, sub, own, nest, nest + 1) });
+        try entries.append(a, .{ .name = own, .node = try readNode(a, dir, own, nest, nest + 1) });
     }
     return .{ .directory = .{ .entries = entries.items } };
+}
+
+/// What a command left in its writable directory, the outputs directory `root`: all but what the sandbox makes there.
+fn readWritable(a: Allocator, root: std.fs.Dir) anyerror!executor.Produced {
+    return readEntries(a, root, 0, &reserved);
 }
 
 /// Removes the run's directory, after making every directory the command left below the outputs directory usable by its owner, as deep as

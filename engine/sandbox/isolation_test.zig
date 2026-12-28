@@ -184,6 +184,72 @@ test "isolation: a write outside the outputs directory fails, and one inside it 
     try t.expectError(error.FileNotFound, c.read("src/new"));
 }
 
+/// The input `tree` of the outputs directory's tests: the directory `pkg/a` holding `in_tree`, beside it `pkg/b` and the link `pkg/l` to
+/// `a`; and the directory `start` holding `started`.
+fn writeTree(c: *Case) !spec.Input {
+    for ([_][]const u8{ "tree/pkg/a", "tree/pkg/b", "start" }) |d| try std.fs.cwd().makePath(try c.path(d));
+    try c.write("tree/pkg/a/in_tree", "t");
+    try c.write("tree/pkg/b/beside", "b");
+    try c.write("start/started", "s");
+    try std.fs.cwd().symLink("a", try c.path("tree/pkg/l"), .{});
+    return .{ .path = "/tree", .source = try c.path("tree"), .kind = .directory };
+}
+
+test "isolation: an outputs directory below an input covers the directory there, starts as the start directory, and what is beside it stays read-only and in reach, a link into it included" {
+    var c = try Case.init("placed");
+    defer c.deinit();
+    const tree = try writeTree(&c);
+    var s = try c.make("sb", try c.commands(&.{
+        &.{ "ls", "." },
+        &.{ "open", "started", "in_tree", "../l/started", "../l/in_tree", "../b/beside", "../../../bin/escape" },
+        &.{ "create", "new", "../l/through", "../b/beside", "../new" },
+    }), &.{tree});
+    s.out_path = "/tree/pkg/a";
+    s.out_start = try c.path("start");
+    s.cwd = "/tree/pkg/a";
+    s.outputs = &.{ .{ .path = "new", .kind = .file }, .{ .path = "through", .kind = .file }, .{ .path = "started", .kind = .file } };
+    const r = try c.run(s);
+    try expectExited(0, r);
+    try t.expectEqualStrings(
+        \\ls .home .tmp started
+        \\started ok
+        \\in_tree ENOENT
+        \\../l/started ok
+        \\../l/in_tree ENOENT
+        \\../b/beside ok
+        \\../../../bin/escape ok
+        \\new ok
+        \\../l/through ok
+        \\../b/beside EROFS
+        \\../new EROFS
+        \\
+    , r.stdout);
+    try t.expectEqualSlices(spec.OutputState, &.{ .present, .present, .present }, r.outputs);
+    try t.expectEqualStrings("s", try c.read("sb/out/started"));
+    try t.expectEqualStrings("x", try c.read("sb/out/through"));
+    // Moved, not copied; and the input is as it was.
+    try t.expectError(error.FileNotFound, c.read("start/started"));
+    try t.expectEqualStrings("t", try c.read("tree/pkg/a/in_tree"));
+    try t.expectEqualStrings("b", try c.read("tree/pkg/b/beside"));
+    try t.expectError(error.FileNotFound, c.read("tree/pkg/a/new"));
+}
+
+test "isolation: with no start an outputs directory below an input is empty, and one the input reaches only through a link is refused" {
+    var c = try Case.init("placed_empty");
+    defer c.deinit();
+    const tree = try writeTree(&c);
+    var s = try c.make("sb1", &.{ "ls", "/tree/pkg/a" }, &.{tree});
+    s.out_path = "/tree/pkg/a";
+    const r = try c.run(s);
+    try expectExited(0, r);
+    try t.expectEqualStrings("ls .home .tmp\n", r.stdout);
+    var q = try c.make("sb2", &.{"env"}, &.{tree});
+    q.out_path = "/tree/pkg/l";
+    var diag: sandbox.Diagnostic = .none;
+    try t.expectError(error.InputUnusable, sandbox.run(sys.kernel, c.arena.allocator(), q, &diag));
+    try t.expectEqual(sandbox.Diagnostic{ .out_path = .{ .index = 1, .errno = 0 } }, diag);
+}
+
 test "isolation: an input file cannot be modified, from the sandbox or from a user namespace made inside it" {
     var c = try Case.init("modify");
     defer c.deinit();

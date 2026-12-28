@@ -142,7 +142,8 @@ pub const Case = struct {
         return c.arena.allocator();
     }
 
-    /// The runner of a test that does not run a sandbox: it makes the sandbox's directories, lets `make` write the outputs, and says how
+    /// The runner of a test that does not run a sandbox: it makes the sandbox's directories (the
+    /// outputs directory from `out_start` when the spec has one), lets `make` write the outputs, and says how
     /// the command ended and what the sandbox found at each output (`states`, missing for those it does not list).
     pub fn fake(b: *Bridge, al: Allocator, spec: sb.Spec) anyerror!sb.Result {
         const c: *Case = @alignCast(@fieldParentPtr("bridge", b));
@@ -151,7 +152,7 @@ pub const Case = struct {
         if (c.err) |e| return e;
         try std.fs.cwd().makeDir(spec.dir);
         const out_path = try std.fs.path.join(al, &.{ spec.dir, "out" });
-        try std.fs.cwd().makeDir(out_path);
+        if (spec.out_start) |start| try std.fs.cwd().rename(start, out_path) else try std.fs.cwd().makeDir(out_path);
         var out = try std.fs.cwd().openDir(out_path, .{});
         defer out.close();
         if (c.make) |m| try m(c, spec, out);
@@ -195,11 +196,15 @@ pub const Case = struct {
         return .{ .argv = argv, .env = &.{}, .inputs = inputs, .tools = &.{}, .outputs = outputs, .timeout_seconds = null };
     }
 
-    /// `act` as an input at `tools/act`: the bytes of BUILDRULES_TEST_WORK/act.
-    pub fn actIn(c: *Case) !executor.Input {
+    /// The bytes of the program `act`, BUILDRULES_TEST_WORK/act.
+    pub fn actBytes(c: *Case) ![]const u8 {
         const work = try std.process.getEnvVarOwned(c.a(), "BUILDRULES_TEST_WORK");
-        const bytes = try std.fs.cwd().readFileAlloc(c.a(), try std.fs.path.join(c.a(), &.{ work, "act" }), 1 << 26);
-        return c.fileIn("tools/act", 0o755, bytes);
+        return std.fs.cwd().readFileAlloc(c.a(), try std.fs.path.join(c.a(), &.{ work, "act" }), 1 << 26);
+    }
+
+    /// `act` as an input at `tools/act`.
+    pub fn actIn(c: *Case) !executor.Input {
+        return c.fileIn("tools/act", 0o755, try c.actBytes());
     }
 
     /// The command line `tools/act` with each of `list` a command of act, joined by `+`.

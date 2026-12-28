@@ -1,5 +1,5 @@
-//! act: the program the sandbox bridge's tests (cli/src/sandbox_bridge_test.zig, sandbox_bridge_more_test.zig and
-//! sandbox_bridge_fail_test.zig, over sandbox_bridge_kit_test.zig) run inside the sandbox, and the child the local host's tests
+//! act: the program the sandbox bridge's tests (cli/src/sandbox_bridge_test.zig, sandbox_bridge_more_test.zig,
+//! sandbox_bridge_fail_test.zig and sandbox_bridge_writable_test.zig, over sandbox_bridge_kit_test.zig) run inside the sandbox, and the child the local host's tests
 //! (cli/src/local_host_test.zig) and the context's (cli/src/ctx_test.zig, a child a signal ends) start, in place of a shell and the
 //! system's utilities. It does what its command line says and prints nothing of its own: the tests hold the files it writes and the status
 //! it ends with to what the bridge must give. It is built static, so the sandbox needs nothing but it. It decides nothing.
@@ -18,6 +18,7 @@
 //!        cwd                   writes the working directory to stdout
 //!        echo OUT ERR CODE     writes OUT to stdout and ERR to stderr, and ends with exit CODE
 //!        fill FD N             writes N zero bytes to the file descriptor FD (1 stdout, 2 stderr)
+//!        exec NAME ARG...      becomes the program NAME, found through PATH, with ARG...: the last command, as nothing runs after it
 //!        kill                  ends the program with SIGKILL
 //!        hang                  waits for ever, on a pipe nothing writes to
 
@@ -108,6 +109,11 @@ fn run(args: []const [*:0]u8) !void {
             const n = try std.posix.write(fd, zeros[0..@min(left, zeros.len)]);
             left -= n;
         }
+    } else if (std.mem.eql(u8, cmd, "exec")) {
+        const list = try a.alloc([]const u8, args.len - 1);
+        for (args[1..], list) |s, *p| p.* = std.mem.span(s);
+        if (list.len == 0) return error.UnknownCommand;
+        return std.process.execv(a, list);
     } else if (std.mem.eql(u8, cmd, "kill")) {
         try std.posix.kill(if (builtin.os.tag == .linux) std.os.linux.getpid() else std.c.getpid(), std.posix.SIG.KILL);
     } else if (std.mem.eql(u8, cmd, "hang")) {

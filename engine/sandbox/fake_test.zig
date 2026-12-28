@@ -74,7 +74,7 @@ pub const Fake = struct {
     reported: std.ArrayList(u8) = .empty,
     /// Every other write, in order.
     written: std.ArrayList(u8) = .empty,
-    /// The paths of openat, mkdirat and mknodat, in order, joined by newlines.
+    /// The paths of openat, mkdirat, mknodat and renameat2 (`<from> -> <to>`), in order, joined by newlines.
     paths: std.ArrayList(u8) = .empty,
     exit_code: ?usize = null,
     /// The signals sent with pidfd_send_signal.
@@ -143,6 +143,12 @@ pub const Fake = struct {
             },
             .mkdirat, .mknodat => {
                 try f.path(a[1]);
+                return 0;
+            },
+            .renameat2 => {
+                try f.paths.appendSlice(f.gpa, std.mem.span(@as([*:0]const u8, @ptrFromInt(a[1]))));
+                try f.paths.appendSlice(f.gpa, " -> ");
+                try f.path(a[3]);
                 return 0;
             },
             .close => {
