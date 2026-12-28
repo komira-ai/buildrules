@@ -1,5 +1,7 @@
 //! `of`: the key of one configured target, its inputs (target_key.zig's `Inputs`) gathered from its node, its analysis when it has one,
-//! the keys and results of its dependencies, and the repository's tree; and the key's validity set (validity.zig).
+//! the keys and results of its dependencies, and the repository's tree; and the key's validity set (validity.zig). `parts` is its first
+//! half: every input but what the dependencies contribute, the parts a node row of the graph's table `configured` holds
+//! (graphstore/docs/build-graph-tables.md, "configured").
 //!
 //! What each part is made from (docs/target-key.md, "Inputs"):
 //!
@@ -66,9 +68,36 @@ pub const Gathered = struct {
     validity: validity.Validity,
 };
 
+/// What a key is made from before its dependencies contribute: `inputs` with no `deps`, and the node's dependencies, in the node's order.
+pub const Parts = struct {
+    inputs: target_key.Inputs,
+    deps: []const *const config.configured.Node,
+    validity: validity.Validity,
+};
+
 /// The key of `node` (the module comment): from its analysis `analysed` when it has one (null before), its dependencies' keys and results
 /// from `deps`, and `ctx`. Everything is made in `a`. On `error.KeyFailed`, `failure` says why.
 pub fn of(a: Allocator, ctx: Context, node: *const config.configured.Node, analysed: ?*const analyze.Result, deps: DepKeys, failure: *Failure) Error!Gathered {
+    const p = try parts(a, ctx, node, analysed, failure);
+    const dep_list = try a.alloc(target_key.Dep, p.deps.len);
+    for (p.deps, dep_list) |d, *out| {
+        const label = try d.label.text(a);
+        const got = try deps.get(deps.ctx, d.label) orelse {
+            failure.message = try std.fmt.allocPrint(a, "{s}: the key of its dependency `{s}` is missing", .{ try node.label.text(a), label });
+            return error.KeyFailed;
+        };
+        out.* = .{ .label = label, .key = got.key, .result = got.result };
+    }
+    std.mem.sort(target_key.Dep, dep_list, {}, depLess);
+    var inputs = p.inputs;
+    inputs.deps = dep_list;
+    return .{ .key = try target_key.key(a, inputs, analysed != null), .inputs = inputs, .validity = p.validity };
+}
+
+/// Every part of the key of `node` but what its dependencies contribute (`of`, which this is the first half of): `inputs` with no
+/// dependencies, and the configured dependencies they are to be made from. Everything is made in `a`. On `error.KeyFailed` (a path of a cell
+/// RULES.toml does not declare), `failure` says why.
+pub fn parts(a: Allocator, ctx: Context, node: *const config.configured.Node, analysed: ?*const analyze.Result, failure: *Failure) Error!Parts {
     const n = node;
     const target = try n.label.text(a);
     const r = n.node.rule;
@@ -104,17 +133,6 @@ pub fn of(a: Allocator, ctx: Context, node: *const config.configured.Node, analy
         std.mem.sort(target_key.Toolchain, toolchains, {}, toolchainLess);
     }
 
-    const dep_list = try a.alloc(target_key.Dep, n.deps.len);
-    for (n.deps, dep_list) |d, *out| {
-        const label = try d.label.text(a);
-        const got = try deps.get(deps.ctx, d.label) orelse {
-            failure.message = try std.fmt.allocPrint(a, "{s}: the key of its dependency `{s}` is missing", .{ target, label });
-            return error.KeyFailed;
-        };
-        out.* = .{ .label = label, .key = got.key, .result = got.result };
-    }
-    std.mem.sort(target_key.Dep, dep_list, {}, depLess);
-
     const sorted_sources = dedupe(sources.items);
     const inputs: target_key.Inputs = .{
         .label = try n.label.label.text(a),
@@ -127,11 +145,11 @@ pub fn of(a: Allocator, ctx: Context, node: *const config.configured.Node, analy
         .configuration = configurationOf(n.label.cfg),
         .engine = ctx.engine,
         .execution = executionOf(n.execution),
-        .deps = dep_list,
+        .deps = &.{},
     };
     return .{
-        .key = try target_key.key(a, inputs, analysed != null),
         .inputs = inputs,
+        .deps = n.deps,
         .validity = .{
             .package = if (analysed) |res| res.validity.files else host.recording.records.items,
             .reads = try std.mem.concat(a, Read, &.{ sorted_sources, modules }),
@@ -203,8 +221,8 @@ pub fn projectPath(a: Allocator, resolver: *const labels.Resolver, target: []con
 pub fn moduleReads(a: Allocator, ctx: Context, target: []const u8, loaded: []const []const u8, failure: *Failure) Error![]Read {
     const modules = try a.alloc(Read, loaded.len);
     for (loaded, modules) |m, *out| {
-        var parts = std.mem.splitSequence(u8, m, "//");
-        const path = try projectPath(a, ctx.resolver, target, .{ .cell = parts.first(), .path = parts.rest() }, failure);
+        var halves = std.mem.splitSequence(u8, m, "//");
+        const path = try projectPath(a, ctx.resolver, target, .{ .cell = halves.first(), .path = halves.rest() }, failure);
         out.* = .{ .path = path, .seen = try validity.see(a, ctx.tree, path) };
     }
     std.mem.sort(Read, modules, {}, readLess);

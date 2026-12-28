@@ -1,7 +1,7 @@
 //! The C ABI of the farm runner, of the input tree encoder and of the affected targets of an edit (README.md; the declarations are
 //! farmrunner.h; the version and every symbol are docs/engine-api.md): a program in another language builds the targets of a repository on
 //! the farm and reads how many jobs were found, ran and failed (run.zig), makes the input tree of a job (engine/store's input_tree.zig), and
-//! reads from a stored build graph which targets an edit affects, in waves (plan.zig). Built as the shared library `//farmrunner:libfarmrunner`, by the rules of
+//! reads from a stored build graph which targets an edit affects, in waves (plan.zig), and the predicted key of a target (keys.zig). Built as the shared library `//farmrunner:libfarmrunner`, by the rules of
 //! graphstore's C ABI (graphstore/docs/capi.md):
 //!
 //! - Objects are named by handles (graphstore/handles.zig), 64-bit numbers, never by pointers: a closed or wrong handle is
@@ -89,8 +89,10 @@ pub const Code = enum(i32) {
     /// The graph cannot answer: its manifest lacks a table the reader reads or has one at a version it does not read, a read of a table
     /// failed, a row does not decode, or the affected targets hold a dependency cycle. `fr_message` of the graph says which.
     graph_refused = 52,
-    /// `fr_affected`: the target to build is not one of the graph.
+    /// `fr_affected`: the target to build is not one of the graph; `fr_graph_predicted_key`: the target is not one of the graph.
     unknown_target = 53,
+    /// `fr_graph_predicted_key`: the graph holds no configured node of the target, or of one it depends on, or records none at all.
+    no_configured_node = 54,
 
     /// Any other error (a file system, store or network error): `fr_last_error()` names it.
     other = 99,
@@ -120,6 +122,7 @@ pub fn codeOf(e: anyerror) Code {
         error.NoTrunk => .unknown_trunk,
         error.MissingTable, error.TableVersion, error.GraphRefused => .graph_refused,
         error.UnknownTarget => .unknown_target,
+        error.NoConfiguredNode => .no_configured_node,
         else => .other,
     };
 }
@@ -349,6 +352,17 @@ pub const Api = struct {
         return .ok;
     }
 
+    pub fn graphPredictedKey(a: *Api, handle: u64, target: ?[*]const u8, target_len: usize, digest: ?*[32]u8) i32 {
+        return status(a.predictedKey(handle, target, target_len, digest));
+    }
+
+    fn predictedKey(a: *Api, handle: u64, target: ?[*]const u8, target_len: usize, digest: ?*[32]u8) anyerror!Code {
+        const o = try out([32]u8, digest);
+        const x = try bytes(target, target_len);
+        o.* = try (try a.graphOf(handle)).predictedKey(x);
+        return .ok;
+    }
+
     pub fn planTrunk(a: *Api, handle: u64, trunk: ?*u64) i32 {
         return status(a.trunkOf(handle, trunk));
     }
@@ -574,6 +588,10 @@ pub export fn fr_graph_open_digest(abi: u32, store: ?[*]const u8, store_len: usi
 
 pub export fn fr_affected(handle: u64, count: usize, paths: ?[*]const ?[*]const u8, path_lens: ?[*]const usize, present: ?[*]const u8, needed_for: ?[*]const u8, needed_for_len: usize, result: ?*u64) i32 {
     return global.affected(handle, .{ .count = count, .paths = paths, .path_lens = path_lens, .present = present }, needed_for, needed_for_len, result);
+}
+
+pub export fn fr_graph_predicted_key(handle: u64, target: ?[*]const u8, target_len: usize, key: ?*[32]u8) i32 {
+    return global.graphPredictedKey(handle, target, target_len, key);
 }
 
 pub export fn fr_plan_trunk(handle: u64, trunk: ?*u64) i32 {

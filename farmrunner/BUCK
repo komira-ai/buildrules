@@ -1,5 +1,5 @@
-# The build engine's library behind a C ABI (README.md, docs/engine-api.md): the farm runner, the input tree encoder and the affected
-# targets of an edit read from a stored graph; the shared library a program in another language loads.
+# The build engine's library behind a C ABI (README.md, docs/engine-api.md): the farm runner, the input tree encoder, and the affected
+# targets of an edit and the predicted key of a target read from a stored graph; the shared library a program in another language loads.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_shared_library", "zig_test")
@@ -10,6 +10,7 @@ _DEPS = [
     "//engine/config:config",
     "//engine/cquery:cquery",
     "//engine/job:job",
+    "//engine/key:key",
     "//engine/labels:labels",
     "//engine/query:query",
     "//engine/rules_toml:rules_toml",
@@ -22,6 +23,7 @@ _DEPS = [
 
 _SRCS = [
     "capi.zig",
+    "keys.zig",
     "plan.zig",
     "run.zig",
 ]
@@ -33,6 +35,8 @@ zig_test(
     imports = _SRCS + [
         "abi_test.zig",
         "farmrunner.h",
+        "key_kit.zig",
+        "key_test.zig",
         "plan_kit.zig",
         "plan_test.zig",
         "run_test.zig",
@@ -58,6 +62,7 @@ zig_coverage(
         name = name,
         src = "capi.zig",
         imports = [
+            "keys.zig",
             "plan.zig",
             "run.zig",
         ],
@@ -101,6 +106,7 @@ zig_test(
         "c_kit.zig",
         "capi.zig",
         "farmrunner.h",
+        "keys.zig",
         "plan.zig",
         "plan_kit.zig",
         "run.zig",

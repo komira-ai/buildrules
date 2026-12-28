@@ -456,6 +456,15 @@ test "plan_exported_functions_answer_as_the_api: each fr_ function of a graph an
     try t.expectEqual(@as(usize, 1), size);
     try expect(.ok, capi.fr_plan_note(plan, 0, &p, &pn));
     try t.expectEqualStrings("no target owns `nowhere.txt` at trunk 2", p.?[0..pn]);
+    // The graph records no configured target: the key's call names the target.
+    var key: [32]u8 = undefined;
+    try expect(.no_configured_node, capi.fr_graph_predicted_key(g, "root//lib:base", 14, &key));
+    try expect(.ok, capi.fr_message(g, &p, &pn));
+    try t.expectEqualStrings("`root//lib:base` has no configured node in the graph at trunk 2: the graph records no configured target (its manifest lists no table `configured`)", p.?[0..pn]);
+    // A plan that answers empties the message again.
+    var again: u64 = 0;
+    try expect(.ok, capi.fr_affected(g, e.count, e.paths, e.path_lens, e.present, null, 0, &again));
+    defer _ = capi.fr_close(again);
     try expect(.ok, capi.fr_message(g, &p, &pn));
     try t.expectEqual(@as(usize, 0), pn);
 }

@@ -1,11 +1,12 @@
-/* farmrunner.h: the C ABI of buildrules' build engine library: the farm runner, its input tree encoder, and the targets an edit affects
- * (farmrunner/capi.zig, built as //farmrunner:libfarmrunner).
+/* farmrunner.h: the C ABI of buildrules' build engine library: the farm runner, its input tree encoder, the targets an edit affects and
+ * the predicted key of a target (farmrunner/capi.zig, built as //farmrunner:libfarmrunner).
  *
  * A program opens a run, sets its options, begins it (which captures the repository into the store), builds the targets of patterns on the
  * farm and reads how many jobs were found in the store, ran and failed (fr_run_*). It makes the input tree of a job: the bytes of the
  * list of the paths of a captured tree and of files beside them (fr_tree_*). And it opens a stored build graph and reads which targets an
- * edit of a set of paths affects, in the order a build takes them (fr_graph_*, fr_affected, fr_plan_*). farmrunner/README.md is the guide;
- * farmrunner/docs/engine-api.md gives the version and the meaning of every symbol, and farmrunner/symbols.txt lists them.
+ * edit of a set of paths affects, in the order a build takes them (fr_graph_*, fr_affected, fr_plan_*), and the predicted key of each of its
+ * targets (fr_graph_predicted_key). farmrunner/README.md is the guide; farmrunner/docs/engine-api.md gives the version and the meaning of
+ * every symbol, and farmrunner/symbols.txt lists them.
  *
  * The rules every function keeps:
  *  - Objects are handles, 64-bit numbers. A handle that is closed, was never opened, or is of another kind is FR_E_INVALID_HANDLE: a use
@@ -68,13 +69,16 @@ extern "C" {
 
 /* What a graph refuses. A graph open: the space has no head (no graph was written to it); fr_graph_open_trunk: no manifest of that trunk
    is on the chain of parents from the head. The graph cannot answer: its manifest lacks a table the reader reads or has one at a version it
-   does not read, a read of a table failed, a row does not decode, or the affected targets hold a dependency cycle (fr_message of the graph
-   says which; an open that fails makes no handle, and fr_last_error() names its error). fr_affected: the target to build is not one of the
-   graph (fr_message of the graph names it). */
+   does not read, a read of a table failed, a row does not decode, or the affected targets (or, for fr_graph_predicted_key, the configured
+   nodes) hold a dependency cycle (fr_message of the graph says which; an open that fails makes no handle, and fr_last_error() names its
+   error). fr_affected, fr_graph_predicted_key: the target is not one of the graph (fr_message of the graph names it).
+   fr_graph_predicted_key: the graph holds no configured node of the target, or of one it depends on, or records no configured target at
+   all, as a graph written before configured targets were recorded (fr_message of the graph names the target). */
 #define FR_E_NO_GRAPH 50
 #define FR_E_UNKNOWN_TRUNK 51
 #define FR_E_GRAPH_REFUSED 52
 #define FR_E_UNKNOWN_TARGET 53
+#define FR_E_NO_CONFIGURED_NODE 54
 
 /* Any other error (file system, store, network): fr_last_error() names it. */
 #define FR_E_OTHER 99
@@ -230,8 +234,17 @@ int32_t fr_plan_note_count(fr_plan plan, size_t *notes);
 /* Note index, a view the plan owns. */
 int32_t fr_plan_note(fr_plan plan, size_t index, const uint8_t **text, size_t *text_len);
 
-/* What the last fr_run_begin or fr_run_build of a run, or fr_tree_encode of a tree, or fr_affected of a graph, has to say (a view the handle owns): why it failed, or a
-   line for each target that was not built; empty when there is nothing. */
+/* The predicted key of the target target (`cell//package:name` or `//package:name`; a sub-target names its target) of graph, read during the
+   call, into key: engine/key's encoding, before an analysis, of the parts the row of the target's configured node holds, each dependency
+   contributing its own predicted key (engine/key/docs/target-key.md, "What a dependency contributes"), made from the graph's table
+   `configured` and nothing else. A key is never the name of a stored result: it says which targets an edit reaches and in which order. The key of a target of a plan
+   is asked of the graph the plan was read from, by the label fr_plan_target gives. FR_E_BAD_PATTERN: target is no target;
+   FR_E_UNKNOWN_TARGET: the graph does not hold it; FR_E_NO_CONFIGURED_NODE: the graph holds no configured node of it or of one it depends on,
+   or records no configured target; FR_E_GRAPH_REFUSED: the graph cannot answer. fr_message of the graph says why. */
+int32_t fr_graph_predicted_key(fr_graph graph, const uint8_t *target, size_t target_len, uint8_t key[FR_DIGEST_LEN]);
+
+/* What the last fr_run_begin or fr_run_build of a run, or fr_tree_encode of a tree, or fr_affected or fr_graph_predicted_key of a graph, has
+   to say (a view the handle owns): why it failed, or a line for each target that was not built; empty when there is nothing. */
 int32_t fr_message(uint64_t handle, const uint8_t **text, size_t *text_len);
 
 /* Closes any handle and frees what it holds: the one free function of the library. Closing a run ends its request's log: a failure from 10
