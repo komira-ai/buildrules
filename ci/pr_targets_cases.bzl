@@ -55,6 +55,23 @@ def _table_problems():
         "2 target(s) the change can affect: AFFECTED: 2 file(s), 4 target(s), 0 left out (EXCLUDED), 0 left out (HEAVY)",
     )
     _expect(problems, "a pull request with nothing to leave out builds every target it reaches", pr_labels("pull_request", affected, {}), _REACHED)
+    program = _answer(AFFECTED, ["a//p:all_unit", "a//p:coverage", "a//p:coverage_floor", "a//p:one_unit"], log = "AFFECTED: 1 file(s), 4 target(s)")
+    _expect(
+        problems,
+        "a pull request leaves out a coverage program it reaches, and keeps its coverage and the scenario test",
+        pr_labels("pull_request", program, {}, {}, {"a//p:all_unit": "why"}),
+        ["a//p:coverage", "a//p:coverage_floor", "a//p:one_unit"],
+        "3 target(s) the change can affect: AFFECTED: 1 file(s), 4 target(s)",
+    )
+    _expect(problems, "a coverage program that is not listed is built", pr_labels("pull_request", program, {}, {}, {"a//q:all_unit": "why"}), program.labels)
+    _expect(
+        problems,
+        "a change that reaches only a coverage program builds the whole set",
+        pr_labels("pull_request", _answer(AFFECTED, ["a//p:all_unit"], log = "AFFECTED: 1 file(s), 1 target(s)"), {}, {}, {"a//p:all_unit": "why"}),
+        [AGGREGATE],
+        "the whole set: the change reaches only targets that build nothing of their own",
+    )
+    _expect(problems, "the push to main builds every target, coverage programs or not", pr_labels("push", program, {}, {}, {"a//p:all_unit": "why"}), [AGGREGATE])
     _expect(
         problems,
         "the push to main that release.yml tests builds every target, whatever the change",
@@ -174,8 +191,8 @@ def _real_problems(ctx):
             problems.append("{}: {} is built, the whole set or a group ({})".format(name, gone, engine.why))
 
     cli = pr_targets(ctx, "pull_request", ["cli/src/autopin.zig"])
-    if "buildrules//cli:all_unit" not in cli.labels:
-        problems.append("a change to the command line builds its tests: buildrules//cli:all_unit is not built ({})".format(cli.why))
+    if "buildrules//cli:autopin_api_unit" not in cli.labels:
+        problems.append("a change to the command line builds its tests: buildrules//cli:autopin_api_unit is not built ({})".format(cli.why))
     for label in cli.labels:
         if label == AGGREGATE or label.startswith("buildrules//engine"):
             problems.append("a change to the command line builds {}, which depends on nothing of it ({})".format(label, cli.why))
@@ -215,7 +232,7 @@ def _real_problems(ctx):
 
     query = pr_targets(ctx, "pull_request", ["engine/query/query.zig"])
     for want in [
-        "buildrules//cli:all_unit",
+        "buildrules//cli:buildrules",
         "buildrules//engine/client:unit",
         "buildrules//engine/query:unit",
         "buildrules//farmrunner:unit",
@@ -228,7 +245,7 @@ def _real_problems(ctx):
 
     # A change to engine/client reaches the farm runner's library over it and the command line, which import it.
     client = pr_targets(ctx, "pull_request", ["engine/client/capture_test.zig", "engine/client/kit_test.zig"])
-    for want in ["buildrules//cli:all_unit", "buildrules//engine/client:unit", "buildrules//farmrunner:unit"]:
+    for want in ["buildrules//cli:buildrules", "buildrules//engine/client:unit", "buildrules//farmrunner:unit"]:
         if want not in client.labels:
             problems.append("a change to engine/client reaches the farm runner's library and the command line that import it: {} is not built ({})".format(want, client.why))
     for gone in [AGGREGATE, "buildrules//engine/query:unit", "buildrules//engine:tests"]:
@@ -406,8 +423,8 @@ _CONFIGURATION_CASES = [
     ("an engine module's test in the consumer's platform", _STANDS + [("buildrules//engine/config:unit", _HOST)], [
         "buildrules//engine/config:unit is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
     ]),
-    ("the graph store in the consumer's platform", _STANDS + [("buildrules//graphstore:all_unit", _HOST)], [
-        "buildrules//graphstore:all_unit is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
+    ("the graph store in the consumer's platform", _STANDS + [("buildrules//graphstore:graph", _HOST)], [
+        "buildrules//graphstore:graph is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
     ]),
     ("a stand-in not reached", [_STANDS[0]], ["buildrules//tools/docs/docblocks:docblocks_linux_x86_64 is not in the closure"]),
     ("an empty closure reaches no stand-in", [], [

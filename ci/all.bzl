@@ -87,6 +87,7 @@ COVERAGE_ONLY = {
     "buildrules//rules/check:all_unit": "the check rules' test files in one program (rules/check/all_test.zig), for their coverage figure",
     "buildrules//rules/postgres:all_unit": "the Postgres fixture's test files in one program (rules/postgres/all_test.zig), for its coverage figure",
     "buildrules//tools/buck2_contract:all_unit": "the Buck2 contract's test files in one program (tools/buck2_contract/all_test.zig), for its coverage figure",
+    "buildrules//tools/graph_index:all_unit": "the graph indexer's test files in one program (tools/graph_index/all_test.zig), for its coverage figure",
 }
 
 # Rule kinds that describe a configuration and build nothing.
