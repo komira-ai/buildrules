@@ -129,8 +129,8 @@ const Repo = struct {
         try r.mem.addFile("buildrules/rules/npm/defs.bzl", try data(a, "defs.bzl"));
         try r.mem.addFile("web/RULES", build_text);
         try r.mem.addFile("web/package-lock.json", lock);
-        try r.mem.addFile("buildrules/rules/node/RULES", node_build);
-        try r.mem.addFile("buildrules/rules/node/fixture.bzl", node_bzl);
+        try r.mem.addFile("buildrules/rules/npm/RULES", node_build);
+        try r.mem.addFile("buildrules/rules/npm/fixture.bzl", node_bzl);
         for (more) |f| try r.mem.addFile(f[0], f[1]);
         var refusal: rules_toml.Refusal = .{};
         r.rules.* = try rules_toml.load(a, "RULES.toml", rules_src, &refusal);
@@ -156,22 +156,21 @@ const Repo = struct {
     }
 };
 
-/// The node of the tests, `buildrules//rules/node:node` and `:native_libs`: a directory holding `bin/node`, as rules/node's `node_dist`
-/// gives, and one holding `lib/` with a library.
+/// The node of the tests, `buildrules//rules/npm:node`: a directory holding `bin/node` and `lib/` with a library, as rules/npm/node.bzl's
+/// `npm_node` gives.
 const node_bzl =
     \\def _impl(ctx):
-    \\    f = ctx.actions.write(ctx.attrs.file.replace("/", "_"), "ELF", is_executable = True)
-    \\    return [DefaultInfo(default_output = ctx.actions.copied_dir("out", {ctx.attrs.file: f}))]
+    \\    files = {p: ctx.actions.write(p.replace("/", "_"), "ELF", is_executable = True) for p in ctx.attrs.files}
+    \\    return [DefaultInfo(default_output = ctx.actions.copied_dir("out", files))]
     \\
-    \\node_fixture = rule(impl = _impl, attrs = {"file": attrs.string()})
+    \\node_fixture = rule(impl = _impl, attrs = {"files": attrs.list(attrs.string())})
     \\
 ;
 
 const node_build =
     \\load(":fixture.bzl", "node_fixture")
     \\
-    \\node_fixture(name = "node", file = "bin/node", visibility = ["PUBLIC"])
-    \\node_fixture(name = "native_libs", file = "lib/libstdc++.so.6", visibility = ["PUBLIC"])
+    \\node_fixture(name = "node", files = ["bin/node", "lib/libstdc++.so.6"], visibility = ["PUBLIC"])
     \\
 ;
 
@@ -703,6 +702,17 @@ test "npm_modules: run runs the package's scripts as one npm_scripts action over
     const req = box.seen.items[0];
     // node is the node target's bin/node; the script runs in the package's directory of the tree without scripts.
     try t.expect(std.mem.endsWith(u8, req.argv[0], "/bin/node"));
+    // Its libraries are the lib/ of the same directory, buildrules//rules/npm:node: LD_LIBRARY_PATH, a path from the working directory,
+    // names the directory beside node's bin.
+    var libs: ?[]const u8 = null;
+    for (req.env) |e| {
+        if (std.mem.eql(u8, e.key, "LD_LIBRARY_PATH")) libs = e.value;
+    }
+    try t.expect(libs != null);
+    try t.expectEqualStrings(
+        try std.fs.path.resolve(a, &.{ "/", req.argv[0], "..", "..", "lib" }),
+        try std.fs.path.resolve(a, &.{ "/", req.cwd, libs.? }),
+    );
     try t.expectEqualStrings("post.js", req.argv[1]);
     try t.expect(std.mem.endsWith(u8, req.cwd, "/base/node_modules/s"));
     const list = try listing(a, m.store(), try b.treeDigest());
