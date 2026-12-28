@@ -68,6 +68,7 @@ The scripts under `engine/testdata/buck2/` are Buck2's own test data, copied byt
 | `ci/pr_targets.bxl` | the affected targets: what a pull request builds, from the files of its change | not here: its replacement is `buildrules affected` (`engine/query/affected.zig`), held to it on its own |
 | `ci/affected.bxl` | a test harness: the selector's cases on the real graph of a fixture | not here: it goes with `ci/pr_targets.bxl` |
 | `ci/completeness.bxl` | a CI guard: every target of the tree is built by `//ci:all` or excluded with a reason | here, the coverage part (the packages, the exclusions, the targets); the other parts are the scripts and checks it calls, each in its own row |
+| `ci/coverage_only.bxl` | a CI guard: only a `zig_coverage` depends on a coverage program of `COVERAGE_ONLY` (also run inside `ci/completeness.bxl`) | not yet: it goes with the parts of `ci/completeness.bxl` that are not here |
 | `ci/negative.bxl` | a test harness: faulty fixtures stay red for their reason | not yet: it reads the analysis |
 | `ci/exec_select.bxl`, `ci/tool_exec.bxl`, `ci/root_keys.bxl` | CI guards: the execution platform of actions and tools, and the root cell's keys seen from another cell, in states of the configuration | not yet: they read the configured graph |
 | `rules/graph/fallback.bxl` | the reference the `[graph]` sub-target is compared with; it builds outputs (`ensure`) | becomes a client command that builds them |

@@ -69,7 +69,7 @@ def _table_problems():
         "a change that reaches only a coverage program builds the whole set",
         pr_labels("pull_request", _answer(AFFECTED, ["a//p:all_unit"], log = "AFFECTED: 1 file(s), 1 target(s)"), {}, {}, {"a//p:all_unit": "why"}),
         [AGGREGATE],
-        "the whole set: the change reaches only targets that build nothing of their own",
+        "the whole set: the change reaches only targets that build nothing of their own or coverage programs",
     )
     _expect(problems, "the push to main builds every target, coverage programs or not", pr_labels("push", program, {}, {}, {"a//p:all_unit": "why"}), [AGGREGATE])
     _expect(
@@ -114,7 +114,7 @@ def _table_problems():
         "a pull request that reaches only groups and configuration rules builds every target",
         pr_labels("pull_request", _answer(AFFECTED, ["buildrules//engine:tests", "buildrules//platforms:linux_x86_64"]), _GROUPS),
         [AGGREGATE],
-        "the whole set: the change reaches only targets that build nothing of their own",
+        "the whole set: the change reaches only targets that build nothing of their own or coverage programs",
     )
     _expect(
         problems,

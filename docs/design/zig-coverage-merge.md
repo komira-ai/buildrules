@@ -18,8 +18,10 @@ Lines do not have the problem: kcov's report is per line, and a line is hit when
 
 ## Measured on graphstore
 
-The same tests, measured once as one program (`:all_unit`, today's `:coverage`) and once as the scenario programs merged (a
-`zig_coverage` over every scenario target, built on the farm and not committed):
+The same tests, measured once as one program (`:all_unit`, today's `:coverage`) and once as the scenario programs merged: a
+`zig_coverage(name = "coverage_parts", test_targets = [every scenario target of `graphstore/BUCK` but the C programs'], expect = the same)`
+added to `graphstore/BUCK` for the measurement and not committed, both built with `buck2 build //graphstore:coverage //graphstore:coverage_parts`
+and their `coverage.txt` compared (measured; the rows named below come from comparing each `.blocks` report of `[reports]` row by row):
 
 | | one program | scenario programs merged |
 |---|---|---|

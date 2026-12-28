@@ -97,7 +97,7 @@ def pr_labels(event, r, not_built, references = {}, coverage_only = {}):
         kept = built_as([l for l in r.labels if l not in not_built and l not in coverage_only], references)
         if kept:
             return struct(labels = kept, why = "{} target(s) the change can affect: {}".format(len(kept), r.log))
-        return struct(labels = [AGGREGATE], why = "the whole set: the change reaches only targets that build nothing of their own")
+        return struct(labels = [AGGREGATE], why = "the whole set: the change reaches only targets that build nothing of their own or coverage programs")
     if r.kind == WIDENED:
         return struct(labels = [AGGREGATE], why = "the whole set: " + r.reason)
     if r.kind in [EMPTY, VACUOUS]:
