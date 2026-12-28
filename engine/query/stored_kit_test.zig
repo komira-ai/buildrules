@@ -109,5 +109,5 @@ pub fn rows(a: Allocator, packages: []const query.memory.Package, resolver: *con
 
 /// `write_graph.write` with the testing allocator, kinds kept.
 pub fn write(store: gs.ObjectStore, packages: []const query.memory.Package, resolver: *const labels.Resolver, trunk: u64, base: ?gs.Digest) !gs.Digest {
-    return wg.write(t.allocator, store, space, packages, resolver, trunk, base);
+    return wg.write(t.allocator, store, space, packages, resolver, trunk, base, null);
 }

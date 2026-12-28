@@ -75,10 +75,10 @@ fn writeRefusing(fail_index: usize, delta: bool) !bool {
     var backing = std.heap.ArenaAllocator.init(t.allocator);
     defer backing.deinit();
     var ms: wg.MemoryStore = .{ .a = backing.allocator() };
-    const base: ?gs.Digest = if (delta) try wg.write(backing.allocator(), ms.store(), "main", fx.packages[0..2], &fx.resolver, 1, null) else null;
+    const base: ?gs.Digest = if (delta) try wg.write(backing.allocator(), ms.store(), "main", fx.packages[0..2], &fx.resolver, 1, null, null) else null;
     var failing = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = fail_index });
     const trunk: u64 = if (delta) 2 else 1;
-    if (wg.write(failing.allocator(), ms.store(), "main", &fx.packages, &fx.resolver, trunk, base)) |_| {
+    if (wg.write(failing.allocator(), ms.store(), "main", &fx.packages, &fx.resolver, trunk, base, null)) |_| {
         try t.expect(!failing.has_induced_failure);
         return true;
     } else |_| {

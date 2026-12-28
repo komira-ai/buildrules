@@ -14,6 +14,9 @@
 //! `writeBase` writes the rows as one base set (a table per name) for trunk N; `writeDelta` reads the graph of a base manifest and writes only
 //! the rows that changed, with a tombstone for each row that is gone, as a delta on it for a later trunk. Both write the manifest and move the
 //! head. The same input gives the same bytes: rows are sorted, and nothing depends on time or on the order of a hash map.
+//!
+//! A graph may also carry the rows of table `configured` (configured_table.zig), which this producer never makes: a producer that configures
+//! its targets (engine/client's configured_rows.zig) sets them, and both writes then list `configured` at version 1 in the schema.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -25,6 +28,7 @@ const hd = @import("head.zig");
 const R = @import("reader.zig");
 const gt = @import("graph_tables.zig");
 const at = @import("attrs_table.zig");
+const ct = @import("configured_table.zig");
 const Bulk = @import("bulk.zig").Bulk;
 
 pub const Options = struct {
@@ -255,10 +259,12 @@ const Names = struct {
     }
 };
 
-/// The rows of the five tables, sorted by key, in the arena.
+/// The rows of the five tables, sorted by key, in the arena; and, from a producer that configures its targets, the rows of table
+/// `configured`, sorted by key (null: the graph records no configured target, and table `configured` is not listed).
 pub const Graph = struct {
     arena: Bulk,
     rows: [names_len][]table.Entry,
+    configured: ?[]const table.Entry = null,
 
     const names_len = gt.names.len;
 
@@ -422,8 +428,19 @@ pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, 
 pub const Count = struct { rows: usize = 0, tombstones: usize = 0 };
 
 /// What a write made: the manifest's digest and, per table (graph_tables.zig `names` order), the rows of the table it wrote (none when it wrote
-/// no table of that name).
-pub const Written = struct { digest: mf.Digest, counts: [gt.names.len]Count };
+/// no table of that name); and the rows of table `configured` it wrote.
+pub const Written = struct { digest: mf.Digest, counts: [gt.names.len]Count, configured: Count = .{} };
+
+/// The schema of a graph: the five tables', with `configured` at version 1 among them when `configured` is set. In `a`.
+fn schemaOf(a: Allocator, configured: bool) Allocator.Error![]const mf.SchemaEntry {
+    if (!configured) return &gt.schema;
+    // Sorted by name: `configured` after `attrs`, before `edges`.
+    const out = try a.alloc(mf.SchemaEntry, gt.schema.len + 1);
+    out[0] = gt.schema[0];
+    out[1] = .{ .table = ct.name, .version = ct.version };
+    @memcpy(out[2..], gt.schema[1..]);
+    return out;
+}
 
 /// The table is written into memory, whose writer fails only when an allocation does (as `WriteFailed`): that is `OutOfMemory`.
 fn oomOf(e: anyerror) anyerror {
@@ -472,7 +489,11 @@ pub fn writeBase(gpa: Allocator, store: os.ObjectStore, space: []const u8, trunk
         try refs.append(a, try putTable(gpa, a, store, name, .base, base_level, rows));
         c.rows = rows.len;
     }
-    const m = mf.Manifest{ .trunk = trunk, .tables = refs.items, .schema = &gt.schema };
+    if (g.configured) |rows| if (rows.len > 0) {
+        try refs.append(a, try putTable(gpa, a, store, ct.name, .base, base_level, rows));
+        out.configured.rows = rows.len;
+    };
+    const m = mf.Manifest{ .trunk = trunk, .tables = refs.items, .schema = try schemaOf(a, g.configured != null) };
     out.digest = try publish(gpa, store, space, &m);
     return out;
 }
@@ -527,7 +548,9 @@ fn readAll(a: Allocator, r: *R.GraphReader, name: []const u8) anyerror![]table.E
 
 /// Writes the rows that differ between the graph of the manifest `base` and `g` as one delta per table (a table with no change gets none) for
 /// `trunk`, above the base's; the manifest lists the deltas, then every table of the base, and names the base as its parent. Moves the head
-/// of `space` to it.
+/// of `space` to it. Table `configured` is listed when the base or `g` lists it: a base that does not has no rows of it (every row of `g`
+/// is new), and a `g` that does not has none (every row of the base gets a tombstone, so no configured target of the base is read at the
+/// new trunk). A base that lists it at a version other than 1 is `error.BaseSchema`.
 pub fn writeDelta(gpa: Allocator, store: os.ObjectStore, space: []const u8, trunk: u64, g: *const Graph, base: mf.Digest) anyerror!Written {
     var arena = Bulk.init(gpa);
     defer arena.deinit();
@@ -540,6 +563,8 @@ pub fn writeDelta(gpa: Allocator, store: os.ObjectStore, space: []const u8, trun
         if (v == null and std.mem.eql(u8, s.table, gt.optional)) continue;
         if (v != s.version) return error.BaseSchema;
     }
+    const base_configured = mf.schemaVersion(bm, ct.name);
+    if (base_configured != null and base_configured != ct.version) return error.BaseSchema;
     if (trunk != bm.trunk + 1) return error.TrunkOrder;
     var refs: std.ArrayList(mf.TableRef) = .empty;
     var out = Written{ .digest = undefined, .counts = @splat(.{}) };
@@ -550,8 +575,14 @@ pub fn writeDelta(gpa: Allocator, store: os.ObjectStore, space: []const u8, trun
         if (changed.len == 0) continue;
         try refs.append(a, try putTable(gpa, a, store, name, .delta, delta_level, changed));
     }
+    const configured = base_configured != null or g.configured != null;
+    if (configured) {
+        const old: []const table.Entry = if (base_configured == null) &.{} else try readAll(a, &r, ct.name);
+        const changed = try diff(a, old, g.configured orelse &.{}, &out.configured);
+        if (changed.len > 0) try refs.append(a, try putTable(gpa, a, store, ct.name, .delta, delta_level, changed));
+    }
     try refs.appendSlice(a, bm.tables);
-    const m = mf.Manifest{ .trunk = trunk, .parent_trunk = bm.trunk, .parent_manifest = base, .tables = refs.items, .schema = &gt.schema };
+    const m = mf.Manifest{ .trunk = trunk, .parent_trunk = bm.trunk, .parent_manifest = base, .tables = refs.items, .schema = try schemaOf(a, configured) };
     out.digest = try publish(gpa, store, space, &m);
     return out;
 }

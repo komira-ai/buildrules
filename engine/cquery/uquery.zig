@@ -207,7 +207,7 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8, over: Over) RunErro
     var outcomes = try evaluateAll(a, tg.view(), resolver, queries);
     if (over == .stored and !tg.failed) {
         var ms: query.write_graph.MemoryStore = .{ .a = a };
-        _ = query.write_graph.write(io.gpa, ms.store(), space, tg.packages.items, resolver, 1, null) catch |e| return stored(io, "write", e, "");
+        _ = query.write_graph.write(io.gpa, ms.store(), space, tg.packages.items, resolver, 1, null, null) catch |e| return stored(io, "write", e, "");
         var why: []const u8 = "";
         var view = query.Stored.open(io.gpa, a, ms.store(), space, .head, resolver, &why) catch |e| return stored(io, "open", e, why);
         defer view.deinit();

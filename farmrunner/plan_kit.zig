@@ -109,6 +109,10 @@ pub const Shape = struct {
     targets: bool = true,
     /// The version table `attrs` is listed at: a graph with it at another than 1 is refused.
     attrs: u32 = 1,
+    /// Table `configured`, listed at `version` with `rows` (sorted by key), or null for a graph that records no configured target.
+    configured: ?Configured = null,
+
+    pub const Configured = struct { version: u32 = 1, rows: []const gs.table.Entry = &.{} };
 };
 
 /// A directory store in a scratch directory, holding the graph of this file as trunk 1 of `main`, and trunk 2 (a manifest of the same
@@ -181,6 +185,11 @@ fn populate(store: gs.ObjectStore, shape: Shape) !gs.Digest {
         if (!shape.targets and std.mem.eql(u8, name, "targets")) continue;
         try schema.append(a, if (std.mem.eql(u8, name, "attrs")) .{ .table = name, .version = shape.attrs } else entry);
         if (rows.len > 0) try refs.append(a, try putTable(a, store, name, rows));
+    }
+    if (shape.configured) |c| {
+        // `configured` sorts after `attrs`, the first.
+        try schema.insert(a, 1, .{ .table = "configured", .version = c.version });
+        if (c.rows.len > 0) try refs.append(a, try putTable(a, store, "configured", c.rows));
     }
     if (shape.loads) |v| {
         // `loads` sorts between `files` and `targets`, the last.

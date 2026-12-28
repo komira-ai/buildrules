@@ -31,4 +31,7 @@ engine_module(
     test_deps = [
         "//engine/attrs:attrs",
     ],
+    # The tests of the engine's C library configure targets with the natives a build has, as engine/client's configured_rows.zig does
+    # (farmrunner/key_kit.zig).
+    visibility = ["//farmrunner:"],
 )

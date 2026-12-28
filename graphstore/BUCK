@@ -24,6 +24,7 @@ _SRCS = [
 _BUCK2_SRCS = [
     "attrs_table.zig",
     "bulk.zig",
+    "configured_table.zig",
     "from_buck2.zig",
     "graph_cmd.zig",
     "graph_tables.zig",
@@ -104,6 +105,8 @@ _BUCK2_TESTS = {
     "attrs_from_uquery": "attrs_uquery_test.zig",
     "attrs_table_rows": "attrs_rows_test.zig",
     "buck2_graph_errors_propagate": "buck2_graph_failures_test.zig",
+    "configured_listed_in_base_and_delta": "configured_write_test.zig",
+    "configured_table_rows": "configured_rows_test.zig",
     "delta_layered_equals_scratch": "delta_layered_test.zig",
     "deps_rdeps_owner_match_uquery": "verify_match_test.zig",
     "graph_command": "graph_cmd_test.zig",

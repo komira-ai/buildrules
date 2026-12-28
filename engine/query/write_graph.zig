@@ -209,12 +209,14 @@ pub fn rows(gpa: Allocator, a: Allocator, packages: []const memory.Package, reso
 }
 
 /// Writes `packages` to `store` in `space` as the base set of trunk `trunk` (`base` null) or as a delta on the manifest `base` for the trunk
-/// after it, the kinds of the dependencies kept, and moves the head. Returns the manifest's digest; an error is the store's or the
-/// producer's (graphstore's `from_buck2`).
-pub fn write(gpa: Allocator, store: gs.ObjectStore, space: []const u8, packages: []const memory.Package, resolver: *const labels.Resolver, trunk: u64, base: ?gs.Digest) anyerror!gs.Digest {
+/// after it, the kinds of the dependencies kept, and moves the head. With `configured`, the rows of table `configured` (sorted by key; a
+/// producer that configures its targets makes them, engine/client's configured_rows.zig) are written too, and the table is listed. Returns
+/// the manifest's digest; an error is the store's or the producer's (graphstore's `from_buck2`).
+pub fn write(gpa: Allocator, store: gs.ObjectStore, space: []const u8, packages: []const memory.Package, resolver: *const labels.Resolver, trunk: u64, base: ?gs.Digest, configured: ?[]const gs.table.Entry) anyerror!gs.Digest {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const g = try rows(gpa, arena.allocator(), packages, resolver, .kept);
+    var g = try rows(gpa, arena.allocator(), packages, resolver, .kept);
+    g.configured = configured;
     const w = if (base) |b| try fb.writeDelta(gpa, store, space, trunk, &g, b) else try fb.writeBase(gpa, store, space, trunk, &g);
     return w.digest;
 }

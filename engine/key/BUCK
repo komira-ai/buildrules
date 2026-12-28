@@ -44,4 +44,6 @@ engine_module(
         "//engine/rules_toml:rules_toml",
         "//starlark/eval:starlark_eval",
     ],
+    # The engine's C library makes a target's predicted key with the encoding of target_key.zig (farmrunner/keys.zig).
+    visibility = ["//farmrunner:"],
 )

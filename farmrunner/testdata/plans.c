@@ -127,6 +127,8 @@ static int one_use(void) {
     if (affect(g, 2, paths, "//app:bin_test", &plan) != FR_OK) return 1;
     if (read_plan(plan, NULL) != 0) return 1;
     if (fr_close(plan) != FR_OK) return 1;
+    uint8_t key[FR_DIGEST_LEN];
+    if (fr_graph_predicted_key(g, text("//lib:base"), 10, key) != FR_E_NO_CONFIGURED_NODE) return 1;
     return fr_close(g) != FR_OK;
 }
 
@@ -163,6 +165,12 @@ int main(int argc, char **argv) {
     size_t m_len = 0;
     if (fr_message(g, &m, &m_len) != FR_OK) return 1;
     printf("cycle: %d %.*s\n", (int)code, (int)m_len, (const char *)m);
+    /* The graph records no configured target: the named code, its message, and the key left as it was. */
+    uint8_t key[FR_DIGEST_LEN] = {0};
+    code = fr_graph_predicted_key(g, text("//lib:base"), 10, key);
+    if (fr_message(g, &m, &m_len) != FR_OK) return 1;
+    printf("predicted key: %d %s %.*s, key[0] %d\n", (int)code, fr_last_error(), (int)m_len, (const char *)m, (int)key[0]);
+    printf("null key: %d\n", (int)fr_graph_predicted_key(g, text("//lib:base"), 10, NULL));
     fflush(stdout);
 
     /* The handle table and the library's other memory that lives as long as it is loaded reach their size in a first use: what is live
