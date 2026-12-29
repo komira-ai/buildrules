@@ -1,0 +1,15 @@
+[package]
+name = "example/greeting_proto"
+version = "0.1.0"
+mojo = ["1.0.0"]
+
+# The library is wholly the output of a generator the build runs (`:greeting`, from greeting.txt): `[targets] lib` and the table's `out` are the same directory,
+# nothing below it is committed, and the library has no source of its own.
+[targets]
+lib = { path = "generated/greeting_proto" }
+tests = ["tests"]
+
+[generated.greeting_proto]
+generator = "greeting_gen 1"
+inputs = ["greeting.txt"]
+out = "generated/greeting_proto"
