@@ -232,6 +232,32 @@ test "a function is a helper only when a parameter of its own is the mode it giv
     });
 }
 
+test "a helper whose return type holds braces is read in its body, not in the braces of the type" {
+    try expectRun(&.{
+        .{ .path = "a_test.zig", .text =
+        \\fn errSet(d: Dir, p: []const u8, m: u32) error{AccessDenied}!void {
+        \\    try fchmodat(d.fd, p, m, 0);
+        \\}
+        \\fn tagged(m: u32) union(enum) { a: u8 } {
+        \\    fchmod(0, m);
+        \\}
+        \\fn plain(m: u32) error.Bad {
+        \\    fchmod(0, m);
+        \\}
+        \\test "types" {
+        \\    try errSet(d, "x", 0);
+        \\    _ = tagged(0o400);
+        \\    _ = plain(0);
+        \\}
+        \\fn open(m: u32) struct { a: u8
+        },
+    }, 1, &.{
+        "a_test.zig:11: errSet gives mode 0o000",
+        "a_test.zig:12: tagged gives mode 0o400",
+        "a_test.zig:13: plain gives mode 0o000",
+    });
+}
+
 fn fakeRead(a: std.mem.Allocator, file: []const u8) anyerror![]const u8 {
     if (std.mem.eql(u8, file, "missing")) return error.FileNotFound;
     if (std.mem.eql(u8, file, "red")) return "try d.chmod(0);\n";

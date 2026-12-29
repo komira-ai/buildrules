@@ -171,6 +171,24 @@ fn declares(s: Source, p: [2]usize, name: []const u8) bool {
     return false;
 }
 
+/// The token at or after `from` that opens a function's body (`{`) or ends a declaration with none (`;`), or the end of the tokens: the
+/// braces of a type in the return type (`error{...}`, `struct {...}`, `union(enum) {...}`, `enum`, `opaque`) are skipped, not the body.
+fn bodyOf(s: Source, from: usize) usize {
+    var b = from;
+    while (b < s.tokens.len) {
+        switch (s.tokens[b].tag) {
+            .l_brace, .semicolon => return b,
+            .keyword_error, .keyword_struct, .keyword_union, .keyword_enum, .keyword_opaque => {
+                var k = b + 1;
+                if (s.tag(k) == .l_paren) k = s.close(k) + 1;
+                b = if (s.tag(k) == .l_brace) s.close(k) + 1 else k;
+            },
+            else => b += 1,
+        }
+    }
+    return b;
+}
+
 /// Adds to `changers` each function declared in `s` whose parameter is the mode of a call of one of them; returns how many it added.
 fn addWrappers(a: std.mem.Allocator, s: Source, changers: *std.ArrayList(Changer)) !usize {
     var added: usize = 0;
@@ -186,8 +204,7 @@ fn addWrappers(a: std.mem.Allocator, s: Source, changers: *std.ArrayList(Changer
         if (s.tag(j) != .keyword_fn or s.tag(j + 1) != .identifier or s.tag(j + 2) != .l_paren) continue;
         const params = try s.args(a, j + 2);
         // The body: the first `{` after the parameters, unless a `;` comes first (a declaration with no body).
-        var b = s.close(j + 2) + 1;
-        while (b < s.tokens.len and s.tokens[b].tag != .l_brace and s.tokens[b].tag != .semicolon) : (b += 1) {}
+        const b = bodyOf(s, s.close(j + 2) + 1);
         if (s.tag(b) != .l_brace) continue;
         const end = s.close(b);
         var i = b;
