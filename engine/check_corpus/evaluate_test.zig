@@ -138,12 +138,14 @@ const Swept = struct {
         try f.init(a, &(kit.files ++ [_][2][]const u8{.{ "bad/BUCK", "fail(\"bad\")\n" }}));
         var why: []const u8 = "";
         const got = try evaluate.evaluate(a, .{ .gpa = a, .rules = f.rules, .resolver = f.resolver, .repository = f.repo.tree(), .external = &f.mounts }, &why);
-        // An evaluation that ran out of memory fails its package; any other is the same as with nothing refused.
+        // Every run makes the same allocations up to the one refused, the reading of the result included; an evaluation that ran out of
+        // memory fails its package, so only a run with nothing refused is held to the result.
+        const names = try attribute(a, got.json, "root//:a", "names");
         if (refused) return;
         try t.expectEqual(@as(usize, 3), got.packages);
         try expectFailed(got, 1);
         try t.expect(got.sets.has("root//:a", "names"));
-        try t.expectEqualStrings("[\"b\",\"a\"]", try attribute(a, got.json, "root//:a", "names"));
+        try t.expectEqualStrings("[\"b\",\"a\"]", names);
     }
 };
 
