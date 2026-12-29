@@ -4,7 +4,9 @@
 //! sources are proven by the member's own table (its own `:table`, its own `:check`), so a table that repeated their hashes would turn red in every
 //! package that imports the member as soon as the member's source changed, until each of them was synced again. The committed graph therefore holds a
 //! member by identity only (id, package, version, root, dependencies, outputs): `identityOnly` takes its `srcs` out, and takes the `key` out of the
-//! member and of every unit that imports it, because mopm's key hashes the keys of the units below it and moves with any edit there.
+//! member and of every unit that imports it, because mopm's key hashes the keys of the units below it and moves with any edit there. A member's
+//! `generate` units (format 8: a library source its generator writes, whose `srcs` are the generator's inputs) are its sources too, and lose their
+//! `srcs` and `key` the same way; the unit stays, since the member's `generated` names it.
 //!
 //! Everything else is mopm's text, byte for byte. A graph without a member is returned as it is, so a package that imports nothing by path
 //! keeps the table it has. `buildrules mojo sync` writes this form and `:table` (rules/mojo/tools/table_check.zig) compares mopm's output, put
@@ -42,7 +44,8 @@ fn nameOf(package: []const u8) []const u8 {
 }
 
 const Sets = struct {
-    /// Units that are members: a library of another package that mopm read from a directory (it has a `root`).
+    /// Units that are members, whose `srcs` go: a library of another package that mopm read from a directory (it has a `root`), and each `generate`
+    /// unit of such a package.
     members: std.StringHashMap(void),
     /// Members, and every unit that imports one, directly or not.
     keyless: std.StringHashMap(void),
@@ -51,6 +54,8 @@ const Sets = struct {
 /// The members of a parsed graph and the units whose key depends on them; null when the graph has no member.
 fn classify(a: std.mem.Allocator, units: []const std.json.Value, root_name: []const u8) Error!?Sets {
     var s = Sets{ .members = std.StringHashMap(void).init(a), .keyless = std.StringHashMap(void).init(a) };
+    // The packages of the member libraries.
+    var packages = std.StringHashMap(void).init(a);
     for (units) |uv| {
         if (uv != .object) continue;
         const uo = uv.object;
@@ -61,8 +66,20 @@ fn classify(a: std.mem.Allocator, units: []const std.json.Value, root_name: []co
         if (!std.mem.eql(u8, kind, "lib") or std.mem.eql(u8, package, root_name) or root.len == 0) continue;
         try s.members.put(id, {});
         try s.keyless.put(id, {});
+        try packages.put(package, {});
     }
     if (s.members.count() == 0) return null;
+    // The generate units of a member's package: their inputs are proven by that package's table, as its library's sources are.
+    for (units) |uv| {
+        if (uv != .object) continue;
+        const uo = uv.object;
+        const id = str(uo.get("id")) orelse continue;
+        const kind = str(uo.get("kind")) orelse continue;
+        const package = str(uo.get("package")) orelse continue;
+        if (!std.mem.eql(u8, kind, "generate") or !packages.contains(package)) continue;
+        try s.members.put(id, {});
+        try s.keyless.put(id, {});
+    }
     // A unit imports a keyless unit: its key is gone as well. Each round adds at least one unit or ends the loop.
     var changed = true;
     while (changed) {

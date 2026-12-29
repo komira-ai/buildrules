@@ -699,7 +699,9 @@ GRAPH = json.decode(GRAPH_JSON)
 
 The graph is mopm's text, so reviewing the diff of the table is reviewing mopm's output, with one exception: a **path dependency** (a library of another
 package that mopm read from a directory) is committed by identity (id, version, root, its own dependencies and outputs), without its `srcs` and without
-`key`, and the `key` of every unit that imports one is left out as well (mopm's key hashes the keys below a unit). A dependency's sources are proved by the
+`key`, and the `key` of every unit that imports one is left out as well (mopm's key hashes the keys below a unit). A path dependency's `generate` units (format 8,
+section 12.15) are its sources too: each is kept, since the dependency's `generated` names it, without its `srcs` (the generator's inputs) and its `key`.
+A dependency's sources are proved by the
 dependency's own table (`mojo check`, `:check` and `:table` of its package), so editing a leaf does not turn the table of every package above it red until each
 is synced again. `rules/mojo/tools/graph_norm.zig` makes this form; `sync` writes it and `:table` compares mopm's output, put into it by the same function, with
 the committed text. A graph without a path dependency is mopm's text as it is. `MANIFEST_SHA256` lists every file the graph was made
@@ -1241,14 +1243,19 @@ before anything is compiled, and stages the `.mojo` files of `<dir>` below the l
   generator writes, and `:lib_ungated` is given each as `--generated <id>=<dir>`, an input of its compile. A generate unit the library compiles without an entry, and
   an entry for a unit it does not compile, fail `:check` with the entry to add or remove, so a package whose table is behind its `generated` still loads to be
   synced. A path dependency's generate unit needs no entry: its library is built by its own package. The compile is given the output, and so is the branch classifier
-  of `:coverage`, at the generate unit's `out` below the library's root (the path the library's debug info names a generated file by; an `out` elsewhere fails
-  `:check`); a generated file is listed in the summary as not counted, which counts the library's hand-written sources. The installed test tree holds those alone.
+  of `:coverage`, at the generate unit's `out` below the library's root (the path the library's debug info names a generated file by; an `out` neither the root nor
+  below it fails `:check`); a generated file is listed in the summary as not counted, which counts the library's hand-written sources. The installed test tree holds
+  those alone. A library may be wholly a generator's output: `out` is the library directory itself (`[targets] lib = { path = "generated/<name>" }` and
+  `out = "generated/<name>"`), and the library's unit has no `srcs`. The classifier then reads the output directory as the library's root, and `:coverage` counts
+  nothing (lines and branches `0/0`, every row not counted: `cov_summary --expect-none`).
 - runs nothing new in a sync: mopm hashes the inputs, so `buildrules mojo check` and `//ci:lock_hashes` read them as sources of the generate unit, files of the tree with
   a path and a sha256 like any other, and an input edited without a sync is stale. The output is in no table and on no disk but the build's: nothing checks it.
 
 The generator is the package's own target. `examples/mojo/generator` builds `greeting_gen` (Zig) and runs it from `greeting.txt` (`gen.bzl`, on linux x86_64 whatever
 the target platform) into the directory of its `[generated.greeting]`; its test compares the compiled `greeting()` with `greeting.txt` staged as its data, so it is red
-when the library was compiled from output the input of the same build did not make.
+when the library was compiled from output the input of the same build did not make. `examples/mojo/generated_root` is a package that imports by path
+`greeting_proto`, a library that is wholly that generator's output: its test passes against the compiled output, its `:coverage` counts nothing, and the importing
+package's table holds its generate unit by identity only.
 
 ## 13. npm packages: `npm_package(path = ".")` **[chosen]**
 
