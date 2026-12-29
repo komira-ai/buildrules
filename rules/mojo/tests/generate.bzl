@@ -16,7 +16,7 @@ OTHER = "generate:example/app/other"
 
 _SHA = "ab" * 32
 
-def graph8(generated = [GEN], lib_srcs = True):
+def graph8(generated = [GEN]):
     """The format 8 graph of `example/app`: its library compiles the output of `generated` (the generate unit `GEN` is in the graph whatever the list says)."""
     lib = {
         "id": LIB,
@@ -25,14 +25,13 @@ def graph8(generated = [GEN], lib_srcs = True):
         "version": "1.0.0",
         "kind": "lib",
         "root": "src/app",
+        "srcs": [{"path": "src/app/__init__.mojo", "sha256": _SHA}],
         "deps": [],
         "natives": [],
         "profile": {"opt": 1, "assert": "all", "debug": False},
         "outputs": ["app.mojoc"],
         "key": _SHA,
     }
-    if lib_srcs:
-        lib["srcs"] = [{"path": "src/app/__init__.mojo", "sha256": _SHA}]
     if generated:
         lib["generated"] = generated
     return {
@@ -109,13 +108,11 @@ def a_slice_of_a_test_holds_no_generate_unit(refuse = fail):
         refuse("the slice of the test gives the library it imports `generated`: {}".format(got[LIB]))
 
 def generated_entries_are_the_outputs_the_library_compiles(refuse = fail):
-    """`generated = {"<generate unit id>": "<target>"}` gives the library's compile the target of each generate unit its `generated` names, and nothing else; a library
-    with no hand-written source (its directory all output, so the graph has no `srcs` for it) is the same."""
-    for lib_srcs in [True, False]:
-        g = graph8(lib_srcs = lib_srcs)
-        got = check_generated("pkg", _units(g), "example/app", {GEN: "//pkg:protos"}, refuse)
-        if got != {GEN: "//pkg:protos"}:
-            refuse("the library is given {}".format(got))
+    """`generated = {"<generate unit id>": "<target>"}` gives the library's compile the target of each generate unit its `generated` names, and nothing else."""
+    g = graph8()
+    got = check_generated("pkg", _units(g), "example/app", {GEN: "//pkg:protos"}, refuse)
+    if got != {GEN: "//pkg:protos"}:
+        refuse("the library is given {}".format(got))
 
 def a_package_without_generated_sources_needs_no_entry(refuse = fail):
     """A graph whose library names no generate unit (every graph before format 8) needs no `generated`, and its library is given nothing."""

@@ -86,6 +86,7 @@ def _shape(graph):
     """What must be the same in the graphs of two Mojo versions, unit by unit (by slot): what is built, from which sources, with which libraries, in which order."""
     return {unit_slot(u["id"]): {
         "deps": [unit_slot(d) for d in u["deps"]],
+        "generated": u.get("generated", []),
         "kind": u["kind"],
         "link": (_unit_link(u), _is_provided(u)),
         "loads": u.get("loads", []),

@@ -285,8 +285,8 @@ fn generatedReport(f: *Fixture, input_sha: []const u8, input: []const u8) !Repor
     return run(a, &entries);
 }
 
-// Defect caught: the output directory of a generate unit, which the build writes and nothing commits, looked for among the files of the tree, so every package with a
-// generated source is red.
+// Holds what the check already does for a generate unit (no change to it was needed): the output directory, which the build writes and nothing commits, is not
+// looked for among the files of the tree, so a package with a generated source is not red.
 test "a lock with a generate unit is accepted with no file below its out: the generator's inputs are read as sources, and its output is not looked for" {
     var f = Fixture.init();
     defer f.deinit();

@@ -182,7 +182,7 @@ def unit_slice(g, us, uid, profile = None):
     that reads the format of what a compile needs."""
     cut = []
     wanted = {n["built"]: True for n in us[uid]["natives"] if n.get("built")}
-    generates = [g for g in us[uid].get("generated", []) if g in us]
+    generates = [gid for gid in us[uid].get("generated", []) if gid in us]
     for i in sorted(_closure(us, uid) + [uid] + [b for b in wanted.keys() if b in us] + generates):
         u = us[i]
         if i == uid or is_native_unit(i) or is_generate_unit(i):

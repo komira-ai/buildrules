@@ -250,9 +250,9 @@ mojo_unit_rule = rule(
         "check": _CHECK_ATTR,
         # Direct dependencies (MojoLibInfo): the targets of the units this one imports.
         "deps": attrs.list(attrs.dep(providers = [MojoLibInfo]), default = []),
-        # The unit and its transitive dependencies, as the JSON graph `mopm unit build --graph` reads.
         # A library's generated sources (graph format 8): generate unit id -> the target whose default output is the directory its generator writes.
         "generated": attrs.dict(attrs.string(), attrs.dep(), default = {}),
+        # The unit and its transitive dependencies, as the JSON graph `mopm unit build --graph` reads.
         "graph": attrs.string(),
         "kind": attrs.string(),
         "launcher": attrs.exec_dep(default = "buildrules//rules/mojo:mojo_launch"),
