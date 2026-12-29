@@ -209,7 +209,7 @@ test "a passing run: the arms the tests reach are hit, the arm they do not is no
     try std.testing.expectEqualStrings("1", lineHits(xml, try lineOf(mini, "return \"negative\"")) orelse "missing");
     try std.testing.expectEqualStrings("1", lineHits(xml, try lineOf(mini, "return \"positive\"")) orelse "missing");
     try std.testing.expectEqualStrings("0", lineHits(xml, try lineOf(mini, "return \"zero\"")) orelse "missing");
-    // No absolute path of the run is in the report. (kcov is told the directories of the included files, so the test file beside them is listed too; the summary
+    // No absolute path of the run is in the report. (kcov is told the top-level directories of the included files, so the test file beside them is listed too; the summary
     // counts only the package's own sources.)
     try std.testing.expect(std.mem.indexOf(u8, whole, "/tmp") == null and std.mem.indexOf(u8, whole, ".zig-cache") == null and std.mem.indexOf(u8, whole, "filename=\"/") == null);
 
