@@ -12,10 +12,13 @@
 //!
 //!   - one of `primitives`, the calls of the standard library that give one, by name, the mode the argument the table says;
 //!   - a function of a test source whose parameter is the mode of a call that gives one (`fn lockPath(d: Dir, p: []const u8, m: mode_t)`
-//!     calling `fchmodat(d.fd, p, m, 0)`), by name and with as many arguments, so a helper of a test kit is followed into the tests
-//!     that call it.
+//!     calling `fchmodat(d.fd, p, m, 0)`), by name and with as many arguments (one fewer when it is called as a method, whose first
+//!     parameter is the value before the `.`: only a function declared in a container, not at the top of a file, can be), so a helper of a test kit is followed into the tests that call it. A second function of
+//!     a name already taken is not followed.
 //!
-//! A mode that is not a number at the call (one read from a variable or worked out) is not read.
+//! Not read: a mode that is not a number at the call (one held in a constant, read from a variable, worked out, or given with `@as`),
+//! and the mode a file is made with (`createFile`'s `.mode`), as a file is not what the watcher lists. A file given `0o4xx` (read
+//! only) is red as a directory would be: the check cannot tell them apart, and `lock` gives either.
 const std = @import("std");
 const Token = std.zig.Token;
 
@@ -34,9 +37,9 @@ pub fn isLocked(mode: u64) bool {
     return ((mode >> 6) & 0o7) <= 0o4;
 }
 
-/// A function that gives a path a mode: its name, which of its arguments is the mode (null: the last one), and how many arguments it
-/// takes (null: any number).
-pub const Changer = struct { name: []const u8, mode_arg: ?usize, arity: ?usize };
+/// A function that gives a path a mode: its name, which of its arguments is the mode (null: the last one), how many arguments it takes
+/// (null: any number), and whether it may be called as a method (it is declared in a container).
+pub const Changer = struct { name: []const u8, mode_arg: ?usize, arity: ?usize, method: bool = false };
 
 /// The calls of the standard library that give a mode: `Dir.chmod` and `File.chmod` (one argument), `posix.fchmod`, `linux.chmod`,
 /// `posix.mkdir`, and `fchmodat` and `mkdirat`, whose mode is the third.
@@ -128,8 +131,13 @@ const Source = struct {
 fn modeArg(s: Source, a: std.mem.Allocator, i: usize, c: Changer) !?[2]usize {
     if (!std.mem.eql(u8, s.slice(i), c.name)) return null;
     const list = try s.args(a, i + 1);
-    if (c.arity) |n| if (list.len != n) return null;
-    const k = c.mode_arg orelse if (list.len == 0) return null else list.len - 1;
+    var k = c.mode_arg orelse if (list.len == 0) return null else list.len - 1;
+    if (c.arity) |n| {
+        // Called as a method, `x.f(...)`, a function's first parameter is `x`, not an argument of the call.
+        const method = c.method and list.len + 1 == n and k > 0 and i > 0 and s.tag(i - 1) == .period;
+        if (list.len != n and !method) return null;
+        if (method) k -= 1;
+    }
     return if (k < list.len) list[k] else null;
 }
 
@@ -166,8 +174,15 @@ fn declares(s: Source, p: [2]usize, name: []const u8) bool {
 /// Adds to `changers` each function declared in `s` whose parameter is the mode of a call of one of them; returns how many it added.
 fn addWrappers(a: std.mem.Allocator, s: Source, changers: *std.ArrayList(Changer)) !usize {
     var added: usize = 0;
+    // The depth of braces at `j`: a function at depth 0 is at the top of the file.
+    var depth: usize = 0;
     var j: usize = 0;
     while (j < s.tokens.len) : (j += 1) {
+        switch (s.tag(j)) {
+            .l_brace => depth += 1,
+            .r_brace => depth -|= 1,
+            else => {},
+        }
         if (s.tag(j) != .keyword_fn or s.tag(j + 1) != .identifier or s.tag(j + 2) != .l_paren) continue;
         const params = try s.args(a, j + 2);
         // The body: the first `{` after the parameters, unless a `;` comes first (a declaration with no body).
@@ -184,7 +199,7 @@ fn addWrappers(a: std.mem.Allocator, s: Source, changers: *std.ArrayList(Changer
             if (known(changers.items, fn_name)) continue;
             for (params, 0..) |p, k| {
                 if (!declares(s, p, name)) continue;
-                try changers.append(a, .{ .name = fn_name, .mode_arg = k, .arity = params.len });
+                try changers.append(a, .{ .name = fn_name, .mode_arg = k, .arity = params.len, .method = depth > 0 });
                 added += 1;
                 break;
             }

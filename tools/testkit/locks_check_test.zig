@@ -158,6 +158,40 @@ test "a mode that is not one number at the call, a call with no mode argument, a
     }, 1, &.{});
 }
 
+test "a helper declared in a container and called as a method is read at its mode, its first parameter being the value before the dot; with another count of arguments, or declared at the top of a file, it is not" {
+    try expectRun(&.{
+        .{ .path = "a_test.zig", .text =
+        \\const Case = struct {
+        \\    fn lockIn(c: *Case, p: []const u8, m: u32) !void {
+        \\        try fchmodat(c.fd, p, m, 0);
+        \\    }
+        \\    fn first(m: u32, p: []const u8) !void {
+        \\        try fchmodat(0, p, m, 0);
+        \\    }
+        \\};
+        \\pub fn write(d: Dir, p: []const u8, b: []const u8, m: u32) !void {
+        \\    try fchmodat(d.fd, p, m, 0);
+        \\}
+        \\test "methods" {
+        \\    try c.lockIn("x", 0);
+        \\    try lockIn(c, "x", 0o400);
+        \\    try c.lockIn("x", 0o700);
+        \\    try c.lockIn(0);
+        \\    try lockIn("x", 0);
+        \\    try c.first("x");
+        \\    try write(d, "p", "", 0o400);
+        \\    _ = linux.write(fd, "deny", 4);
+        \\}
+        },
+        // A call that is the first token is no method.
+        .{ .path = "b_test.zig", .text = "lockIn(\"x\", 0);\nconst C = struct {\n    fn lockIn(c: *Case, p: []const u8, m: u32) !void {\n        try fchmodat(c.fd, p, m, 0);\n    }\n};\n" },
+    }, 2, &.{
+        "a_test.zig:13: lockIn gives mode 0o000",
+        "a_test.zig:14: lockIn gives mode 0o400",
+        "a_test.zig:19: write gives mode 0o400",
+    });
+}
+
 test "a function is a helper only when a parameter of its own is the mode it gives, in a body it has" {
     try expectRun(&.{
         .{ .path = "a_test.zig", .text =
