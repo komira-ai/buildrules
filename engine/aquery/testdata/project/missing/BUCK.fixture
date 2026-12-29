@@ -1,0 +1,2 @@
+# A shell binary without its required `main`: the package fails to load.
+sh_binary(name = "m")

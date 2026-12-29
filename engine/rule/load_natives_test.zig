@@ -143,13 +143,16 @@ test "load natives: the stubs load, and fail when called with the name and the p
     try expectRun("ok\n", "def f():\n    return TransitionInfo(), call_stack(), __internal__.sub_packages()\n\nprint(\"ok\")\n");
     try expectRun("error: `TransitionInfo()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "TransitionInfo()\n");
     try expectRun("error: `call_stack()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "call_stack()\n");
-    try expectRun("error: `__internal__.sub_packages()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "__internal__.sub_packages()\n");
-    try t.expectEqual(rule.stubs.names.len + rule.stubs.sub_names.len, rule.stubs.all.len);
-    try t.expectEqualStrings("__internal__.sub_packages", rule.stubs.all[rule.stubs.all.len - 1]);
+    try t.expectEqual(rule.stubs.names.len, rule.stubs.all.len);
+    try t.expectEqualStrings("call_stack", rule.stubs.all[rule.stubs.all.len - 1]);
 }
 
 test "load natives: __buck2_builtins__ holds every global but starlark-rust's standard ones" {
     try expectRun("True True True False False\n", "b = __buck2_builtins__\nprint(b.read_config == read_config, b.sha256 == sha256, hasattr(b, \"rule\"), hasattr(b, \"len\"), hasattr(b, \"__buck2_builtins__\"))\n");
+}
+
+test "load natives: __buck2_builtins__ has neither native nor __internal__, which Buck2 registers outside it, while the file still sees both" {
+    try expectRun("False False True True\n", "b = __buck2_builtins__\nprint(hasattr(b, \"native\"), hasattr(b, \"__internal__\"), hasattr(native, \"glob\"), hasattr(__internal__, \"sub_packages\"))\n");
 }
 
 test "load natives: read_root_config reads RULES.toml as read_config does" {

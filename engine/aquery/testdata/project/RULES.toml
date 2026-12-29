@@ -1,0 +1,30 @@
+# The project the engine lists actions of, as Buck2 lists them (engine/aquery/BUCK): the cells and aliases of engine/check_load/testdata/RULES.toml,
+# with the prelude's globals and the execution platform of the project.
+
+build_file_name = "BUCK"
+globals = "prelude//prelude.bzl"
+execution_platforms = ["exec"]
+
+[cells]
+root = "."
+none = "none"
+toolchains = "toolchains"
+
+[cell_aliases]
+buck = "none"
+config = "prelude"
+fbcode = "none"
+fbcode_macros = "none"
+fbsource = "none"
+ovr_config = "prelude"
+
+[external_cells.prelude]
+git = "https://github.com/facebook/buck2.git"
+commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
+sha256 = "43f050d388ea0dd33ab162c974bba72a94d49f1e19fa0b4ec3cc4f455f99d0f7"
+subdir = "prelude"
+
+[platforms]
+exec = "root//platforms:linux-x86_64"
+linux-x86_64 = "root//platforms:linux-x86_64"
+macos-arm64 = "root//platforms:macos-arm64"

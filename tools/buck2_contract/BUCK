@@ -52,6 +52,7 @@ export_file(
     name = "roots.pem",
     src = "roots.pem",
     visibility = [
+        "//engine/aquery:",
         "//engine/check_load:",
         "//tools/buck2_cases:",
     ],

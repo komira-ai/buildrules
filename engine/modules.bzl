@@ -20,6 +20,7 @@ ENGINE_MODULES = [
     "anon",
     "analyze",
     "check_load",
+    "aquery",
     "key",
     "store",
     "events",

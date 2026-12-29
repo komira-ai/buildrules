@@ -9,7 +9,8 @@
 //! the command is rendered with an absolute root (`argv`, for `ctx.actions.write` and `write_json` with `absolute = True`), as the root
 //! then `/` and the path (the root alone for the empty path), unless a `relative_to` is in force, which wins (Buck2's
 //! `path_format_absolute`, and `write_project_path`'s comment that `relative_to` overrides `absolute`). A `WriteJsonCliArgs` is written
-//! as the path of its JSON file.
+//! as the path of its JSON file. A `CellRoot` is written as the path of its cell's root and the `ProjectRoot` as the empty path (`.`),
+//! each through the path options as an artifact's path is (Buck2's `push_cell_path` and `push_project_path`).
 //!
 //! A transitive set's arguments projection is written as the arguments it stands for, in its order (cmd_args.zig, `Projection`), each
 //! through the scopes around the projection.
@@ -17,7 +18,8 @@
 //! Each `cmd_args` with options that change the writing (cmd_args.zig, `Options.changesWriting`) is a scope around its arguments.
 //! An artifact's path takes the scopes' path options together, the innermost first: its `parent`s are added up, and the innermost
 //! `relative_to`, `absolute_prefix` and `absolute_suffix` win; its path is cut by the parents, made relative to the `relative_to` origin
-//! (cut by that origin's parents), then the prefix and suffix are added. The text of each argument (a string, a label's text, an
+//! (an artifact's path, the path of a `CellRoot`'s cell, or the empty path of the `ProjectRoot`: Buck2's `compute_relative_to_path`;
+//! cut by that origin's parents), then the prefix and suffix are added. The text of each argument (a string, a label's text, an
 //! artifact's path so written) then goes through the string options of each scope from the innermost out: each `replace_regex` pair in
 //! order, `format` (each `{}` replaced by the text), `quote`, then `prepend` and `delimiter`: with a delimiter, the text (after the
 //! prepend) is joined to the scope's argument and the outer scopes wait for the joined argument, written when the scope ends (an empty
@@ -175,7 +177,7 @@ const StringScope = struct {
 
 /// The path options in force in one scope: its own merged with those of the scopes around it.
 const PathScope = struct {
-    /// An `Artifact` or an `OutputArtifact`, and how many directories above it.
+    /// An `Artifact`, an `OutputArtifact`, a `CellRoot` or the `ProjectRoot`, and how many directories above it.
     relative_to: ?Value = null,
     relative_parent: u32 = 0,
     absolute_prefix: ?[]const u8 = null,
@@ -203,6 +205,8 @@ const Builder = struct {
         if (OutputArtifact.fromValue(v)) |o| return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, o.artifact));
         if (label.Label.fromValue(v)) |l| return b.writeStr(l.text);
         if (label.CellPath.fromValue(v)) |c| return b.writePath(try out_path.join(ev.arena, b.r.cell(b.r.ctx, c.of.cell), c.of.path));
+        if (label.CellRoot.fromValue(v)) |c| return b.writePath(b.r.cell(b.r.ctx, c.cell));
+        if (label.isProjectRoot(v)) return b.writePath("");
         if (cmd_args.runInfo(v)) |args| return b.add(args, depth + 1);
         if (cmd_args.Projection.fromValue(v)) |p| {
             for (try p.args(ev)) |x| try b.add(x, depth + 1);
@@ -291,7 +295,7 @@ const Builder = struct {
             const base = if (Artifact.fromValue(rel)) |x| blk: {
                 _ = try artifact.input(ev, rel);
                 break :blk try b.r.artifact(b.r.ctx, ev.arena, try artifact.expanded(ev, x));
-            } else try b.r.artifact(b.r.ctx, ev.arena, OutputArtifact.fromValue(rel).?.artifact);
+            } else if (label.CellRoot.fromValue(rel)) |c| b.r.cell(b.r.ctx, c.cell) else if (label.isProjectRoot(rel)) "" else try b.r.artifact(b.r.ctx, ev.arena, OutputArtifact.fromValue(rel).?.artifact);
             path = try relative(ev.arena, try up(ev, base, o.relative_parent), path);
             root = null;
         }

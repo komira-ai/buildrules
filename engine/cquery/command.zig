@@ -214,16 +214,18 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
 }
 
 /// The globals of a build file and of the `.bzl` files it loads: engine/config's (which reads the configuration rules' providers), the types
-/// `Select` and `ProviderCollection` (`type_globals`), and from engine/analysis's those it lacks (`provider()` and `provider_field()`, the
-/// builtin providers and the functions rules are written with).
+/// `Select` and `ProviderCollection` (`type_globals`), and from engine/analysis's those neither has (`provider()` and `provider_field()`, the
+/// builtin providers and the functions rules are written with). Each name is given once, so which value a name has does not hang on the
+/// order the sort leaves two of one name in.
 pub fn buildFileNatives(a: Allocator) Allocator.Error!rule.package.Natives {
     const base = try config.providers.natives(a);
     const more = try analysis.natives(a);
     var all: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + more.globals.len + type_globals.len);
     all.appendSliceAssumeCapacity(base.globals);
     for (type_globals) |g| all.appendAssumeCapacity(g);
+    const held = all.items.len;
     for (more.globals) |g| {
-        const known = for (base.globals) |b| {
+        const known = for (all.items[0..held]) |b| {
             if (std.mem.eql(u8, b.name, g.name)) break true;
         } else false;
         if (!known) all.appendAssumeCapacity(g);

@@ -192,3 +192,23 @@ test "closure: a literal names the dependency in the target's own configuration,
     try t.expectError(error.Refused, queries.resolve(queries.ctx, a, m, &q, &refusal));
     try t.expectEqualStrings("Error evaluating expression:\n    :m\n    ^\n\nLiteral `:m` not found in `deps`", refusal);
 }
+
+test "closure: the dependencies and the dependents of a node outside the closure are refused, with the message that names the query" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &files("deps = [\":c\"]"));
+    defer f.deinit();
+    const app = try f.node("//pkg:app");
+    const q: attrs.node_value.Query = .{ .text = "q" };
+    var c = try cquery.closure.Closure.init(a, app, &q);
+    const v = c.view();
+    var failure: query.graph.Failure = .{};
+    const outside = cquery.nodes.idOf(app);
+    try t.expectError(error.QueryFailed, v.deps(a, outside, &failure));
+    try t.expect(std.mem.startsWith(u8, c.limit.?, "Query `q` of `"));
+    c.limit = null;
+    try t.expectError(error.QueryFailed, v.rdeps(a, outside, &failure));
+    try t.expect(std.mem.startsWith(u8, c.limit.?, "Query `q` of `"));
+}

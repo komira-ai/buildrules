@@ -8,11 +8,23 @@
 //! |---|---|---|
 //! | `constraint_setting` | none | `ConstraintSettingInfo(label)` |
 //! | `constraint_value` | `constraint_setting` | `ConstraintValueInfo(setting, label)`, and `ConfigurationInfo` of that one constraint |
+//! | `constraint`, `exec_platform_marker_constraint` | `values`, `default`, `allow_trivial_constraint`, `aliases` | on the target, `ConstraintSettingInfo(label, default = label[default])`; on each sub-target `[value]` (and `[default]`, and each alias `[alias]`, which is the sub-target of its value), `ConstraintValueInfo(setting, label = label[value])` and `ConfigurationInfo` of that one constraint (prelude/configurations/rules.bzl, `constraint_impl`) |
 //! | `config_setting` | `constraint_values`, `values` | `ConfigurationInfo`: each constraint value (a later one for a setting replaces an earlier), and `values` |
 //! | `platform` | `deps`, `constraint_values` | `PlatformInfo(label, configuration)`: each dependency's configuration, then each constraint value, a later one for a setting replacing an earlier |
 //! | `configuration_alias` | `actual` | the providers of `actual` |
 //! | `execution_platform` | `platform`, `local_enabled`, `remote_enabled` | `ExecutionPlatformInfo(label, configuration of `platform`, executor)` |
 //! | `execution_platforms` | `platforms` | `ExecutionPlatformRegistrationInfo`: each `platforms` entry's, or, with `platforms` None, one platform of the target's label with no constraint that runs locally |
+//!
+//! A constraint value is read from a label that may name a sub-target (`//os/constraints:os[linux]`), in `constraint_values` of a
+//! `config_setting` and of a `platform`, in `actual` of a `configuration_alias` and as a select key; the providers of a label with a
+//! sub-target are those of that sub-target. A sub-target a target does not have is refused with Buck2's words
+//! (app/buck2_build_api/src/interpreter/rule_defs/provider/collection.rs): ``requested sub target named `<name>` of target `<label>
+//! (<unbound>)` is not available. Available subtargets are: `["a", "b"]` ``. A constraint setting with a default (the `constraint` rule's)
+//! is set, for a configuration that sets none, to that default (`data.Configuration.has`).
+//!
+//! The refusals of `constraint_impl`'s `fail()`, with its words: fewer values than the rule needs (one with `allow_trivial_constraint`,
+//! else two), the value `DEFAULT`, the value `default` when it is not the default, a value twice, a default that is no value, an alias
+//! that is `default` or `DEFAULT`, that is a value, or that names no value.
 //!
 //! An attribute the rule does not have is read as its default in Buck2's prelude (none, `[]`, `{}`, `True` for `local_enabled`,
 //! `False` for `remote_enabled`). An execution platform's configuration is bound to its own label (Buck2's `ExecutionPlatform`). A
@@ -45,6 +57,8 @@ const NodeValue = attrs.NodeValue;
 pub const Kind = enum {
     constraint_setting,
     constraint_value,
+    constraint,
+    exec_platform_marker_constraint,
     config_setting,
     platform,
     configuration_alias,
@@ -97,10 +111,16 @@ pub const ExecutionPlatform = struct {
     remote_enabled: bool,
 };
 
+/// `ConstraintSettingInfo(label, default)`: the setting's label, and its default value (`label[default]`) when it has one.
+pub const SettingInfo = struct {
+    label: labels.Label,
+    default: ?labels.Label = null,
+};
+
 /// What the engine computes for a configuration target. A `configuration_alias` has its `actual`'s.
 pub const Info = union(enum) {
-    /// `ConstraintSettingInfo`: the setting's label.
-    constraint_setting: labels.Label,
+    /// `ConstraintSettingInfo`.
+    constraint_setting: SettingInfo,
     /// `ConstraintValueInfo` (and `ConfigurationInfo` of the one constraint).
     constraint_value: Constraint,
     /// `ConfigurationInfo`.
@@ -132,12 +152,18 @@ pub fn info(g: *Graph, l: labels.Label) Error!Info {
 fn compute(g: *Graph, l: labels.Label) Error!Info {
     const n = try g.node(l);
     const k = kindOf(n) orelse return g.refuse("`{s}` is a `{s}` target, which has no configuration provider", &.{ n.text, n.rule.name.? });
+    if (l.sub.len != 0) return subTarget(g, n, k, l);
     const target = n.label;
     switch (k) {
-        .constraint_setting => return .{ .constraint_setting = target },
+        .constraint_setting => return .{ .constraint_setting = .{ .label = target } },
+        .constraint, .exec_platform_marker_constraint => {
+            const d = try declared(g, n);
+            return .{ .constraint_setting = .{ .label = target, .default = try withSub(g, target, d.default) } };
+        },
         .constraint_value => {
             const s = try depOf(g, n, "constraint_setting") orelse return g.refuse("`{s}` has no `constraint_setting`", &.{n.text});
-            return .{ .constraint_value = .{ .setting = try settingOf(g, s), .value = target } };
+            const setting = try settingOf(g, s);
+            return .{ .constraint_value = .{ .setting = setting.label, .value = target, .default = setting.default } };
         },
         .config_setting => {
             const cs = try constraintsOf(g, n, "constraint_values");
@@ -148,6 +174,171 @@ fn compute(g: *Graph, l: labels.Label) Error!Info {
         .execution_platform => return executionPlatformInfo(g, n),
         .execution_platforms => return executionPlatformsInfo(g, n),
     }
+}
+
+/// `label` with the one sub-target `name`.
+fn withSub(g: *Graph, label: labels.Label, name: []const u8) Allocator.Error!labels.Label {
+    const sub = try g.a.alloc([]const u8, 1);
+    sub[0] = name;
+    var out = label;
+    out.sub = sub;
+    return out;
+}
+
+/// What a `constraint` target declares (`constraint_impl`, prelude/configurations/rules.bzl), checked: its values, its default value, and
+/// its aliases (each an alias name and the value it names).
+const Declared = struct {
+    values: []const []const u8,
+    default: []const u8,
+    aliases: []const Alias,
+
+    const Alias = struct { name: []const u8, value: []const u8 };
+
+    /// The value the sub-target `name` stands for: a value, `default`, or an alias; null when the target has no such sub-target.
+    fn resolve(d: Declared, name: []const u8) ?[]const u8 {
+        if (std.mem.eql(u8, name, "default")) return d.default;
+        if (has(d.values, name)) return name;
+        for (d.aliases) |a| if (std.mem.eql(u8, a.name, name)) return a.value;
+        return null;
+    }
+
+    /// The names of the sub-targets, in the order `constraint_impl` makes them: each value, `default` unless it is a value, each alias.
+    fn names(d: Declared, a: Allocator) Allocator.Error![]const []const u8 {
+        const extra: usize = if (has(d.values, "default")) 0 else 1;
+        const out = try a.alloc([]const u8, d.values.len + extra + d.aliases.len);
+        @memcpy(out[0..d.values.len], d.values);
+        if (extra == 1) out[d.values.len] = "default";
+        for (d.aliases, out[d.values.len + extra ..]) |x, *o| o.* = x.name;
+        return out;
+    }
+};
+
+fn has(names: []const []const u8, name: []const u8) bool {
+    for (names) |x| if (std.mem.eql(u8, x, name)) return true;
+    return false;
+}
+
+/// The declarations of the `constraint` target `n`, refused with the text of `constraint_impl`'s `fail()` when they are not valid.
+fn declared(g: *Graph, n: *const rule.Node) Error!Declared {
+    const values = try stringsOf(g, n, "values");
+    const default = try stringOf(g, n, "default");
+    const trivial = try boolOf(g, n, "allow_trivial_constraint", false);
+    if (values.len < @as(usize, if (trivial) 1 else 2)) {
+        if (trivial) return g.refuse("constraint() rule must have at least one value.", &.{});
+        return g.refuse(
+            "constraint() rule must have at least two values. " ++
+                "A single-value constraint has no selectivity: it can't express a choice between alternatives " ++
+                "(e.g., 'linux' vs 'macos', 'enabled' vs 'disabled'), which is the whole point of a constraint. " ++
+                "If you don't need to select between alternatives, you likely don't need a constraint at all.\n\n" ++
+                "Set allow_trivial_constraint = True only if your constraint legitimately has just one value " ++
+                "most of the time and may temporarily gain alternatives (e.g., versioned packages " ++
+                "that pick up an extra value during an upgrade and drop it once the upgrade lands).",
+            &.{},
+        );
+    }
+    for (values, 0..) |v, i| {
+        if (std.mem.eql(u8, v, "DEFAULT")) return g.refuse("'DEFAULT' is a reserved keyword and cannot be used as a constraint value. Use a different name to avoid confusion.", &.{});
+        if (std.mem.eql(u8, v, "default") and !std.mem.eql(u8, default, "default")) {
+            return g.refuse(
+                "'default' can be used as a constraint value only when it is also the default value " ++
+                    "(i.e. default = \"default\"); otherwise ':{s}[default]' is ambiguous between the value " ++
+                    "named 'default' and the default value '{s}'.",
+                &.{ n.label.name, default },
+            );
+        }
+        if (has(values[0..i], v)) return g.refuse("Duplicate value '{s}' in constraint()", &.{v});
+    }
+    if (!has(values, default)) return g.refuse("default value '{s}' must be one of the declared values: {s}", &.{ default, try listText(g, values) });
+    const given = try attr(g, n, "aliases") orelse return .{ .values = values, .default = default, .aliases = &.{} };
+    const es = switch (given) {
+        .dict => |es| es,
+        else => return g.refuse("`{s}`: the attribute `aliases` is not a dict of strings", &.{n.text}),
+    };
+    const aliases = try g.a.alloc(Declared.Alias, es.len);
+    for (es, aliases) |e, *out| {
+        if (e.key != .string or e.value != .string) return g.refuse("`{s}`: the attribute `aliases` is not a dict of strings", &.{n.text});
+        const name = e.key.string;
+        const value = e.value.string;
+        if (std.mem.eql(u8, name, "default") or std.mem.eql(u8, name, "DEFAULT")) return g.refuse("alias '{s}' is a reserved keyword and cannot be used as a constraint alias.", &.{name});
+        if (has(values, name)) return g.refuse("alias '{s}' conflicts with a declared constraint value.", &.{name});
+        if (!has(values, value)) return g.refuse("alias '{s}' targets value '{s}' which is not declared in values: {s}", &.{ name, value, try listText(g, values) });
+        out.* = .{ .name = name, .value = value };
+    }
+    return .{ .values = values, .default = default, .aliases = aliases };
+}
+
+/// Starlark's text of a list of strings: `["a", "b"]`.
+fn listText(g: *Graph, items: []const []const u8) Allocator.Error![]const u8 {
+    // `[`, `]`, and for each item its quotes and the `, ` before each but the first.
+    var len: usize = 2;
+    for (items) |x| len += x.len + 4;
+    const out = try g.a.alloc(u8, len - @as(usize, @min(items.len, 1)) * 2);
+    var at: usize = 1;
+    out[0] = '[';
+    for (items, 0..) |x, i| {
+        if (i != 0) {
+            @memcpy(out[at..][0..2], ", ");
+            at += 2;
+        }
+        out[at] = '"';
+        @memcpy(out[at + 1 ..][0..x.len], x);
+        out[at + 1 + x.len] = '"';
+        at += x.len + 2;
+    }
+    out[at] = ']';
+    return out;
+}
+
+/// The providers of the sub-target `l.sub` of the target `n` (of rule kind `k`): a `constraint` has one per value, `default` and alias, each
+/// the providers of its value; a target of another rule has none.
+fn subTarget(g: *Graph, n: *const rule.Node, k: Kind, l: labels.Label) Error!Info {
+    switch (k) {
+        .constraint, .exec_platform_marker_constraint => {},
+        else => return noSubTarget(g, l, l.sub[0], &.{}),
+    }
+    const d = try declared(g, n);
+    const value = d.resolve(l.sub[0]) orelse return noSubTarget(g, l, l.sub[0], try d.names(g.a));
+    // The sub-target of a value has no sub-target of its own (`DefaultInfo()` with none).
+    if (l.sub.len > 1) return noSubTarget(g, l, l.sub[1], &.{});
+    return .{ .constraint_value = .{
+        .setting = n.label,
+        .value = try withSub(g, n.label, value),
+        .default = try withSub(g, n.label, d.default),
+    } };
+}
+
+/// Buck2's refusal of a sub-target `name` that the target `l` does not have; `available` are the names it has.
+fn noSubTarget(g: *Graph, l: labels.Label, name: []const u8, available: []const []const u8) Error {
+    var target = l;
+    target.sub = &.{};
+    return g.refuse(
+        "requested sub target named `{s}` of target `{s} (<unbound>)` is not available. Available subtargets are: `{s}`",
+        &.{ name, try target.text(g.a), try listText(g, available) },
+    );
+}
+
+/// The string list attribute `name`, refused when the rule has none or it is not a list of strings.
+fn stringsOf(g: *Graph, n: *const rule.Node, name: []const u8) Error![]const []const u8 {
+    const v = try attr(g, n, name) orelse return g.refuse("`{s}` has no `{s}`", &.{ n.text, name });
+    const xs = switch (v) {
+        .list => |xs| xs,
+        else => return g.refuse("`{s}`: the attribute `{s}` is not a list of strings", &.{ n.text, name }),
+    };
+    const out = try g.a.alloc([]const u8, xs.len);
+    for (out, xs) |*o, x| {
+        if (x != .string) return g.refuse("`{s}`: the attribute `{s}` is not a list of strings", &.{ n.text, name });
+        o.* = x.string;
+    }
+    return out;
+}
+
+/// The string attribute `name`, refused when the rule has none or it is not a string.
+fn stringOf(g: *Graph, n: *const rule.Node, name: []const u8) Error![]const u8 {
+    const v = try attr(g, n, name) orelse return g.refuse("`{s}` has no `{s}`", &.{ n.text, name });
+    return switch (v) {
+        .string => |s| s,
+        else => g.refuse("`{s}`: the attribute `{s}` is not a string", &.{ n.text, name }),
+    };
 }
 
 /// `PlatformInfo` of the `platform` target `n`: its deps' constraints, then its own, a later one for a setting winning.
@@ -197,8 +388,8 @@ fn executionPlatformsInfo(g: *Graph, n: *const rule.Node) Error!Info {
     return .{ .execution_platforms = out };
 }
 
-/// The setting the target `l` is: `ConstraintSettingInfo`'s label.
-fn settingOf(g: *Graph, l: labels.Label) Error!labels.Label {
+/// The setting the target `l` is: its `ConstraintSettingInfo`.
+fn settingOf(g: *Graph, l: labels.Label) Error!SettingInfo {
     return switch (try info(g, l)) {
         .constraint_setting => |s| s,
         else => g.refuse("Expected `{s}` to be a `constraint_setting()` target, but it had no `ConstraintSettingInfo` provider.", &.{try l.text(g.a)}),

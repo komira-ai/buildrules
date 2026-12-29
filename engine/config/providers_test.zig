@@ -2,6 +2,7 @@
 //! a call that misses a required parameter or gives a positional one.
 
 const std = @import("std");
+const eval = @import("starlark_eval");
 const kit = @import("kit_test.zig");
 const config = @import("config.zig");
 const t = std.testing;
@@ -162,4 +163,17 @@ test "providers: a provider is the type of its instances, which a frozen module 
     try t.expect(std.mem.indexOf(u8, int_given, "PlatformInfo") != null);
     const not_type = try outOf(a, "def f(x: CommandExecutorConfig):\n    return x\nOUT = \"\"\n");
     try t.expect(std.mem.indexOf(u8, not_type, "Type `CommandExecutorConfig` is not a valid type annotation") != null);
+}
+
+test "providers: Instance.fromValue gives the instance a value is, and null for a value that is no host value, a provider, or another module's instance" {
+    const platform = named("PlatformInfo");
+    const configuration = named("ConfigurationInfo");
+    const values = [_]eval.value.Value{ .none, .none };
+    const i: config.providers.Instance = .{ .provider = platform, .fields = .{ .names = config.providers.fieldNames(platform), .values = &values } };
+    try t.expectEqual(@as(?*const config.providers.Instance, &i), config.providers.Instance.fromValue(i.toValue()));
+    const c: config.providers.Instance = .{ .provider = configuration, .fields = .{ .names = config.providers.fieldNames(configuration), .values = &values } };
+    try t.expectEqual(@as(?*const config.providers.Instance, &c), config.providers.Instance.fromValue(c.toValue()));
+    try t.expectEqual(@as(?*const config.providers.Instance, null), config.providers.Instance.fromValue(.none));
+    try t.expectEqual(@as(?*const config.providers.Instance, null), config.providers.Instance.fromValue(.{ .string = "x" }));
+    try t.expectEqual(@as(?*const config.providers.Instance, null), config.providers.Instance.fromValue(platform.toValue()));
 }
