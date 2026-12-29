@@ -90,3 +90,25 @@ The URL in the lock is a placeholder channel; a machine that has the file points
 
 `mopm.toml` lists `bins = [{ name = "hello", path = "bins/hello.mojo" }, { name = "greet", path = "bins/tools/say.mojo" }]`. `buck2 build //examples/mojo/registry/conda_bins:conda_holds`
 packs the package and requires `lib/mojo/conda_bins.bins/hello.mojo` and `lib/mojo/conda_bins.bins/greet.mojo` in the `.conda`, each the bytes of its source.
+
+`generator` is a library one of whose submodules is written in the build. `[generated.greeting]` in its `mopm.toml` names the generator, its input `greeting.txt`
+and its `out`, `src/generator/greeting`; nothing below `out` is committed. The BUCK file runs the generator and gives its directory to the library's compile:
+
+    # gen.bzl: greeting_gen writes __init__.mojo and text.mojo; it runs on Linux x86_64, whatever the target platform.
+    greeting_dir(name = "greeting", input = "greeting.txt", tool = ":greeting_gen", exec_compatible_with = LINUX_X86_64)
+    mojo_package(
+        path = ".",
+        generated = {"generate:example/generator/greeting": ":greeting"},
+        test_data = {"*": {"greeting.txt": "greeting.txt"}},
+    )
+
+A user imports the generated function and the hand-written one alike:
+
+    from generator import exclaimed, greeting
+
+    def main():
+        print(greeting())    # "hello from greeting.txt", the line of greeting.txt
+        print(exclaimed())   # "hello from greeting.txt!", from src/generator/__init__.mojo
+
+Edit `greeting.txt` and the next build runs `greeting_gen` again and compiles the library from its new output. `buck2 run //examples/mojo/generator:sync` writes only the
+new digest of `greeting.txt` into the table: the sync runs no generator.

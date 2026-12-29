@@ -1232,9 +1232,10 @@ it in `generated` on the library that compiles the output, and prints such a gra
 generator. Its `mopm unit build` reads 6, 7 and 8 and takes `--generated <generate unit id>=<dir>` for each generate unit a library names, refusing a library without one
 before anything is compiled, and stages the `.mojo` files of `<dir>` below the library root at the unit's `out`. buildrules:
 
-- reads format 8 beside formats 1 to 7, in `buildrules mojo sync` and when the table is loaded; `buildrules mojo sync` and `check` refuse `generated` in a graph older
-  than 8, on a unit that is not a library, or naming a unit the graph does not have or one that is not a generate unit (a table edited by hand after that is held by
-  `:table`). The slice of a library says 8 and holds the generate units it names, whole
+- reads format 8 beside formats 1 to 7, in `buildrules mojo sync` and when the table is loaded; `buildrules mojo sync` and `check` refuse a `generated` that names a
+  unit in a graph older than 8 or on a unit that is not a library, one that is not a list of unit ids, and one naming a unit the graph does not have or one that is
+  not a generate unit (a table edited by hand after that is held by `:table`). An empty `generated` is what a graph without the key says, in any format and on any
+  unit. The slice of a library says 8 and holds the generate units it names, whole
   but for their `key`; the slice of a test or a program holds none (it imports the library's `.mojoc`).
 - builds the library from the output: `mojo_package(generated = {"<generate unit id>": "<target>"})` names the target whose default output is the directory the
   generator writes, and `:lib_ungated` is given each as `--generated <id>=<dir>`, an input of its compile. A generate unit the library compiles without an entry, and

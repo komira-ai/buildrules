@@ -114,6 +114,22 @@ def a_version_with_other_dependencies(refuse = fail):
     g["units"][1]["deps"] = []
     check_mojos(table(dict(THREE, **{"1.2.0": {"linux-64": g}})), refuse)
 
+def _generating(v, gids):
+    """`graph(v)` whose library compiles the output of the generate units `gids`, each of which the graph holds (with the same inputs in every version)."""
+    g = graph(v)
+    g["units"][1]["generated"] = gids
+    for gid in ["generate:p/protos", "generate:p/other"]:
+        g["units"].append({"id": gid, "package": "p", "kind": "generate", "generator": "gen 1", "out": "src/p/gen", "deps": [], "srcs": [{"path": "proto/p.proto"}], "natives": []})
+    return g
+
+def versions_that_compile_the_same_generated_sources_are_accepted(refuse = fail):
+    """Every version's library compiles the output of the same generate unit: one package, accepted."""
+    check_mojos(table({v: {"linux-64": _generating(v, ["generate:p/protos"])} for v in ["1.0.0", "1.1.0", "1.2.0"]}), refuse)
+
+def a_version_with_other_generated_sources(refuse = fail):
+    """The library of Mojo 1.2.0 compiles the output of another generate unit than that of 1.0.0, all else the same: the targets of one package cannot be both."""
+    check_mojos(table({"1.0.0": {"linux-64": _generating("1.0.0", ["generate:p/protos"])}, "1.2.0": {"linux-64": _generating("1.2.0", ["generate:p/other"])}}), refuse)
+
 def a_version_with_other_subdirs(refuse = fail):
     check_mojos(table({"1.0.0": {"linux-64": graph("1.0.0")}, "1.2.0": {"linux-64": graph("1.2.0"), "osx-arm64": graph("1.2.0", "osx-arm64")}}), refuse)
 

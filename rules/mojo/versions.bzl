@@ -132,8 +132,8 @@ def check_mojos(table, refuse = fail):
             ))
             continue
         if _shape(graphs[BASE_SUBDIR]) != _shape(base[BASE_SUBDIR]):
-            refuse(("the unit graph for Mojo {} does not name the units of the graph for Mojo {} (their packages, sources, outputs, native and system libraries, " +
-                    "or dependencies): one package builds the same units for every version; run `buildrules mojo sync`").format(v, default))
+            refuse(("the unit graph for Mojo {} does not name the units of the graph for Mojo {} (their packages, sources, generated sources, outputs, native and " +
+                    "system libraries, or dependencies): one package builds the same units for every version; run `buildrules mojo sync`").format(v, default))
         for sd in sorted(graphs.keys()):
             if graphs[sd].get("system_libs", []) != base[sd].get("system_libs", []):
                 refuse(("the unit graph for Mojo {} of {} pins other system libraries than the graph for Mojo {}: the test runs of every version load the same files; " +
