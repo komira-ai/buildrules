@@ -5,7 +5,7 @@
 //! toolchains/BUCK.fixture): nothing is compiled, and no compiler is installed.
 //!
 //! Each rule matches when, for each target platform of the project, its target's actions match Buck2's. The rules that do not match yet
-//! are listed in testdata/cxx_excluded.txt, each with its reason: a rule listed there that matches fails its test, as does a rule not
+//! are listed in testdata/cxx_excluded.txt, each with its reason: a rule listed there that matches fails the comparison, as does a rule not
 //! listed that does not.
 
 const std = @import("std");
@@ -29,43 +29,16 @@ const cxx_precompiled_header: kit.Rule = .{ "cxx_precompiled_header", "root//cxx
 /// The C/C++ rules the exclusions file is for.
 const cxx_rules = [_]kit.Rule{ cxx_library, cxx_binary, cxx_test, cxx_toolchain, prebuilt_cxx_library, cxx_genrule, cxx_precompiled_header };
 
-/// The rule `r` compared with Buck2's, for both platforms; it fails when it is wrong (`kit.compareRules`).
-fn expectRule(r: kit.Rule) !void {
+test "aquery: each C/C++ rule of the fixture gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
+    // One project for every rule: each target is analysed once for each platform, a dependency shared by two rules once. The log names
+    // each rule, MATCH, excluded or DIFFERS, then `matching N/M`.
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var u: Upstream = undefined;
     try u.init(a);
     defer u.deinit();
-    try t.expectEqual(@as(usize, 0), try kit.compareRules(a, &u, &.{r}, &cxx_rules, "cxx_excluded.txt"));
-}
-
-test "aquery: cxx_library gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
-    try expectRule(cxx_library);
-}
-
-test "aquery: cxx_binary gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
-    try expectRule(cxx_binary);
-}
-
-test "aquery: cxx_test gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
-    try expectRule(cxx_test);
-}
-
-test "aquery: cxx_toolchain over fake tools gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
-    try expectRule(cxx_toolchain);
-}
-
-test "aquery: prebuilt_cxx_library gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
-    try expectRule(prebuilt_cxx_library);
-}
-
-test "aquery: cxx_genrule gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
-    try expectRule(cxx_genrule);
-}
-
-test "aquery: a library compiled with a cxx_precompiled_header gives the actions Buck2 gives it, for linux x86_64 and macos arm64, unless excluded with its reason" {
-    try expectRule(cxx_precompiled_header);
+    try t.expectEqual(@as(usize, 0), try kit.compareRules(a, &u, &cxx_rules, &cxx_rules, "cxx_excluded.txt"));
 }
 
 test "aquery: cxx_precompiled_header called without its required src fails its package with Buck2's text" {
