@@ -1,0 +1,2 @@
+# The rules of the fixture project whose actions in the engine do not match Buck2's yet, one per line: `<target>: <reason>`. upstream_test.zig
+# fails when a rule listed here matches, or one not listed does not.

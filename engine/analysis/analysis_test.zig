@@ -24,6 +24,7 @@ test {
     _ = @import("provider_test.zig");
     _ = @import("query_test.zig");
     _ = @import("render_test.zig");
+    _ = @import("roots_test.zig");
     _ = @import("storable_test.zig");
     _ = @import("subtarget_test.zig");
     _ = @import("tag_test.zig");

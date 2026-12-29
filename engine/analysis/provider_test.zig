@@ -2,6 +2,9 @@
 //! of a rule in `pkg/defs.bzl` (kit `expectOutcome`, each also run with allocations refused).
 
 const std = @import("std");
+const config = @import("config");
+const eval = @import("starlark_eval");
+const analysis = @import("analysis.zig");
 const kit = @import("kit_test.zig");
 const t = std.testing;
 
@@ -312,4 +315,15 @@ fn refusedOnce(comptime defs: []const u8, comptime expr: []const u8, comptime me
     defer arena.deinit();
     const fs = shows(defs, expr);
     try t.expectEqualStrings("error: " ++ message, try kit.outcome(arena.allocator(), &fs, "//pkg:t", false));
+}
+
+test "provider: the type of a builtin provider admits an instance of that provider engine/config made, and no other value" {
+    const platform = config.providers.named("PlatformInfo");
+    const values = [_]eval.value.Value{ .none, .none };
+    const made: config.providers.Instance = .{ .provider = platform, .fields = .{ .names = config.providers.fieldNames(platform), .values = &values } };
+    const ty = analysis.provider.builtinType("PlatformInfo");
+    try t.expect(ty.matches(made.toValue()));
+    const other = analysis.provider.builtinType("ConfigurationInfo");
+    try t.expect(!other.matches(made.toValue()));
+    try t.expect(!ty.matches(.none));
 }

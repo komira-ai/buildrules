@@ -293,7 +293,14 @@ const Loader = struct {
     }
 
     fn globals(l: *Loader, v: toml.Value, line: u32) Error![]const u8 {
-        const s = try l.path(try l.string(v, line, "globals"), line, "globals");
+        const written = try l.string(v, line, "globals");
+        // `cell//path` names a file of a cell (a name or an alias, as the cells of `[cells]`, `[external_cells]` and `[cell_aliases]` are written);
+        // any other value is a path of the repository.
+        const s = if (std.mem.indexOf(u8, written, "//")) |at| blk: {
+            try l.name(written[0..at], line, "globals");
+            _ = try l.path(written[at + 2 ..], line, "globals");
+            break :blk written;
+        } else try l.path(written, line, "globals");
         if (!std.mem.endsWith(u8, s, ".bzl")) return l.fail(.bad_value, line, &.{"globals"}, &.{ "`", s, "` is not a `.bzl` file" });
         return s;
     }

@@ -301,3 +301,16 @@ test "run: Weight.cores asks for the permits, or the percentage of the host's co
     try t.expectEqual(8, W.cores(.{ .percentage = 100 }, 8));
     try t.expectEqual(std.math.maxInt(u32), W.cores(.{ .percentage = 100 }, std.math.maxInt(u32)));
 }
+
+test "run: an output met more than once, as itself, as a projection, in the environment or hidden, is one output of the action, and `outputs_for_error_handler` names it (defect: an output listed twice)" {
+    try kit.expectBody(
+        \\    d = ctx.actions.declare_output("d", dir = True)
+        \\    o = ctx.actions.declare_output("o", has_content_based_path = False)
+        \\    ctx.actions.run(
+        \\        cmd_args(d.project("p").as_output(), o.as_output(), hidden = [d.as_output(), o.as_output()]),
+        \\        category = "a",
+        \\        env = {"OUT": o.as_output()},
+        \\        outputs_for_error_handler = [o.as_output(), d.as_output()],
+        \\    )
+    , "ok\na - [] -> [{t}/d directory, {t}/o file_or_directory fixed]: [\"{t}/d/p\", \"{t}/o\"] env {OUT={t}/o} outputs_for_error_handler #1 #0");
+}

@@ -20,8 +20,10 @@
 //!   `compare_impl`, and `num/value.rs`, `get_hash_64`); `0.0` and `-0.0` are equal and hash alike.
 //! - A struct is equal to a struct with the same fields whatever their order, and hashes alike (`structs/value.rs`); structs are
 //!   ordered by their number of fields, then by their fields sorted by name. A record is equal to a record of the same record type
-//!   object with equal fields (`record/instance.rs`). Record types, enum types, enum values, fields, partial applications and
-//!   namespaces are equal only to themselves; an enum value hashes as its string, a record type as its identity (record.zig).
+//!   object with equal fields (`record/instance.rs`). Record types, fields, partial applications and namespaces are equal only to
+//!   themselves. An enum type is equal to itself, and to a frozen one of the same identity; an enum value to itself, and to a value of
+//!   the same index of such a type (the file of an enum type loaded in two sessions gives two copies, which are one type, as Buck2's
+//!   one load of it is). An enum value hashes as its string, a record type as its identity (record.zig).
 //!
 //! An operation that fails sets the evaluator's failure (interp.zig, `Eval.fail`) and returns `error.Starlark`.
 
@@ -456,6 +458,13 @@ pub fn keyEql(a: Value, b: Value) bool {
     };
 }
 
+/// Whether two enum types are one: the same object, or two frozen ones of one identity (the site of their `enum(...)` call). Buck2
+/// loads a `.bzl` file once in a build, so an enum type of it is one object wherever it is read; the engine loads it in each package's
+/// session, and the frozen copies of one file's type, which a dependency's providers hold, are that one type.
+fn enumTypeEql(x: *const EnumType, y: *const EnumType) bool {
+    return x == y or (x.frozen and y.frozen and x.id == y.id);
+}
+
 /// Whether the host value `x` and `b` are of one kind that has keys, with one key.
 fn hostKeyEql(x: Host, b: Value) bool {
     const k = x.kind.key orelse return false;
@@ -495,8 +504,8 @@ fn scalarEql(a: Value, b: Value) ?bool {
         .host => |x| if (b == .host and b.host.kind == x.kind and b.host.ptr == x.ptr) true else if (x.kind.equals != null) null else hostKeyEql(x, b),
         .record_type => |x| b == .record_type and b.record_type == x,
         .field => |x| b == .field and b.field == x,
-        .enum_type => |x| b == .enum_type and b.enum_type == x,
-        .enum_value => |x| b == .enum_value and b.enum_value == x,
+        .enum_type => |x| b == .enum_type and enumTypeEql(x, b.enum_type),
+        .enum_value => |x| b == .enum_value and (x == b.enum_value or (x.index == b.enum_value.index and enumTypeEql(x.ty, b.enum_value.ty))),
         .partial => |x| b == .partial and b.partial == x,
         .structure => |x| if (x.kind == .namespace) b == .structure and b.structure == x else null,
         .tuple, .list, .dict, .set, .record => null,

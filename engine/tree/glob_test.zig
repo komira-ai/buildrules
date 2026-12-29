@@ -359,3 +359,34 @@ fn globCalls(_: void, a: Allocator) !void {
 test "glob: every allocation may fail, and fails glob() with OutOfMemory" {
     try kit.everyAllocationFails({}, globCalls);
 }
+
+test "glob: subPackages lists each directory below the package that holds a build file, not those below another one, sorted" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var mem = try tree.MemTree.init(a);
+    for ([_][]const u8{
+        "pkg/BUCK",       "pkg/a.c",             "pkg/z/BUCK",  "pkg/m/n/BUCK", "pkg/m/n/deep/BUCK", "pkg/m/plain.c", "pkg/b/BUCK.v2",
+        "pkg/nested/BUCK", "pkg/out/BUCK", "other/BUCK",
+    }) |p| try mem.addFile(p, "");
+    var lf: labels.Failure = .{};
+    const resolver: labels.Resolver = .{
+        .root = "root",
+        .cells = &.{ .{ .name = "inner", .path = "pkg/nested" }, .{ .name = "root", .path = "" } },
+        .aliases = &.{},
+        .ignore = try labels.glob.compile(a, &.{"pkg/out"}, &lf),
+    };
+    var pkg = memPackage(&mem);
+    var f: tree.Failure = .{};
+    // Without cells: every directory with a build file (`BUCK` or `BUCK.v2`) that is not below another one.
+    const all = try glob.subPackages(a, pkg, &f);
+    try t.expectEqualStrings("b m/n nested out z", try std.mem.join(a, " ", all));
+    // With cells: the ignored path and the root of the nested cell are not entries of the listing, so are no subpackage.
+    pkg.cells = &resolver;
+    try t.expectEqualStrings("b m/n z", try std.mem.join(a, " ", try glob.subPackages(a, pkg, &f)));
+    // glob() of the same package leaves the files of each subpackage out.
+    try t.expectEqualStrings("a.c m/plain.c", try run(a, pkg, &.{"**/*.c"}, &.{}, true));
+    // A package with none.
+    pkg.dir = "other";
+    try t.expectEqual(@as(usize, 0), (try glob.subPackages(a, pkg, &f)).len);
+}

@@ -12,6 +12,8 @@
 //! - external.zig: `ExternalTree`, the tree of an external cell of RULES.toml, read-only, answering no call until the tree it wraps is the
 //!   tree the cell's `sha256` pins.
 //! - loader.zig: `Loader`, the file a `load()` names, its load string resolved to a cell and read from the tree mounted for that cell.
+//! - overlay.zig: `Overlay`, the repository's tree with the tree of each external cell mounted at the cell's path (`.external/<cell>`), so
+//!   the build file, the listings and the sources of a package of an external cell are read as those of any other cell.
 //!
 //! A path of a tree is relative to its root, `/` between its parts, and empty for the root itself. A path that is absolute, has an
 //! empty part, a `.` or `..` part, or a NUL byte is refused (class `path`) before any implementation sees it, so no call reads above the
@@ -29,6 +31,7 @@ pub const MemTree = @import("mem_tree.zig").MemTree;
 pub const Recording = @import("recording.zig").Recording;
 pub const glob = @import("glob.zig");
 pub const ExternalTree = @import("external.zig").ExternalTree;
+pub const Overlay = @import("overlay.zig").Overlay;
 pub const loader = @import("loader.zig");
 pub const Loader = loader.Loader;
 

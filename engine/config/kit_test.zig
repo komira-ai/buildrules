@@ -94,6 +94,30 @@ pub const prelude_bzl =
     \\
 ;
 
+/// The `constraint` rules (prelude/decls/core_rules.bzl), as `pkg/c.bzl`: the tests of their providers load them, so that the prelude every other
+/// test evaluates stays as it was.
+pub const constraint_bzl =
+    \\def _impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\constraint = rule(impl = _impl, is_configuration_rule = True, attrs = {
+    \\    "values": attrs.list(attrs.string()),
+    \\    "default": attrs.string(),
+    \\    "allow_trivial_constraint": attrs.bool(default = False),
+    \\    "aliases": attrs.dict(attrs.string(), attrs.string(), default = {}),
+    \\})
+    \\exec_platform_marker_constraint = rule(impl = _impl, is_configuration_rule = True, attrs = {
+    \\    "values": attrs.list(attrs.string()),
+    \\    "default": attrs.string(),
+    \\    "allow_trivial_constraint": attrs.bool(default = False),
+    \\    "aliases": attrs.dict(attrs.string(), attrs.string(), default = {}),
+    \\})
+    \\
+;
+
+/// The `load` of `constraint_bzl`, as a build file starts with it.
+pub const constraint_load = "load(\":c.bzl\", \"constraint\", \"exec_platform_marker_constraint\")\n";
+
 /// The constraints and platforms most tests read, in `cfg/RULES`: settings `os` (`linux`, `macos`) and `cpu` (`x86_64`, `arm64`),
 /// platforms of each pair, and config settings `is_linux`, `is_linux_arm64`.
 pub const cfg_build =

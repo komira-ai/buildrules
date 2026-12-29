@@ -123,8 +123,8 @@ test "artifact: dir() of an artifact, and an attribute it does not have" {
         \\    ctx.actions.run(outputs = [out.as_output()])
         \\
     ;
-    try expectOut(body, "[dir(out), hasattr(out, \"nope\"), hasattr(out, \"with_associated_artifacts\"), out.extension]", "//pkg:plain",
-        \\[["as_output", "basename", "extension", "is_source", "owner", "project", "short_path"], False, False, ""]
+    try expectOut(body, "[dir(out), hasattr(out, \"nope\"), hasattr(out, \"with_associated_artifacts\"), hasattr(out, \"without_associated_artifacts\"), hasattr(out.as_output(), \"with_associated_artifacts\"), out.extension]", "//pkg:plain",
+        \\[["as_output", "basename", "extension", "is_source", "owner", "project", "short_path", "with_associated_artifacts", "without_associated_artifacts"], False, True, True, False, ""]
     , &.{});
 }
 
@@ -371,4 +371,69 @@ test "artifact: every artifact value is written whole, and a writer that fills u
     f.acting = true;
     const c = try f.analyse("//pkg:t");
     try kit.expectWritten(c.toValue());
+}
+
+/// A source artifact `a`, `b` and `c`, an output `o` bound by a run, and an output `u` not bound yet.
+const assoc_head =
+    \\    a = test_artifact("a.c")
+    \\    b = test_artifact("b.c")
+    \\    c = test_artifact("c.c")
+    \\    o = ctx.actions.declare_output("o")
+    \\    ctx.actions.run(outputs = [o.as_output()])
+    \\
+;
+
+test "artifact: with_associated_artifacts gives the artifact carrying them, read by a command line with it and kept by a projection; without_associated_artifacts drops them" {
+    try expectOut(assoc_head ++
+        \\    x = o.with_associated_artifacts([a])
+        \\    y = x.with_associated_artifacts([b])
+        \\    z = y.without_associated_artifacts()
+        \\
+    , "[render_args(cmd_args(x)).inputs, render_args(cmd_args(y)).inputs, render_args(cmd_args(y.project(\"p\"))).inputs, render_args(cmd_args(z)).inputs, z == o, o.without_associated_artifacts() == o, y.short_path, y.basename, type(y), repr(y) == repr(o), a.with_associated_artifacts([]) == a]", "//pkg:plain",
+        \\[["a.c", "out/plain/o"], ["a.c", "b.c", "out/plain/o"], ["a.c", "b.c", "out/plain/o/p"], ["out/plain/o"], True, True, "o", "o", "Artifact", True, True]
+    , &.{});
+}
+
+test "artifact: what an artifact carries is part of its identity: equal only to one carrying the same artifacts in the same order (defect: equal to the artifact it was made from)" {
+    try expectOut(assoc_head ++
+        \\    x = o.with_associated_artifacts([a])
+        \\
+    , "[x == o, o == x, x == o.with_associated_artifacts([a]), x == o.with_associated_artifacts([a, a]), x == x.with_associated_artifacts([a]), o.with_associated_artifacts([a, b]) == o.with_associated_artifacts([b, a]), o.with_associated_artifacts([a, b]) == o.with_associated_artifacts([a]).with_associated_artifacts([b]), len(dict([(o, 1), (x, 2), (o.with_associated_artifacts([a]), 3)])), len(dict([(o, 1), (o.without_associated_artifacts(), 2)])), x.project(\"p\") == o.project(\"p\").with_associated_artifacts([a])]", "//pkg:plain",
+        \\[False, False, True, True, True, False, True, 2, 1, True]
+    , &.{});
+}
+
+test "artifact: an artifact carrying others is equal to no other kind of value, and no output artifact is equal to it" {
+    try expectOut(assoc_head ++
+        \\    x = o.with_associated_artifacts([a])
+        \\
+    , "[x == 1, x == None, x == \"o\", x == o.as_output(), o.as_output() == x, a == a.with_associated_artifacts([b]), a.with_associated_artifacts([b]) == a.with_associated_artifacts([b]), len(dict([(a, 2), (b, 3), (a.with_associated_artifacts([b]), 4), (a.with_associated_artifacts([b]), 5)])), o.as_output() == 1, o.as_output() == None, o.as_output() == o.as_output()]", "//pkg:plain",
+        \\[False, False, False, False, False, False, True, 3, False, False, True]
+    , &.{});
+}
+
+test "artifact: an artifact is associated alone: what it carries is not read through the artifact that carries it" {
+    try expectOut(assoc_head ++
+        \\    s = b.with_associated_artifacts([c])
+        \\    w = o.with_associated_artifacts([s])
+        \\    both = o.with_associated_artifacts([s, b])
+        \\
+    , "[render_args(cmd_args(s)).inputs, render_args(cmd_args(w)).inputs, render_args(cmd_args(both)).inputs, w == o.with_associated_artifacts([b]), both == o.with_associated_artifacts([b])]", "//pkg:plain",
+        \\[["b.c", "c.c"], ["b.c", "out/plain/o"], ["b.c", "out/plain/o"], True, True]
+    , &.{});
+}
+
+test "artifact: with_associated_artifacts takes a list of artifacts, each bound, and nothing else, with Buck2's words" {
+    const list = "Type of parameter `artifacts` doesn't match, expected `list[Artifact]`, actual `";
+    try expectFails(assoc_head ++ "    o.with_associated_artifacts(a)\n", "//pkg:plain", list ++ "Artifact (repr: <source artifact a.c>)`", &.{});
+    try expectFails(assoc_head ++ "    o.with_associated_artifacts((a,))\n", "//pkg:plain", list ++ "tuple (repr: (<source artifact a.c>,))`", &.{});
+    try expectFails(assoc_head ++ "    o.with_associated_artifacts([a, 1])\n", "//pkg:plain", list ++ "list (repr: [<source artifact a.c>, 1])`", &.{});
+    try expectFails(assoc_head ++ "    o.with_associated_artifacts([ctx.actions.declare_output(\"v\").as_output()])\n", "//pkg:plain", list ++ "list (repr: [<output artifact for v>])`", &.{});
+    try expectFails(assoc_head ++ "    o.with_associated_artifacts()\n", "//pkg:plain", "with_associated_artifacts: missing argument for artifacts", &.{});
+    try expectFails(assoc_head ++ "    o.without_associated_artifacts(1)\n", "//pkg:plain", "without_associated_artifacts: got 1 arguments, want at most 0", &.{});
+    try expectFails(assoc_head ++
+        \\    u = ctx.actions.declare_output("u")
+        \\    a.with_associated_artifacts([b, u])
+        \\
+    , "//pkg:plain", "Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?\n  Artifact: (root//pkg:plain ({L}))/u", &.{});
 }

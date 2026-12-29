@@ -1,0 +1,14 @@
+//! The tests of the `aquery` module, one file each.
+
+const std = @import("std");
+const module = @import("aquery.zig");
+
+test "aquery: the module answers to the name engine/modules.bzl lists it by" {
+    try std.testing.expectEqualStrings("aquery", module.name());
+}
+
+test {
+    _ = @import("listing_test.zig");
+    _ = @import("project_test.zig");
+    _ = @import("upstream_test.zig");
+}

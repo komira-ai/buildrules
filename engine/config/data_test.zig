@@ -112,3 +112,34 @@ test "data: constraints are kept in Buck2's order of their settings: cell, packa
     try t.expectEqual(want.len, got.len);
     for (want, got) |w, g| try t.expect(w.eql(g.setting));
 }
+
+test "data: a setting's default is part of the hash, and a configuration with no value for a setting has its default" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sub_none = [_][]const u8{"none"};
+    const sub_x = [_][]const u8{"x"};
+    var none = label("r", "", "s");
+    none.sub = &sub_none;
+    var x = label("r", "", "s");
+    x.sub = &sub_x;
+    const value = label("r", "", "v");
+    const plain = try data.Configuration.of(a, "r//:p", &.{.{ .setting = label("r", "", "s"), .value = value }});
+    const with_none = try data.Configuration.of(a, "r//:p", &.{.{ .setting = label("r", "", "s"), .value = value, .default = none }});
+    const with_x = try data.Configuration.of(a, "r//:p", &.{.{ .setting = label("r", "", "s"), .value = value, .default = x }});
+    try t.expect(!std.mem.eql(u8, &plain.bound.hash, &with_none.bound.hash));
+    try t.expect(!std.mem.eql(u8, &with_x.bound.hash, &with_none.bound.hash));
+
+    // A setting the configuration has no value for: its default is the value, for a requirement that names a default.
+    const empty = try data.Configuration.of(a, "r//:e", &.{});
+    const want_default: data.Constraint = .{ .setting = label("r", "", "s"), .value = none, .default = none };
+    const want_other: data.Constraint = .{ .setting = label("r", "", "s"), .value = x, .default = none };
+    const want_no_default: data.Constraint = .{ .setting = label("r", "", "s"), .value = none };
+    try t.expect(empty.has(&.{want_default}));
+    try t.expect(!empty.has(&.{want_other}));
+    try t.expect(!empty.has(&.{want_no_default}));
+    // A setting it has a value for does not take the default.
+    const set = try data.Configuration.of(a, "r//:e", &.{.{ .setting = label("r", "", "s"), .value = x, .default = none }});
+    try t.expect(!set.has(&.{want_default}));
+    try t.expect(set.has(&.{want_other}));
+}
