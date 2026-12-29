@@ -17,7 +17,7 @@ The linux arm64 switch (`[buildrules_re] linux_arm64_enabled`, rules/platforms.b
   absent_enabled  switch on, no keys: both Arm platforms are refused naming their key.
   configured      switch on, both keys set (ci/exec_select.buckconfig): as the first paragraph.
   disabled        switch off, both keys set (ci/exec_select_disabled.buckconfig): linux aarch64 is skipped and its platform is NOT registered although its key is set;
-                  macOS arm64 is placed and equipped as in `configured`.
+                  macOS arm64 is placed and equipped as in `configured`, without the platform that gives Unix sockets (below).
 
 The macOS platform whose jobs may bind Unix sockets (`macos_aarch64_loopback`, rules/platforms.bzl) is registered in `configured` alone, the one state with
 `[buildrules_re] macos_loopback_properties` set too, and examples/mojo/subdirs, which does not ask for it (`mojo_package(access = ...)`), is placed on the macOS

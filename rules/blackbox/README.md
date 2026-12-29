@@ -226,6 +226,7 @@ system (an NFS export it serves on 127.0.0.1, a disk image), asks for them:
 | `loopback` | `macos_loopback_properties` | bind and connect Unix sockets below the job's own directory |
 | `mount` | `macos_mount_properties` | mount a file system at a directory strictly below the job's own directory, as the job's account (`mount_nfs ... 127.0.0.1:/ <dir>`, `hdiutil attach -mountpoint <dir>`) |
 
+A Mojo package asks for the same with `mojo_package(access = ["loopback"])`, which reads the same key for its macOS test runs (docs/contract.md, section 12.15).
 Which platform property asks a farm for each is the farm's, so it is configured where the workers' property sets are (.buckconfig.local, beside
 `macos_aarch64_properties`): each key holds `key=value` pairs, comma separated, as the workers' sets do. A Mac test whose `access` names a key that is
 unset or holds a pair with no `=` fails when the target is analysed, naming the key; its package still loads. The farm's frontend maps the properties

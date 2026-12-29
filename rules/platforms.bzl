@@ -49,7 +49,8 @@ Unix sockets on a Mac (remote mode). A farm's Mac job may bind and connect Unix 
 `[buildrules_re] macos_loopback_properties` (the key of blackbox_test's `access = ["loopback"]`, rules/blackbox/checks.bzl `ACCESS`). With that key and
 `macos_aarch64_properties` both set, one more platform is registered after the macOS one, `//platforms:macos_aarch64_loopback`: the macOS workers' set with the
 key's pairs added, its configuration `macos_aarch64` with the constraint `//platforms:macos_loopback`. Only the macOS test runs and the gated library of a Mojo
-package that asks for it (`mojo_package(access = ["loopback"])`, rules/mojo/access.bzl) require that constraint; every other action is placed as before.
+package that asks for it (`mojo_package(access = ["loopback"])`, rules/mojo/access.bzl) require that constraint; every other action is placed as before. In local
+mode the key is not read (a Mac that runs Buck2 itself runs no job sandbox) and registers nothing.
 
 A key that is absent registers no platform of that kind and no value of it is ever committed. A Mojo package built for such a platform then fails analysis
 and names the key (`:check`, rules/mojo/exec.bzl).
@@ -133,12 +134,22 @@ def loopback_state(who, mode, macos_ready, read):
 
     Local mode: `(False, "")`, the local Mac, which runs no job sandbox. No macOS platform: `(False, "")`, the package is refused naming the macOS key
     (`exec_platform_missing`). Remote with Macs and `MACOS_LOOPBACK_KEY` holding key=value pairs: `(True, "")`, the platform that gives Unix sockets.
-    Remote with Macs and the key unset, empty or malformed: `(False, refusal)`, the refusal of blackbox_test's `access_properties`, which names the key."""
+    Remote with Macs and the key unset, empty or malformed: `(False, refusal)`, the refusal of blackbox_test's `access_properties`, which names the key; and a
+    key that holds no pair (only commas) is refused too, naming it, since it would ask the farm for nothing."""
     if mode == "local" or not macos_ready:
         return False, ""
     refusals = []
-    access_properties(who, ["loopback"], read, refuse = refusals.append)
+    pairs = access_properties(who, ["loopback"], read, refuse = refusals.append)
+    if not refusals and not pairs:
+        refusals.append("{}: `[buildrules_re] {}` holds no key=value pair: set it to the platform properties with which the farm gives a Mac job Unix sockets below the job's directory".format(who, MACOS_LOOPBACK_KEY))
     return not refusals, "\n".join(refusals)
+
+def loopback_platform_properties(macos, read):
+    """The property set of the macOS platform that gives Unix sockets: the macOS workers' set `macos` with the pairs of `MACOS_LOOPBACK_KEY` (read by `read`, as
+    `loopback_state` reads it) added, as blackbox_test adds them to a Mac test's executor (rules/blackbox/checks.bzl, `executor_properties`)."""
+    props = dict(macos)
+    props.update(access_properties(_MACOS_LOOPBACK, ["loopback"], read))
+    return props
 
 def macos_loopback_here(who):
     """`loopback_state` in this configuration (the root cell's `[buildrules_re]`)."""
@@ -353,9 +364,7 @@ def buildrules_execution_platforms(name, linux_x86_64, isa_platforms = {}, host_
         placed, _ = macos_loopback_here("buildrules_execution_platforms")
         if placed:
             host_exec[_MACOS_LOOPBACK] = host_platforms.get(_MACOS_LOOPBACK, _DEFAULT_HOST_PLATFORMS[_MACOS_LOOPBACK])
-            props = dict(host_properties["macos-aarch64"])
-            props.update(access_properties(_MACOS_LOOPBACK, ["loopback"], lambda key: read_root_config("buildrules_re", key, None)))
-            host_properties[_MACOS_LOOPBACK] = props
+            host_properties[_MACOS_LOOPBACK] = loopback_platform_properties(host_properties["macos-aarch64"], lambda key: read_root_config("buildrules_re", key, None))
     _exec_platforms(
         name = name,
         host_exec = host_exec,

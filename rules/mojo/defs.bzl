@@ -87,10 +87,10 @@ of a package whose table holds graphs for several versions (`MOJOS`), and its de
 
 load("//rules:isa.bzl", "required_isa", "test_exec_compatible_with")
 load(":target_cpu.bzl", "mojo_cpu_args")
-load(":access.bzl", "package_access")
-load(":exec.bzl", "gated", "test_exec", "unit_exec", "unsupported_exec")
+load(":access.bzl", "package_placement_here")
+load(":exec.bzl", "gated", "unit_exec")
 load("//rules/core:pinned_file.bzl", "pinned_file")
-load("//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
+load("//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC", "by_os_cpu")
 load("//rules/core:url_map.bzl", "mapped_url")
 load("//rules/cxx:native.bzl", "native_static")
 load(":pack.bzl", "mojo_conda")
@@ -463,7 +463,7 @@ def mojo_coverage_floor(name, coverage, floor, visibility = ["PUBLIC"]):
 def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_env = {}, test_defines = {}, test_layout = "default", test_hang_limit_s = {}, conda = False, visibility = ["PUBLIC"], access = []):
     if table == None:
         fail("mojo_package needs its table: load mojo_package from the buildrules.mojo.bzl next to mopm.toml (`buildrules mojo sync` writes it)")
-    loopback, loopback_refusal = package_access("//" + native.package_name(), access)
+    placement = package_placement_here("//" + native.package_name(), access, native.package_name() + ":check")
     mojos = _check_table(table)
     graph = table["GRAPH"]
     # The default Mojo version: the one mopm-toolchain.toml names, built on a platform that asks for none (rules/mojo/versions.bzl).
@@ -551,7 +551,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         toolchain = toolchain,
         unsupported = unsupported_platform(graphs, here + ":check"),
         unsupported_mojo = unsupported_mojo(mojos, mojo, here + ":check"),
-        exec_missing = unsupported_exec(here + ":check", loopback_refusal),
+        exec_missing = by_os_cpu(placement.check),
         exec_compatible_with = TOOL_EXEC,
         visibility = visibility,
     )
@@ -883,7 +883,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                 required_isa = required_isa(),
                 system_libs = [syslib_label[n] for n in u.get("loads", [])],
                 toolchain = toolchain,
-                exec_compatible_with = test_exec(loopback),
+                exec_compatible_with = select(placement.test),
                 visibility = visibility,
             )
             tests.append(":" + stem)
@@ -1003,7 +1003,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             # Every library the graph pins, for a label that adopts the package: a dependent's tests load what this package's tests load.
             system_libs = [syslib_label[n] for n in sorted(syslib_label.keys())],
             check = ":check",
-            exec_compatible_with = unit_exec(loopback),
+            exec_compatible_with = by_os_cpu(placement.gate),
             visibility = visibility,
         )
 

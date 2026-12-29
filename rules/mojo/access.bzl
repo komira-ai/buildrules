@@ -12,7 +12,8 @@ Unix sockets in a network namespace of its own), and a package that does not ask
 """
 
 load("//rules/blackbox:checks.bzl", "check_access")
-load("//rules:platforms.bzl", "macos_loopback_here")
+load("//rules:platforms.bzl", "exec_platform_missing", "exec_platform_ready", "macos_loopback_here")
+load(":exec.bzl", "host_branches", "test_exec_branches", "unsupported_branches")
 
 # The names of `ACCESS` a Mojo package takes.
 PACKAGE_ACCESS = ["loopback"]
@@ -21,11 +22,25 @@ def check_package_access(who, access, refuse = fail):
     """`access`: a list of the names of `PACKAGE_ACCESS`, each at most once, refused as blackbox_test refuses its own (`check_access`), naming `who`."""
     check_access(who, access, refuse = refuse, names = PACKAGE_ACCESS, asker = "a Mojo package")
 
-def package_access(who, access):
-    """`(loopback, refusal)` for the package `who`: refuses a wrong `access` when the BUCK file loads; `loopback`, whether its macOS test runs and gated library
-    require the platform that gives Unix sockets; `refusal`, why the package cannot be built for macOS here (`[buildrules_re] macos_loopback_properties`
-    unset or malformed, rules/platforms.bzl `loopback_state`), or "". A package that does not ask: `(False, "")`."""
-    check_package_access(who, access)
-    if "loopback" not in access:
-        return False, ""
-    return macos_loopback_here(who)
+def package_placement(who, access, ready, missing, loopback_of, refuse = fail):
+    """Where the actions of the package `who` that run its code go, as the branches of their `select`s: `struct(test, gate, check)`, the `exec_compatible_with` of
+    its test runs (`test_exec_branches`) and of its gated library (`host_branches`, by `by_os_cpu`), and the `exec_missing` of its `:check`
+    (`unsupported_branches`, by `by_os_cpu`). `access` is checked first (`check_package_access`).
+
+    `ready` and `missing` map `linux-aarch64` and `macos-aarch64` to whether an execution platform of that host is registered and to the refusal naming its key
+    (`exec_platform_ready`, `exec_platform_missing`); `loopback_of(who)` is `(placed, refusal)` for a package that asks for `loopback` (rules/platforms.bzl,
+    `loopback_state`), and is not asked for one that does not, which is placed exactly as before `access` existed."""
+    check_package_access(who, access, refuse)
+    placed, refusal = False, ""
+    if type(access) == "list" and "loopback" in access:
+        placed, refusal = loopback_of(who)
+    return struct(
+        test = test_exec_branches(ready["linux-aarch64"], ready["macos-aarch64"], placed),
+        gate = host_branches(ready["linux-aarch64"], ready["macos-aarch64"], placed),
+        check = unsupported_branches(missing["linux-aarch64"], missing["macos-aarch64"], refusal),
+    )
+
+def package_placement_here(who, access, check_who):
+    """`package_placement` in this configuration (the root cell's `[buildrules_re]`); `check_who` names `:check` in the refusals of a missing platform."""
+    hosts = ["linux-aarch64", "macos-aarch64"]
+    return package_placement(who, access, {h: exec_platform_ready(h) for h in hosts}, {h: exec_platform_missing(h, check_who) for h in hosts}, macos_loopback_here)

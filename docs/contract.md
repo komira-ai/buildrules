@@ -1247,8 +1247,8 @@ nothing changes: a Linux job has loopback and Unix sockets in a network namespac
 it is configured beside the workers' property sets (.buckconfig.local), never written in buildrules.
 
 In remote mode with Macs registered and the key unset, empty, or holding a pair with no `=`, every target of the package fails analysis on macOS (`:check`),
-naming the key, rather than run its tests without Unix sockets; on Linux the package builds as before. With no macOS platform registered the refusal is
-the one that names `macos_aarch64_properties` (section 14). In local mode no key is needed: a Mac that runs Buck2 itself runs no job sandbox. A repo whose
+naming the key, rather than run its tests without Unix sockets (a key of commas alone, which holds no pair, is refused the same way); on Linux the package builds as before. With no macOS platform registered the refusal is
+the one that names `macos_aarch64_properties` (section 14). In local mode the key is not read and no platform is added: a Mac that runs Buck2 itself runs no job sandbox, so its test runs need nothing more. A repo whose
 `platforms/BUCK` does not call `buildrules_execution_platforms` registers `buildrules//platforms:macos_aarch64_loopback` itself (or a platform with
 `buildrules//platforms:macos_loopback`), with the property set above.
 
