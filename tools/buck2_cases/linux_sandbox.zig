@@ -56,21 +56,30 @@ const Over = struct {
 
     fn run(ctx: *anyopaque, a: Allocator, req: executor.Request) anyerror!executor.Finished {
         const o: *Over = @ptrCast(@alignCast(ctx));
+        const dir = try std.fmt.allocPrint(a, "{s}/{d}", .{ o.l.scratch, o.l.runs });
+        o.l.runs += 1;
+        const finished = o.runIn(a, req, dir);
+        // The run's directory is removed whatever the run answered. One that cannot be removed (it could not be made either) leaves
+        // the run's answer as it is.
+        std.fs.cwd().deleteTree(dir) catch {};
+        return finished;
+    }
+
+    /// `run` in the run's directory `dir`, which it makes.
+    fn runIn(o: *Over, a: Allocator, req: executor.Request, dir: []const u8) anyerror!executor.Finished {
         const l = o.l;
-        const dir = try std.fmt.allocPrint(a, "{s}/{d}", .{ l.scratch, l.runs });
-        l.runs += 1;
-        defer std.fs.cwd().deleteTree(dir) catch {};
         const in_dir = try std.fs.path.join(a, &.{ dir, "in" });
         try std.fs.cwd().makePath(in_dir);
 
-        var inputs: std.ArrayList(spec.Input) = .empty;
-        try inputs.append(a, .{ .path = "/toolbox", .source = l.toolbox, .kind = .executable });
+        var inputs: std.ArrayList(spec.Input) = try .initCapacity(a, 1 + req.inputs.len);
+        inputs.appendAssumeCapacity(.{ .path = "/toolbox", .source = l.toolbox, .kind = .executable });
         for (req.inputs) |in| {
             if (in.what == .symlink) continue;
             const at = try std.fs.path.join(a, &.{ in_dir, in.path });
-            if (std.fs.path.dirname(at)) |d| try std.fs.cwd().makePath(d);
+            // The directory the input is in: `join` leaves out an empty part, so an input at the top is in `in` itself.
+            try std.fs.cwd().makePath(try std.fs.path.join(a, &.{ in_dir, std.fs.path.dirname(in.path) orelse "" }));
             try sandboxes.layout(a, o.store, .{ .path = at, .mode = in.mode, .what = in.what }, o, write);
-            try inputs.append(a, .{
+            inputs.appendAssumeCapacity(.{
                 .path = try std.mem.concat(a, u8, &.{ toolbox.inputs_dir, "/", in.path }),
                 .source = at,
                 .kind = switch (in.what) {
@@ -126,13 +135,8 @@ pub fn status(s: spec.Status) executor.Status {
     };
 }
 
-/// Whether this machine lets an unprivileged process make a user namespace and write "deny" to its setgroups, the first thing the
-/// sandbox's init does.
-pub fn userNamespaces() bool {
-    return userNamespacesOn(sandbox.os.kernel);
-}
-
-/// `userNamespaces` over `os`: asked in a forked child (`probe`), which makes the namespace and exits with what it found; this process is
+/// Whether the machine `os` lets an unprivileged process make a user namespace and write "deny" to its setgroups, the first thing the
+/// sandbox's init does: asked in a forked child (`probe`), which makes the namespace and exits with what it found; this process is
 /// left as it was. A fake `os` whose fork answers 0 runs the child's part in the calling process, and its exit returns.
 pub fn userNamespacesOn(os: sandbox.os.Os) bool {
     const sys = sandbox.os;

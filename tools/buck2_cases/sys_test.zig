@@ -1,6 +1,7 @@
 //! The real machine: a directory read as a tree, a missing one refused, the report written into its directory, and a
-//! report that cannot be written refused; the Linux sandbox of the harness's builds over the staged toolbox, on a machine that lets an
-//! unprivileged process make a user namespace (a farm job may; elsewhere those tests are skipped, saying why).
+//! report that cannot be written refused; the Linux sandbox of the harness's builds over a runner that runs no process (`fakeRun`) and a
+//! machine that answers the user-namespace probe as a test sets it (`ProbeOs`). Nothing here forks: the tests that run the real sandbox
+//! are sys_integration_test.zig's.
 
 const std = @import("std");
 const t = std.testing;
@@ -61,47 +62,15 @@ const executor = testdata.executor;
 const store = testdata.store;
 const tstr = store.tstr;
 
-fn no() bool {
-    return false;
-}
-
 test "a machine without unprivileged user namespaces has no Linux sandbox, and the scratch directory, a declared output of the run, is made all the same (defect: Buck2's required output missing)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try t.expectError(error.NoUserNamespaces, sys.linuxWith(a, "toolbox", try pathIn(a, tmp, "scratch"), no));
-    var scratch = try tmp.dir.openDir("scratch", .{ .iterate = true });
-    defer scratch.close();
-    var it = scratch.iterate();
-    try t.expectEqual(@as(?std.fs.Dir.Entry, null), try it.next());
-}
-
-test "the program over the real machine leaves its scratch directory in place, empty, whether or not the machine has user namespaces, for a group with no build case (defect: Buck2's required output missing)" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.makePath("vendored");
-    try tmp.dir.writeFile(.{ .sub_path = "vendored/PINS.tsv", .data = "# file\tupstream\tcommit\tsha256\tsize\n" });
-    try tmp.dir.makePath("tables");
-    try tmp.dir.writeFile(.{ .sub_path = "tables/cases.tsv", .data = "# id\tdir\targv\tsetup\texit\tstream\tmatch\ttext\tsource\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "tables/exclusions.tsv", .data = "# id\tsource\treason\twhy\nx\tx.rs:1\tdaemon-only\tw\n" });
-    const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
-    const argv = [_][]const u8{
-        "--vendored", try pathIn(a, tmp, "vendored"),
-        "--tables",   try pathIn(a, tmp, "tables"),
-        "--group",    "g",
-        "--out",      try pathIn(a, tmp, "report.txt"),
-        "--toolbox",  try std.fs.path.join(a, &.{ work, "toolbox" }),
-        "--scratch",  try pathIn(a, tmp, "scratch"),
-    };
-    var err: std.Io.Writer.Allocating = .init(a);
-    try t.expectEqual(testdata.exit_pass, testdata.entry(a, t.allocator, &argv, sys.real(), testdata.engine.real(), &err.writer));
-    try t.expectEqualStrings("", err.written());
-    try t.expectStringEndsWith(try tmp.dir.readFileAlloc(a, "report.txt", 1 << 12), "cases 0/0 excluded 1\n");
+    // A fork the machine refuses.
+    var refused: ProbeOs = .{ .fork = sandbox.os.errRc(.PERM) };
+    try t.expectError(error.NoUserNamespaces, sys.linuxWith(a, "toolbox", try pathIn(a, tmp, "scratch"), refused.os()));
     var scratch = try tmp.dir.openDir("scratch", .{ .iterate = true });
     defer scratch.close();
     var it = scratch.iterate();
@@ -156,114 +125,6 @@ fn inputs(a: std.mem.Allocator) !Inputs {
     const dir = tstr.digestOf(rec);
     try s.put_create_only(&tstr.keyOf(dir), rec);
     return .{ .m = m, .file = file, .tool = tool, .dir = dir };
-}
-
-/// The Linux sandbox over the staged toolbox, its runs below the test's own directory; null (and the test skipped, saying why) on a
-/// machine without unprivileged user namespaces.
-fn linuxSandbox(a: std.mem.Allocator, tmp: std.testing.TmpDir, s: testdata.ObjectStore) !executor.Sandbox {
-    const work = std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK") catch {
-        std.debug.print("the test target does not set BUILDRULES_TEST_WORK\n", .{});
-        return error.TestEnvMissing;
-    };
-    const opener = sys.linuxWith(a, try std.fs.path.join(a, &.{ work, "toolbox" }), try pathIn(a, tmp, "scratch"), linux_sandbox.userNamespaces) catch |e| {
-        if (e != error.NoUserNamespaces) return e;
-        std.debug.print("skipped: this host does not let an unprivileged process make a user namespace, which the Linux sandbox needs (a farm job may) ", .{});
-        return error.SkipZigTest;
-    };
-    return opener.open(opener.ctx, a, s);
-}
-
-test "the Linux sandbox: a declared input copied by the toolbox's cp, the output read back with its mode; the run's directory removed" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const in = try inputs(a);
-    const sb = try linuxSandbox(a, tmp, in.m.store());
-    const r = try sb.run(a, .{
-        .argv = &.{ "cp", "tool", "buck-out/t/out" },
-        .env = &.{ .{ .key = "HOME", .value = "/nope" }, .{ .key = "X", .value = "1" } },
-        .inputs = &.{
-            .{ .path = "src/a.txt", .mode = 0o644, .what = .{ .file = in.file } },
-            .{ .path = "tool", .mode = 0o755, .what = .{ .file = in.tool } },
-        },
-        .tools = &.{},
-        .outputs = &.{ .{ .path = "buck-out/t/out", .type = .file, .content_based = false }, .{ .path = "buck-out/t/none", .type = .file, .content_based = false } },
-        .timeout_seconds = 60,
-    });
-    try t.expectEqualStrings("", r.stderr);
-    try t.expectEqual(executor.Status{ .exited = 0 }, r.status);
-    try t.expectEqualStrings("tool bytes", r.outputs[0].file.bytes);
-    try t.expectEqual(@as(u12, 0o755), r.outputs[0].file.mode);
-    try t.expect(r.outputs[1] == .missing);
-    var scratch = try tmp.dir.openDir("scratch", .{ .iterate = true });
-    defer scratch.close();
-    var it = scratch.iterate();
-    try t.expectEqual(@as(?std.fs.Dir.Entry, null), try it.next());
-}
-
-test "the Linux sandbox: a directory input read through its link, a directory output not made is missing; a file of the host or an input not declared is not there (defect: the sandbox leaks the host's files)" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const in = try inputs(a);
-    const sb = try linuxSandbox(a, tmp, in.m.store());
-    // A directory output the command does not make is missing: as Buck2, the sandbox makes only the directory an output is in.
-    const dir = try sb.run(a, .{
-        .argv = &.{ "cp", "d/l", "g" },
-        .env = &.{},
-        .inputs = &.{.{ .path = "d", .mode = 0o755, .what = .{ .directory = in.dir } }},
-        .tools = &.{},
-        .outputs = &.{ .{ .path = "g", .type = .file, .content_based = false }, .{ .path = "o", .type = .directory, .content_based = false } },
-        .timeout_seconds = null,
-    });
-    try t.expectEqual(executor.Status{ .exited = 0 }, dir.status);
-    try t.expectEqualStrings("f bytes", dir.outputs[0].file.bytes);
-    try t.expect(dir.outputs[1] == .missing);
-
-    // A file of the host, named by its absolute path, and a file of the store no input declares.
-    try tmp.dir.writeFile(.{ .sub_path = "host.txt", .data = "host" });
-    const host = try pathIn(a, tmp, "host.txt");
-    for ([_][]const u8{ host, "src/a.txt" }) |src| {
-        const r = try sb.run(a, .{
-            .argv = &.{ "cp", src, "out" },
-            .env = &.{},
-            .inputs = &.{.{ .path = "tool", .mode = 0o755, .what = .{ .file = in.tool } }},
-            .tools = &.{},
-            .outputs = &.{.{ .path = "out", .type = .file, .content_based = false }},
-            .timeout_seconds = null,
-        });
-        try t.expectEqual(executor.Status{ .exited = 1 }, r.status);
-        try t.expectEqualStrings(try std.fmt.allocPrint(a, "cp: cannot stat '{s}': No such file or directory\n", .{src}), r.stderr);
-        try t.expect(r.outputs[0] == .missing);
-    }
-}
-
-test "the Linux sandbox: a program the toolbox lacks exits 127; a spec the sandbox refuses and an input the store lacks are errors" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const in = try inputs(a);
-    const sb = try linuxSandbox(a, tmp, in.m.store());
-    const none: []const executor.Input = &.{};
-    const unknown = try sb.run(a, .{ .argv = &.{ "make", "all" }, .env = &.{}, .inputs = none, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null });
-    try t.expectEqual(executor.Status{ .exited = 127 }, unknown.status);
-    try t.expectEqualStrings("make: not a program of the sandbox (it has cp, false and true)\n", unknown.stderr);
-    // An environment variable whose name holds `=` is a spec the sandbox refuses.
-    try t.expectError(error.InvalidSpec, sb.run(a, .{ .argv = &.{"true"}, .env = &.{.{ .key = "A=B", .value = "" }}, .inputs = none, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null }));
-    try t.expectError(error.InputMissing, sb.run(a, .{
-        .argv = &.{"true"},
-        .env = &.{},
-        .inputs = &.{.{ .path = "x", .mode = 0o644, .what = .{ .file = .{ .size = 1, .sha256 = @splat(7) } } }},
-        .tools = &.{},
-        .outputs = &.{},
-        .timeout_seconds = null,
-    }));
 }
 
 const sandbox = @import("sandbox");
@@ -401,7 +262,7 @@ test "the Linux sandbox: a run the runner cannot make is its error, the run's di
     try t.expectEqual(@as(?std.fs.Dir.Entry, null), try it.next());
 }
 
-test "the Linux sandbox: inputs that cannot all be written below the run's directory (a file where a directory goes, a directory where a file goes, a link there already) are the file system's error, the run's directory removed all the same (defect: an input half written taken for the run's inputs)" {
+test "the Linux sandbox: inputs that cannot all be written below the run's directory (a file where a directory goes, a directory where a file goes, a link there already) are the file system's error, an input the store lacks is missing, the run's directory removed all the same (defect: an input half written taken for the run's inputs)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -432,6 +293,10 @@ test "the Linux sandbox: inputs that cannot all be written below the run's direc
             .{ .path = "d", .mode = 0o755, .what = .{ .directory = in.dir } },
             .{ .path = "d", .mode = 0o755, .what = .{ .directory = in.dir } },
         } },
+        // A file whose bytes the store does not hold.
+        .{ .want = error.InputMissing, .inputs = &.{
+            .{ .path = "x", .mode = 0o644, .what = .{ .file = .{ .size = 1, .sha256 = @splat(7) } } },
+        } },
     };
     for (cases) |c| {
         Faked.last = null;
@@ -461,27 +326,29 @@ test "the Linux sandbox: a scratch directory that is a file is the file system's
     try t.expectError(error.NotDir, sb.run(a, .{ .argv = &.{"true"}, .env = &.{}, .inputs = &.{}, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null }));
     try t.expect(Faked.last == null);
     try t.expectEqualStrings("a file", try tmp.dir.readFileAlloc(a, "scratch", 64));
-    // linuxWith cannot make a scratch directory below a file either.
-    try t.expectError(error.NotDir, sys.linuxWith(a, "/the/toolbox", try pathIn(a, tmp, "scratch/below"), yes));
+    // linuxWith cannot make a scratch directory below a file either, nor can the real machine's, before it asks the machine anything.
+    var p: ProbeOs = .{ .fork = 7 };
+    try t.expectError(error.NotDir, sys.linuxWith(a, "/the/toolbox", try pathIn(a, tmp, "scratch/below"), p.os()));
+    const s = sys.real();
+    try t.expectError(error.NotDir, s.linux(s.ctx, a, "/the/toolbox", try pathIn(a, tmp, "scratch/below")));
 }
 
-fn yes() bool {
-    return true;
-}
-
-test "a machine with user namespaces has the Linux sandbox over the toolbox and the scratch directory, both made absolute" {
+test "a machine with user namespaces has the Linux sandbox over the toolbox and the scratch directory, both made absolute, its runs on the machine it asked" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(.{ .sub_path = "toolbox", .data = "" });
-    const opener = try sys.linuxWith(a, try pathIn(a, tmp, "toolbox"), try pathIn(a, tmp, "scratch"), yes);
+    // A child that made the namespace and exited 0.
+    var p: ProbeOs = .{ .fork = 7 };
+    const opener = try sys.linuxWith(a, try pathIn(a, tmp, "toolbox"), try pathIn(a, tmp, "scratch"), p.os());
     const l: *linux_sandbox.Linux = @ptrCast(@alignCast(opener.ctx));
     try t.expectEqualStrings(try pathIn(a, tmp, "toolbox"), l.toolbox);
     try t.expectEqualStrings(try pathIn(a, tmp, "scratch"), l.scratch);
+    try t.expect(l.os.ctx == @as(*anyopaque, &p));
     // A toolbox that is not there is the error of its path.
-    try t.expectError(error.FileNotFound, sys.linuxWith(a, try pathIn(a, tmp, "nope"), try pathIn(a, tmp, "scratch"), yes));
+    try t.expectError(error.FileNotFound, sys.linuxWith(a, try pathIn(a, tmp, "nope"), try pathIn(a, tmp, "scratch"), p.os()));
 }
 
 /// An os for the user-namespace probe: each call it is asked answers as set, and it keeps the code the probe exited with.
@@ -603,4 +470,52 @@ test "an output read back and a run of the Linux sandbox, under each allocation'
     defer scratch.close();
     var it = scratch.iterate();
     try t.expectEqual(@as(?std.fs.Dir.Entry, null), try it.next());
+}
+
+test "the Linux sandbox and a run of it opened without memory, and linuxWith under each allocation's failure in turn, are out of memory until the first with memory enough, which has the sandbox (defect: a failure taken for another answer)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const in = try inputs(a);
+    var l: linux_sandbox.Linux = .{ .toolbox = "/the/toolbox", .scratch = try pathIn(a, tmp, "scratch"), .runner = &fakeRun };
+    const opener = l.opener();
+    var none = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
+    try t.expectError(error.OutOfMemory, opener.open(opener.ctx, none.allocator(), in.m.store()));
+
+    try tmp.dir.writeFile(.{ .sub_path = "toolbox", .data = "" });
+    var p: ProbeOs = .{ .fork = 7 };
+    var i: usize = 0;
+    while (i < 10_000) : (i += 1) {
+        var each = std.heap.ArenaAllocator.init(t.allocator);
+        defer each.deinit();
+        var failing = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = i });
+        const got = sys.linuxWith(failing.allocator(), try pathIn(a, tmp, "toolbox"), try pathIn(a, tmp, "scratch"), p.os()) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        const made: *linux_sandbox.Linux = @ptrCast(@alignCast(got.ctx));
+        try t.expectEqualStrings(try pathIn(a, tmp, "toolbox"), made.toolbox);
+        try t.expectEqualStrings(try pathIn(a, tmp, "scratch"), made.scratch);
+        break;
+    } else return error.TestNeverHadMemoryEnough;
+}
+
+test "an output read back that holds a directory that may not be listed is the file system's error, not a directory with no entries (defect: a refused listing taken for an empty directory)" {
+    // The superuser is not held back by the mode this test leaves on the directory.
+    if (std.posix.geteuid() == 0) {
+        std.debug.print("skipped: the superuser is not held back by the permissions this test leaves on a directory ", .{});
+        return error.SkipZigTest;
+    }
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("d/locked");
+    try std.posix.fchmodat(tmp.dir.fd, "d/locked", 0o000, 0);
+    // The test's directory is removed after: the mode is given back first.
+    defer std.posix.fchmodat(tmp.dir.fd, "d/locked", 0o755, 0) catch {};
+    try t.expectError(error.AccessDenied, linux_sandbox.read(a, try pathIn(a, tmp, "d")));
 }

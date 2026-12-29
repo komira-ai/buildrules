@@ -5,6 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const testdata = @import("testdata");
+const sandbox = @import("sandbox");
 const tree = testdata.tree;
 const linux_sandbox = @import("linux_sandbox.zig");
 
@@ -32,16 +33,17 @@ pub fn writeFile(_: *anyopaque, path: []const u8, bytes: []const u8) anyerror!vo
 /// absolute: the sandbox's runner changes its working directory. `scratch` is made first, when it is not there, whatever comes after: it
 /// is a declared output of the run (tools/buck2_cases/defs.bzl), which each run leaves as it found it (it removes only its own directory
 /// below). `error.NoUserNamespaces` when this machine does not let an unprivileged process make a user namespace (linux_sandbox.zig's
-/// `userNamespaces`).
+/// `userNamespacesOn`).
 pub fn linux(_: *anyopaque, a: Allocator, toolbox: []const u8, scratch: []const u8) anyerror!testdata.build.Opener {
-    return linuxWith(a, toolbox, scratch, linux_sandbox.userNamespaces);
+    return linuxWith(a, toolbox, scratch, sandbox.os.kernel);
 }
 
-/// `linux` with `namespaces` saying whether the machine lets an unprivileged process make a user namespace.
-pub fn linuxWith(a: Allocator, toolbox: []const u8, scratch: []const u8, namespaces: *const fn () bool) anyerror!testdata.build.Opener {
+/// `linux` over the machine `os`: the one asked whether an unprivileged process may make a user namespace, and the one the sandbox runs
+/// each spec on.
+pub fn linuxWith(a: Allocator, toolbox: []const u8, scratch: []const u8, os: sandbox.os.Os) anyerror!testdata.build.Opener {
     try std.fs.cwd().makePath(scratch);
-    if (!namespaces()) return error.NoUserNamespaces;
+    if (!linux_sandbox.userNamespacesOn(os)) return error.NoUserNamespaces;
     const l = try a.create(linux_sandbox.Linux);
-    l.* = .{ .toolbox = try std.fs.cwd().realpathAlloc(a, toolbox), .scratch = try std.fs.cwd().realpathAlloc(a, scratch) };
+    l.* = .{ .toolbox = try std.fs.cwd().realpathAlloc(a, toolbox), .scratch = try std.fs.cwd().realpathAlloc(a, scratch), .os = os };
     return l.opener();
 }

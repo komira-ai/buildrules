@@ -15,10 +15,10 @@ pub fn fs() toolbox.Fs {
 const vtable = toolbox.Fs.VTable{ .read = read, .write = write, .makePath = makePath, .symlink = symlink, .unlink = unlink };
 
 fn read(_: *anyopaque, a: Allocator, path: []const u8) anyerror!toolbox.File {
-    const f = std.fs.cwd().openFile(path, .{}) catch |e| return if (e == error.FileNotFound or e == error.NotDir) error.NotFound else e;
-    defer f.close();
-    const st = try f.stat();
+    const st = std.fs.cwd().statFile(path) catch |e| return if (e == error.FileNotFound or e == error.NotDir) error.NotFound else e;
     if (st.kind == .directory) return error.IsDir;
+    const f = try std.fs.cwd().openFile(path, .{});
+    defer f.close();
     var buf: [4096]u8 = undefined;
     var r = f.reader(&buf);
     return .{ .bytes = try r.interface.allocRemaining(a, .unlimited), .mode = @intCast(st.mode & 0o7777) };

@@ -72,3 +72,19 @@ test "disk fs: a read through a link that leads to itself is the file system's e
     const fs = disk_fs.fs();
     try t.expectError(error.SymLinkLoop, fs.vtable.read(fs.ctx, a, try pathIn(a, tmp, "loop")));
 }
+
+test "disk fs: a file that is there but may not be read is the file system's error, not a missing file (defect: a refused read taken for no file)" {
+    // The superuser is not held back by the mode this test leaves on the file.
+    if (std.posix.geteuid() == 0) {
+        std.debug.print("skipped: the superuser is not held back by the permissions this test leaves on a file ", .{});
+        return error.SkipZigTest;
+    }
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "f", .data = "x", .flags = .{ .mode = 0o000 } });
+    const fs = disk_fs.fs();
+    try t.expectError(error.AccessDenied, fs.vtable.read(fs.ctx, a, try pathIn(a, tmp, "f")));
+}

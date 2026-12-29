@@ -12,11 +12,29 @@ load(":defs.bzl", "buck2_cases_run")
 _ZIG = "buildrules//rules/pins:zig_next"
 _ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
 
-# The machine's tests, the Linux sandbox's among them: they run the toolbox (at BUILDRULES_TEST_WORK/toolbox) in it.
+# The machine's tests, the Linux sandbox's over a runner and a machine of their own: nothing forks, so they run under coverage.
 zig_test(
     name = "sys_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "sys_test.zig",
+    imports = [
+        "linux_sandbox.zig",
+        "sys.zig",
+    ],
+    deps = [
+        "//engine/sandbox:sandbox",
+        "//engine/testdata:testdata",
+    ],
+    zig = _ZIG,
+)
+
+# The Linux sandbox over the real machine: the toolbox (at BUILDRULES_TEST_WORK/toolbox) run in it. These tests fork into the sandbox, which under
+# kcov on the build farm does not always end (engine/sandbox/BUCK), so they are in the PR check but not in `zig_coverage`; sys_unit covers the
+# same code.
+zig_test(
+    name = "sys_integration",
+    exec_compatible_with = LINUX_X86_64,
+    src = "sys_integration_test.zig",
     imports = [
         "linux_sandbox.zig",
         "sys.zig",
@@ -71,6 +89,7 @@ group(
     deps = [
         ":disk_fs_unit",
         ":prelude_rules_unit",
+        ":sys_integration",
         ":sys_unit",
     ],
     visibility = ["PUBLIC"],
@@ -105,7 +124,11 @@ zig_exe(
         "//engine/sandbox:sandbox",
         "//engine/testdata:testdata",
     ],
-    unit_tests = [":sys_unit", _ZIG_VERSION],
+    unit_tests = [
+        ":sys_integration",
+        ":sys_unit",
+        _ZIG_VERSION,
+    ],
     zig = _ZIG,
     visibility = ["PUBLIC"],
 )
