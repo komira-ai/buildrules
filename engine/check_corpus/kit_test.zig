@@ -1,7 +1,7 @@
 //! What the tests of the module share: a checkout in memory (`Fixture`) whose RULES.toml declares the cells `root` (`.`) and `lib`
 //! (`lib`), ignores `skip`, names `RULES` its build file (check-corpus reads `BUCK` all the same), and pins the external cell `ext` to the
-//! tree of `ext_files`, which defines the rule `thing`; a writer that fails; a tree whose listing fails; and `sweep`, which runs a test
-//! again with each allocation of it refused.
+//! tree of `ext_files`; its `defs.bzl` defines the rule `thing`; a writer that fails; a tree whose listing fails; and `sweep`, which runs a
+//! test again with each allocation of it refused.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -10,9 +10,11 @@ const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const t = std.testing;
 
-/// The external cell: the rule `thing`, with a string `out`, a list `srcs` and a set `names`.
-pub const ext_files = [_][2][]const u8{
-    .{ "defs.bzl",
+/// The tree of the external cell, which the command is given with `--cell-dir` and no package of the checkout loads.
+pub const ext_files = [_][2][]const u8{.{ "ext.bzl", "x = 1\n" }};
+
+/// The rule `thing`, with a string `out`, a list `srcs` and a set `names`.
+pub const defs_bzl =
     \\def _impl(ctx):
     \\    return []
     \\
@@ -22,15 +24,15 @@ pub const ext_files = [_][2][]const u8{
     \\    "srcs": attrs.list(attrs.string(), default = []),
     \\})
     \\
-    },
-};
+;
 
 /// The checkout most tests compare: the packages `root//` and `root//pkg` (BUCK files); `pkg/RULES`, `skip/BUCK` and `lib/BUCK` fail
 /// when they are evaluated, and none is: the first is not a BUCK file, the second ignored, the third in another cell.
 pub const files = [_][2][]const u8{
-    .{ "BUCK", "load(\"ext//:defs.bzl\", \"thing\")\nthing(name = \"a\", out = \"x\", names = [\"b\", \"a\"], srcs = [\"2\", \"1\"])\n" },
+    .{ "BUCK", "load(\"//:defs.bzl\", \"thing\")\nthing(name = \"a\", out = \"x\", names = [\"b\", \"a\"], srcs = [\"2\", \"1\"])\n" },
+    .{ "defs.bzl", defs_bzl },
     .{ "lib/BUCK", "fail(\"another cell\")\n" },
-    .{ "pkg/BUCK", "load(\"ext//:defs.bzl\", \"thing\")\nthing(name = \"b\", out = read_config(\"sec\", \"key\", \"dflt\"))\n" },
+    .{ "pkg/BUCK", "load(\"//:defs.bzl\", \"thing\")\nthing(name = \"b\", out = read_config(\"sec\", \"key\", \"dflt\"))\n" },
     .{ "pkg/RULES", "fail(\"not a BUCK file\")\n" },
     .{ "skip/BUCK", "fail(\"ignored\")\n" },
 };

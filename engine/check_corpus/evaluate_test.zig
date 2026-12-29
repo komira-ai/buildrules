@@ -21,6 +21,14 @@ fn attribute(a: Allocator, json: []const u8, label: []const u8, name: []const u8
     return std.json.Stringify.valueAlloc(a, value, .{});
 }
 
+/// Expects `want` packages to have failed; when another number did, each failed package and its message is printed, so that the log says
+/// why.
+fn expectFailed(got: evaluate.Evaluated, want: usize) !void {
+    if (got.failed.len == want) return;
+    for (got.failed) |f| std.debug.print("failed: {s}\n{s}\n", .{ f.package, f.message });
+    return t.expectEqual(want, got.failed.len);
+}
+
 test "check_corpus evaluate: the BUCK packages of the root cell are evaluated, not a RULES file, an ignored directory or another cell" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -30,7 +38,7 @@ test "check_corpus evaluate: the BUCK packages of the root cell are evaluated, n
     var why: []const u8 = "";
     const got = try run(a, t.allocator, &f, &.{}, &why);
     try t.expectEqual(@as(usize, 2), got.packages);
-    try t.expectEqual(@as(usize, 0), got.failed.len);
+    try expectFailed(got, 0);
     const v = try std.json.parseFromSliceLeaky(std.json.Value, a, got.json, .{});
     try t.expectEqual(@as(usize, 2), v.object.count());
     try t.expectEqualStrings("root//:a", v.object.keys()[0]);
@@ -48,6 +56,7 @@ test "check_corpus evaluate: an attribute declared with attrs.set is recorded as
     try f.init(a, &kit.files);
     var why: []const u8 = "";
     const got = try run(a, t.allocator, &f, &.{}, &why);
+    try expectFailed(got, 0);
     try t.expect(got.sets.has("root//:a", "names"));
     try t.expect(got.sets.has("root//pkg:b", "names"));
     try t.expect(!got.sets.has("root//:a", "srcs"));
@@ -63,6 +72,7 @@ test "check_corpus evaluate: read_config answers the value Buck2 was given for t
     try f.init(a, &kit.files);
     var why: []const u8 = "";
     const plain = try run(a, t.allocator, &f, &.{}, &why);
+    try expectFailed(plain, 0);
     try t.expectEqualStrings("\"dflt\"", try attribute(a, plain.json, "root//pkg:b", "out"));
     const given = try run(a, t.allocator, &f, &.{.{ .section = "sec", .key = "key", .value = "given" }}, &why);
     try t.expectEqualStrings("\"given\"", try attribute(a, given.json, "root//pkg:b", "out"));
@@ -92,7 +102,7 @@ test "check_corpus evaluate: a target giving an attribute a value of the wrong t
     var why: []const u8 = "";
     const got = try run(a, t.allocator, &f, &.{}, &why);
     try t.expectEqual(@as(usize, 3), got.packages);
-    try t.expectEqual(@as(usize, 1), got.failed.len);
+    try expectFailed(got, 1);
     try t.expectEqualStrings("root//bad", got.failed[0].package);
     // Buck2's lines for the same target (its interpreter's golden test_select_fail.golden.stderr gives them for a string attribute
     // given a value of another type): the build file, the attribute and its type, the value, and the type expected and got.
@@ -131,7 +141,7 @@ const Swept = struct {
         // An evaluation that ran out of memory fails its package; any other is the same as with nothing refused.
         if (refused) return;
         try t.expectEqual(@as(usize, 3), got.packages);
-        try t.expectEqual(@as(usize, 1), got.failed.len);
+        try expectFailed(got, 1);
         try t.expect(got.sets.has("root//:a", "names"));
         try t.expectEqualStrings("[\"b\",\"a\"]", try attribute(a, got.json, "root//:a", "names"));
     }
