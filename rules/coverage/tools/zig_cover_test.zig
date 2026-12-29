@@ -114,12 +114,12 @@ test "--test-filter: each is given to zig, in both builds, in the order given; a
     try t.expectEqualStrings("--test-filter must not be empty", d);
 }
 
-test "includeDirs: the directories of the files, once each, in order; a file with no directory is itself" {
+test "includeDirs: the top directory of each file, once each, in order; a file at the top is itself" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const d = try Z.includeDirs(a, &.{ "cli/src/a.zig", "cli/src/b.zig", "tools/release/binhdr.zig", "cli/src/c.zig", "top.zig", "cli/version.zig" });
-    const want = [_][]const u8{ "cli/src", "tools/release", "top.zig", "cli" };
+    const want = [_][]const u8{ "cli", "tools", "top.zig" };
     try t.expectEqual(want.len, d.len);
     for (want, d) |w, g| try t.expectEqualStrings(w, g);
     try t.expectEqual(@as(usize, 0), (try Z.includeDirs(a, &.{})).len);
@@ -128,7 +128,13 @@ test "includeDirs: the directories of the files, once each, in order; a file wit
     for (&many, 0..) |*m, i| m.* = try std.fmt.allocPrint(a, "rules/kpin/file_{d}.zig", .{i});
     const one = try Z.includeDirs(a, &many);
     try t.expectEqual(@as(usize, 1), one.len);
-    try t.expectEqualStrings("rules/kpin", one[0]);
+    try t.expectEqualStrings("rules", one[0]);
+    // The modules of the command line, a directory each below engine/, are one option.
+    var modules: [40][]const u8 = undefined;
+    for (&modules, 0..) |*m, i| m.* = try std.fmt.allocPrint(a, "engine/module_{d}/root.zig", .{i});
+    const engine = try Z.includeDirs(a, &modules);
+    try t.expectEqual(@as(usize, 1), engine.len);
+    try t.expectEqualStrings("engine", engine[0]);
 }
 
 test "normalizeArgv: the tree is mapped to repository paths and its directory forbidden in the output" {
