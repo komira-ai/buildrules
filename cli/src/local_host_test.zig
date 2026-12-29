@@ -577,9 +577,13 @@ test "local_host: a working directory the session cannot open to read is the ope
     try h.tmp.dir.makeDir("shut");
     var shut = try h.tmp.dir.openDir("shut", .{});
     defer shut.close();
-    // By name through its parent: `shut` is open without iteration, a handle that cannot change the mode itself.
-    try std.posix.fchmodat(h.tmp.dir.fd, "shut", 0, 0);
+    // By name through its parent: `shut` is open without iteration, a handle that cannot change the mode itself. Read but no search: opening
+    // `.` below the handle needs search, so the open is refused, while the directory stays readable. A directory with no read permission in
+    // the checkout, where a local test's temporary directories are, fails the next command of the buck2 daemon watching it, which cannot
+    // add its watch to it.
+    try std.posix.fchmodat(h.tmp.dir.fd, "shut", 0o400, 0);
     defer std.posix.fchmodat(h.tmp.dir.fd, "shut", 0o700, 0) catch {};
+    try std.posix.faccessat(h.tmp.dir.fd, "shut", std.posix.R_OK, 0);
     var c = h.ctx;
     c.dir = shut;
     var s: local_host.Session = undefined;
