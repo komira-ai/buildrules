@@ -225,6 +225,17 @@ test "transition adoption: a dict whose entries share a child, 40 levels deep, i
     try fx.expectRefusal(fanOut("True"), fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function marked `split` must return a dict of `str` to `PlatformInfo`");
 }
 
+/// A rule `t` whose transition `BAD` returns a dict whose two entries are the dict itself.
+fn selfFanOut(comptime split: []const u8) []const u8 {
+    return fx.rule_impl ++ "def _bad(platform, refs):\n    d = {}\n    d[\"a\"] = d\n    d[\"b\"] = d\n    return d\n" ++
+        "BAD = transition(impl = _bad, refs = {}, split = " ++ split ++ ")\nt = rule(impl = _r, attrs = {}, cfg = BAD)\n";
+}
+
+test "transition adoption: a dict whose two entries are itself is refused as the wrong return type, read once" {
+    try fx.expectRefusal(selfFanOut("False"), fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function not marked as `split` must return a `PlatformInfo`");
+    try fx.expectRefusal(selfFanOut("True"), fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function marked `split` must return a dict of `str` to `PlatformInfo`");
+}
+
 test "transition adoption: a ref's providers are indexed by a provider, not by a string" {
     try expectWithFakesRefused("def _tr(platform, refs):\n    return refs.p[\"x\"]\n", "The providers of `root//cfg:linux_x86_64` are indexed by a provider, not \"x\"");
 }

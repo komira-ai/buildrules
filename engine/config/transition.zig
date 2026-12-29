@@ -130,44 +130,51 @@ const adoptable = [_]*const providers.Provider{ providers.named("ConfigurationIn
 /// `v`, with each instance of a provider of `adoptable` that another module made (engine/analysis's: a host value whose type is named
 /// as the provider and whose attributes are its fields) made again as providers.zig's instance of it, so that what an `impl` returns
 /// is read the one way whichever module's `PlatformInfo(...)` it called; the values of a dict are adopted, to `max_nesting` levels,
-/// and any other value is `v`. A dict or instance reached again (a dict whose entries share a child) is adopted once (`Adopted`), so
-/// the walk is linear in the values `v` holds. An instance of another module that lacks a field of its provider is refused.
+/// and any other value is `v`. A dict or instance reached again (a dict whose entries share a child, or one that holds itself) is adopted
+/// once (`Adopted`), so the walk reads each value `v` holds once. An instance of another module that lacks a field of its provider
+/// is refused.
 fn adopt(ev: *Eval, v: Value) EvalError!Value {
     var seen: Adopted = .{};
     return adoptIn(ev, &seen, v, 0);
 }
 
-/// What `adopt` made of each dict and instance of another module it reached, by the address of the value it read.
-const Adopted = std.AutoHashMapUnmanaged(usize, Value);
+/// What `adopt` made of each dict and instance of another module it reached, by the address of the value it read (and, for an
+/// instance, of its kind). A copy is kept before what it holds is adopted, so a dict that holds itself is adopted as a dict that holds
+/// itself.
+const Adopted = std.AutoHashMapUnmanaged(AdoptKey, Value);
+
+/// The address of a dict and 0, or of an instance and of its kind.
+const AdoptKey = struct { usize, usize };
 
 fn adoptIn(ev: *Eval, seen: *Adopted, v: Value, depth: usize) EvalError!Value {
     if (depth == eval.value.max_nesting) return v;
     const p = foreignProvider(v);
     if (v != .dict and p == null) return v;
-    const key = if (p == null) @intFromPtr(v.dict) else @intFromPtr(v.host.ptr);
+    const key: AdoptKey = if (p == null) .{ @intFromPtr(v.dict), 0 } else .{ @intFromPtr(v.host.ptr), @intFromPtr(v.host.kind) };
     if (seen.get(key)) |known| return known;
-    const out = if (p) |provider| try adoptInstance(ev, seen, v, provider, depth) else try adoptDict(ev, seen, v.dict, depth);
-    try seen.put(ev.arena, key, out);
-    return out;
+    if (p) |provider| return adoptInstance(ev, seen, key, v, provider, depth);
+    return adoptDict(ev, seen, key, v.dict, depth);
 }
 
-fn adoptDict(ev: *Eval, seen: *Adopted, d: *eval.value.Dict, depth: usize) EvalError!Value {
+fn adoptDict(ev: *Eval, seen: *Adopted, key: AdoptKey, d: *eval.value.Dict, depth: usize) EvalError!Value {
     const out = try emptyDict(ev);
+    try seen.put(ev.arena, key, out);
     for (d.map.keys(), d.map.values()) |k, x| try out.dict.put(ev, k.value, try adoptIn(ev, seen, x, depth + 1));
     return out;
 }
 
 /// providers.zig's instance of `p` made from `v`, another module's: its fields read by name, adopted in turn.
-fn adoptInstance(ev: *Eval, seen: *Adopted, v: Value, p: *const providers.Provider, depth: usize) EvalError!Value {
+fn adoptInstance(ev: *Eval, seen: *Adopted, key: AdoptKey, v: Value, p: *const providers.Provider, depth: usize) EvalError!Value {
     const names = providers.fieldNames(p);
     const values = try ev.arena.alloc(Value, names.len);
+    const i = try ev.arena.create(providers.Instance);
+    i.* = .{ .provider = p, .fields = .{ .names = names, .values = values } };
+    try seen.put(ev.arena, key, i.toValue());
     for (names, values) |n, *o| {
         const field = (try v.host.kind.attr.?(ev, v.host.ptr, n)) orelse
             return ev.fail("The `{}` another module made has no field `{}`", &.{ .{ .s = p.name }, .{ .s = n } });
         o.* = try adoptIn(ev, seen, field, depth + 1);
     }
-    const i = try ev.arena.create(providers.Instance);
-    i.* = .{ .provider = p, .fields = .{ .names = names, .values = values } };
     return i.toValue();
 }
 
