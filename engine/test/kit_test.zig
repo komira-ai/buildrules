@@ -365,6 +365,11 @@ pub const Kit = struct {
     builds: *Fake,
     /// The sandbox of the tests.
     fake: *Fake,
+    /// In place of `builds` and `fake` when set: a sandbox that runs the commands (npm_node_test.zig's).
+    build_sandbox: ?executor.Sandbox = null,
+    test_sandbox: ?executor.Sandbox = null,
+    /// What fetches the builds' `download_file` actions; with none they are refused.
+    fetcher: ?executor.Fetcher = null,
     rules: *rules_toml.Rules,
     resolver: *labels.Resolver,
     /// The key of each target built, which a later job is given for its dependencies.
@@ -465,8 +470,9 @@ pub const Kit = struct {
             .deps = k.keys.items,
             .engine = "engine 1",
             .project_root = "/project",
-            .sandbox = k.builds.sandbox(),
+            .sandbox = k.build_sandbox orelse k.builds.sandbox(),
             .providers = .{ .ctx = k, .read = readProviders },
+            .executor = .{ .fetcher = k.fetcher },
         };
     }
 
@@ -532,7 +538,7 @@ pub const Kit = struct {
         return .{
             .store = k.m.store(),
             .who = who,
-            .sandbox = k.fake.sandbox(),
+            .sandbox = k.test_sandbox orelse k.fake.sandbox(),
             .tree = k.mem.tree(),
             .resolver = k.resolver,
             .graph = k.graph(),

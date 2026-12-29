@@ -1,7 +1,8 @@
 //! job-store: the store `buildrules job-build` opens (job_store.zig), below the command (whose runs over a directory and an S3 front are
-//! job_build_test.zig's): the access key read from both forms of a key file, and each file that is not one refused with exactly what it
-//! lacks and nothing of its text; the check of an object that exists, over a store in memory (a name made of the bytes is held to them, a
-//! record is left unread, every other call passes unchanged); and the exit code of each status a front can answer.
+//! job_build_test.zig's and job_build_fetch_test.zig's): the access key read from both forms of a key file, and each file that is
+//! not one refused with exactly what it lacks and nothing of its text; the check of an object that exists, over a store in memory (a name
+//! made of the bytes is held to them, a record is left unread, every other call passes unchanged); and the exit code of each status a
+//! front can answer.
 
 const std = @import("std");
 const kit = @import("testkit.zig");

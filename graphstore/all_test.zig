@@ -25,6 +25,8 @@ test {
     _ = @import("compact_read_during_merge_test.zig");
     _ = @import("compact_tombstone_test.zig");
     _ = @import("compact_two_compactors_test.zig");
+    _ = @import("configured_rows_test.zig");
+    _ = @import("configured_write_test.zig");
     _ = @import("delta_layered_test.zig");
     _ = @import("dir_store_test.zig");
     _ = @import("directory_owner_test.zig");

@@ -1,9 +1,9 @@
 # farmrunner
 
 The build engine's one C library: the farm runner (`engine/client`, `farm.zig`), its input tree encoder (`engine/store`, `input_tree.zig`)
-and the targets an edit affects in a stored build graph (`engine/query`, `affected.zig`), behind a C ABI. A program in another language
-loads `//farmrunner:libfarmrunner`, sends the targets of a repository to the farm, each as one job, and asks which targets an edit reaches,
-in the order a build takes them. [`farmrunner.h`](farmrunner.h) declares every function with its ownership rule, every code and every
+and the targets an edit affects in a stored build graph (`engine/query`, `affected.zig`) and their predicted keys (`keys.zig`), behind a C
+ABI. A program in another language loads `//farmrunner:libfarmrunner`, sends the targets of a repository to the farm, each as one job, and
+asks which targets an edit reaches, in the order a build takes them, and the predicted key of each. [`farmrunner.h`](farmrunner.h) declares every function with its ownership rule, every code and every
 option; [`docs/engine-api.md`](docs/engine-api.md) gives the library's version, the rule that moves it, and the meaning of each symbol of
 [`symbols.txt`](symbols.txt).
 
@@ -50,6 +50,10 @@ int32_t build(const char *root, const char *principal, const char *pattern, uint
   type and tests, and the notes, read with the `fr_plan_` accessors and closed with `fr_close`. A plan owns copies of what it says and
   outlives its graph. An edited rule file marks what table `loads` records and is not evaluated; `fr_plan_rule_files` says whether the graph
   records loads, the same for every plan of that graph.
+- **A predicted key.** `fr_graph_predicted_key` gives the predicted key of a target of a graph (engine/key/docs/target-key.md), made from
+  the graph's table `configured` and nothing else; a graph that holds no configured node of the target, as one written before configured
+  targets were recorded, is `FR_E_NO_CONFIGURED_NODE`, naming it, and no key. No producer in this repository writes table `configured`
+  yet, so every graph it writes gives that code. A plan holds no key: ask its graph for each target's.
 - **Handles and codes.** A run, a tree, a graph and a plan are opaque 64-bit handles; every call returns a code; a closed or wrong handle is a code, not a
   crash. `fr_message` says what a failed call was about, and which targets were not built.
 - **The version.** `fr_abi_version()` is the library's; every open refuses a caller built for another. It changes only when an existing
@@ -70,10 +74,11 @@ int32_t build(const char *root, const char *principal, const char *pattern, uint
 |---|---|
 | `farmrunner.h` | the C declarations, written by hand and held to the library by `:unit` |
 | `capi.zig` | the exported functions, the codes and the handles (`//graphstore:handles`) |
+| `keys.zig` | the predicted key of a target, made from a graph's table `configured` with engine/key's encoding |
 | `plan.zig` | a graph and a plan, over engine/query's stored graph and `affected` |
 | `run.zig` | a run and an input tree list, over the engine's modules |
 | `symbols.txt` | every symbol the library exports, kept by hand (`docs/engine-api.md`) |
-| `testkit.zig`, `c_kit.zig`, `plan_kit.zig`, `symbols_kit.zig` | what the tests share: a repository, a store and a gateway on the loopback interface; the C compiler; a stored graph and the two ways of reading its answer; the symbol list's check |
+| `testkit.zig`, `c_kit.zig`, `plan_kit.zig`, `key_kit.zig`, `symbols_kit.zig` | what the tests share: a repository, a store and a gateway on the loopback interface; the C compiler; a stored graph and the two ways of reading its answer; rows of table `configured` written by hand and the keys engine/key's encoding makes of them; the symbol list's check |
 
 `:unit` runs the tests and `:coverage_floor` holds their coverage; `:c_program_builds_and_encodes` and `:c_program_plans` compile C programs
 against the header, link them with the built library and call every function between them, the second under an allocator that counts what

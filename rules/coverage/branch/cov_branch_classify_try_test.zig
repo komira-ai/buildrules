@@ -1,7 +1,7 @@
-//! cov_branch_classify's `try:` cases on fixtures/try.ll and t.mojo
-//! (README.md#tests, "try"), numbered 12 to 12c. Each runs the shipped
-//! executable (cov_branch_classify_harness.zig) and says the defect it
-//! catches.
+//! cov_branch_classify's `try:` cases on fixtures/try.ll and t.mojo, and on
+//! fixtures/g.ll and g.mojo (README.md#tests, "try"), numbered 12 to 12e.
+//! Each runs the shipped executable (cov_branch_classify_harness.zig) and
+//! says the defect it catches.
 
 const std = @import("std");
 const h = @import("cov_branch_classify_harness.zig");
@@ -183,4 +183,92 @@ test "12c a try decision is no test of an and's result" {
     try r.exits(0);
     try r.has("BRDA:49,16:rhs:0/1,0,1", "try, no test: 49,16's right operand is not the if's 1 true (derived from the try's error check)");
     try r.has("BRDA:49,16:rhs:0/1,1,3", "try, no test: 49,16's right operand is not 4-1 false");
+}
+
+// ---- g.ll: Mojo 1.3.0's IR of a raising callee inlined in a `try:` body --
+
+/// g.ll names the standard library in the layout Mojo has since 1.1, and its
+/// test file, which is not measured.
+const G_FLAGS = h.IO ++ h.MAP ++ [_][]const u8{ "--stdlib", "Mojo/stdlib/", "--exclude", "Mojo/stdlib/", "--exclude-file", "<unknown>", "--exclude-file", "tests/test_g.mojo" };
+
+const G_SUMMARY = "1 measured file(s): 4 source decision(s) (if 1, elif 0, while 0, and 0, or 1, for-in 0, try 2; 1 right operand(s) derived, 0 and/or result(s) no test reads, 0 a second test of one decision), 11 compiler-made (String lifetime 8, + 0, call( 3, [ 0, // 0, % 0) not written; 4 branch(es) outside the measured sources";
+
+const g_refusal = "src/pkg/g.mojo:116:21: a br at 'add(' in a try body that is not a raising call's error flag";
+
+/// In the first copy of `try_add` (from `try_incr`, 185:24): the call of
+/// `get_or_create_ptr` in the inlined `add` (94:43, inlined at 116:21), its
+/// error flag, and the br at 116:21 on that flag.
+const g_call = "  %47 = call { i1, ptr } @\"std::ffi::__init__::_Global::get_or_create_ptr()\"(ptr %21), !dbg !45608";
+const g_flag = "  %48 = extractvalue { i1, ptr } %47, 0, !dbg !45608";
+const g_br = "  br i1 %48, label %56, label %97, !dbg !45573, !prof !67896";
+
+fn gClassify(c: *h.Case, ir: []const u8) !h.Run {
+    try c.write("v.ll", ir);
+    return c.exec(&G_FLAGS);
+}
+
+/// g.ll with each line equal to `old` replaced by `new`.
+fn gVariant(c: *h.Case, old: []const u8, new: []const u8) !h.Ir {
+    var e = try h.Ir.of(c.a(), h.g_ll);
+    try e.subExact(old, new);
+    return e;
+}
+
+fn gRefused(c: *h.Case, ir: []const u8) !void {
+    const r = try gClassify(c, ir);
+    try r.exits(1);
+    try r.says(g_refusal);
+    try r.nothing_written();
+}
+
+// 12d. `_entry_hammer` holds two copies of `try_add`'s `try:` body (116:21),
+// each with `add` inlined. In the first, `try_incr`'s (slot 0), `add`'s
+// bounds check is folded away, and the br at 116:21 tests field 0 of the
+// `{ i1, ptr }` `get_or_create_ptr` returns, a call at 94:43 in `add`'s code
+// inlined there, not at 116:21: the call raised. In the second the flag is a
+// phi of that call's flag and `true` from the bounds check's raise (the phi
+// rule of 12). Both are the `try` decision of 116:21, one decision per copy, so
+// one record `try:0/1` holding both copies' counts (2 x 400000 returned,
+// none raised); the String destructors at 116:21 stay compiler-made. Catches:
+// the flag of a call in an inlined callee refused (as a br in a try body
+// that is no error flag, at 116:21), or taken as a decision of its own.
+test "12d a raising callee's call flag at the try call: g.ll gives g.golden.info byte for byte" {
+    var c = try h.Case.init("inlined call flag golden");
+    defer c.deinit();
+    const r = try gClassify(&c, h.g_ll);
+    try r.exits(0);
+    try r.golden(h.g_golden, "the output differs from fixtures/g.golden.info");
+    try r.says(G_SUMMARY);
+    try r.has("BRDA:116,21:try:0/1,0,800000", "116,21's arm 0 (returned) does not hold both copies' counts");
+    try r.has("BRDA:116,21:try:0/1,1,0", "116,21's arm 1 (raised) is not 0");
+    try r.counts("BRDA:116,", 2, "116 does not hold the try's two arms alone");
+}
+
+// 12e. The br at 116:21 on anything else than the flag of a call whose
+// location is inlined at it stays refused: the call at the location 116:21
+// is itself inlined at (185:24, the other direction), the call at a
+// location of the other copy's inlined `add` (94:43 inlined at 116:21 from
+// 173:18), field 1 of the call's result, field 0 of a value no call returns
+// (a load), and the flag negated (`xor ..., true`: true when the call
+// returned, arms swapped). Catches: the inlined-at check dropped or
+// widened to any location of the function, the field or the call not
+// checked, or a value computed from the flag taken as the flag.
+test "12e a br at the try call on no inlined call's flag: refused" {
+    var c = try h.Case.init("");
+    defer c.deinit();
+    for ([_][]const u8{ "!45570", "!45645" }) |loc| {
+        c.name = loc;
+        const e = try gVariant(&c, g_call, try std.fmt.allocPrint(c.a(), "  %47 = call {{ i1, ptr }} @\"std::ffi::__init__::_Global::get_or_create_ptr()\"(ptr %21), !dbg {s}", .{loc}));
+        try gRefused(&c, try e.text());
+    }
+    c.name = "field 1";
+    const f1 = try gVariant(&c, g_flag, "  %48 = extractvalue { i1, ptr } %47, 1, !dbg !45608");
+    try gRefused(&c, try f1.text());
+    c.name = "no call";
+    const ld = try gVariant(&c, g_call, "  %47 = load { i1, ptr }, ptr %21, align 8, !dbg !45608");
+    try gRefused(&c, try ld.text());
+    c.name = "negated";
+    var x = try gVariant(&c, g_br, "  br i1 %900, label %56, label %97, !dbg !45573, !prof !67896");
+    try x.insertAfter(g_flag, &.{"  %900 = xor i1 %48, true, !dbg !45608"});
+    try gRefused(&c, try x.text());
 }

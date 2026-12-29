@@ -6,12 +6,16 @@
 //! its manifest lists table `loads`), the waves in the order a build takes them (each target with its label, its rule type and its tests),
 //! and the notes. An edited rule file (a `.bzl` file) marks the targets of the packages table `loads` names; it is not evaluated, and
 //! nothing here reads the repository: a plan does not say whether an edit was a rule file.
+//!
+//! A graph also gives the predicted key of each of its targets (`predictedKey`), made again from its table `configured` (keys.zig): a plan
+//! holds no key, and the key of a target of a plan is asked of the graph the plan was read from, by the label the plan gives.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const gs = @import("buck2_graph").graph;
 const labels = @import("labels");
 const query = @import("query");
+const predicted = @import("keys.zig");
 const affected = query.affected;
 
 pub const At = query.stored_graph.At;
@@ -29,7 +33,9 @@ pub const Graph = struct {
     aliases: [1]labels.cells.Alias,
     resolver: labels.Resolver,
     stored: query.Stored,
-    /// Why the last `plan` failed; empty after one that answered. In `message_arena`.
+    /// The predicted keys made so far.
+    keys: predicted.Keys,
+    /// Why the last `plan` or `predictedKey` failed; empty after one that answered. In `message_arena`.
     message: []const u8 = "",
     message_arena: std.heap.ArenaAllocator,
 
@@ -50,6 +56,7 @@ pub const Graph = struct {
             .aliases = undefined,
             .resolver = undefined,
             .stored = undefined,
+            .keys = .init(gpa),
             .message_arena = .init(gpa),
         };
         errdefer g.arena.deinit();
@@ -70,6 +77,7 @@ pub const Graph = struct {
     }
 
     pub fn close(g: *Graph) void {
+        g.keys.deinit();
         g.stored.deinit();
         g.message_arena.deinit();
         g.arena.deinit();
@@ -101,6 +109,29 @@ pub const Graph = struct {
             error.QueryFailed => return g.refuse(if (failure.class == .missing) error.UnknownTarget else error.GraphRefused, "\n", failure.chain),
         };
         return Plan.of(g.gpa, answer);
+    }
+
+    /// The predicted key of the target `target` (`cell//package:name` or `//package:name`; a sub-target names its target), made from the
+    /// graph's table `configured` (keys.zig). Failures: `BadPattern`, a `target` that is no target; `UnknownTarget`, one the graph does not
+    /// hold; `NoConfiguredNode`, one the graph holds no configured node of, or of a dependency of it, or a graph with no table `configured`;
+    /// `GraphRefused`, that table at a version this reader does not read, a read of it that failed, a row that does not decode, or a
+    /// dependency cycle. Each sets `message` to why.
+    pub fn predictedKey(g: *Graph, target: []const u8) anyerror!predicted.Digest {
+        _ = g.message_arena.reset(.retain_capacity);
+        g.message = "";
+        var scratch = std.heap.ArenaAllocator.init(g.gpa);
+        defer scratch.deinit();
+        const s = scratch.allocator();
+        var lf: labels.Failure = .{};
+        const l = g.resolver.label(s, query.command.withoutSub(target), .relative, .{ .cell = g.resolver.root }, &lf) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.InvalidLabel => return g.refuse(error.BadPattern, "", &.{ "`", target, "` is not a target: ", lf.message }),
+        };
+        var why: []const u8 = "";
+        return g.keys.of(s, &g.stored, l, &why) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            else => return g.refuse(e, "", &.{why}),
+        };
     }
 
     /// Fails with `e`, `message` the `parts` joined by `sep`.

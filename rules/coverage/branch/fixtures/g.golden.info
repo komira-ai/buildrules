@@ -1,0 +1,10 @@
+SF:src/pkg/g.mojo
+BRDA:86,9:br:0/1,0,0
+BRDA:86,9:br:0/1,1,400000
+BRDA:86,21:rhs:0/1,0,0
+BRDA:86,21:rhs:0/1,1,400000
+BRDA:86,21:select:0/1,0,0
+BRDA:86,21:select:0/1,1,400000
+BRDA:116,21:try:0/1,0,800000
+BRDA:116,21:try:0/1,1,0
+end_of_record

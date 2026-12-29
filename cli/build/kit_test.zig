@@ -42,7 +42,17 @@ pub const rules_toml =
 pub const Handed = struct { text: []const u8, label: ?[]const u8 = null, sub: []const []const u8 = &.{} };
 
 /// The request the runner was opened with; each config key as `KEY=TYPE:VALUE` (a list's items between `|`).
-pub const Begun = struct { verb: runner.Verb, platform: ?[]const u8, config: []const []const u8, tree: ?[32]u8, keep_going: bool };
+pub const Begun = struct {
+    verb: runner.Verb,
+    /// The text of each pattern the request names.
+    patterns: []const []const u8,
+    platform: ?[]const u8,
+    config: []const []const u8,
+    tree: ?[32]u8,
+    keep_going: bool,
+    jobs: u32,
+    store: ?[]const u8,
+};
 
 /// What the fake answers for the pattern whose text is `pattern`.
 pub const Answer = struct { pattern: []const u8, batch: runner.Batch, tests: []const runner.TestResult = &.{} };
@@ -55,18 +65,41 @@ pub const Fake = struct {
     begun: ?Begun = null,
     handed: std.ArrayList(Handed) = .empty,
     reports: usize = 0,
+    ends: usize = 0,
+    /// The runner's calls in the order made: `begin`, `build`, `testPattern`, `end`, `report`.
+    calls: std.ArrayList([]const u8) = .empty,
     answers: []const Answer = &.{},
     id: []const u8 = "req-1",
     report_text: []const u8 = "{\n  \"success\": true\n}\n",
     fail_begin: ?anyerror = null,
     fail_build: ?anyerror = null,
+    fail_end: ?anyerror = null,
     fail_report: ?anyerror = null,
 
     pub fn runnerOf(f: *Fake) runner.Runner {
         return .{ .ctx = f, .vtable = &vtable };
     }
 
-    const vtable = runner.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .report = report };
+    const vtable = runner.Runner.VTable{ .begin = begin, .build = build, .testPattern = testPattern, .end = end, .report = report };
+
+    /// The request the runner was opened with; when it was not opened, says so and what was called, and fails the test.
+    pub fn expectBegun(f: *const Fake) !Begun {
+        return f.begun orelse {
+            std.debug.print("the runner was never opened; its calls: {d}\n", .{f.calls.items.len});
+            for (f.calls.items) |c| std.debug.print("  {s}\n", .{c});
+            return error.TestUnexpectedResult;
+        };
+    }
+
+    /// The patterns the runner was handed, when there are `n` of them; otherwise prints each and fails the test.
+    pub fn expectHanded(f: *const Fake, n: usize) ![]const Handed {
+        if (f.handed.items.len != n) {
+            std.debug.print("the runner was handed {d} patterns, expected {d}:\n", .{ f.handed.items.len, n });
+            for (f.handed.items) |x| std.debug.print("  {s}\n", .{x.text});
+            return error.TestUnexpectedResult;
+        }
+        return f.handed.items;
+    }
 
     fn of(ctx: *anyopaque) *Fake {
         return @ptrCast(@alignCast(ctx));
@@ -75,7 +108,10 @@ pub const Fake = struct {
     fn begin(ctx: *anyopaque, a: Allocator, request: *const runner.Request) anyerror![]const u8 {
         const f = of(ctx);
         if (f.fail_begin) |e| return e;
-        if (f.recording) f.begun = try record(f.keep, request);
+        if (f.recording) {
+            f.begun = try record(f.keep, request);
+            try f.calls.append(f.keep, "begin");
+        }
         return a.dupe(u8, f.id);
     }
 
@@ -90,18 +126,32 @@ pub const Fake = struct {
     }
 
     fn build(ctx: *anyopaque, a: Allocator, pattern: runner.Pattern) anyerror!runner.Batch {
+        if (of(ctx).recording) try of(ctx).calls.append(of(ctx).keep, "build");
         return (try of(ctx).answer(a, pattern)).batch;
     }
 
     fn testPattern(ctx: *anyopaque, a: Allocator, pattern: runner.Pattern) anyerror!runner.Tested {
+        if (of(ctx).recording) try of(ctx).calls.append(of(ctx).keep, "testPattern");
         const x = try of(ctx).answer(a, pattern);
         return .{ .batch = x.batch, .tests = x.tests };
+    }
+
+    fn end(ctx: *anyopaque, _: Allocator) anyerror!void {
+        const f = of(ctx);
+        if (f.fail_end) |e| return e;
+        if (f.recording) {
+            f.ends += 1;
+            try f.calls.append(f.keep, "end");
+        }
     }
 
     fn report(ctx: *anyopaque, a: Allocator) anyerror![]const u8 {
         const f = of(ctx);
         if (f.fail_report) |e| return e;
-        if (f.recording) f.reports += 1;
+        if (f.recording) {
+            f.reports += 1;
+            try f.calls.append(f.keep, "report");
+        }
         return a.dupe(u8, f.report_text);
     }
 };
@@ -115,7 +165,18 @@ fn record(keep: Allocator, r: *const runner.Request) !Begun {
         .list => |v| try std.fmt.allocPrint(keep, "{s}=list:{s}", .{ s.key, try std.mem.join(keep, "|", v) }),
     };
     const platform: ?[]const u8 = if (r.platform) |p| try p.text(keep) else null;
-    return .{ .verb = r.verb, .platform = platform, .config = config, .tree = r.tree, .keep_going = r.keep_going };
+    const patterns = try keep.alloc([]const u8, r.patterns.len);
+    for (r.patterns, patterns) |p, *x| x.* = try p.text(keep);
+    return .{
+        .verb = r.verb,
+        .patterns = patterns,
+        .platform = platform,
+        .config = config,
+        .tree = r.tree,
+        .keep_going = r.keep_going,
+        .jobs = r.jobs,
+        .store = if (r.store) |d| try keep.dupe(u8, d) else null,
+    };
 }
 
 fn handedOf(keep: Allocator, p: runner.Pattern) !Handed {
@@ -143,6 +204,14 @@ pub const Spawner = struct {
     argv: ?[]const []const u8 = null,
     code: u8 = 0,
     fail: ?anyerror = null,
+
+    /// The command line that was run; when none was, says so and fails the test.
+    pub fn expectArgv(s: *const Spawner) ![]const []const u8 {
+        return s.argv orelse {
+            std.debug.print("no program was run (exit code it would give: {d})\n", .{s.code});
+            return error.TestUnexpectedResult;
+        };
+    }
 
     pub fn spawnOf(s: *Spawner) build_cmd.Spawn {
         return .{ .ctx = s, .call = call };
@@ -252,6 +321,14 @@ pub const Harness = struct {
 pub fn betweenRuns() void {
     const root = @import("root");
     if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
+}
+
+/// The value of an optional `what`; when it is null, says so and fails the test (never panics).
+pub fn present(what: []const u8, value: anytype) !@typeInfo(@TypeOf(value)).optional.child {
+    return value orelse {
+        std.debug.print("expected {s} to be set, and it is null\n", .{what});
+        return error.TestUnexpectedResult;
+    };
 }
 
 /// Whether `hay` holds `needle`; on a miss, prints both.
