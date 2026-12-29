@@ -146,21 +146,30 @@ def a_loopback_package_with_no_macos_platform_is_refused_for_the_macos_key(refus
             _expect(refuse, "the test run on {} (key {})".format(key, bool(config)), p.test[key], LINUX_X86_64)
 
 def a_loopback_package_in_local_mode_needs_no_key(refuse = fail):
-    """`loopback` in local mode on a Mac (its one platform is the Mac, which runs no job sandbox): with or without the key, the package is placed on the macOS
-    platform as any package is, and nothing is refused."""
+    """`loopback` in local mode on a Mac (which runs no job sandbox, and registers the loopback twin of its own platform): with or without the key, the test runs and
+    the gate are placed on the twin, the rest as before, and nothing is refused. In local mode on Linux (no macOS platform) the package is placed as any package."""
     for config in [{}, {_KEY: "unix-sockets=allow"}]:
         p = _placement(["loopback"], False, True, mode = "local", config = config)
-        _expect(refuse, "the gate (key {})".format(bool(config)), p.gate, _baseline_gate(False, True))
-        _expect(refuse, "the test runs (key {})".format(bool(config)), p.test, _baseline_test(False, True))
-        _expect(refuse, ":check (key {})".format(bool(config)), p.check["macos_aarch64"], "")
+        what = "a local Mac (key {})".format(bool(config))
+        _expect(refuse, what + ", the gate", p.gate, dict(_baseline_gate(False, True), macos_aarch64 = MACOS_AARCH64 + [MACOS_LOOPBACK]))
+        for key in _MACOS_KEYS:
+            _expect(refuse, what + ", the test run on " + key, p.test[key], MACOS_AARCH64 + [MACOS_LOOPBACK])
+        _expect(refuse, what + ", the test runs elsewhere", {k: v for k, v in p.test.items() if k not in _MACOS_KEYS}, {k: v for k, v in _baseline_test(False, True).items() if k not in _MACOS_KEYS})
+        _expect(refuse, what + ", :check", p.check, {"DEFAULT": "", "linux_aarch64": "", "macos_aarch64": ""})
+        linux = _placement(["loopback"], False, False, mode = "local", config = config)
+        what = "local linux (key {})".format(bool(config))
+        _expect(refuse, what + ", the gate", linux.gate, _baseline_gate(False, False))
+        _expect(refuse, what + ", the test runs", linux.test, _baseline_test(False, False))
 
 def loopback_is_placed_on_a_farm_with_the_key(refuse = fail):
-    """Remote mode, a macOS platform and the key holding pairs (trimmed, several): placed, nothing refused. Local mode, and remote mode with no macOS platform (refused
-    naming the macOS key instead), with or without the key: not placed, nothing refused."""
+    """Remote mode, a macOS platform and the key holding pairs (trimmed, several): placed, nothing refused. Local mode on a Mac, with or without the key: placed (its
+    twin needs no key), nothing refused. Local mode on Linux, and remote mode with no macOS platform (refused naming the macOS key instead), with or without the key:
+    not placed, nothing refused."""
     _expect(refuse, "remote with the key", _state("remote", True, {_KEY: "unix-sockets=allow"}), (True, ""))
     _expect(refuse, "remote with two pairs", _state("remote", True, {_KEY: " unix-sockets = allow , sandbox=loopback "}), (True, ""))
     for config in [{}, {_KEY: "unix-sockets=allow"}]:
-        _expect(refuse, "local (key {})".format(bool(config)), _state("local", True, config), (False, ""))
+        _expect(refuse, "local on a Mac (key {})".format(bool(config)), _state("local", True, config), (True, ""))
+        _expect(refuse, "local on linux (key {})".format(bool(config)), _state("local", False, config), (False, ""))
         _expect(refuse, "remote with no macOS platform (key {})".format(bool(config)), _state("remote", False, config), (False, ""))
 
 # (name, the key's value, the whole refusal): remote mode with a macOS platform; none of them is placed.

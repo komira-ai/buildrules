@@ -1248,13 +1248,18 @@ it is configured beside the workers' property sets (.buckconfig.local), never wr
 
 In remote mode with Macs registered and the key unset, empty, or holding a pair with no `=`, every target of the package fails analysis on macOS (`:check`),
 naming the key, rather than run its tests without Unix sockets (a key of commas alone, which holds no pair, is refused the same way); on Linux the package builds as before. With no macOS platform registered the refusal is
-the one that names `macos_aarch64_properties` (section 14). In local mode the key is not read and no platform is added: a Mac that runs Buck2 itself runs no job sandbox, so its test runs need nothing more. A repo whose
+the one that names `macos_aarch64_properties` (section 14). In local mode on a Mac the key is not read: a Mac that runs Buck2 itself runs no job sandbox, so `buildrules_execution_platforms` registers
+`macos_aarch64_loopback` there too, after the Mac's own and with the same local executor, and the package is placed on it with no key.
+Local mode on Linux has no macOS platform at all. A repo whose
 `platforms/BUCK` does not call `buildrules_execution_platforms` registers `buildrules//platforms:macos_aarch64_loopback` itself (or a platform with
 `buildrules//platforms:macos_loopback`), with the property set above.
 
-`//rules/mojo/tests:access` holds the refusals and the placement (the values of the test run's and the gate's `select`s, with and without `loopback`), and
-`ci/exec_select.bxl --state configured` that the platform is registered after the macOS one with the key set and that a package that does not ask stays on
-the macOS platform.
+`examples/mojo/loopback` is `examples/mojo/subdirs` with `access = ["loopback"]`. `//rules/mojo/tests:access` holds the refusals and the placement (the values
+of the test run's and the gate's `select`s, with and without `loopback`). On the fixture's generated targets: `ci/tool_exec.bxl --state local_mac` (public CI)
+holds that on a local Mac its test run and `:lib` are placed on `macos_aarch64_loopback` and every other target on the Mac's own platform, and that the twin is
+registered after it; `ci/exec_select.bxl --state absent` (public CI) that on Linux it is placed exactly as `examples/mojo/subdirs`; and `--state configured` (a
+farm's sets, run by hand) that the farm's platform is registered after the macOS one with the key set, that the fixture's test run and `:lib` are placed on it
+and its compiles on the macOS platform, and that a package that does not ask stays on the macOS platform.
 
 ## 13. npm packages: `npm_package(path = ".")` **[chosen]**
 

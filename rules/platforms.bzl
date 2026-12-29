@@ -50,7 +50,8 @@ Unix sockets on a Mac (remote mode). A farm's Mac job may bind and connect Unix 
 `macos_aarch64_properties` both set, one more platform is registered after the macOS one, `//platforms:macos_aarch64_loopback`: the macOS workers' set with the
 key's pairs added, its configuration `macos_aarch64` with the constraint `//platforms:macos_loopback`. Only the macOS test runs and the gated library of a Mojo
 package that asks for it (`mojo_package(access = ["loopback"])`, rules/mojo/access.bzl) require that constraint; every other action is placed as before. In local
-mode the key is not read (a Mac that runs Buck2 itself runs no job sandbox) and registers nothing.
+mode on a Mac the key is not read: a Mac that runs Buck2 itself runs no job sandbox, so the same platform is registered beside the Mac's own, both local, and a
+package that asks is placed there with no key.
 
 A key that is absent registers no platform of that kind and no value of it is ever committed. A Mojo package built for such a platform then fails analysis
 and names the key (`:check`, rules/mojo/exec.bzl).
@@ -132,12 +133,13 @@ def loopback_state(who, mode, macos_ready, read):
     """Where the macOS test runs of `who`, a Mojo package that asks for `loopback`, go: `(placed, refusal)`. `mode` is `[buildrules_re] mode`, `macos_ready`
     whether a macOS execution platform is registered (`exec_platform_ready`), `read(key)` the root cell's `[buildrules_re]` value of a key (None when unset).
 
-    Local mode: `(False, "")`, the local Mac, which runs no job sandbox. No macOS platform: `(False, "")`, the package is refused naming the macOS key
+    Local mode on a Mac (`macos_ready`): `(True, "")`, the loopback twin of the local Mac, which runs no job sandbox and needs no key; on another machine
+    `(False, "")`, as there is no macOS platform. No macOS platform in remote mode: `(False, "")`, the package is refused naming the macOS key
     (`exec_platform_missing`). Remote with Macs and `MACOS_LOOPBACK_KEY` holding key=value pairs: `(True, "")`, the platform that gives Unix sockets.
     Remote with Macs and the key unset, empty or malformed: `(False, refusal)`, the refusal of blackbox_test's `access_properties`, which names the key; and a
     key that holds no pair (only commas) is refused too, naming it, since it would ask the farm for nothing."""
     if mode == "local" or not macos_ready:
-        return False, ""
+        return mode == "local" and macos_ready, ""
     refusals = []
     pairs = access_properties(who, ["loopback"], read, refuse = refusals.append)
     if not refusals and not pairs:
@@ -241,6 +243,13 @@ def _impl(ctx):
             executor_config = _executor(None if ctx.attrs.local else ctx.attrs.properties),
         ),
     ]
+    # Local mode on a Mac: the twin that gives Unix sockets, on the same machine, after the Mac's own (the module doc, "Unix sockets on a Mac").
+    if ctx.attrs.local_loopback:
+        platforms.append(ExecutionPlatformInfo(
+            label = ctx.attrs.local_loopback.label.raw_target(),
+            configuration = ctx.attrs.local_loopback[PlatformInfo].configuration,
+            executor_config = _executor(None),
+        ))
     # The platforms of the other hosts a farm has workers for (one property set each; absent = not registered). They come after the linux x86_64 ones: a
     # target with no constraint on its execution platform is placed on the first.
     for host, props in sorted(ctx.attrs.host_properties.items()):
@@ -269,6 +278,8 @@ _exec_platforms = rule(
         "isa_platforms": attrs.dict(attrs.string(), attrs.dep(providers = [PlatformInfo]), default = {}),
         "linux_x86_64": attrs.dep(providers = [PlatformInfo]),
         "local_platform": attrs.option(attrs.dep(providers = [PlatformInfo]), default = None),
+        # Local mode on a Mac: the macOS platform that gives Unix sockets, registered after `local_platform` with the same local executor.
+        "local_loopback": attrs.option(attrs.dep(providers = [PlatformInfo]), default = None),
         # Empty in local mode.
         "properties": attrs.dict(attrs.string(), attrs.string()),
         "local": attrs.bool(default = False),
@@ -339,6 +350,7 @@ def buildrules_execution_platforms(name, linux_x86_64, isa_platforms = {}, host_
     if not host_platforms:
         host_platforms = _DEFAULT_HOST_PLATFORMS
     local_platform = None
+    local_loopback = None
     host_exec = {}
     host_properties = {}
     if _mode() == "local":
@@ -351,6 +363,8 @@ def buildrules_execution_platforms(name, linux_x86_64, isa_platforms = {}, host_
                 fail("`[buildrules_re] mode = local` on a {} machine: buildrules knows linux-x86_64 and {}.".format(host, ", ".join(sorted(host_platforms.keys())) or "no other host"))
             # The x86-64 ISA platforms cannot run here, so none is registered.
             local_platform = host_platforms[host]
+            if host == "macos-aarch64":
+                local_loopback = host_platforms.get(_MACOS_LOOPBACK, _DEFAULT_HOST_PLATFORMS[_MACOS_LOOPBACK])
             isa_platforms = {}
     else:
         for host, key in sorted(EXTRA_HOST_KEYS.items()):
@@ -371,6 +385,7 @@ def buildrules_execution_platforms(name, linux_x86_64, isa_platforms = {}, host_
         host_properties = host_properties,
         linux_x86_64 = linux_x86_64,
         local_platform = local_platform,
+        local_loopback = local_loopback,
         isa_platforms = isa_platforms,
         properties = _properties("linux_x86_64_properties") if _mode() == "remote" else {},
         local = _mode() == "local",

@@ -1,0 +1,21 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
+load(":buildrules.mojo.bzl", "mojo_package")
+
+# examples/mojo/subdirs (the same manifest and sources, one unit graph per conda subdir) asking for Unix sockets on a Mac: `access = ["loopback"]` (docs/contract.md,
+# section 12.15). Built for Linux it is what subdirs is. Built for macOS its test runs and its gated library require `buildrules//platforms:macos_loopback`, and the
+# rest of it is placed as subdirs is: ci/tool_exec.bzl (a Mac that runs Buck2 itself, which the public CI analyses) and ci/exec_select.bzl (a farm's sets) hold that.
+# It is not in a macOS leg: the farm's Macs do not give Unix sockets yet (rules/blackbox/README.md, "Loopback and a mount on a Mac").
+mojo_package(path = ".", conda = True, access = ["loopback"])
+
+# `buildrules mojo sync` as a farm action (rules/mojo/sync.bzl): `buck2 run //examples/mojo/loopback:sync` writes the lock, the glue and the toolchain table.
+mojo_sync(
+    name = "sync",
+    committed = ["buildrules.mojo.lock.bzl", "buildrules.mojo.bzl"],
+    files = [],
+    mopm = "0.0.73",
+    visibility = ["//ci:"],
+    workspaces = [":workspace"],
+)
+
+scrub_files()
