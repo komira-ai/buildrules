@@ -16,6 +16,7 @@ pub fn render(a: std.mem.Allocator, text: []const u8) Error![]u8 {
     const line = if (std.mem.endsWith(u8, text, "\n")) text[0 .. text.len - 1] else text;
     if (line.len == 0) return error.NotOneLine;
     var o = std.ArrayList(u8).init(a);
+    errdefer o.deinit();
     try o.appendSlice(header ++ "\n\ndef greeting() -> String:\n    return \"");
     for (line) |c| {
         if (c < 0x20 or c == 0x7f) return error.NotOneLine;

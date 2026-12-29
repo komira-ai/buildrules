@@ -1,8 +1,9 @@
 //! `buildrules mojo sync` and `check` of a unit graph of format 8, which has a `generate` unit for each library source a generator writes, and names
 //! the units on the library that compiles their output (`generated`; mopm's spec/unit-graph.md, "Generated sources"). The fixtures are the graphs of
 //! `mojo6.graph.json` (the package `example/base`, its lock `mojo6.mopm.lock`) for the manifest `mojo8.mopm.toml`, which adds `[generated.messages]`
-//! (inputs `proto/*.proto`, the file `mojo8.base.proto`; out `src/base/messages`), in the layout mopm prints, one graph for each subdir. Every test is named for
-//! the defect it catches.
+//! (inputs `proto/*.proto`, the file `mojo8.base.proto`; out `src/base/messages`), one graph for each subdir. Their keys, key order and unit order are those mopm
+//! 0.0.173 prints (examples/mojo/generator/buildrules.mojo.lock.bzl is its output); the `key` digests are made up, which the reader does not check. Every test is
+//! named for the defect it catches.
 
 const std = @import("std");
 const ctxm = @import("ctx.zig");
