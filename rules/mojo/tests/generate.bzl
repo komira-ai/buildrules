@@ -6,7 +6,7 @@ The graph is mopm's layout for `example/app`, whose `[generated.protos]` writes 
 (rules/rust/refusal.bzl) and refuses with what is wrong, so a test target is green only if nothing was.
 """
 
-load("//rules/mojo:defs.bzl", "check_generated", "is_generate_unit", "unit_slice")
+load("//rules/mojo:defs.bzl", "check_generated", "generated_cov_dirs", "is_generate_unit", "unit_slice")
 load("//rules/mojo:system_libs.bzl", "check_graph_format")
 
 LIB = "example/app@1.0.0#mojo1.0.0/lib"
@@ -131,3 +131,22 @@ def an_entry_for_no_output_of_the_library_is_refused(refuse = fail):
     """An entry of `generated` for a unit the library does not compile (a table removed from mopm.toml, a typo): refused, naming the units the library compiles."""
     g = graph8()
     check_generated("pkg", _units(g), "example/app", {GEN: "//pkg:protos", OTHER: "//pkg:other"}, refuse)
+
+def the_coverage_reads_each_output_at_its_out_below_the_library(refuse = fail):
+    """The branch classifier of the coverage is given each generated directory at its `out` below the library's root (`src/app/gen` -> `gen`), the path by which
+    the library's debug info names a generated file: without it the classifier cannot read the file and the coverage fails."""
+    g = graph8()
+    got = generated_cov_dirs(_units(g), "src/app", {GEN: "//pkg:protos"}, refuse)
+    if got != {"gen": "//pkg:protos"}:
+        refuse("the classifier is given {}".format(got))
+    if generated_cov_dirs(_units(g), "src/app", {}, refuse) != {}:
+        refuse("a library without generated sources gives the classifier a directory")
+
+def an_out_outside_the_library_is_refused(refuse = fail):
+    """A generate unit whose `out` is not below the library's root (a table edited by hand; mopm keeps it below): refused, naming both, as `src/application` is not
+    below `src/app` for sharing its first letters."""
+    g = graph8()
+    for u in g["units"]:
+        if u["id"] == GEN:
+            u["out"] = "src/application/gen"
+    generated_cov_dirs(_units(g), "src/app", {GEN: "//pkg:protos"}, refuse)

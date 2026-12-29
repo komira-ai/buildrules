@@ -382,6 +382,19 @@ def check_generated(here, units, root, generated, refuse = fail):
             refuse("{}: `generated` gives {}, whose output the library does not compile (it compiles the output of {}): remove the entry, or add the table to mopm.toml and run `buildrules mojo sync`".format(here, gid, compiled))
     return given
 
+def generated_cov_dirs(units, lib_root, given, refuse = fail):
+    """Where the output of each generate unit in `given` (`check_generated`'s answer) sits below the library's root, as `{relative directory: target}`: the
+    library's compiled debug info names a generated file by that path, so the branch classifier of the coverage reads it there. A unit whose `out` is not
+    below `lib_root` is refused (mopm stages the output at `out`, which its graph keeps below the library's root)."""
+    dirs = {}
+    for gid in sorted(given.keys()):
+        out = units[gid]["out"] if gid in units else ""
+        if not out.startswith(lib_root + "/"):
+            refuse("{}: its out {} is not below the library's root {}: run `buildrules mojo sync`".format(gid, out, lib_root))
+            continue
+        dirs[out[len(lib_root) + 1:]] = given[gid]
+    return dirs
+
 def native_unit_id(uid, package, refuse = fail):
     """The id of the native in its member's manifest (`[native.<id>]`) out of the unit id `native:<package>/<id>`, `package` being the unit's: what follows the
     package, which in a graph of format 6 is a full name with a `/` of its own (`native:example/app/shim`). A unit id that does not start with its package's is
@@ -576,6 +589,8 @@ def mojo_package(path = ".", table = None, natives = {}, generated = {}, test_da
     # a validation of every step (`:check` fails with it), not a failure of the load, so a package whose `generated` is ahead of its table still loads to be synced.
     generated_refused = []
     lib_generated = check_generated(here, units, root, generated, generated_refused.append)
+    lib_roots = [u["root"] for u in units.values() if u["kind"] == "lib" and u["package"] == root and u.get("generated")]
+    lib_generated_dirs = generated_cov_dirs(units, lib_roots[0], lib_generated, generated_refused.append) if lib_roots else {}
     mojo_check_rule(
         name = name_once("check"),
         generated_refused = generated_refused,
@@ -1026,6 +1041,7 @@ def mojo_package(path = ".", table = None, natives = {}, generated = {}, test_da
                     ir = ":" + stem + "__ir",
                     map = root_import + "/=" + _join(here_repo, in_package(own_lib["root"])) + "/",
                     srcs = lib_srcs,
+                    generated = lib_generated_dirs,
                     exec_compatible_with = LINUX_X86_64,
                     visibility = visibility,
                 )

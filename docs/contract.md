@@ -1239,8 +1239,9 @@ before anything is compiled, and stages the `.mojo` files of `<dir>` below the l
 - builds the library from the output: `mojo_package(generated = {"<generate unit id>": "<target>"})` names the target whose default output is the directory the
   generator writes, and `:lib_ungated` is given each as `--generated <id>=<dir>`, an input of its compile. A generate unit the library compiles without an entry, and
   an entry for a unit it does not compile, fail `:check` with the entry to add or remove, so a package whose table is behind its `generated` still loads to be
-  synced. A path dependency's generate unit needs no entry: its library is built by its own package. Only the compile is given the output: the coverage tree and the
-  installed test tree hold the library's hand-written sources, and a `# @generated` file is never counted by `:coverage`.
+  synced. A path dependency's generate unit needs no entry: its library is built by its own package. The compile is given the output, and so is the branch classifier
+  of `:coverage`, at the generate unit's `out` below the library's root (the path the library's debug info names a generated file by; an `out` elsewhere fails
+  `:check`); a generated file is listed in the summary as not counted, which counts the library's hand-written sources. The installed test tree holds those alone.
 - runs nothing new in a sync: mopm hashes the inputs, so `buildrules mojo check` and `//ci:lock_hashes` read them as sources of the generate unit, files of the tree with
   a path and a sha256 like any other, and an input edited without a sync is stale. The output is in no table and on no disk but the build's: nothing checks it.
 

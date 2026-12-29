@@ -803,7 +803,11 @@ mojo_cov_branch_annotate_rule = rule(
 
 def _classify_impl(ctx):
     # The library's sources at the names its `.mojoc` gives them (`<import>/<file>`), which the classifier reads for the token at each branch.
-    src = ctx.actions.copied_dir("src", {dest: s for dest, s in ctx.attrs.srcs.items()})
+    # A library's generated sources (graph format 8) at the directory below its root that each generate unit's `out` names: the debug info names them there.
+    staged = {dest: s for dest, s in ctx.attrs.srcs.items()}
+    for dest, d in ctx.attrs.generated.items():
+        staged[dest] = d[DefaultInfo].default_outputs[0]
+    src = ctx.actions.copied_dir("src", staged)
     info = ctx.actions.declare_output(ctx.label.name + ".info")
     cmd = cmd_args(
         ctx.attrs.tool[RunInfo],
@@ -845,6 +849,8 @@ mojo_cov_branch_classify_rule = rule(
         "check": _CHECK_ATTR,
         "exclude_files": attrs.list(attrs.string(), default = []),
         "excludes": attrs.list(attrs.string(), default = []),
+        # The library's generated sources: the directory below its root -> the target whose output the generator wrote (rules/mojo/defs.bzl, generated_cov_dirs).
+        "generated": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "ir": attrs.dep(),
         "map": attrs.string(),
         "srcs": attrs.dict(attrs.string(), attrs.source()),

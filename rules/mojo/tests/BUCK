@@ -5,7 +5,7 @@ load("//rules/mojo:defs.bzl", "check_natives_used", "check_provided_native", "gr
 load("//rules/mojo:versions.bzl", "check_toolchain_file_present", "check_toolchain_file_recorded")
 load("//rules/mojo:unit.bzl", "check_closure_ids", "check_closure_known", "check_target_cpu", "cov_link_natives")
 load("//rules/rust:refusal.bzl", "accepts", "recording", "refusal_test", "refuses")
-load(":generate.bzl", "a_generate_unit_without_an_entry_is_refused", "a_package_without_generated_sources_needs_no_entry", "a_slice_of_a_test_holds_no_generate_unit", "a_slice_of_the_library_holds_its_generate_unit_and_says_eight", "an_entry_for_no_output_of_the_library_is_refused", "generated_entries_are_the_outputs_the_library_compiles", "mopm_graph_of_format_eight_is_read")
+load(":generate.bzl", "a_generate_unit_without_an_entry_is_refused", "a_package_without_generated_sources_needs_no_entry", "a_slice_of_a_test_holds_no_generate_unit", "a_slice_of_the_library_holds_its_generate_unit_and_says_eight", "an_entry_for_no_output_of_the_library_is_refused", "an_out_outside_the_library_is_refused", "generated_entries_are_the_outputs_the_library_compiles", "mopm_graph_of_format_eight_is_read", "the_coverage_reads_each_output_at_its_out_below_the_library")
 load(":generated.bzl", "generated_member_below_the_package_is_named_by_its_manifest_directory", "generated_sibling_is_named_by_its_manifest_directory", "longest_manifest_directory_wins", "manifest_directories_are_those_of_the_recorded_manifests", "src_name_is_read_before_the_manifests")
 load(":natives.bzl", "BUILT", "BUILT_UNIT", "PREBUILT", "UNIT", "USER", "built_natives_are_the_targets_of_their_units", "native_includes_are_below_the_package_in_both_bases", "native_includes_default_to_the_header_directories_below_the_package", "native_units_are_told_by_their_id", "own_natives", "reversed_graph_is_reversed", "wiring_is_as_the_graph_says")
 load(":pack.bzl", "member_leaving_the_repository_is_refused", "member_on_a_staged_manifest_is_refused", "neither_programs_nor_members_is_the_manifest_alone", "package_leaving_the_repository_is_refused", "program_source_outside_the_package_is_refused", "program_through_a_dot_dot_or_naming_a_directory_is_refused", "programs_are_the_packages_own_below_it", "two_paths_of_one_program_are_refused", "package_without_programs_stages_what_it_did", "program_is_staged_at_its_path", "program_leaving_the_package_is_refused", "program_on_a_staged_manifest_is_refused")
@@ -841,7 +841,10 @@ accepts(name = "setting_absent_from_a_graph_older_than_format_7_is_accepted", ch
 accepts(name = "slice_of_a_graph_of_format_7_keeps_the_setting", check = a_slice_of_a_graph_of_format_seven_says_seven_and_keeps_the_setting, args = [])
 
 # A library source a generator writes, in a graph of format 8 (rules/mojo/defs.bzl, docs/contract.md section 12.15; the checks and the graph are in tests/generate.bzl): the
-# library's slice holds its generate unit and a test's none, and `generated = {...}` gives the library the target of each generate unit it compiles, both ways.
+# library's slice holds its generate unit and a test's none, and `generated = {...}` gives the library the target of each generate unit it compiles, both ways;
+# the coverage's branch classifier reads each output at its `out` below the library.
+accepts(name = "coverage_reads_each_output_at_its_out_below_the_library", check = the_coverage_reads_each_output_at_its_out_below_the_library, args = [])
+
 refuses(
     name = "entry_for_no_output_of_the_library_is_refused",
     check = an_entry_for_no_output_of_the_library_is_refused,
@@ -859,6 +862,13 @@ refuses(
 accepts(name = "generated_entries_are_the_outputs_the_library_compiles", check = generated_entries_are_the_outputs_the_library_compiles, args = [])
 
 accepts(name = "mopm_graph_of_format_8_is_read", check = mopm_graph_of_format_eight_is_read, args = [])
+
+refuses(
+    name = "out_outside_the_library_is_refused",
+    check = an_out_outside_the_library_is_refused,
+    args = [],
+    contains = ["generate:example/app/protos: its out src/application/gen is not below the library's root src/app: run `buildrules mojo sync`"],
+)
 
 accepts(name = "package_without_generated_sources_needs_no_entry", check = a_package_without_generated_sources_needs_no_entry, args = [])
 
