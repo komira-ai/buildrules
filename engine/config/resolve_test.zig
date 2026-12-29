@@ -9,12 +9,18 @@ const t = std.testing;
 /// The JSON of the attribute `attr` of `//pkg:t`, declared `stub(name = "t", <attr> = <expr>)`, configured for `//cfg:<platform>`;
 /// or the refusal (`error: ...`) when the command fails. The command is also run with allocations refused (kit `expectCquery`).
 fn configured(a: std.mem.Allocator, attr: []const u8, expr: []const u8, platform: []const u8, more: []const u8) ![]const u8 {
-    const build = try std.fmt.allocPrint(a, "{s}stub(name = \"t\", {s} = {s})\n", .{ more, attr, expr });
-    const files = [_][2][]const u8{.{ "pkg/RULES", build }};
-    const plat = try std.fmt.allocPrint(a, "--target-platforms=//cfg:{s}", .{platform});
+    return configuredFor(a, attr, expr, try std.fmt.allocPrint(a, "//cfg:{s}", .{platform}), more, true);
+}
+
+/// `configured` for the platform target `platform` (a label), also with allocations refused when `swept`.
+fn configuredFor(a: std.mem.Allocator, attr: []const u8, expr: []const u8, platform: []const u8, more: []const u8, swept: bool) ![]const u8 {
+    const load = if (std.mem.indexOf(u8, more, "constraint(") != null) kit.constraint_load else "";
+    const build = try std.fmt.allocPrint(a, "{s}{s}stub(name = \"t\", {s} = {s})\n", .{ load, more, attr, expr });
+    const files = [_][2][]const u8{ .{ "pkg/RULES", build }, .{ "pkg/c.bzl", kit.constraint_bzl } };
+    const plat = try std.fmt.allocPrint(a, "--target-platforms={s}", .{platform});
     const argv = [_][]const u8{ "//pkg:t", plat, "-a", attr };
     const got = try kit.cquery(a, &files, kit.rules_src, &argv);
-    try kit.expectCquery(&files, &argv, got);
+    if (swept) try kit.expectCquery(&files, &argv, got);
     if (std.mem.startsWith(u8, got, "exit 1\n")) return std.fmt.allocPrint(a, "error: {s}", .{std.mem.trimEnd(u8, got["exit 1\nout:\nerr:\n".len..], "\n")});
     try t.expect(std.mem.startsWith(u8, got, "exit 0\n"));
     const key = try std.fmt.allocPrint(a, "\"{s}\": ", .{attr});
@@ -312,4 +318,38 @@ fn configuredGet(_: void, a: std.mem.Allocator) !void {
 
 test "resolve: a configured target's attribute is its value for the configuration, and an attribute its rule has not is null" {
     try kit.sweep({}, configuredGet);
+}
+
+const constraint_build =
+    \\constraint(name = "os", values = ["linux", "macos", "none"], default = "none", aliases = {"mac": "macos"})
+    \\config_setting(name = "is_linux", constraint_values = [":os[linux]"])
+    \\config_setting(name = "is_none", constraint_values = [":os[none]"])
+    \\platform(name = "on_linux", constraint_values = [":os[linux]"])
+    \\platform(name = "on_mac", constraint_values = [":os[mac]"])
+    \\platform(name = "bare")
+    \\
+;
+
+fn expectChosen(want: []const u8, expr: []const u8, platform: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings(want, try configuredFor(arena.allocator(), "out", expr, platform, constraint_build, false));
+}
+
+test "resolve: a select key that is a constraint value with a sub-target, and a config setting over one, take the platform's value of the setting" {
+    const expr = "select({\":os[linux]\": \"l\", \":os[mac]\": \"m\", \"DEFAULT\": \"d\"})";
+    try expectChosen("\"l\"", expr, "//pkg:on_linux");
+    try expectChosen("\"m\"", expr, "//pkg:on_mac");
+    try expectChosen("\"d\"", expr, "//pkg:bare");
+    try expectChosen("\"l\"", "select({\":is_linux\": \"l\", \"DEFAULT\": \"d\"})", "//pkg:on_linux");
+    try expectChosen("\"d\"", "select({\":is_linux\": \"l\", \"DEFAULT\": \"d\"})", "//pkg:on_mac");
+}
+
+test "resolve: a platform that sets no value for a constraint setting has its default, which a key naming the default value matches" {
+    // The platform sets no `os`: the default `none` is its value, for the key `:os[none]`, the config setting over it and `:os[default]`,
+    // and not for the key of another value.
+    try expectChosen("\"n\"", "select({\":os[none]\": \"n\", \":os[linux]\": \"l\", \"DEFAULT\": \"d\"})", "//pkg:bare");
+    try expectChosen("\"n\"", "select({\":is_none\": \"n\", \"DEFAULT\": \"d\"})", "//pkg:bare");
+    try expectChosen("\"n\"", "select({\":os[default]\": \"n\", \"DEFAULT\": \"d\"})", "//pkg:bare");
+    try expectChosen("\"d\"", "select({\":is_none\": \"n\", \"DEFAULT\": \"d\"})", "//pkg:on_linux");
 }

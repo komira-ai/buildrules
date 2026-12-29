@@ -123,3 +123,20 @@ pub const moved_build =
 ;
 
 pub const t_build = "load(\":defs.bzl\", \"t\")\nt(name = \"t\")\n";
+
+/// Expects `cquery` to refuse with `why` (filled).
+pub fn expectRefusal(defs: []const u8, build: []const u8, argv: []const []const u8, why: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try expectRun(defs, build, argv, try std.mem.concat(arena.allocator(), u8, &.{ "exit 1\nout:\nerr:\n", why, "\n" }));
+}
+
+/// A rule `t` whose incoming transition `BAD` returns `body` (with `K` the label of `//cfg:os`), split or not.
+pub fn bad(comptime body: []const u8, comptime split: []const u8) []const u8 {
+    return rule_impl ++ "def _bad(platform, refs):\n    K = refs.s[ConstraintSettingInfo].label\n    return " ++ body ++ "\n" ++
+        "BAD = transition(impl = _bad, refs = {\"s\": \"//cfg:os\", \"v\": \"//cfg:linux\", \"cpu\": \"//cfg:cpu\"}, split = " ++ split ++ ")\n" ++
+        "t = rule(impl = _r, attrs = {}, cfg = BAD)\n";
+}
+
+/// The first line of each refusal of `BAD` (`bad`).
+pub const bad_header = "Error computing transition `root//pkg/defs.bzl:BAD ({L})`\n";

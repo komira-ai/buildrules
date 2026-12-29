@@ -151,3 +151,83 @@ test "config info: a dep-only incompatible info copies its rollouts, each key in
     }
     try expectShowsRefused("DepOnlyIncompatibleRollout(target_patterns = [1], exclusions = [])", "Type of parameter `target_patterns` doesn't match, expected `list[str]`, actual `list (repr: [1])`");
 }
+
+/// `pkg/defs.bzl` with `body` (the definition of `_tr`) and a rule `m` whose incoming transition is `_tr`, which is given the platform
+/// and `refs`: `p`, the platform `//cfg:exec`; and the target `//pkg:t` of `m`.
+fn transitionFiles(comptime body: []const u8) [2][2][]const u8 {
+    return pt.files("def _r(ctx):\n    return []\n" ++ body ++
+        \\TR = transition(impl = _tr, refs = {"p": "//cfg:exec"})
+        \\m = rule(impl = _r, attrs = {}, cfg = TR)
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "m")
+        \\m(name = "t")
+        \\
+    );
+}
+
+/// The name of the configuration `//pkg:t` is configured in once its rule's transition ran (the dependency of its forward node when the
+/// transition moved it), or `error: ` and the graph's refusal.
+fn transitioned(a: std.mem.Allocator, files: []const [2][]const u8, moved: bool) ![]const u8 {
+    var f: kit.Fixture = undefined;
+    f.init(a, files) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    const n = f.node("//pkg:t") catch |e| switch (e) {
+        error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{f.graph.message}),
+        else => return e,
+    };
+    return a.dupe(u8, (if (moved) n.deps[0] else n).label.cfg.name);
+}
+
+/// Expects the transition of `body` to configure `//pkg:t` in the configuration named `want`, also with allocations refused.
+fn expectTransitioned(comptime body: []const u8, want: []const u8, moved: bool) !void {
+    const fs = transitionFiles(body);
+    const Run = struct {
+        files: []const [2][]const u8,
+        want: []const u8,
+        moved: bool,
+        fn run(r: @This(), a: std.mem.Allocator, refused: bool) !void {
+            const got = try transitioned(a, r.files, r.moved);
+            if (!refused) return std.testing.expectEqualStrings(r.want, got);
+            if (!std.mem.eql(u8, got, r.want)) try std.testing.expect(std.mem.startsWith(u8, got, "error: "));
+        }
+    };
+    try kit.sweepRuns(Run{ .files = &fs, .want = want, .moved = moved }, Run.run);
+}
+
+/// Expects the transition of `body` to be refused with a message that holds `why`.
+fn expectTransitionRefused(comptime body: []const u8, why: []const u8) !void {
+    const fs = transitionFiles(body);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const got = try transitioned(arena.allocator(), &fs, false);
+    if (!std.mem.startsWith(u8, got, "error: Error computing transition `root//pkg/defs.bzl:TR (") or std.mem.indexOf(u8, got, why) == null) {
+        std.debug.print("got: {s}\nwant it to hold: {s}\n", .{ got, why });
+        return error.TestUnexpectedResult;
+    }
+}
+
+test "transition annotations: a transition impl annotated `platform: PlatformInfo` and `-> PlatformInfo` takes the platform and may return it (defect: refused as not matching the annotation)" {
+    try expectTransitioned("def _tr(platform: PlatformInfo, refs: struct) -> PlatformInfo:\n    return platform\n", "root//cfg:linux", false);
+}
+
+test "transition annotations: the PlatformInfo an impl makes with this module's constructor is the configuration the target is moved to" {
+    try expectTransitioned("def _tr(platform: PlatformInfo, refs: struct) -> PlatformInfo:\n    return PlatformInfo(label = platform.label if platform.label.endswith(\"+x\") else platform.label + \"+x\", configuration = ConfigurationInfo(constraints = {}, values = {}))\n", "root//cfg:linux+x", true);
+}
+
+test "transition annotations: a platform a ref names, indexed by this module's PlatformInfo, is the configuration the target is moved to" {
+    try expectTransitioned("def _tr(platform: PlatformInfo, refs: struct) -> PlatformInfo:\n    return refs.p[PlatformInfo]\n", "root//cfg:exec", true);
+}
+
+test "transition annotations: a provider the ref's target does not give, indexed by this module's provider, is refused naming it" {
+    try expectTransitionRefused("def _tr(platform: PlatformInfo, refs: struct):\n    return refs.p[ConstraintValueInfo]\n", "The target `root//cfg:exec` has no provider `ConstraintValueInfo`");
+}
+
+test "transition annotations: a ConfigurationInfo of this module with buckconfig values is refused as one of engine/config's is" {
+    try expectTransitionRefused("def _tr(platform: PlatformInfo, refs: struct):\n    return PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {}, values = {\"a.b\": \"c\"}))\n", "`ConfigurationInfo` cannot have buckconfigs or root buckconfigs when it is used to create a platform");
+}
+
+test "transition annotations: a provider of this module that is no PlatformInfo, and a value of no provider, are refused as the wrong return type" {
+    try expectTransitionRefused("def _tr(platform, refs):\n    return DefaultInfo()\n", "transition function not marked as `split` must return a `PlatformInfo`");
+    try expectTransitionRefused("def _tr(platform, refs):\n    return refs.p\n", "transition function not marked as `split` must return a `PlatformInfo`");
+}

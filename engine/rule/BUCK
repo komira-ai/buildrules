@@ -28,6 +28,7 @@ engine_module(
         "visibility.zig",
     ],
     test_srcs = [
+        "cells_test.zig",
         "host_test.zig",
         "json_test.zig",
         "kit_test.zig",

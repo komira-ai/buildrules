@@ -7,7 +7,8 @@
 //!   over `E` gives its values in order; `E.values()` is a new list of their strings; `E.a` is the value of `"a"`; `E.type` is its name
 //!   (`"enum"` while it has none).
 //! - A value has the attributes `index` and `value`, is of the type "enum", is written `E("a")` (`enum()("a")` while `E` has no name),
-//!   is equal only to itself and hashes as its string.
+//!   is equal to itself, and to the value of the same index of a frozen enum type of the same identity (value.zig, `enumTypeEql`), and
+//!   hashes as its string.
 
 const std = @import("std");
 const value = @import("value.zig");

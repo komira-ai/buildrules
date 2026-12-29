@@ -284,6 +284,24 @@ test "package: a validity set holds where each call sees what it saw, a failure 
     try t.expect(!try rule.holds(a, rec.records.items[3..4], odd.tree_()));
 }
 
+test "package: __internal__.sub_packages() over a directory below the package that cannot be listed refuses the package with the tree's reason" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = [_][2][]const u8{ .{ "pkg/RULES", "x = __internal__.sub_packages()\n" }, .{ "pkg/sub/f.txt", "f" } };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    // The build file reads; the walk lists `pkg`, then fails on `pkg/sub` (package.zig's subPackagesFn, its `error.TreeFailed` arm).
+    var odd: Odd = .{ .inner = repo.mem.tree(), .broken = "pkg/sub" };
+    var failure: rule.package.Failure = .{};
+    const got = rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = odd.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure);
+    try t.expectError(error.PackageFailed, got);
+    try t.expect(std.mem.indexOf(u8, failure.rendered, "cannot read `pkg/sub`") != null);
+    // With the directory readable, the same build file loads.
+    odd.broken = "";
+    var p = try rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = odd.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure);
+    p.deinit();
+}
+
 test "package: a package of an unknown cell, or with no build file, is refused" {
     try kit.expectRefused(&.{}, .{ .cell = "nope" }, "unknown cell name: `nope`. known cell names are `other, root`");
     var arena = std.heap.ArenaAllocator.init(t.allocator);

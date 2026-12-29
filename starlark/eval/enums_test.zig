@@ -164,6 +164,27 @@ test "two enum types made by one call are one type to annotations and isinstance
     } });
 }
 
+test "frozen enum types of one identity are one type: their values of one index are equal, as when a file is loaded in two sessions" {
+    // `make` called twice stands for one file's `enum(...)` made in two sessions: two frozen objects of one identity.
+    try kit.expectRunsWith(
+        \\load('m', 'A', 'B', 'C')
+        \\L = enum("a", "b")
+        \\assert_eq(A("a") == B("a"), True)
+        \\assert_eq(A("b") == B("b"), True)
+        \\assert_eq(A("a") != B("b"), True)
+        \\assert_eq(A == B, True)
+        \\assert_eq(A("a") == C("a"), False)
+        \\assert_eq(A == C, False)
+        \\assert_eq(A("a") == L("a"), False)
+        \\assert_eq(L("a") == A("a"), False)
+        \\assert_eq(L == A, False)
+        \\assert_eq(A("a") == "a", False)
+        \\assert_eq(A("a") == A("a"), True)
+    , .{ .modules = &.{
+        .{ "m", "def make():\n    return enum('a', 'b')\nA = make()\nB = make()\nC = enum('a', 'b')\n" },
+    } });
+}
+
 test "an enum type's type and values come before values of those names" {
     try kit.expectRuns(
         \\E = enum("type", "values", "x")

@@ -1,0 +1,4 @@
+filegroup(
+    name = "f",
+    srcs = ["a.txt", "b.txt"],
+)

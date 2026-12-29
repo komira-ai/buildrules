@@ -9,9 +9,12 @@
 //!
 //! 1. `Bound`, the variant's name;
 //! 2. the platform's label text;
-//! 3. the number of constraints, then each, in the order below: the setting (`cell`, `package`, `name`, then `0x00`, its default being
-//!    none), then the value (`cell`, `package`, `name`, then `Default` for a value with no sub-target, else `NonDefault`, `Named`, the
-//!    number of sub-target names and each name);
+//! 3. the number of constraints, then each, in the order below: the setting (`cell`, `package`, `name`, then its default: `0x00` when it
+//!    has none, else `0x01` and the default as a value), then the value (`cell`, `package`, `name`, then `Default` for a value with no
+//!    sub-target, else `NonDefault`, `Named`, the number of sub-target names and each name). A setting has a default when its
+//!    `ConstraintSettingInfo` gives one (the unified `constraint` rule does: `label[default]`). Buck2 keys a configuration's constraints
+//!    by the setting and its default (`ConstraintKey`, app/buck2_core/src/configuration/constraints.rs), and a value is a
+//!    `ProvidersLabel` (`ConstraintValue`), whose name (`ProvidersName`) is `Default`, or `NonDefault` of `Named` names;
 //! 4. `0x00`: the configuration is not marked as an execution platform's.
 //!
 //! The hash depends on the labels' text only: not on where the repository is checked out. Buck2's own vectors
@@ -24,10 +27,12 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const labels = @import("labels");
 
-/// A constraint: the `constraint_setting` and the `constraint_value` of it a configuration has.
+/// A constraint: the `constraint_setting` and the `constraint_value` of it a configuration has (the value may name a sub-target:
+/// `os[linux]`), and the setting's default value when its `ConstraintSettingInfo` gives one (Buck2's `ConstraintKey.default`).
 pub const Constraint = struct {
     setting: labels.Label,
     value: labels.Label,
+    default: ?labels.Label = null,
 };
 
 /// Buck2's built-in configurations, which have no platform and no hash.
@@ -77,10 +82,11 @@ pub const Configuration = union(enum) {
         return null;
     }
 
-    /// Whether the configuration has each constraint of `want` (the setting with that value).
+    /// Whether the configuration has each constraint of `want` (the setting with that value). A configuration that sets none for a
+    /// setting has its default, when the setting has one (Buck2's `configuration_matches`, app/buck2_configured/src/configuration.rs).
     pub fn has(c: Configuration, want: []const Constraint) bool {
         for (want) |w| {
-            const v = c.get(w.setting) orelse return false;
+            const v = c.get(w.setting) orelse w.default orelse return false;
             if (!v.eql(w.value)) return false;
         }
         return true;
@@ -114,6 +120,7 @@ pub fn normalize(a: Allocator, constraints: []const Constraint) Allocator.Error!
         for (held.items) |*h| {
             if (h.setting.eql(c.setting)) {
                 h.value = c.value;
+                h.default = c.default;
                 break;
             }
         } else try held.append(a, c);
@@ -149,16 +156,11 @@ pub fn hash(label: []const u8, constraints: []const Constraint) [16]u8 {
     count(&h, constraints.len);
     for (constraints) |c| {
         target(&h, c.setting);
-        h.update(&.{0x00});
-        target(&h, c.value);
-        if (c.value.sub.len == 0) {
-            str(&h, "Default");
-        } else {
-            str(&h, "NonDefault");
-            str(&h, "Named");
-            count(&h, c.value.sub.len);
-            for (c.value.sub) |s| str(&h, s);
-        }
+        if (c.default) |d| {
+            h.update(&.{0x01});
+            providersLabel(&h, d);
+        } else h.update(&.{0x00});
+        providersLabel(&h, c.value);
     }
     h.update(&.{0x00});
     var digest: [32]u8 = undefined;
@@ -175,6 +177,19 @@ fn count(h: *std.crypto.hash.Blake3, n: usize) void {
     var b: [8]u8 = undefined;
     std.mem.writeInt(u64, &b, n, .little);
     h.update(&b);
+}
+
+/// A `ProvidersLabel`: its target, then its `ProvidersName`.
+fn providersLabel(h: *std.crypto.hash.Blake3, l: labels.Label) void {
+    target(h, l);
+    if (l.sub.len == 0) {
+        str(h, "Default");
+    } else {
+        str(h, "NonDefault");
+        str(h, "Named");
+        count(h, l.sub.len);
+        for (l.sub) |s| str(h, s);
+    }
 }
 
 fn target(h: *std.crypto.hash.Blake3, l: labels.Label) void {

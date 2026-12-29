@@ -18,13 +18,9 @@ const split_defs = fx.split_defs;
 const moved_defs = fx.moved_defs;
 const moved_build = fx.moved_build;
 const t_build = fx.t_build;
-
-/// Expects `cquery` to refuse with `why` (filled).
-fn expectRefusal(defs: []const u8, build: []const u8, argv: []const []const u8, why: []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    try expectRun(defs, build, argv, try std.mem.concat(arena.allocator(), u8, &.{ "exit 1\nout:\nerr:\n", why, "\n" }));
-}
+const expectRefusal = fx.expectRefusal;
+const bad = fx.bad;
+const bad_header = fx.bad_header;
 
 /// The refusal `cquery` gives (its error stream, its last newline left out), for one that holds the interpreter's rendering.
 fn refusal(a: Allocator, defs: []const u8, build: []const u8, argv: []const []const u8) ![]const u8 {
@@ -36,15 +32,6 @@ test "transition: a dependency that reaches its target again through a transitio
     const build = "load(\":defs.bzl\", \"at\")\nat(name = \"a\", deps = [\":a\"])\n";
     try expectRefusal(atRule(matrix_impl ++ "TR = transition(impl = _impl, refs = {\"value\": \"//cfg:macos\"})\n"), build, &.{ "//pkg:a", on_linux }, "Configured target cycle detected (`->` means \"depends on\"):\n  root//pkg:a ({LM}) ->\n  root//pkg:a ({LM})");
 }
-
-/// A rule `t` whose incoming transition `BAD` returns `body` (with `K` the label of `//cfg:os`), split or not.
-fn bad(comptime body: []const u8, comptime split: []const u8) []const u8 {
-    return rule_impl ++ "def _bad(platform, refs):\n    K = refs.s[ConstraintSettingInfo].label\n    return " ++ body ++ "\n" ++
-        "BAD = transition(impl = _bad, refs = {\"s\": \"//cfg:os\", \"v\": \"//cfg:linux\", \"cpu\": \"//cfg:cpu\"}, split = " ++ split ++ ")\n" ++
-        "t = rule(impl = _r, attrs = {}, cfg = BAD)\n";
-}
-
-const bad_header = "Error computing transition `root//pkg/defs.bzl:BAD ({L})`\n";
 
 test "transition: a transition output of the wrong type is refused with Buck2's words" {
     try expectRefusal(bad("\"x\"", "False"), t_build, &.{ "//pkg:t", on_linux }, bad_header ++ "transition function not marked as `split` must return a `PlatformInfo`");
@@ -69,6 +56,7 @@ test "transition: a PlatformInfo that makes no configuration is refused, naming 
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = refs.s[ConstraintSettingInfo], label = \"v\")}, values = {}))", "the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not \"v\"" },
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = refs.s[ConstraintSettingInfo], label = refs.s[ConstraintSettingInfo])}, values = {}))", "the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not ConstraintSettingInfo(label=root//cfg:os, default=None)" },
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {refs.cpu[ConstraintSettingInfo].label: refs.v[ConstraintValueInfo]}, values = {}))", "key `root//cfg:cpu` in constraints dict does not match constraint value `root//cfg:linux`" },
+        .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = ConstraintSettingInfo(label = K, default = 1), label = refs.v[ConstraintValueInfo].label)}, values = {}))", "the `default` of a `ConstraintSettingInfo` must be a `ProvidersLabel`, not 1" },
         .{ "PlatformInfo(label = \"a b\", configuration = platform.configuration)", "`a b`: configuration label contains a character it may not have" },
     };
     inline for (cases) |c| try expectRefusal(bad(c[0], "False"), t_build, &.{ "//pkg:t", on_linux }, bad_header ++ c[1]);
