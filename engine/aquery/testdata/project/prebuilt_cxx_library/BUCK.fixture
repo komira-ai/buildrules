@@ -1,0 +1,7 @@
+# A library given as a static archive and its exported header.
+prebuilt_cxx_library(
+    name = "p",
+    static_lib = "libp.a",
+    exported_headers = ["p.h"],
+    visibility = ["PUBLIC"],
+)

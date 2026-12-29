@@ -97,6 +97,12 @@ test "rules: constraint settings, values and config settings give Buck2's provid
     try expectInfo("config_setting root//cfg:os=root//cfg:macos", "config_setting(name = \"c\", constraint_values = [\"//cfg:linux\", \"//cfg:macos\"])\n", "//pkg:c");
 }
 
+test "rules: a none_rule target gives a ConfigurationInfo of one constraint, setting and value its own label (defect: the prelude's `config//:none` select key refused)" {
+    const build = "load(\":c.bzl\", \"none_rule\")\nnone_rule(name = \"none\")\n";
+    const files = [_][2][]const u8{ .{ "pkg/RULES", build }, .{ "pkg/c.bzl", kit.constraint_bzl } };
+    try kit.sweep(Case{ .files = &files, .target = "//pkg:none", .want = "config_setting root//pkg:none=root//pkg:none" }, check);
+}
+
 test "rules: a platform's configuration is its deps' then its constraint values, a later one for a setting winning" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

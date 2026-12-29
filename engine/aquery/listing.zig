@@ -24,7 +24,11 @@
 //! docs/output-paths.md); a target analysed for its execution platform too has `-<hash>` after `H`. An output with a content-based path
 //! has no configuration in Buck2's aquery: `buck-out/v2/art/<cell>/<pkg>/__<name>__/output_artifacts/<path>` as an output of an action,
 //! `buck-out/v2/art/<cell>/<pkg>/__<name>__/aquery_placeholder/<path>` as an input (as that listing prints them). `normalize` writes all
-//! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word or follows a `/` in one. A path relative to an output's
+//! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word, follows a `/` in one, or follows the `@` that begins one
+//! (an argument file, `@<path>`). An output of an anon target with a
+//! content-based path (engine/anon's `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
+//! `buck-out/v2/art-anon/anon<output_artifacts or aquery_placeholder>/__<name>__/<path>`, the engine's `out/anon/<name>__<key>/<path>`:
+//! both normalize to `$OUT(anon//:<name>)/<path>`. A path relative to an output's
 //! directory (`relative_to`) climbs a different number of directories in each layout: in a written file's contents, each such path (a
 //! part of a word beginning `../` at the start of the word or after a `/`) is first made a path below the project's root, then
 //! normalized. The directory it is relative to is not always that of the output the file is written to (http_archive's unpack script
@@ -301,8 +305,13 @@ pub fn normalize(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
 }
 
 /// One word, its output path normalized: one that is the word, or follows a `/` in it (a prefix glued to a path, such as command_alias's
-/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`); the first that is one.
+/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`), or follows the `@` of an argument file; the first that is one.
 fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
+    // An argument file, `@<path>` (the prelude's `@<argsfile>`): the path after the `@`.
+    if (word.len > 1 and word[0] == '@') {
+        const n = try normalizeWord(a, word[1..]);
+        return if (n.ptr == word[1..].ptr) word else std.mem.concat(a, u8, &.{ "@", n });
+    }
     var start: usize = 0;
     while (true) {
         const rest = word[start..];
@@ -314,6 +323,24 @@ fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
 
 /// One word: an output path of either layout normalized, or the word as it is.
 fn normalizePath(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
+    const anon = "buck-out/v2/art-anon/";
+    if (std.mem.startsWith(u8, word, anon)) {
+        // An output of an anon target with a content-based path, as Buck2's aquery prints it: the cell and the directory of the
+        // content-based paths are one part, then `__<name>__` (the rule's name) and the path.
+        var parts: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.splitScalar(u8, word[anon.len..], '/');
+        while (it.next()) |p| try parts.append(a, p);
+        if (parts.items.len >= 3) {
+            const first = parts.items[0];
+            const n = parts.items[1];
+            for ([_][]const u8{ "output_artifacts", "aquery_placeholder" }) |dir| {
+                if (first.len > dir.len and std.mem.endsWith(u8, first, dir) and n.len > 4 and std.mem.startsWith(u8, n, "__") and std.mem.endsWith(u8, n, "__")) {
+                    return outPath(a, first[0 .. first.len - dir.len], &.{}, n[2 .. n.len - 2], parts.items[2..]);
+                }
+            }
+        }
+        return word;
+    }
     const buck2 = "buck-out/v2/art/";
     if (std.mem.startsWith(u8, word, buck2)) {
         // <cell>/<hash>/<pkg...>/__<name>__/<path>

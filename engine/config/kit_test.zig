@@ -94,12 +94,13 @@ pub const prelude_bzl =
     \\
 ;
 
-/// The `constraint` rules (prelude/decls/core_rules.bzl), as `pkg/c.bzl`: the tests of their providers load them, so that the prelude every other
-/// test evaluates stays as it was.
+/// The `constraint` rules (prelude/decls/core_rules.bzl) and the prelude's `none_rule` (prelude/none.bzl), as `pkg/c.bzl`: the tests of
+/// their providers load them, so that the prelude every other test evaluates stays as it was.
 pub const constraint_bzl =
     \\def _impl(ctx):
     \\    return [DefaultInfo()]
     \\
+    \\none_rule = rule(impl = _impl, is_configuration_rule = True, attrs = {})
     \\constraint = rule(impl = _impl, is_configuration_rule = True, attrs = {
     \\    "values": attrs.list(attrs.string()),
     \\    "default": attrs.string(),

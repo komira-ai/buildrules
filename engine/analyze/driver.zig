@@ -10,11 +10,13 @@
 //! 2. A forward node (a target its rule's incoming transition moved to another configuration) runs no implementation: its providers
 //!    are those of the target it stands for, as Buck2's forward node has them.
 //! 3. Otherwise the implementation runs in the session that evaluated the target's package (engine/analysis's `run`) with a `ctx.actions`
-//!    that has engine/actions's methods, engine/tset's `tset` and engine/dynamic's `dynamic_output` and `dynamic_output_new`, under the
-//!    limits of `Inputs.limits` (limits.zig), which hold for that run alone: the session's own limits and counters are as they were once
-//!    it returns.
+//!    that has engine/actions's methods, engine/tset's `tset`, engine/dynamic's `dynamic_output` and `dynamic_output_new`, and
+//!    engine/anon's `anon_target` and `anon_targets` (each anon target it asks for, from its implementation or from a dynamic step,
+//!    analysed in the same run, once for each key, its records after the target's own), under the limits of `Inputs.limits`
+//!    (limits.zig), which hold for that run alone: the session's own limits and counters are as they were once it returns.
 //!
-//! The result (`Result`): the providers the implementation returned, frozen; the record of each action it registered, in order; each
+//! The result (`Result`): the providers the implementation returned, frozen; the record of each action it registered, in order, then
+//! those of each anon target it analysed (`Result.anon` says which are whose); each
 //! dynamic step it registered, which the job runs once what the step reads is built (engine/dynamic's `step`); and the validity set
 //! (validity.zig). Its bytes (`Result.bytes`) are the same for every analysis of one target over the same inputs.
 //!
@@ -42,6 +44,7 @@ const analysis = @import("analysis");
 const actions = @import("actions");
 const tset = @import("tset");
 const dynamic = @import("dynamic");
+const anon = @import("anon");
 const limits = @import("limits.zig");
 const validity = @import("validity.zig");
 const Limits = limits.Limits;
@@ -82,6 +85,9 @@ pub const Result = struct {
     providers: *const analysis.Collection,
     actions: []const actions.record.Record,
     pending: []const *dynamic.Pending,
+    /// Each anon target the analysis analysed, in the order its analysis ended: the records of each follow the target's own in
+    /// `actions`, in this order (engine/anon's `Registry.finishHook`).
+    anon: []const *anon.Entry = &.{},
     validity: validity.Validity,
 
     /// The result as bytes, a line for each part: `target`, `execution`, `providers` (their repr), `action` (each record's canonical
@@ -209,7 +215,14 @@ pub fn analyze(a: Allocator, in: Inputs, failure: *Failure) Error!Result {
     const o = try a.create(analysis.Outputs);
     o.* = try analysis.Outputs.init(a, n.label);
     const x = try actions.Actions.make(a, o, in.actions);
-    const r = try dynamic.Registry.make(a, x, .{ .storable_kinds = tset.storable_kinds });
+    const cache = try a.create(anon.Cache);
+    cache.* = .{ .options = in.actions, .storable_kinds = tset.storable_kinds };
+    const exec: labels.Configuration = if (n.execution) |e| e.configuration.name() else .{ .name = "<unspecified>" };
+    const r = try dynamic.Registry.make(a, x, .{
+        .storable_kinds = tset.storable_kinds,
+        .step_actions = try anon.registry.stepActions(a, cache, exec),
+    });
+    const ar = try anon.Registry.make(a, cache, try tset.actions(a, target, x.value()), exec);
     const session = host.session;
     const saved = enter(session, in.limits);
     defer leave(session, saved);
@@ -217,9 +230,10 @@ pub fn analyze(a: Allocator, in: Inputs, failure: *Failure) Error!Result {
     const c = analysis.run(a, .{
         .node = n,
         .deps = read.providers(),
-        .actions = try tset.actions(a, target, x.value()),
+        .actions = ar.value(),
         .outputs = o,
-        .finish = r.finishHook(),
+        .finish = try ar.finishHook(a, r.finishHook(), x),
+        .promises = ar.promisesHook(),
         .context = &r.context,
         .storable_kinds = &storable_kinds,
         .queries = in.queries,
@@ -233,6 +247,7 @@ pub fn analyze(a: Allocator, in: Inputs, failure: *Failure) Error!Result {
         .providers = c,
         .actions = x.records,
         .pending = r.pending,
+        .anon = cache.analysed.items,
         .validity = try validity.of(a, host, from, toolchains.items),
     };
 }

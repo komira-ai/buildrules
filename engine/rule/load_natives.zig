@@ -161,6 +161,14 @@ fn compiledOf(ptr: *const anyopaque) *const Compiled {
     return @ptrCast(@alignCast(ptr));
 }
 
+/// The pattern and the program of `v` when it is a `BuckRegex` (what `regex(...)` gives), or null: for the natives that take one where
+/// they take a pattern string (engine/analysis's `cmd_args(replace_regex = ...)`).
+pub fn regexOf(v: Value) ?struct { pattern: []const u8, re: regex.Regex } {
+    if (!isRegex(0, v)) return null;
+    const c = compiledOf(v.host.ptr);
+    return .{ .pattern = c.pattern, .re = c.re };
+}
+
 fn writeRegex(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     return writePattern(w, compiledOf(ptr).pattern);
 }
