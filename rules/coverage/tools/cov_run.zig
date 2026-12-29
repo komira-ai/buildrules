@@ -252,8 +252,10 @@ pub fn stage(a: std.mem.Allocator, r: Args, share: []const u8, binary: []const u
 /// at 2048 bytes or more, before the test runs. Every directory of cli's sources, each under a hosted runner's checkout, is longer than that.
 /// The files measured are the same: kcov reports only files the binary holds code of, and kcov matches whole path components (src/filter.cc
 /// `includeFile`), so `engine` holds `engine/query/a.zig` but not `engine_x/b.zig`. In the trees kcov runs in, a file the binary holds code of below an
-/// include's top-level directory is one of the includes already: a Mojo test's tree holds only the copies of the test and its library, and the
-/// working directory of a Zig test (zig_cover.zig) names each source the test compiles, its generated files and toolchain being in `buck-out`.
+/// include's top-level directory is below one of the includes already: a Mojo test's tree holds only the copies of the test and its library, and
+/// zig_cover.zig names each Zig source the test compiles below its working directory, the test runner, the generated files and the toolchain being in
+/// `buck-out`. A C source of a module's `c_libs` below the top-level directory of one of the Zig sources would be listed too, as a row the summary does
+/// not count.
 pub fn topDirs(a: std.mem.Allocator, includes: []const []const u8) ![]const []const u8 {
     var out = std.ArrayList([]const u8).empty;
     for (includes) |inc| {
