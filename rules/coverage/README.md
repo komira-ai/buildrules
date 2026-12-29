@@ -75,9 +75,10 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
 
 **Lines** are kcov's. They need `-fllvm`: with zig's own x86_64 backend kcov finds no line of the sources. The executable's debug information names the sources by
-absolute path, so the build and the run are one action. kcov is told the top directories of the included files, not the files: it refuses an option of more than a fixed
-length ("Too long string!"), and a package of thirty files under a hosted runner's long working directory is longer, as are the module directories a test of the
-command line compiles. The report lists the files of those directories that the executable holds code of; the summary counts only `expect`.
+absolute path, so the build and the run are one action. kcov is told the top-level directory of each included file, once each (`engine`, not every `engine/*`;
+`cov_run.zig` `topDirs`): it reads every argument before the test binary into a 2048-byte buffer and ends with "Too long string!" at 2048 bytes or more, and the
+directories of cli's sources under a hosted runner's long working directory are longer. The report lists the files below those directories that the executable holds
+code of; the summary counts only `expect`.
 
 **Branches.** kcov records none for a Zig executable: its report has no `branch` attribute (a farm run of `cov_summary_test.zig` gave `grep -c 'branch="true"'`
 = 0), the line table has no branch information. The figure comes from the compiler instead: `-ffuzz` has LLVM insert a counter in every basic block (sanitizer
