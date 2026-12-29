@@ -523,10 +523,10 @@ fn writeLocked(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {
     try ro.chmod(0o500);
     var shut = try out.openDir("shut", .{ .iterate = true });
     defer shut.close();
-    // Read but no write or search: nothing below it can be removed or reached. It stays readable: a directory with no read permission in
-    // the checkout, where a local test's temporary directories are, fails the next command of the buck2 daemon watching it.
-    try shut.chmod(0o400);
-    try std.posix.faccessat(out.fd, "shut", std.posix.R_OK, 0);
+    // Read and search but no write: nothing in it can be removed. It stays readable and searchable: in a local run it is in the checkout,
+    // which the buck2 daemon watches, and a directory the watcher cannot list, or whose entries it cannot stat, fails its next command.
+    try shut.chmod(0o500);
+    try std.posix.faccessat(out.fd, "shut", std.posix.R_OK | std.posix.X_OK, 0);
 }
 
 test "sandbox bridge: a run directory is removed although the command left directories it cannot be removed from (defect: a read-only tree copied by a command left in the scratch directory for good)" {
