@@ -50,7 +50,7 @@ test "parse: refusals name the option" {
     try t.expect(std.mem.indexOf(u8, d, "at least one --include") != null);
 }
 
-test "kcov's command line measures exactly the included paths under the tree, with full paths in the report" {
+test "kcov's command line measures the included paths' top-level directories under the tree, with full paths in the report" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -60,7 +60,7 @@ test "kcov's command line measures exactly the included paths under the tree, wi
     try t.expectEqualStrings("/k/bin/kcov", k[0]);
     try t.expectEqualStrings("--cobertura-only", k[1]);
     try t.expectEqualStrings("--configure=cobertura-full-paths=1", k[3]);
-    try t.expectEqualStrings("--include-path=/real/share/base,/real/share/tests/test_x.mojo", k[4]);
+    try t.expectEqualStrings("--include-path=/real/share/base,/real/share/tests", k[4]);
     try t.expectEqualStrings("/work", k[5]);
     try t.expectEqualStrings("/b/t", k[6]);
 }
