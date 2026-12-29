@@ -1,0 +1,69 @@
+//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...` (the
+//! engine's `check_corpus` module, engine/check_corpus/command.zig): this file opens the directories and reads the files the arguments
+//! name (a relative path is under the context's directory) and hands them to the command, with the machine this program was built for.
+
+const std = @import("std");
+const check_corpus = @import("check_corpus");
+const tree = check_corpus.tree;
+const command = check_corpus.command;
+const this_machine = @import("check_load_cmd.zig").this_machine;
+const Allocator = std.mem.Allocator;
+
+pub const usage_text = command.usage_text;
+
+pub const Io = struct {
+    gpa: Allocator,
+    /// The working directory: a relative path of the arguments is under it.
+    dir: std.fs.Dir,
+    out: *std.Io.Writer,
+    err: *std.Io.Writer,
+};
+
+/// The largest file the command reads: Buck2's query output for a large checkout is tens of megabytes.
+const max_file_bytes = 1 << 30;
+
+pub fn run(io: Io, argv: []const []const u8) u8 {
+    var arena = std.heap.ArenaAllocator.init(io.gpa);
+    defer arena.deinit();
+    return runIn(arena.allocator(), io, argv) catch {
+        command.say(io.err, &.{"out of memory"});
+        return command.exit_fail;
+    };
+}
+
+fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
+    const args = switch (try command.parse(a, argv)) {
+        .usage => |why| return command.usage(io.err, why),
+        .args => |x| x,
+    };
+    var dirs: std.ArrayList(std.fs.Dir) = .empty;
+    defer for (dirs.items) |*d| d.close();
+    const repo_dir = io.dir.openDir(args.repo, .{ .iterate = true }) catch |e| return command.fail(io.err, &.{ "cannot open the directory ", args.repo, ": ", @errorName(e) });
+    try dirs.append(a, repo_dir);
+    const repo = try a.create(tree.DirTree);
+    repo.* = tree.DirTree.init(repo_dir);
+    const cells = try a.alloc(command.CellTree, args.cell_dirs.len);
+    for (args.cell_dirs, cells) |c, *out| {
+        const d = io.dir.openDir(c.dir, .{ .iterate = true }) catch |e| return command.fail(io.err, &.{ "cannot open the directory ", c.dir, ": ", @errorName(e) });
+        try dirs.append(a, d);
+        const cell = try a.create(tree.DirTree);
+        cell.* = tree.DirTree.init(d);
+        out.* = .{ .cell = c.cell, .tree = cell.tree() };
+    }
+    // A file that cannot be read, for want of memory too, is refused with the reason.
+    const against = io.dir.readFileAlloc(a, args.against, max_file_bytes) catch |e| return command.fail(io.err, &.{ "cannot read ", args.against, ": ", @errorName(e) });
+    var page: ?[]const u8 = null;
+    if (args.listed) |path| page = io.dir.readFileAlloc(a, path, max_file_bytes) catch |e| return command.fail(io.err, &.{ "cannot read ", path, ": ", @errorName(e) });
+    return command.run(.{
+        .gpa = io.gpa,
+        .out = io.out,
+        .err = io.err,
+        .repo = repo.tree(),
+        .against = against,
+        .listed = page,
+        .listed_name = args.listed orelse "",
+        .cells = cells,
+        .config = args.config,
+        .machine = this_machine,
+    });
+}

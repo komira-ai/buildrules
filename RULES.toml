@@ -1,9 +1,34 @@
-# The cells of this repository, as the build engine reads them (engine/, docs/rules-toml.md). It holds what the engine reads today: the root
-# cell, Buck2's prelude as an external cell, carried unchanged, pinned by commit and tree digest (docs/prelude-pin.md), and the configuration
-# key that chooses the form of cargo_package (rules/rust/derived.bzl). buck2 reads .buckconfig.
+# The cells of this repository, as the build engine reads them (engine/, docs/rules-toml.md): the cells, aliases and ignored directories of
+# .buckconfig, which buck2 reads, so that `buildrules check-corpus` evaluates each BUCK file as `buck2 uquery //...` does
+# (docs/corpus-differences.md); Buck2's prelude as an external cell, carried unchanged, pinned by commit and tree digest (docs/prelude-pin.md),
+# whose prelude.bzl every build file gets, as buck2 gives it; and the configuration key that chooses the form of cargo_package
+# (rules/rust/derived.bzl).
+
+globals = "prelude//prelude.bzl"
+ignore = [
+    ".git",
+    ".zig-cache",
+    "buck-out",
+    "tests/external_cell/.zig-cache",
+    "tests/external_cell/buck-out",
+]
 
 [cells]
 buildrules = "."
+crates = "examples/crates"
+docs_consumer = "tests/docs_consumer"
+gitcrates = "examples/gitcrates"
+none = "none"
+rootcell = "ci/rootcell"
+toolchains = "toolchains"
+
+[cell_aliases]
+buck = "none"
+config = "prelude"
+fbcode = "none"
+fbcode_macros = "none"
+fbsource = "none"
+ovr_config = "prelude"
 
 # Buck2's own prelude: the directory `prelude/` of facebook/buck2 at the commit of the buck2 release tools/buck2 pins (`buck2 --version`
 # prints it). `sha256` is the digest of that directory's tree (docs/rules-toml.md, "The digest of an external cell's tree").

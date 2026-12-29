@@ -123,6 +123,14 @@ const side_by_side = [_]Step{
     .{ .job = "cli_checks", .cmd = "./ci-query-checks side-by-side --exclusions tools/query_checks/exclusions.txt blackbox_candidate_absent \"$RUNNER_TEMP/blackbox_candidate_absent.old\" \"$RUNNER_TEMP/blackbox_candidate_absent.new\" blackbox_candidate_given \"$RUNNER_TEMP/blackbox_candidate_given.old\" \"$RUNNER_TEMP/blackbox_candidate_given.new\" mojo_versions \"$RUNNER_TEMP/mojo_versions.old\" \"$RUNNER_TEMP/mojo_versions.new\"" },
 };
 
+/// The engine-corpus check (docs/corpus-differences.md): the tree of the prelude, Buck2's targets of this checkout and the engine's compared
+/// with them, in `cli_checks`, the job that builds the command line the last step runs; the steps pass files to each other under $RUNNER_TEMP.
+const corpus = [_][]const u8{
+    "./buck2 build --console simple -c buildrules_re.mode=local --out \"$RUNNER_TEMP/buck2-source\" //engine/rules_toml:buck2",
+    "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > \"$RUNNER_TEMP/corpus_buildrules.json\"",
+    "./ci-buildrules check-corpus --repo . --against \"$RUNNER_TEMP/corpus_buildrules.json\" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-6507dd157a6f81a810c48583edf1758dd0c337c5/prelude\"",
+};
+
 /// A command of the workflow and the job it runs in.
 const Step = struct { job: []const u8, cmd: []const u8 };
 
@@ -745,6 +753,7 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
     // workflow does not run at all is `check`'s finding.
     for (side_by_side) |step| try inJob(a, f, workflow, all, step, "the side-by-side check");
     for (blackbox_candidate) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the check of which package a black-box test runs");
+    for (corpus) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the engine-corpus check");
 
     const needed = [_][]const u8{ "completeness", "cli_checks", "shard" };
     if (jobBlock(workflow, "build", &buf)) |job| {
@@ -845,12 +854,16 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     if (builds == 0) try add(a, &f, "no `./buck2 build` command found (the build does not pass `-c buildrules_re.mode=local`; or this parser is blind)", .{});
     var ran_completeness = [_]bool{false} ** completeness_jobs.len;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
+    var ran_corpus = [_]bool{false} ** corpus.len;
     var ran_selection = [_]?usize{null} ** selection.len;
     var ran_selection_run = [_]bool{false} ** selection_runs.len;
     var ran_side_by_side = [_]bool{false} ** side_by_side.len;
     for (try commands(a, workflow), 0..) |cmd, at| {
         for (blackbox_candidate, 0..) |want, k| {
             if (std.mem.endsWith(u8, cmd, want)) ran_candidate[k] = true;
+        }
+        for (corpus, 0..) |want, k| {
+            if (runs(cmd, want)) ran_corpus[k] = true;
         }
         for (selection, 0..) |part, k| {
             if (ran_selection[k] == null and runs(cmd, part.cmd)) ran_selection[k] = at;
@@ -880,6 +893,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     }
     for (blackbox_candidate, ran_candidate) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not check which package a black-box test runs, `{s}`", .{want});
+    }
+    for (corpus, ran_corpus) |want, ran| {
+        if (!ran) try add(a, &f, "the workflow does not run the engine-corpus check of this checkout, `{s}`", .{want});
     }
     for (side_by_side, ran_side_by_side) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not run the side-by-side check of a BXL script and the program that replaces it, `{s}`", .{want.cmd});
@@ -1007,6 +1023,12 @@ const fixture_wf =
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part cli
     \\      - name: Side by side, the command line
     \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
+    \\      - name: Corpus, step 1
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out "$RUNNER_TEMP/buck2-source" //engine/rules_toml:buck2
+    \\      - name: Corpus, step 2
+    \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
+    \\      - name: Corpus, step 3
+    \\        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-6507dd157a6f81a810c48583edf1758dd0c337c5/prelude"
     \\      - name: Side by side, step 3
     \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4
@@ -1586,6 +1608,26 @@ test "the side-by-side check of each BXL script and its query program must run, 
     try expectFinding(a, r, try mutate(a, r.wf, " mojo_versions \"$RUNNER_TEMP/mojo_versions.old\" \"$RUNNER_TEMP/mojo_versions.new\"", ""), missing);
     // a program run on the other state's query
     try expectFinding(a, r, try mutate(a, r.wf, "--state given \"$RUNNER_TEMP/blackbox_candidate_given.json\"", "--state given \"$RUNNER_TEMP/blackbox_candidate_absent.json\""), missing);
+}
+
+test "the engine-corpus check runs in cli_checks, each step as written: one dropped or moved to another job is found" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    for (corpus, 0..) |want, k| {
+        const line = try std.mem.concat(a, u8, &.{ "        run: ", want, "\n" });
+        const dropped = try check(a, try mutate(a, r.wf, line, "        run: true\n"), r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), dropped.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "the workflow does not run the engine-corpus check of this checkout, `{s}`", .{want}), dropped.items[0]);
+        const whole = try std.fmt.allocPrint(a, "      - name: Corpus, step {d}\n{s}", .{ k + 1, line });
+        const moved = try mutateLast(a, try mutate(a, r.wf, whole, ""), "      - name: Stop buck2\n", try std.mem.concat(a, u8, &.{ whole, "      - name: Stop buck2\n" }));
+        const f = try check(a, moved, r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), f.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "a step of the engine-corpus check runs outside the `cli_checks` job, whose other steps write the files it reads or read the files it writes: `{s}`", .{want}), f.items[0]);
+    }
+    // the comparison with no page of listed differences: every difference fails, and the page's rows are never held to the code
+    try expectFinding(a, r, try mutate(a, r.wf, " --listed docs/corpus-differences.md", ""), "the engine-corpus check");
 }
 
 test "each step of a side-by-side check runs in the job whose steps write the files it reads" {

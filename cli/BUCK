@@ -41,6 +41,7 @@ zig_module(
 _DEPS = [
     ":buildrules_version",
     "//cli/build:build_cmd",
+    "//engine/check_corpus:check_corpus",
     "//engine/check_load:check_load",
     "//engine/client:client",
     "//engine/events:events",
@@ -107,6 +108,7 @@ _TESTS = [
     "cargo_walk",
     "buckgen",
     "build_cmd",
+    "check_corpus_cmd",
     "check_load_cmd",
     "contract",
     "ctx",

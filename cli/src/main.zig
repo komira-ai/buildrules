@@ -8,6 +8,7 @@ const autopin = @import("autopin.zig");
 const build_cmd = @import("build_cmd");
 const cargo_cmd = @import("cargo_cmd.zig");
 const check = @import("check.zig");
+const check_corpus_cmd = @import("check_corpus_cmd.zig");
 const check_load_cmd = @import("check_load_cmd.zig");
 const graph_cmd = @import("buck2_graph").cmd;
 const query_command = @import("query").command;
@@ -45,6 +46,8 @@ pub const usage_text =
     \\  test    build and run the tests the targets select, a line for each test
     \\  run     build one target and run its RunInfo with the arguments after --
     \\  check   offline: exit 1 unless the generated files still match cargo's files (and, for Mojo packages, mopm's files)
+    \\  check-corpus  every BUCK file of a checkout evaluated through the build engine, its targets compared with
+    \\          `buck2 uquery //... --output-all-attributes --json` for the same checkout: one line per difference, the counts
     \\  check-load  every .bzl file of a cell (Buck2's prelude, say) loaded through the build engine: one line per file,
     \\          the count loaded, the natives not implemented yet and the rules the files define
     \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (attrs, targets, edges, edges_rev, files)
@@ -92,7 +95,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
-        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "check-load")) check_load_cmd.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (std.mem.eql(u8, cmd, "log")) log_cmd.usage_text else if (isQuery(cmd)) query_command.usage_text else if (build_cmd.verbOf(cmd)) |v| build_cmd.usageText(v) else null;
+        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "check-corpus")) check_corpus_cmd.usage_text else if (std.mem.eql(u8, cmd, "check-load")) check_load_cmd.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (std.mem.eql(u8, cmd, "log")) log_cmd.usage_text else if (isQuery(cmd)) query_command.usage_text else if (build_cmd.verbOf(cmd)) |v| build_cmd.usageText(v) else null;
         if (text) |t| {
             ctx.say("{s}", .{t});
             return ctxm.exit_ok;
@@ -102,6 +105,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "cargo")) return cargo_cmd.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "sync")) return sync.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "check")) return check.run(ctx, rest);
+    if (std.mem.eql(u8, cmd, "check-corpus")) return check_corpus_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "check-load")) return check_load_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "graph")) return graph_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (isQuery(cmd)) return query_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, cmd, rest);

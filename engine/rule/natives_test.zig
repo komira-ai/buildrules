@@ -155,6 +155,31 @@ test "natives: read_config keeps each key it read, in order, the package's reads
     try t.expectEqual(@as(usize, 3), h.package_config_reads);
 }
 
+test "natives: with Buck2's configuration given, read_config and read_root_config answer its value for the section and key, else the default, and keep no read" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `x.mode` is set (RULES.toml's `opt` is not read), `y.mode` is not (its default), `x.jobs` is not and has no default (None), `x.late`
+    // is set twice (the last wins); `x.nope` is no key of RULES.toml, and is not refused.
+    const out = "\" \".join([read_config(\"x\", \"mode\"), read_root_config(\"y\", \"mode\", \"dflt\"), str(read_config(\"x\", \"jobs\")), native.read_config(\"x\", \"late\"), read_config(\"x\", \"nope\", \"n\")])";
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"x\", out = " ++ out ++ ")\n" },
+    };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    const settings = [_]rule.buck2_config.Setting{
+        .{ .section = "x", .key = "mode", .value = "local" },
+        .{ .section = "x", .key = "late", .value = "first" },
+        .{ .section = "x", .key = "late", .value = "second" },
+    };
+    var failure: rule.package.Failure = .{};
+    var p = try rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = repo.mem.tree(), .package = .{ .cell = "root", .path = "pkg" }, .buck2_config = &settings }, &failure);
+    defer p.deinit();
+    const json = try kit.targetsJson(a, &p);
+    try t.expect(std.mem.indexOf(u8, json, "\"out\":\"local dflt None second n\"") != null);
+    try t.expectEqual(@as(usize, 0), p.nodes[0].rule.host.config_reads.items.len);
+}
+
 test "natives: read_config of an undeclared key is refused with the file and line of the read" {
     try refused("x = 1\ny = read_config(\"build\", \"missing\", \"fallback\")\n", &.{}, "root//pkg/RULES:2: missing: the key is read, but RULES.toml does not declare it in [config]");
     try inBzl("x = 1\n\nread_config(\"build\", \"nope\")", "root//rules/b.bzl:3: nope: the key is read, but RULES.toml does not declare it in [config]");

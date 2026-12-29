@@ -30,6 +30,7 @@ ENGINE_MODULES = [
     "test",
     "query",
     "cquery",
+    "check_corpus",
     "graph_use",
     "runner",
     "client",

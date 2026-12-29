@@ -46,6 +46,12 @@ pages = ["docs/cxx_defects.md"]
 name = "Prelude stubs"
 pages = ["docs/prelude-stubs.md"]
 
+# The differences between Buck2's targets and the build engine's for the same checkout that are listed with a question for a ruling;
+# `buildrules check-corpus --listed` reads the table, and engine/check_corpus's tests check its rows.
+[[section]]
+name = "Corpus differences"
+pages = ["docs/corpus-differences.md"]
+
 # What the rules cost on a farm, measured: each page names its runs, its commands and what the numbers do not show.
 [[section]]
 name = "Measurements"

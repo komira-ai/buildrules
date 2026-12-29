@@ -215,7 +215,15 @@ fn setFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const inner = try attrOf(ev, "value_type", out[0].?);
     _ = try boolOf(ev, "sorted", out[1]);
     const doc = try docOf(ev, out[3]);
-    return make(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[2], doc);
+    return asSet(ev, try build(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[2], doc));
+}
+
+/// `attr`, a copy marked as made by `attrs.set` or `attrs.named_set` (`Attr.set`), as a value.
+fn asSet(ev: *Eval, attr: *const Attr) Error!Value {
+    const marked = try ev.arena.create(Attr);
+    marked.* = attr.*;
+    marked.set = true;
+    return marked.toValue();
 }
 
 fn namedSetFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -228,7 +236,7 @@ fn namedSetFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const alternatives = try ev.arena.alloc(*const AttrType, 2);
     alternatives[0] = try new(ev, .{ .dict = .{ .key = try new(ev, .string), .value = inner, .sorted = sorted } });
     alternatives[1] = try new(ev, .{ .list = inner });
-    return make(ev, envOf(self), .{ .one_of = alternatives }, out[2], doc);
+    return asSet(ev, try build(ev, envOf(self), .{ .one_of = alternatives }, out[2], doc));
 }
 
 fn optionFn(ev: *Eval, self: ?Value, args: Args) Error!Value {

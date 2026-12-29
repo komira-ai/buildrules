@@ -38,6 +38,8 @@ pub const Options = struct {
     fail_after: ?usize = null,
     /// engine/rule's `Options.missing_sources`, given to each package's evaluation.
     missing_sources: bool = false,
+    /// engine/rule's `Options.buck2_config`, given to each package's evaluation: `read_config` answers as Buck2 does.
+    buck2_config: ?[]const rule.buck2_config.Setting = null,
 };
 
 pub const Graph = struct {
@@ -100,7 +102,7 @@ pub const Graph = struct {
         for (g.packages.items) |p| if (p.path.eql(cp)) return p;
         var failure: rule.package.Failure = .{};
         const o = g.o;
-        const p = rule.evalPackage(g.a, .{ .gpa = o.gpa, .resolver = o.resolver, .rules = o.rules, .repository = o.repository, .external = o.external, .machine = o.machine, .package = cp, .natives = o.natives, .fail_after = o.fail_after, .missing_sources = o.missing_sources }, &failure) catch |e| switch (e) {
+        const p = rule.evalPackage(g.a, .{ .gpa = o.gpa, .resolver = o.resolver, .rules = o.rules, .repository = o.repository, .external = o.external, .machine = o.machine, .package = cp, .natives = o.natives, .fail_after = o.fail_after, .missing_sources = o.missing_sources, .buck2_config = o.buck2_config }, &failure) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.PackageFailed => return g.refuse("Error evaluating build file: `{s}//{s}`\n{s}", &.{ cp.cell, try buildFile(g, cp), std.mem.trimEnd(u8, failure.rendered, "\n") }),
         };

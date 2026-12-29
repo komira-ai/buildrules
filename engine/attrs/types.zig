@@ -198,6 +198,9 @@ pub const Attr = struct {
     doc: []const u8,
     /// Made by `attrs.default_only`: the target may not set it, and it always has a default.
     default_only: bool = false,
+    /// Made by `attrs.set` or `attrs.named_set`: Buck2 documents the value as a set, so the order of its members means nothing, though
+    /// the value is a list (or, for `named_set`, a dict) in the given order, as Buck2 keeps it.
+    set: bool = false,
 
     /// Buck2's display of the attribute (`Display for Attribute`): its type with its default.
     pub fn format(a: *const Attr, w: *Writer) Writer.Error!void {
