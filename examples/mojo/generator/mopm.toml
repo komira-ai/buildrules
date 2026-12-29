@@ -1,0 +1,16 @@
+[package]
+name = "example/generator"
+version = "0.1.0"
+mojo = ["1.0.0"]
+
+[targets]
+lib = { path = "src/generator" }
+tests = ["tests"]
+
+# The submodule `greeting` of the library is written by a generator that the build runs (`:greeting`, from greeting.txt): it is not committed, the unit graph
+# has a generate unit for it and is format 8, and `mopm unit build` of the library is given the directory with `--generated`. A new generator, or one that
+# writes other bytes from the same input, bumps `generator`.
+[generated.greeting]
+generator = "greeting_gen 1"
+inputs = ["greeting.txt"]
+out = "src/generator/greeting"

@@ -13,7 +13,7 @@ directories as `--lib-dir` (`lib_dir_args`): on Linux they follow the compiler's
 The compile is not given them: a library a unit loads is no input of its compiled bytes.
 
 A graph of format 1 or 2 has neither key and runs as it always did (the library is whatever the worker has; on macOS, the directories of `macos_library_dirs`). A graph
-of a format above 7 is refused: a rules version that did not know a key would run the test without its libraries, which is the defect the key exists to remove.
+of a format above 8 is refused: a rules version that did not know a key would run the test without its libraries, which is the defect the key exists to remove.
 
 Formats 4 and 5 are about linking, not loading, and are read here with the others: 4 adds `provided` on a `native` unit (its archive is a target of the build, not compiled from
 sources: rules/mojo/defs.bzl), 5 adds `link` on the units that link archives (the system libraries their final link adds: rules/native/link.bzl). A graph that has neither keeps the
@@ -24,17 +24,21 @@ The `mopm unit build` of a mopm that prints it reads format 6 and no older one, 
 
 Format 7 (mopm 0.0.159) adds `runs_on` and `host` to the profile of a `bin` or `test` unit whose package says where its programs run (rules/mojo/setting.bzl); a graph without
 them stays format 6. Its `mopm unit build` reads 6 and 7, and a slice of a format 7 graph says 7.
+
+Format 8 adds a library source a generator writes (`[generated.<id>]` of mopm.toml): a unit of kind `generate` (`generate:<package>/<id>`), whose `srcs` are the
+generator's inputs and whose `out` is the directory its output becomes, and `generated` on the library that compiles that output (rules/mojo/defs.bzl,
+`check_generated`); a graph without one keeps its format. Its `mopm unit build` reads 6, 7 and 8, and a slice of a format 8 graph says 8.
 """
 
 load("//rules/core:pinned_file.bzl", "check_pinned")
 
 # The formats of mopm's unit graph these rules read. 2 adds the native unit of a member's own library, 3 the system libraries a test loads, 4 the native unit whose archive a
 # rule of the build supplies (`provided`), 5 the system libraries of a unit's final link (`link`), 6 the full names of packages and the `import` of each unit, 7 the build
-# setting of a program (`runs_on`, `host` in a profile: rules/mojo/setting.bzl).
-GRAPH_FORMATS = [1, 2, 3, 4, 5, 6, 7]
+# setting of a program (`runs_on`, `host` in a profile: rules/mojo/setting.bzl), 8 a library source a generator writes (a `generate` unit, a library's `generated`).
+GRAPH_FORMATS = [1, 2, 3, 4, 5, 6, 7, 8]
 
 # The newest of them.
-NEWEST_FORMAT = 7
+NEWEST_FORMAT = 8
 
 # The first format with `system_libs` and `loads`, and the first with `provided` and with `link`.
 SYSTEM_LIBS_FORMAT = 3
@@ -49,7 +53,8 @@ COMPILE_FORMAT = 2
 PROVIDED_COMPILE_FORMAT = 4
 
 # The first format whose `mopm unit build` reads no older one: a slice of a graph of this format or later says the graph's format (mopm 0.0.113 refuses a slice of 2 to 5
-# with "is unit graph format <n>; this mopm reads 6"), and only a mopm that reads that format prints such a graph. A mopm that prints format 7 reads 6 and 7.
+# with "is unit graph format <n>; this mopm reads 6"), and only a mopm that reads that format prints such a graph. A mopm that prints format 7 reads 6 and 7, one that
+# prints format 8 reads 6, 7 and 8.
 SOLE_FORMAT = 6
 
 _ENTRY_FIELDS = ["name", "version", "build", "url", "sha256", "size"]

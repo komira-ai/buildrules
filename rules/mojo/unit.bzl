@@ -210,6 +210,14 @@ def _unit_impl(ctx):
         cmd.add("--deps", ctx.actions.copied_dir("deps", {name + ".mojoc": art for name, art in closure.items()}))
     if natives:
         cmd.add("--natives", ctx.actions.copied_dir("natives", natives))
+    # The output of each generate unit a library compiles (graph format 8): the directory the target of `generated` writes, an input of the compile, which `mopm unit
+    # build` stages below the library root at the unit's `out` with the other sources. A changed output compiles the library again; the generator's inputs are inputs
+    # of the target that writes it.
+    for gid in sorted(ctx.attrs.generated.keys()):
+        outs = ctx.attrs.generated[gid][DefaultInfo].default_outputs
+        if len(outs) != 1:
+            fail("{}: the target {} gives {} the output of {} as {} files: its default output must be one directory, the one the generator writes".format(ctx.label, ctx.attrs.generated[gid].label, ctx.attrs.unit_id, gid, len(outs)))
+        cmd.add("--generated", cmd_args(gid, "=", outs[0], delimiter = ""))
     cmd.add(setting_args(ctx.attrs.runs_on, ctx.attrs.host))
     ctx.actions.run(
         cmd,
@@ -242,6 +250,8 @@ mojo_unit_rule = rule(
         "check": _CHECK_ATTR,
         # Direct dependencies (MojoLibInfo): the targets of the units this one imports.
         "deps": attrs.list(attrs.dep(providers = [MojoLibInfo]), default = []),
+        # A library's generated sources (graph format 8): generate unit id -> the target whose default output is the directory its generator writes.
+        "generated": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         # The unit and its transitive dependencies, as the JSON graph `mopm unit build --graph` reads.
         "graph": attrs.string(),
         "kind": attrs.string(),
@@ -793,7 +803,11 @@ mojo_cov_branch_annotate_rule = rule(
 
 def _classify_impl(ctx):
     # The library's sources at the names its `.mojoc` gives them (`<import>/<file>`), which the classifier reads for the token at each branch.
-    src = ctx.actions.copied_dir("src", {dest: s for dest, s in ctx.attrs.srcs.items()})
+    # A library's generated sources (graph format 8) at the directory below its root that each generate unit's `out` names: the debug info names them there.
+    staged = {dest: s for dest, s in ctx.attrs.srcs.items()}
+    for dest, d in ctx.attrs.generated.items():
+        staged[dest] = d[DefaultInfo].default_outputs[0]
+    src = ctx.actions.copied_dir("src", staged)
     info = ctx.actions.declare_output(ctx.label.name + ".info")
     cmd = cmd_args(
         ctx.attrs.tool[RunInfo],
@@ -835,6 +849,8 @@ mojo_cov_branch_classify_rule = rule(
         "check": _CHECK_ATTR,
         "exclude_files": attrs.list(attrs.string(), default = []),
         "excludes": attrs.list(attrs.string(), default = []),
+        # The library's generated sources: the directory below its root -> the target whose output the generator wrote (rules/mojo/defs.bzl, generated_cov_dirs).
+        "generated": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "ir": attrs.dep(),
         "map": attrs.string(),
         "srcs": attrs.dict(attrs.string(), attrs.source()),

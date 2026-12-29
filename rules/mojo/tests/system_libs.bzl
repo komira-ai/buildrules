@@ -25,14 +25,14 @@ def graph(fmt = 3, libs = ["libsqlite", "libzlib"], loads = ["libsqlite", "libzl
     return g
 
 def the_formats_of_the_rules_are_accepted(refuse = fail):
-    """Formats 1 to 7 are read: a graph of a format that predates `loads` is as it always was, 3 is the one that has them, 4 adds `provided`, 5 adds `link`, 6 the full
-    names of packages and 7 where a program runs."""
-    for n in [1, 2, 3, 4, 5, 6, 7]:
+    """Formats 1 to 8 are read: a graph of a format that predates `loads` is as it always was, 3 is the one that has them, 4 adds `provided`, 5 adds `link`, 6 the full
+    names of packages, 7 where a program runs and 8 a library source a generator writes."""
+    for n in [1, 2, 3, 4, 5, 6, 7, 8]:
         check_graph_format("g", n, refuse)
 
-def a_format_above_seven_is_refused(refuse = fail):
-    """A rules version that does not know a format must not run its tests: 8 is refused naming the formats read and the fix."""
-    check_graph_format("the committed unit graph", 8, refuse)
+def a_format_above_eight_is_refused(refuse = fail):
+    """A rules version that does not know a format must not run its tests: 9 is refused naming the formats read and the fix."""
+    check_graph_format("the committed unit graph", 9, refuse)
 
 def a_format_that_is_no_number_is_refused(refuse = fail):
     """0, a negative number and text are no format number."""

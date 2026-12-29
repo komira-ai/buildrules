@@ -803,7 +803,7 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
   not named in the BUCK file: it is the sub-target `:prebuilt_<import>[<soname>]` of the package's unpacked `.conda`, chosen from the graph (`kind` static, the package of the unit that ships it). Every other
   native is a target of `natives = {...}`, and one the lock provides may not be named there. mopm lists the libraries of a unit in link order (a library before every library it needs), `native_sonames` keeps
   that order, and mopm links them in it; `--natives` itself is a flat directory. A static library a workspace member builds from its own C (`[native.<id>] kind = "static"` in its `mopm.toml`) is a
-  native unit of the graph (format 2; these rules read formats 1 to 7, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
+  native unit of the graph (format 2; these rules read formats 1 to 8, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
   naming that unit and no `sha256`: it is a product of this build. It is not named in the BUCK file either. `mojo_package` of the member compiles the unit's `srcs` with the pinned zig into `:native_<id>_cxx`
   (a `cxx_library`, at the platform's baseline CPU whatever ISA level the rest of the program is built for, optimised, with `-I` for each of the unit's `includes`, `cflags` and then the
   flags of the OS) and writes `lib<id>.a` as `:native_<id>` (`native_archive`, rules/cxx/native.bzl); a dependent's units take the member's target. These two names are stable: a repository that lists
@@ -1222,6 +1222,33 @@ profile's setting for one build. buildrules (rules/mojo/setting.bzl):
 compiles are given no flag on a platform without the setting (so the profile's `machine` and `owned` are what mopm writes) and the platform's flags on one with it, and that the program built for two places is two outputs; `//ci:build_setting_programs` builds it for
 AWS Lambda and Cloud Run in one build and runs it there and as the default platform builds it, each held to the line it prints (`runs-on aws-lambda`, `runs-on cloud-run`,
 `runs-on machine, host owned`).
+
+### 12.15 Generated sources: unit graph format 8
+
+mopm reads `[generated.<id>]` in a `mopm.toml` (`generator`, the generator's name and version as text; `inputs`, globs of the package's files it reads; `out`, the
+directory its output becomes, the library directory or below it; mopm's `docs/design/generated-sources.md`): a library source that a generator writes and that is not
+committed. Its `plan --unit-graph` prints a unit of kind `generate` for each table (`generate:<package>/<id>`: `generator`, `out`, and the inputs hashed as `srcs`), names
+it in `generated` on the library that compiles the output, and prints such a graph as format 8; a graph without one keeps its format, byte for byte. mopm runs no
+generator. Its `mopm unit build` reads 6, 7 and 8 and takes `--generated <generate unit id>=<dir>` for each generate unit a library names, refusing a library without one
+before anything is compiled, and stages the `.mojo` files of `<dir>` below the library root at the unit's `out`. buildrules:
+
+- reads format 8 beside formats 1 to 7, in `buildrules mojo sync` and when the table is loaded; `buildrules mojo sync` and `check` refuse a `generated` that names a
+  unit in a graph older than 8 or on a unit that is not a library, one that is not a list of unit ids, and one naming a unit the graph does not have or one that is
+  not a generate unit (a table edited by hand after that is held by `:table`). An empty `generated` is what a graph without the key says, in any format and on any
+  unit. The slice of a library says 8 and holds the generate units it names, whole
+  but for their `key`; the slice of a test or a program holds none (it imports the library's `.mojoc`).
+- builds the library from the output: `mojo_package(generated = {"<generate unit id>": "<target>"})` names the target whose default output is the directory the
+  generator writes, and `:lib_ungated` is given each as `--generated <id>=<dir>`, an input of its compile. A generate unit the library compiles without an entry, and
+  an entry for a unit it does not compile, fail `:check` with the entry to add or remove, so a package whose table is behind its `generated` still loads to be
+  synced. A path dependency's generate unit needs no entry: its library is built by its own package. The compile is given the output, and so is the branch classifier
+  of `:coverage`, at the generate unit's `out` below the library's root (the path the library's debug info names a generated file by; an `out` elsewhere fails
+  `:check`); a generated file is listed in the summary as not counted, which counts the library's hand-written sources. The installed test tree holds those alone.
+- runs nothing new in a sync: mopm hashes the inputs, so `buildrules mojo check` and `//ci:lock_hashes` read them as sources of the generate unit, files of the tree with
+  a path and a sha256 like any other, and an input edited without a sync is stale. The output is in no table and on no disk but the build's: nothing checks it.
+
+The generator is the package's own target. `examples/mojo/generator` builds `greeting_gen` (Zig) and runs it from `greeting.txt` (`gen.bzl`, on linux x86_64 whatever
+the target platform) into the directory of its `[generated.greeting]`; its test compares the compiled `greeting()` with `greeting.txt` staged as its data, so it is red
+when the library was compiled from output the input of the same build did not make.
 
 ## 13. npm packages: `npm_package(path = ".")` **[chosen]**
 
