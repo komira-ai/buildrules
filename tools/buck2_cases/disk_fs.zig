@@ -40,5 +40,5 @@ fn unlink(_: *anyopaque, path: []const u8) anyerror!void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     // A path that is not a link is refused (`error.NotLink`): the launcher removes only the links it made.
     _ = try std.fs.cwd().readLink(path, &buf);
-    try std.fs.cwd().deleteFile(path);
+    return std.fs.cwd().deleteFile(path);
 }

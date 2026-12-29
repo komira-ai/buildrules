@@ -287,11 +287,12 @@ fn source(name: []const u8, line: usize, s: []const u8, d: *Diag) Error!void {
 
 /// `s` with its escapes read: `\n`, `\t`, `\s` (a space) and `\\`.
 fn unescape(a: Allocator, line: usize, s: []const u8, d: *Diag) Error![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
+    // What is read is never longer than `s`: an escape is two bytes for one.
+    var out: std.ArrayList(u8) = try .initCapacity(a, s.len);
     var i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] != '\\') {
-            try out.append(a, s[i]);
+            out.appendAssumeCapacity(s[i]);
             continue;
         }
         i += 1;
@@ -303,7 +304,7 @@ fn unescape(a: Allocator, line: usize, s: []const u8, d: *Diag) Error![]const u8
             else => 0,
         } else 0;
         if (c == 0) return d.fail("cases.tsv:{d}: `{s}` holds a backslash that is not \\n, \\t, \\s or \\\\", .{ line, s });
-        try out.append(a, c);
+        out.appendAssumeCapacity(c);
     }
     return out.toOwnedSlice(a);
 }

@@ -154,7 +154,7 @@ pub fn targetList(a: Allocator, s: []const u8) error{ OutOfMemory, NotTargets }!
     var objects: std.ArrayList(std.json.Value) = .empty;
     if (std.mem.startsWith(u8, std.mem.trimStart(u8, s, " \t\r\n"), "[")) {
         const whole = parseJson(a, s) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.NotTargets;
-        if (whole != .array) return error.NotTargets;
+        // A JSON text that starts with `[` and parses is an array.
         try objects.appendSlice(a, whole.array.items);
     } else {
         var lines = std.mem.splitScalar(u8, s, '\n');
@@ -184,14 +184,15 @@ fn lessThan(_: void, x: []const u8, y: []const u8) bool {
 /// digit or `_`, or any byte of a character beyond ASCII. One difference: Buck2's `\b` is Unicode's, under which a character beyond
 /// ASCII is a word character only when it is a letter, a mark, a digit or a connector.
 pub fn replaceHash(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
+    // What is written is never longer than `s`: `<HASH>` is six bytes for sixteen.
+    var out: std.ArrayList(u8) = try .initCapacity(a, s.len);
     var i: usize = 0;
     while (i < s.len) {
         if (isHashAt(s, i)) {
-            try out.appendSlice(a, "<HASH>");
+            out.appendSliceAssumeCapacity("<HASH>");
             i += 16;
         } else {
-            try out.append(a, s[i]);
+            out.appendAssumeCapacity(s[i]);
             i += 1;
         }
     }

@@ -368,3 +368,29 @@ test "MemFs: each operation gives the error of the path it was given, a link loo
     try fs.vtable.unlink(fs.ctx, "/p/loop");
     try t.expectEqual(@as(?MemFs.Node, null), try m.get(a, "/p/loop"));
 }
+
+test "MemFs: a directory reached through a relative link, read back with its entries, under each allocation's failure in turn is out of memory, then the directory with each entry by name (defect: a failure taken for an entry or an empty directory)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: MemFs = .{ .a = a };
+    try m.makePath("/p/d/sub/inner");
+    try m.put("/p/d/sub/f", .{ .file = .{ .bytes = "f", .mode = 0o644 } });
+    try m.put("/p/l", .{ .symlink = "d" });
+    var i: usize = 0;
+    while (i < 1000) : (i += 1) {
+        var fa = std.testing.FailingAllocator.init(a, .{ .fail_index = i });
+        const got = m.produced(fa.allocator(), "/p/l/sub") catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expect(i > 0);
+        const entries = got.directory.entries;
+        try t.expectEqual(@as(usize, 2), entries.len);
+        try t.expectEqualStrings("f", entries[0].name);
+        try t.expectEqualStrings("f", entries[0].node.file.bytes);
+        try t.expectEqualStrings("inner", entries[1].name);
+        try t.expectEqual(@as(usize, 0), entries[1].node.directory.entries.len);
+        break;
+    } else return error.TestNeverHadMemoryEnough;
+}

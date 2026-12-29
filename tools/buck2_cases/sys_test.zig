@@ -401,6 +401,70 @@ test "the Linux sandbox: a run the runner cannot make is its error, the run's di
     try t.expectEqual(@as(?std.fs.Dir.Entry, null), try it.next());
 }
 
+test "the Linux sandbox: inputs that cannot all be written below the run's directory (a file where a directory goes, a directory where a file goes, a link there already) are the file system's error, the run's directory removed all the same (defect: an input half written taken for the run's inputs)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const in = try inputs(a);
+    const sb = try fakeSandbox(a, tmp, in.m.store());
+    Faked.fail = false;
+    const Case = struct { want: anyerror, inputs: []const executor.Input };
+    const cases = [_]Case{
+        // The directory of the second is the first, a file.
+        .{ .want = error.NotDir, .inputs = &.{
+            .{ .path = "a", .mode = 0o644, .what = .{ .file = in.file } },
+            .{ .path = "a/b", .mode = 0o644, .what = .{ .file = in.file } },
+        } },
+        // The second is a file where the first made a directory.
+        .{ .want = error.IsDir, .inputs = &.{
+            .{ .path = "a/b", .mode = 0o644, .what = .{ .file = in.file } },
+            .{ .path = "a", .mode = 0o644, .what = .{ .file = in.file } },
+        } },
+        // The second is a directory where the first is a file.
+        .{ .want = error.NotDir, .inputs = &.{
+            .{ .path = "x", .mode = 0o644, .what = .{ .file = in.file } },
+            .{ .path = "x", .mode = 0o755, .what = .{ .directory = in.dir } },
+        } },
+        // The directory's link `l` is there from the first.
+        .{ .want = error.PathAlreadyExists, .inputs = &.{
+            .{ .path = "d", .mode = 0o755, .what = .{ .directory = in.dir } },
+            .{ .path = "d", .mode = 0o755, .what = .{ .directory = in.dir } },
+        } },
+    };
+    for (cases) |c| {
+        Faked.last = null;
+        try t.expectError(c.want, sb.run(a, .{ .argv = &.{"true"}, .env = &.{}, .inputs = c.inputs, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null }));
+        // The runner was never asked.
+        try t.expect(Faked.last == null);
+        var scratch = try tmp.dir.openDir("scratch", .{ .iterate = true });
+        defer scratch.close();
+        var it = scratch.iterate();
+        try t.expectEqual(@as(?std.fs.Dir.Entry, null), try it.next());
+    }
+}
+
+test "the Linux sandbox: a scratch directory that is a file is the file system's error before anything runs (defect: a run with nowhere to write its inputs)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const in = try inputs(a);
+    try tmp.dir.writeFile(.{ .sub_path = "scratch", .data = "a file" });
+    const l = try a.create(linux_sandbox.Linux);
+    l.* = .{ .toolbox = "/the/toolbox", .scratch = try pathIn(a, tmp, "scratch"), .runner = &fakeRun };
+    const opener = l.opener();
+    const sb = try opener.open(opener.ctx, a, in.m.store());
+    Faked.last = null;
+    try t.expectError(error.NotDir, sb.run(a, .{ .argv = &.{"true"}, .env = &.{}, .inputs = &.{}, .tools = &.{}, .outputs = &.{}, .timeout_seconds = null }));
+    try t.expect(Faked.last == null);
+    try t.expectEqualStrings("a file", try tmp.dir.readFileAlloc(a, "scratch", 64));
+    // linuxWith cannot make a scratch directory below a file either.
+    try t.expectError(error.NotDir, sys.linuxWith(a, "/the/toolbox", try pathIn(a, tmp, "scratch/below"), yes));
+}
+
 fn yes() bool {
     return true;
 }

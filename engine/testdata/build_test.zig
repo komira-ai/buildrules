@@ -448,6 +448,100 @@ test "build: under each allocation's failure in turn a build is out of memory or
     }
 }
 
+/// The error stream of a build that fails its `k`th write (counted from 0): every write before it is kept in `got`, whole.
+const FailAt = struct {
+    a: Allocator,
+    k: usize,
+    calls: usize = 0,
+    got: std.ArrayList(u8) = .empty,
+    empty: [0]u8 = .{},
+    w: Writer = undefined,
+
+    fn init(f: *FailAt) *Writer {
+        // No buffer: each write of the build reaches `drain`, one call each.
+        f.w = .{ .vtable = &.{ .drain = drain }, .buffer = &f.empty };
+        return &f.w;
+    }
+
+    fn drain(w: *Writer, data: []const []const u8, splat: usize) Writer.Error!usize {
+        const f: *FailAt = @alignCast(@fieldParentPtr("w", w));
+        if (f.calls == f.k) return error.WriteFailed;
+        f.calls += 1;
+        var n: usize = 0;
+        for (data[0 .. data.len - 1]) |d| {
+            f.got.appendSlice(f.a, d) catch return error.WriteFailed;
+            n += d.len;
+        }
+        for (0..splat) |_| {
+            f.got.appendSlice(f.a, data[data.len - 1]) catch return error.WriteFailed;
+            n += data[data.len - 1].len;
+        }
+        return n;
+    }
+};
+
+/// RULES.toml with a platform whose target is no label.
+const bad_platform_rules =
+    \\globals = "prelude/prelude.bzl"
+    \\
+    \\[cells]
+    \\root = "."
+    \\
+    \\[platforms]
+    \\bad = "root//cfg:a:b"
+    \\
+;
+
+test "build: a platform RULES.toml names whose target is no label is refused, naming the platform: exit 1 (defect: the refusal taken for a platform)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try built(a, &.{.{ "RULES.toml", bad_platform_rules }}, &.{ "//ok:w", "--target-platforms", "bad" }, engine.fake_opener);
+    try t.expectEqual(build.exit_fail, r.code);
+    try t.expectStringStartsWith(r.err, "RULES.toml: the platform `bad`: ");
+}
+
+test "build: a write of the error stream that fails, at each write in turn, ends the build with error.WriteFailed after the writes before it, and with no failed write the build answers as it does (defect: a failed write ignored, or the build answered as if it was written)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var boom: Scripted = .{};
+    var killed: Scripted = .{ .finished = .{ .status = .{ .signaled = 9 }, .stdout = "partial", .stderr = "no newline", .outputs = &.{} } };
+    var late: Scripted = .{ .finished = .{ .status = .timed_out, .outputs = &.{} } };
+    const builds = [_]Swept{
+        .{ .argv = &.{"//bad:on_f"} },
+        .{ .argv = &.{"//bad:false"} },
+        .{ .argv = &.{"//bad:false"}, .opener = killed.opener() },
+        .{ .argv = &.{"//bad:false"}, .opener = late.opener() },
+        .{ .argv = &.{"//ok:copy"}, .opener = boom.opener() },
+        .{ .argv = &.{ "//compat:", "--target-platforms", "exec" } },
+        .{ .argv = &.{ "//ok:w", "--target-platforms", "bad" }, .over = &.{.{ "RULES.toml", bad_platform_rules }} },
+    };
+    for (builds) |s| {
+        const m = try treeOf(a, s);
+        const want = try answer(a, m, s);
+        try t.expect(want.err.len != 0);
+        var k: usize = 0;
+        while (k < 10_000) : (k += 1) {
+            var f: FailAt = .{ .a = a, .k = k };
+            var out: Writer.Allocating = .init(a);
+            var b: build.Built = .{ .a = a };
+            const got = build.runIn(a, .{ .gpa = a, .out = &out.writer, .err = f.init(), .tree = m, .sandbox = s.opener, .built = &b }, s.argv);
+            if (got) |code| {
+                try t.expectEqual(want.code, code);
+                try t.expectEqualStrings(want.err, f.got.items);
+                break;
+            } else |e| {
+                try t.expectEqual(error.WriteFailed, e);
+                try t.expectEqual(k, f.calls);
+                try t.expectStringStartsWith(want.err, f.got.items);
+            }
+        } else return error.TestNeverWroteAll;
+        // Every write was failed once before the build wrote all of it.
+        try t.expect(k > 0);
+    }
+}
+
 test "build: a repository whose RULES.toml names no root cell is exit 1, the resolver's refusal written" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

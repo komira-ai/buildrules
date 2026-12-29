@@ -61,3 +61,14 @@ test "disk fs: a read that cannot allocate is out of memory" {
     const fs = disk_fs.fs();
     try t.expectError(error.OutOfMemory, fs.vtable.read(fs.ctx, failing.allocator(), try pathIn(a, tmp, "f")));
 }
+
+test "disk fs: a read through a link that leads to itself is the file system's error, not a missing file (defect: a link loop read as no file)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.symLink("loop", "loop", .{});
+    const fs = disk_fs.fs();
+    try t.expectError(error.SymLinkLoop, fs.vtable.read(fs.ctx, a, try pathIn(a, tmp, "loop")));
+}

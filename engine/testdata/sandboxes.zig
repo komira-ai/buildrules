@@ -76,16 +76,19 @@ fn blob(a: Allocator, s: ObjectStore, b: store.ac_record.Blob) anyerror![]const 
 
 /// The launcher's command line for `req` (the file comment), without the launcher's own name.
 pub fn launcherArgs(a: Allocator, req: executor.Request) Allocator.Error![]const []const u8 {
-    var out: std.ArrayList([]const u8) = .empty;
+    var len: usize = 1 + req.argv.len;
+    for (req.inputs) |in| len += if (in.what == .symlink) 3 else 2;
+    for (req.outputs) |o| len += if (toolbox.dirOf(o.path) != null) 2 else 0;
+    var out: std.ArrayList([]const u8) = try .initCapacity(a, len);
     for (req.inputs) |in| switch (in.what) {
-        .symlink => |text| try out.appendSlice(a, &.{ "--link", in.path, text }),
-        else => try out.appendSlice(a, &.{ "--input", in.path }),
+        .symlink => |text| out.appendSliceAssumeCapacity(&.{ "--link", in.path, text }),
+        else => out.appendSliceAssumeCapacity(&.{ "--input", in.path }),
     };
     for (req.outputs) |o| {
-        if (toolbox.dirOf(o.path)) |d| try out.appendSlice(a, &.{ "--dir", d });
+        if (toolbox.dirOf(o.path)) |d| out.appendSliceAssumeCapacity(&.{ "--dir", d });
     }
-    try out.append(a, "--");
-    try out.appendSlice(a, req.argv);
+    out.appendAssumeCapacity("--");
+    out.appendSliceAssumeCapacity(req.argv);
     return out.items;
 }
 
@@ -179,12 +182,9 @@ pub const MemFs = struct {
     /// Puts `n` at `p`, whose directory must be there; a directory that is there stays. A directory is never put over a file or a link
     /// (`error.NotDir`, as `mkdir -p` through a file), nor a file or a link over a directory (`error.IsDir`).
     pub fn put(m: *MemFs, p: []const u8, n: Node) anyerror!void {
+        // The resolution answers a directory missing on the way (error.NotFound) or a file there (error.NotDir), and follows a link
+        // there: the directory of `at` is a directory.
         const at = try m.resolve(m.a, p, false);
-        const dir = parentOf(at);
-        if (!std.mem.eql(u8, dir, "/")) {
-            const parent = m.nodes.get(dir) orelse return error.NotFound;
-            if (parent != .directory) return error.NotDir;
-        }
         if (m.nodes.get(at)) |old| {
             if (old == .directory and n == .directory) return;
             if (old == .directory) return error.IsDir;
