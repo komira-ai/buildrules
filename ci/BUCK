@@ -1,5 +1,6 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
 load("@buildrules//rules:matrix.bzl", "group", "isa_at", "macos_at", "rust_at")
 load("@buildrules//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
@@ -7,6 +8,7 @@ load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
 load(":build_setting.bzl", "setting_at")
 load(":workflow_lint.bzl", "actionlint_check")
+load(":isa_literal.bzl", "isa_literal")
 load(":no_shell.bzl", "NO_SHELL_EXCLUDED", "no_shell")
 load(":no_ts_site.bzl", "no_ts_site")
 load(":lock_hashes.bzl", "lock_hashes")
@@ -34,6 +36,7 @@ setting_at(
 #   buck2 build //ci:rust_default      one cell: the default Rust (RUST_DEFAULT) and the default zig (0.12.0, the oldest pinned)
 #   buck2 build //ci:rust_oldest       one cell: the oldest supported Rust (RUST_OLDEST)
 #   buck2 build //ci:zig_next          one cell: the other pinned zig (0.15.2)
+#   buck2 build //ci:isa_default       one cell: the ISA example on the platform with no level (DEFAULT_X86_64_LEVEL of rules/isa.bzl)
 #   buck2 build //ci:isa_v3            one cell: the ISA example at x86-64-v3
 #
 # The generated-unit examples (examples/p4ws) name units by content id; the three crates that build are listed. The other three
@@ -51,6 +54,9 @@ _RUST = [
 group(name = "rust_default", deps = _RUST + [
     "//rules/rust:rustc_launch_unit",
     "//rules/rust:crt_static_test",
+    # The test command of cargo_package's derived form, welded to its tests; no target of the table form reads it.
+    "//rules/rust:rust_tests",
+    "//rules/rust:rust_tests_exe_test",
     "//rules/rust:shim_killed_test",
     "//rules/rust/tests:cargo_graphs_platforms",
     "//rules/rust/tests:cargo_graphs_shape",
@@ -70,8 +76,11 @@ group(name = "zig_next", deps = [
     "//examples/zig:hello_unit_next",
 ])
 
-# ISA: the same example under the baseline and under x86-64-v3 (ymm in the machine code, the AVX2 test on a v3 worker).
-group(name = "isa_v1", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
+# ISA: the same example on the platform with no level, which compiles Rust and C at DEFAULT_X86_64_LEVEL of rules/isa.bzl (`expected_vector_width()`
+# follows it: ymm in the machine code at x86-64-v3 and up), under the baseline (no ymm), and under x86-64-v3 (the AVX2 test on a v3 worker).
+group(name = "isa_default", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
+
+isa_at(name = "isa_v1", level_id = "x86_64_v1", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
 
 isa_at(name = "isa_v3", level_id = "x86_64_v3", deps = ["//examples/isa:audit", "//examples/isa:audit_c", "//examples/isa:isa_lib_test"])
 
@@ -320,6 +329,7 @@ group(name = "refusals", deps = [
     "//rules/core/tests:all",
     "//rules/zig/tests:all",
     "//cli:version_stamps",
+    "//engine:refusals",
     "//rules/cxx/tests:all",
     "//rules/docs:action_taking_no_page_is_refused",
     "//rules/docs:action_taking_two_pages_is_refused",
@@ -361,6 +371,7 @@ group(name = "matrix", deps = [
     ":rust_default",
     ":rust_oldest",
     ":zig_next",
+    ":isa_default",
     ":isa_v1",
     ":isa_v3",
 ])
@@ -782,12 +793,16 @@ zig_test(
     },
 )
 
-# The CPU check the public CI runs before it builds (ci/cpu_check.zig): the machine's /proc/cpuinfo names every x86-64-v3 flag the tests of
-# //ci:matrix need, or the run fails naming the missing ones. Its unit tests run as part of the executable's build.
+# The CPU check the public CI runs before it builds (ci/cpu_check.zig): the machine's /proc/cpuinfo names every flag of the level rules/isa.bzl gives a
+# platform with no ISA level (`DEFAULT_X86_64_LEVEL`, read from that file), which every Rust, Zig, C and Mojo compile of the CI targets, or the run fails
+# naming the missing ones. The executable is compiled at the x86-64 baseline and waits for no test, so on a runner below the level it builds and runs
+# (with the pinned zig and busybox alone) and names the flags, instead of stopping at the first tool compiled for the level; its tests run with the rest
+# of //ci (and under kcov, `:coverage`), and one of them reads the real rules/isa.bzl.
 zig_test(
     name = "cpu_check_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "cpu_check.zig",
+    data = {"rules/isa.bzl": "//rules:isa.bzl"},
 )
 
 zig_exe(
@@ -795,7 +810,7 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "cpu_check_main.zig",
     imports = ["cpu_check.zig"],
-    unit_tests = [":cpu_check_unit"],
+    x86_64_cpu = ZIG_X86_64_BASELINE,
     visibility = ["PUBLIC"],
 )
 
@@ -1031,6 +1046,25 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
+# The check that no rule hard-codes an x86-64 level outside rules/isa.bzl (ci/isa_literal_check.zig): a rule that wrote its own `-mcpu=x86_64_v3` or
+# `target_cpu = "x86-64"` would stay behind when DEFAULT_X86_64_LEVEL is raised. Its unit tests hold each spelling red (the lines the rules wrote before the
+# constant among them) and the table, a test and a rule reading the table green; `x86_64_level_only_in_isa_bzl` runs it over every package's files (the
+# same list as the no-shell lint).
+zig_test(
+    name = "isa_literal_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "isa_literal_check.zig",
+)
+
+zig_exe(
+    name = "isa_literal_exe",
+    exec_compatible_with = LINUX_X86_64,
+    src = "isa_literal_main.zig",
+    imports = ["isa_literal_check.zig"],
+    unit_tests = [":isa_literal_unit"],
+    visibility = ["PUBLIC"],
+)
+
 # The check that the TypeScript site is gone (ci/no_ts_site_check.zig): the docs site is //:docs, made from README.md and docs/*.md, and the TypeScript
 # generator of site/ was deleted. `no_typescript_site_files_remain` reads the path of every package's file (the same list as the no-shell lint; a directory
 # with no BUCK file is a part of the package above it, so a file under site/ is one of //:scrub_files) and is red for a TypeScript or npm file under site/,
@@ -1075,10 +1109,12 @@ _PACKAGES = [
     "//ci:scrub_files",
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
+    "//cli/build:scrub_files",
     "//engine:scrub_files",
     "//engine/actions:scrub_files",
     "//engine/analysis:scrub_files",
     "//engine/analyze:scrub_files",
+    "//engine/anon/examples:scrub_files",
     "//engine/anon:scrub_files",
     "//engine/attrs:scrub_files",
     "//engine/check_load:scrub_files",
@@ -1098,6 +1134,7 @@ _PACKAGES = [
     "//engine/regex:scrub_files",
     "//engine/rule:scrub_files",
     "//engine/rules_toml:scrub_files",
+    "//engine/runner:scrub_files",
     "//engine/sandbox:scrub_files",
     "//engine/select:scrub_files",
     "//engine/store:scrub_files",
@@ -1183,6 +1220,7 @@ _PACKAGES = [
     "//examples/unpinned/crates/app:scrub_files",
     "//examples/unpinned:scrub_files",
     "//examples/zig:scrub_files",
+    "//farmrunner:scrub_files",
     "//graphstore:scrub_files",
     "//infra/site:scrub_files",
     "//packaging/deb:scrub_files",
@@ -1214,6 +1252,7 @@ _PACKAGES = [
     "//rules/mopm:scrub_files",
     "//rules/node/tests:scrub_files",
     "//rules/node:scrub_files",
+    "//rules/npm:scrub_files",
     "//rules/pins:scrub_files",
     "//rules/postgres:scrub_files",
     "//rules/probe:scrub_files",
@@ -1226,6 +1265,9 @@ _PACKAGES = [
     "//rules/blackbox/toy:scrub_files",
     "//ci/blackbox_candidate:scrub_files",
     "//rules/zig:scrub_files",
+    "//tests/external_cell/platforms:scrub_files",
+    "//tests/external_cell/toolchains:scrub_files",
+    "//tests/external_cell:scrub_files",
     "//third_party/aws-lc:scrub_files",
     "//third_party/cmark-gfm:scrub_files",
     "//third_party/tree_vectors:scrub_files",
@@ -1288,6 +1330,12 @@ no_shell(
     allow = "no_shell_allow.tsv",
     packages = _PACKAGES,
     require = ["BUCK", "ci/no_shell_check.zig", "ci/no_shell_allow.tsv", "rules/zig/zig.bzl", "tools/install/install.sh", "tools/held/BUCK", "examples/crates/Cargo.toml", ".github/workflows/ci.yml"],
+)
+
+isa_literal(
+    name = "x86_64_level_only_in_isa_bzl",
+    packages = _PACKAGES,
+    require = ["rules/cxx/native.bzl", "rules/cxx/toolchain.bzl", "rules/native/defs.bzl", "rules/rust/cargo_unit.bzl", "rules/zig/zig.bzl", "toolchains/BUCK"],
 )
 
 no_ts_site(
@@ -1369,6 +1417,7 @@ group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", "
 # counters, one action per test.
 group(name = "floors", deps = [
     "//cli:coverage_floor",
+    "//cli/build:coverage_floor",
     "//ci:coverage_floor",
     "//ci:engine_coverage_floor",
     "//engine/actions:coverage_floor",
@@ -1393,6 +1442,7 @@ group(name = "floors", deps = [
     "//engine/regex:coverage_floor",
     "//engine/rule:coverage_floor",
     "//engine/rules_toml:coverage_floor",
+    "//engine/runner:coverage_floor",
     "//engine/sandbox:coverage_floor",
     "//engine/select:coverage_floor",
     "//engine/store:coverage_floor",
@@ -1401,6 +1451,7 @@ group(name = "floors", deps = [
     "//engine/toml:coverage_floor",
     "//engine/tree:coverage_floor",
     "//engine/tset:coverage_floor",
+    "//farmrunner:coverage_floor",
     "//graphstore:coverage_floor",
     "//rules/check:coverage_floor",
     "//rules/check:install_root_coverage_floor",
@@ -1414,10 +1465,12 @@ group(name = "floors", deps = [
     "//rules/mojo:coverage_floor",
     "//rules/mojo:coverage_mojo_sync_floor",
     "//rules/node:coverage_floor",
+    "//rules/npm:coverage_floor",
     "//rules/postgres:coverage_floor",
     "//rules/rust:coverage_floor",
     "//rules/rust:coverage_cargo_shape_floor",
     "//rules/rust:coverage_crate_patch_floor",
+    "//rules/rust:coverage_rust_tests_floor",
     "//rules/rust:coverage_sync_patch_floor",
     "//rules/rust:coverage_units_check_floor",
     "//rules/toolbox:coverage_floor",
@@ -1563,9 +1616,11 @@ group(name = "all", deps = [
     "//examples/mojo/copy_of_cshim:same_bytes",
     ":workflow",
     ":cpu_check",
+    ":cpu_check_unit",
     ":mojo_tables",
     ":lock_hashes",
     ":no_typescript_site_files_remain",
+    ":x86_64_level_only_in_isa_bzl",
     ":floors",
     ":docs_check",
     ":engine_names_check",
@@ -1604,6 +1659,10 @@ group(name = "all", deps = [
     "//cli:macos_arm64_is_aarch64_macos",
     "//cli:header_unit",
     "//cli:release_binaries",
+    "//farmrunner:c_program_builds_and_encodes",
+    "//farmrunner:c_program_plans",
+    "//farmrunner:libfarmrunner",
+    "//farmrunner:symbol_list_matches_exports",
     "//graphstore:c_program_commit_moves_head",
     "//graphstore:c_program_reads_golden_tables",
     "//graphstore:c_program_writes_table_read_back_by_zig_api",
@@ -1753,6 +1812,8 @@ group(name = "all", deps = [
     "//rules/docs/tests:listed_file_passes",
     "//rules/docs:proto_descriptors_run",
     "//rules/docs:rule_e2e",
+    "//rules/npm:node",
+    "//rules/npm:npm_run",
     "//rules/postgres:pg_prefix",
     "//rules/postgres:pg_run",
     "//rules/postgres:pg_exe_test",
@@ -1878,8 +1939,8 @@ export_file(
 # zig 0.12, which has no block counters, so the report is lines only; each file holds its tests, whose lines are counted with the rest.
 zig_coverage(
     blocks = False,
-    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check", ":cpu_check_unit"],
-    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig", "ci/cpu_check.zig"],
+    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":isa_literal_unit", ":no_shell_unit", ":no_ts_site_unit", ":agents_check", ":cpu_check_unit"],
+    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/isa_literal_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig", "ci/cpu_check.zig"],
 )
 
 # AGENTS.md, the rules every change is written and reviewed against: its shared core (between the marker lines) is ci/shared_core.md byte for byte, that copy
@@ -1899,7 +1960,8 @@ zig_test(
 # engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm, and no Zig
 # file of engine/ but its tests and three exact files (engine/tree/dir_tree.zig, engine/sandbox/os.zig, engine/sandbox/fixture/escape.zig)
 # names the parts of the standard library that reach files (engine/README.md):
-# ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. Each rule is
+# ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. It also names each
+# test block in a file whose cases no action runs (engine/defs.bzl): a source, or a kit. Each rule is
 # also tested against an inline text.
 zig_test(
     name = "engine_names_check",

@@ -133,6 +133,11 @@ pub fn mkdirat(os: Os, dir: usize, path: [*:0]const u8, mode: usize) usize {
     return call(os, .mkdirat, .{ dir, ptr(path), mode, 0, 0, 0 });
 }
 
+/// Moves `from` to `to`, both from the working directory.
+pub fn rename(os: Os, from: [*:0]const u8, to: [*:0]const u8) usize {
+    return call(os, .renameat2, .{ AT_FDCWD, ptr(from), AT_FDCWD, ptr(to), 0, 0 });
+}
+
 pub fn mknodat(os: Os, dir: usize, path: [*:0]const u8, mode: usize) usize {
     return call(os, .mknodat, .{ dir, ptr(path), mode, 0, 0, 0 });
 }
@@ -273,6 +278,7 @@ pub const MacFn = enum {
     read,
     write,
     mkdir,
+    rename,
     symlink,
     clonefile,
     realpath,
@@ -427,6 +433,11 @@ pub const mac = struct {
         return c(m, .mkdir, .{ p(path), mode_bits, 0, 0, 0, 0 });
     }
 
+    /// Moves `from` to `to`.
+    pub fn rename(m: Mac, from: [*:0]const u8, to: [*:0]const u8) isize {
+        return c(m, .rename, .{ p(from), p(to), 0, 0, 0, 0 });
+    }
+
     /// Makes the symbolic link `at` with the text `target`.
     pub fn symlink(m: Mac, target: [*:0]const u8, at: [*:0]const u8) isize {
         return c(m, .symlink, .{ p(target), p(at), 0, 0, 0, 0 });
@@ -575,6 +586,7 @@ const libsystem = struct {
     extern "c" fn read(fd: c_int, buf: [*]u8, n: usize) isize;
     extern "c" fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
     extern "c" fn mkdir(path: [*:0]const u8, mode: u16) c_int;
+    extern "c" fn rename(from: [*:0]const u8, to: [*:0]const u8) c_int;
     extern "c" fn symlink(target: [*:0]const u8, at: [*:0]const u8) c_int;
     extern "c" fn clonefile(source: [*:0]const u8, at: [*:0]const u8, flags: u32) c_int;
     extern "c" fn realpath(path: [*:0]const u8, out: [*]u8) ?[*:0]u8;
@@ -629,6 +641,7 @@ fn darwinCall(_: *anyopaque, f: MacFn, a: [6]usize) isize {
         .read => sysRc(s.read(ci(a[0]), @ptrFromInt(a[1]), a[2])),
         .write => sysRc(s.write(ci(a[0]), @ptrFromInt(a[1]), a[2])),
         .mkdir => sysRc(s.mkdir(z(a[0]), @intCast(a[1]))),
+        .rename => sysRc(s.rename(z(a[0]), z(a[1]))),
         .symlink => sysRc(s.symlink(z(a[0]), z(a[1]))),
         // CLONE_NOFOLLOW (1) | CLONE_NOOWNERCOPY (2).
         .clonefile => sysRc(s.clonefile(z(a[0]), z(a[1]), 1 | 2)),

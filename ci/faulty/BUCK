@@ -838,6 +838,70 @@ zig_test(
     }.items()
 ]
 
+# A zig_test with a `split` (rules/zig/zig.bzl) whose failing case is in a split file, which its src does not import: red with that case's own failure, so
+# a split file's cases run though nothing imports it. (Control: `zig_test_split_beside_a_failing_import`, whose split file passes and imports the
+# failing file without splitting it: green, since an action runs the cases of its own file alone.)
+zig_test(
+    name = "zig_test_split_with_a_failing_file",
+    src = "passes_test.zig",
+    imports = ["fails_test.zig"],
+    split = ["fails_test.zig"],
+    exec_compatible_with = LINUX_X86_64,
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+zig_test(
+    name = "zig_test_split_beside_a_failing_import",
+    src = "passes_test.zig",
+    imports = [
+        "fails_test.zig",
+        "imports_fails_test.zig",
+    ],
+    split = ["imports_fails_test.zig"],
+    exec_compatible_with = LINUX_X86_64,
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+# The `shards` of a zig_test's split file (rules/zig/zig.bzl), whose cases are spread over actions: red with the failure of a case that only the second
+# action runs; and red when there are more actions than cases, as one would pass having run nothing. (Control of both: `zig_test_shards_that_pass`, two
+# actions for two passing cases.)
+[
+    zig_test(
+        name = name,
+        src = "passes_test.zig",
+        imports = [file],
+        split = [file],
+        shards = {file: shards},
+        exec_compatible_with = LINUX_X86_64,
+        zig = "buildrules//rules/pins:zig_next",
+    )
+    for name, (file, shards) in {
+        "zig_test_shard_with_a_failing_case": ("second_fails_test.zig", 2),
+        "zig_test_shard_with_no_case": ("two_pass_test.zig", 3),
+        "zig_test_shards_that_pass": ("two_pass_test.zig", 2),
+    }.items()
+]
+
+# A zig_exe behind a test that fails: its own (`unit_tests`), and that of a module it imports. Neither may exist, and the reason is the test's own failure. (Control of
+# each: its `[ungated]`, the file the compile writes before any test, which builds.)
+zig_exe(
+    name = "zig_exe_behind_a_failing_test",
+    src = "exits.zig",
+    unit_tests = [":zig_test_that_fails"],
+)
+
+zig_module(
+    name = "module_with_a_failing_test",
+    src = "graph_module.zig",
+    unit_tests = [":zig_test_that_fails"],
+)
+
+zig_exe(
+    name = "zig_exe_importing_a_module_with_a_failing_test",
+    src = "imports_module.zig",
+    deps = [":module_with_a_failing_test"],
+)
+
 # The black-box test of the toy (rules/blackbox/tests:toy) with a driver that expects another answer: red by design when `buck2 test` runs it on a farm,
 # with what the service, the fake and the driver said. No build action of it fails (a test target has no output), so it is not a FAULTY row; the same
 # failure is held in //ci:all by //rules/blackbox:blackbox_exe_test ("a driver that fails turns the run red"), which runs the runner on the same packages

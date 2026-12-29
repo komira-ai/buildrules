@@ -14,6 +14,7 @@ test {
     _ = @import("download_test.zig");
     _ = @import("dynamic_inputs_test.zig");
     _ = @import("json_test.zig");
+    _ = @import("npm_test.zig");
     _ = @import("record_test.zig");
     _ = @import("run_test.zig");
     _ = @import("write_test.zig");

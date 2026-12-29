@@ -3,11 +3,14 @@
 //! pin and registry path of every package to download, or every refusal of the file, each with its message. It reads no file: the caller
 //! hands it the bytes, and whether an npm-shrinkwrap.json is beside the lockfile. `agree` holds a read lock to package.json and the package.json
 //! of each workspace member (section 7, check 1). `choose` gives the entries of a read lock that one target platform installs (section 4,
-//! Platforms).
+//! Platforms), and `platform_names` the platforms it knows. `script` reads a script of package.json, with its `pre` and `post` scripts, into the commands an action runs without a shell
+//! (section 4, Running a script in the tree), and gives the lifecycle scripts of a package.json (section 5).
 //!
 //! - this file: what a read gives (`Lock`, `Entry`, `Download`) and `read`.
 //! - agree.zig: package.json against the root entry and the members' entries, and `overrides` against the entries.
-//! - platform.zig: `choose`, the platform choice by each entry's `os`, `cpu` and `libc`.
+//! - platform.zig: `choose`, the platform choice by each entry's `os`, `cpu` and `libc`, and `names`, the platforms it knows.
+//! - script.zig: `script.plan`, the commands of `npm run <name>` read without a shell, or the refusal of the script that needs one;
+//!   `script.read`, one script's text read the same way; `script.lifecycle`, the install scripts of a package.json.
 //! - sri.zig: an `integrity` to its pin, the strongest of its SHA-512, SHA-384 and SHA-256 hashes.
 //! - source.zig: the kind of a `resolved`, the registry layout of a tarball URL, and the paths of the file.
 
@@ -17,6 +20,9 @@ pub const sri = @import("sri.zig");
 const source = @import("source.zig");
 const agreement = @import("agree.zig");
 const platform = @import("platform.zig");
+/// A script of package.json to the commands an action runs without a shell, and the lifecycle scripts of a package.json; engine/rule
+/// reads them when a BUCK file loads.
+pub const script = @import("script.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 
@@ -26,6 +32,7 @@ pub const Manifest = agreement.Manifest;
 pub const agree = agreement.agree;
 pub const Choice = platform.Choice;
 pub const choose = platform.choose;
+pub const platform_names = platform.names;
 
 /// What an entry of `packages` is.
 pub const Kind = enum {

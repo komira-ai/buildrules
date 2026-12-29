@@ -4,10 +4,10 @@
 //! The paths (`of`), each once and sorted:
 //!
 //! - `RULES.toml`, which the job reads first;
-//! - each file the evaluation of the target's package read (the validity set's calls of kind `read` that saw a file): its RULES file, its
-//!   package files, and each `.bzl` file it loaded;
-//! - each source and each `.bzl` module the target's key read (the validity set's reads that saw a file or a directory): the files its
-//!   attributes name, a glob's results among them, and the sources its actions read, a directory whole.
+//! - each file the evaluation of a package read (the validity set's calls of kind `read` that saw a file): its RULES file, its package
+//!   files, and each `.bzl` file it loaded. The packages are those of the set: target_job.zig's `Reads` holds every one the job evaluates;
+//! - each source and each `.bzl` module the target's key read (the validity set's reads that saw a file, a directory or a link): the files
+//!   its attributes name, a glob's results among them, and the sources its actions read, a directory whole, a link as the link it is.
 //!
 //! A read that failed (a file that is not there) brings in nothing: the input tree does not have it either, so the job sees the same. A
 //! directory a glob listed is not brought in whole: the files the glob matched are, as sources, so the glob gives the same files in the
@@ -47,8 +47,8 @@ pub fn of(a: Allocator, s: ObjectStore, v: key.Validity, deps: []const []const a
     paths.appendAssumeCapacity("RULES.toml");
     for (v.package) |c| if (c.op == .read and c.seen == .digest) paths.appendAssumeCapacity(c.path);
     for (v.reads) |r| switch (r.seen) {
-        .file, .directory => paths.appendAssumeCapacity(r.path),
-        .other, .failed => {},
+        .file, .directory, .other => paths.appendAssumeCapacity(r.path),
+        .failed => {},
     };
     std.mem.sort([]const u8, paths.items, {}, less);
     var n: usize = 0;

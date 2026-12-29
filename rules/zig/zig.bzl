@@ -6,17 +6,30 @@ and file utilities), the zig distribution (C link driver, and the compiler for
 Actions never search the worker's PATH.
 """
 
-def _on_tool_exec(rule_fn, targeted = False):
+def _on_tool_exec(rule_fn, targeted = False, compiles = False):
     """`rule_fn`, run on the tool execution platform (rules/core/platform.bzl, `TOOL_EXEC`: linux x86_64 on a farm, the Mac itself in local mode on macOS arm64) unless the call
     says otherwise. `targeted`: the rule has a zig `target`, which defaults to the one that platform runs (`TOOL_TARGET`) and is not written when it is the attribute's own
-    default, so a farm's commands are what they always were."""
+    default. `compiles`: the rule compiles for its `target`, at the CPU of `zig_x86_64_cpu()` (rules/isa.bzl) when that is an x86_64 triple, unless the call names
+    `x86_64_cpu` itself."""
     def call(**kwargs):
         if "exec_compatible_with" not in kwargs:
             kwargs["exec_compatible_with"] = TOOL_EXEC
         if targeted and "target" not in kwargs and TOOL_TARGET != _DEFAULT_TARGET:
             kwargs["target"] = TOOL_TARGET
+        if compiles and "x86_64_cpu" not in kwargs:
+            kwargs["x86_64_cpu"] = zig_x86_64_cpu()
         return rule_fn(**kwargs)
     return call
+
+def _cpu_flags(ctx):
+    """zig's `-mcpu` of the compile: `x86_64_cpu` for an x86_64 `target`, nothing for another architecture's (its baseline, as before) or when it is empty."""
+    if ctx.attrs.x86_64_cpu and ctx.attrs.target.split("-")[0] == "x86_64":
+        return [ctx.attrs.x86_64_cpu]
+    return []
+
+# The attribute of every rule that compiles for a zig `target`: the `-mcpu` flag of an x86_64 one (`_cpu_flags`). The macros give it `zig_x86_64_cpu()`,
+# the target platform's x86-64 level or DEFAULT_X86_64_LEVEL's (rules/isa.bzl); a tool that must run on a CPU below that level names a lower level's flag.
+_CPU_ATTR = {"x86_64_cpu": attrs.string(default = "")}
 
 # The `target` attribute's default of every zig rule below.
 _DEFAULT_TARGET = "x86_64-linux-musl"
@@ -28,8 +41,9 @@ ZigExeInfo = provider(fields = {
     "unit_tests": provider_field(list),
 })
 load("@buildrules//rules/core:test_runtime.bzl", "RUNNER_ENV", "data_map")
-load(":checks.bzl", "check_c_lib_target", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
+load(":checks.bzl", "check_c_lib_target", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_shards", "check_split", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "test_filter", "zig_closure")
 load("@buildrules//rules/core:platform.bzl", "TOOL_EXEC", "TOOL_TARGET")
+load("@buildrules//rules:isa.bzl", "zig_x86_64_cpu")
 load("@buildrules//rules/core:unpack.bzl", "UNPACK", "unpack_cmd")
 load("@buildrules//rules/core:rerun.bzl", "RERUN_ATTRS", "rerun_env", "rerun_info")
 load("@buildrules//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
@@ -41,7 +55,12 @@ ZigTestInfo = provider(fields = {
     "env": provider_field(dict),
     # The compile's inputs other than the manifests: what the root names.
     "hidden": provider_field(list),
-    # The root the compile is given: the source file, or the argument file naming the modules.
+    # What the target runs, by file: structs of name (unique among them), src (the root source file's path from the repository root), root (the
+    # root the compile is given), filters (its `--test-filter`s; empty: every test) and passed (the files its actions write when they passed: one,
+    # or one per share of its `shards`). One struct, the whole test, unless the target has a `split`.
+    "parts": provider_field(list),
+    # The root the compile of the whole test is given, the cases of `split` files that `src` imports included: the source file, or the argument
+    # file naming the modules.
     "root": provider_field(typing.Any),
     "busybox": provider_field(typing.Any),
     # The paths, from the repository root, of the test's own source and of every file it is built from (its imports and its modules'), sorted.
@@ -129,6 +148,9 @@ ZigModuleInfo = provider(fields = {
     # module's `unit_tests`, so nothing imports the module unless its tests
     # passed. (The same of its `deps` are in `closure`.)
     "inputs": provider_field(list),
+    # The `.passed` outputs among `inputs`: what the weld of a `zig_exe` waits
+    # for, and its compile does not.
+    "passed": provider_field(list),
     # The modules this one imports by name, as import names.
     "deps": provider_field(list),
     # The target's label, as a string (what two modules of one name are told
@@ -138,8 +160,8 @@ ZigModuleInfo = provider(fields = {
     # linked into every executable and test that imports the module.
     "links": provider_field(list),
     # Every module this one reaches through `deps`, direct ones first, each
-    # once: structs of name, label, root, inputs, deps (import names) and
-    # links.
+    # once: structs of name, label, root, inputs, passed, deps (import names)
+    # and links.
     "closure": provider_field(list),
 })
 
@@ -170,6 +192,7 @@ def _zig_module_impl(ctx):
             name = ctx.label.name,
             root = ctx.attrs.src,
             inputs = ctx.attrs.imports + passed,
+            passed = passed,
             deps = names,
             label = where,
             links = [lib[ZigCLibInfo] for lib in ctx.attrs.c_libs],
@@ -197,6 +220,10 @@ def _package_of(label):
     """The package of a target label string (`cell//a/b:name` -> `a/b`)."""
     return label.split("//", 1)[1].split(":", 1)[0]
 
+def _stem(artifact):
+    """The name of the Zig file `artifact` without its directory and its `.zig`."""
+    return artifact.basename.removesuffix(".zig")
+
 def _repo_path(package, artifact):
     return (package + "/" if package else "") + artifact.short_path
 
@@ -211,8 +238,8 @@ def _zig_sources(ctx):
         paths += [_repo_path(owner, i) for i in e.inputs if i.is_source]
     return sorted({p: True for p in paths if p.endswith(".zig")}.keys())
 
-def _zig_root(ctx):
-    """What the compile is given as its root: `src`; with `deps`, an argument
+def _zig_root(ctx, ungated = False, src = None, name = None):
+    """(root, passed). `root` is what the compile is given as its root: `src` (the target's own unless given); with `deps`, an argument
     file naming `src` as the root module and each module it may import (the
     `deps` and what they import, with the imports of each module declared
     before it, and the C libraries of the modules with libc; `@file` is
@@ -220,14 +247,18 @@ def _zig_root(ctx):
     the command line is the one it always was, so no existing action
     changes its key. Two deps of one import name (the
     same target twice, or two targets of one name) fail analysis rather
-    than zig's compile."""
+    than zig's compile.
+
+    The compile waits for the tests of every module it imports. With `ungated` it does not: `passed` is then the `.passed` output of
+    each, for the action that waits in its place (`_zig_exe_impl`); it is empty otherwise."""
+    src = src or ctx.attrs.src
     if not ctx.attrs.deps:
-        return ctx.attrs.src
+        return src, []
     mods = [d[ZigModuleInfo] for d in ctx.attrs.deps]
     check_unique_dep_names(ctx.label.raw_target(), [(m.name, d.label.raw_target()) for d, m in zip(ctx.attrs.deps, mods)])
     closure = zig_closure(str(ctx.label.raw_target()), mods)
     args = [cmd_args("--dep", m.name) for m in mods]
-    args.append(cmd_args(ctx.attrs.src, format = "-Mroot={}"))
+    args.append(cmd_args(src, format = "-Mroot={}"))
     for e in closure:
         args += [cmd_args("--dep", n) for n in e.deps]
         args.append(cmd_args(e.root, format = "-M" + e.name + "={}"))
@@ -242,8 +273,10 @@ def _zig_root(ctx):
     if archives:
         args.append("-lc")
         args += [archives[k] for k in sorted(archives.keys())]
-    argfile, _ = ctx.actions.write(ctx.label.name + ".zig_modules", cmd_args(args), allow_args = True)
-    return cmd_args(argfile, format = "@{}", hidden = [ctx.attrs.src] + [e.root for e in closure] + [i for e in closure for i in e.inputs] + archives.values())
+    argfile, _ = ctx.actions.write((name or ctx.label.name) + ".zig_modules", cmd_args(args), allow_args = True)
+    passed = [p for e in closure for p in e.passed] if ungated else []
+    inputs = [i for e in closure for i in e.inputs if i not in passed]
+    return cmd_args(argfile, format = "@{}", hidden = [src] + [e.root for e in closure] + inputs + archives.values()), passed
 
 def _zig_optimize(ctx):
     check_optimize(ctx.label.raw_target(), ctx.attrs.optimize)
@@ -252,33 +285,41 @@ def _zig_optimize(ctx):
 def _zig_exe_impl(ctx):
     bb = ctx.attrs.busybox[DefaultInfo].default_outputs[0]
     zig = ctx.attrs.zig[DefaultInfo].default_outputs[0]
+    # The compile waits for no test. Where there are tests (its own `unit_tests`, and those of the modules it imports), what it writes is
+    # `<name>[ungated]`, and the executable is a copy of that file by an action that has each `.passed` as an input: it exists only if they
+    # all passed, and its bytes are those of the one compile. With no test to wait for, the two are the one file the compile writes.
+    root, passed = _zig_root(ctx, ungated = True)
+    passed = passed + [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests]
     out = ctx.actions.declare_output(ctx.label.name)
+    raw = ctx.actions.declare_output(ctx.label.name + "_ungated/" + ctx.label.name) if passed else out
     script = _PRELUDE + """
 ZIG_GLOBAL_CACHE_DIR="$T/zig-global"; ZIG_LOCAL_CACHE_DIR="$T/zig-local"; HOME="$T/home"
 export ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR HOME
 "$1/zig" build-exe -OReleaseSafe -target TARGET -fstrip "$2" "-femit-bin=$3"
 rm -rf "$T"
 """
-    # The target, the optimization mode and the strip flag are written into
-    # the script, so that with the defaults the command (and the action key)
-    # of every zig_exe is what it was before the attributes existed.
+    # The target, its CPU, the optimization mode and the strip flag are written into the script.
     check_target_triple(ctx.label, ctx.attrs.target)
-    script = script.replace("-OReleaseSafe -target TARGET -fstrip ", "-O{} -target {} {} ".format(_zig_optimize(ctx), ctx.attrs.target, "-fstrip" if ctx.attrs.strip else "-fno-strip"))
-    cmd = busybox_sh(bb, script, zig, _zig_root(ctx), out.as_output())
+    script = script.replace("-OReleaseSafe -target TARGET -fstrip ", "-O{} -target {} {} ".format(_zig_optimize(ctx), " ".join([ctx.attrs.target] + _cpu_flags(ctx)), "-fstrip" if ctx.attrs.strip else "-fno-strip"))
+    cmd = busybox_sh(bb, script, zig, root, raw.as_output())
     if ctx.attrs.imports:
         # Files `src` imports by a relative name: inputs at their paths, so
         # beside it, and not on the command line.
         cmd = cmd_args(cmd, hidden = ctx.attrs.imports)
-    if ctx.attrs.unit_tests:
-        # Each `zig_test`'s output is an input: the executable is not built
-        # unless they passed.
-        cmd = cmd_args(cmd, hidden = [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests])
     ctx.actions.run(
         cmd,
         category = "zig_build_exe",
     )
-    return [DefaultInfo(default_output = out), RunInfo(args = cmd_args(out)), ZigExeInfo(target = ctx.attrs.target, unit_tests = sorted([str(t.label.raw_target()) for t in ctx.attrs.unit_tests]))]
+    if passed:
+        ctx.actions.run(
+            cmd_args(bb, "cp", raw, out.as_output(), hidden = passed),
+            category = "zig_weld",
+        )
+    ungated = [DefaultInfo(default_output = raw), RunInfo(args = cmd_args(raw))]
+    return [DefaultInfo(default_output = out, sub_targets = {"ungated": ungated}), RunInfo(args = cmd_args(out)), ZigExeInfo(target = ctx.attrs.target, unit_tests = sorted([str(t.label.raw_target()) for t in ctx.attrs.unit_tests]))]
 
+# An executable. It exists only if its `unit_tests`, and those of every module it imports, passed. `<name>[ungated]` is the same bytes before
+# the tests: the compile alone, for a build of a commit whose tests another job has run (the release's, RELEASING.md).
 zig_exe_rule = rule(
     impl = _zig_exe_impl,
     attrs = {
@@ -297,7 +338,7 @@ zig_exe_rule = rule(
         # `zig_test` targets the executable waits for.
         "unit_tests": attrs.list(attrs.dep(), default = []),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
-    },
+    } | _CPU_ATTR,
 )
 
 # Variables a driver test's action sets itself (tools/mojo/tools/zig_launch.zig).
@@ -312,31 +353,19 @@ def _zig_test_impl(ctx):
     # result is then a validation result; a test without tools writes
     # `passed`, as it always did.
     validation = bool(ctx.attrs.env_tools or ctx.attrs.exec_tools)
-    out = ctx.actions.declare_output(ctx.label.name + (".json" if validation else ".passed"))
     stamp = '{"version": 1, "data": {"status": "success", "message": "zig test passed"}}\n' if validation else "passed\n"
     check_target_triple(ctx.label, ctx.attrs.target)
     # The launcher (tools/zig_launch.zig; no shell) gives the tests the busybox
     # applets as their PATH and a HOME, TMPDIR and caches of their own inside
     # the action's scratch directory, runs `zig test`, and writes the stamp
     # when it passed. `-O<mode>` is left out for `Debug`, zig's own default.
-    cmd = cmd_args(
-        ctx.attrs._launcher[RunInfo],
-        "test",
-        "--busybox",
-        bb,
-        "--zig",
-        zig,
-        "--out",
-        out.as_output(),
-        "--stamp",
-        stamp,
-    )
+    manifests = []
     # The pinned tools a test runs, as environment variables naming their
     # paths.
     env = {name: dep[DefaultInfo].default_outputs[0] for name, dep in ctx.attrs.env_tools.items()}
     env.update(rerun_env(ctx))
     hidden = list(ctx.attrs.imports)
-    root = _zig_root(ctx)
+    root, _ = _zig_root(ctx)
     data_manifest = None
     tools_manifest = None
     driver_hidden = []
@@ -351,26 +380,73 @@ def _zig_test_impl(ctx):
         tools = {name: dep[DefaultInfo].default_outputs[0] for name, dep in ctx.attrs.exec_tools.items()}
         data_manifest, _ = ctx.actions.write(ctx.label.name + ".data", [cmd_args(d, a, delimiter = "\t") for d, a in sorted(srcs.items())], allow_args = True)
         tools_manifest, _ = ctx.actions.write(ctx.label.name + ".tools", [cmd_args(n, t, delimiter = "\t") for n, t in sorted(tools.items())], allow_args = True)
-        cmd.add("--data", data_manifest, "--tools", tools_manifest)
+        manifests = ["--data", data_manifest, "--tools", tools_manifest]
         driver_hidden = srcs.values() + tools.values()
         hidden += driver_hidden
-    cmd.add("--", "test")
-    if _zig_optimize(ctx) != "Debug":
-        cmd.add("-O" + ctx.attrs.optimize)
-    cmd.add("-target", ctx.attrs.target, root)
-    ctx.actions.run(
-        cmd_args(cmd, hidden = hidden),
-        category = "zig_test",
-        env = env,
-    )
+    optimize = [] if _zig_optimize(ctx) == "Debug" else ["-O" + ctx.attrs.optimize]
+
+    def run_part(part, passed, identifier, shard = []):
+        ctx.actions.run(
+            cmd_args(
+                ctx.attrs._launcher[RunInfo],
+                "test",
+                "--busybox",
+                bb,
+                "--zig",
+                zig,
+                "--out",
+                passed.as_output(),
+                "--stamp",
+                stamp,
+                manifests,
+                "--",
+                "test",
+                optimize,
+                "-target",
+                ctx.attrs.target,
+                _cpu_flags(ctx),
+                [["--test-filter", f] for f in part.filters],
+                shard,
+                part.root,
+                hidden = hidden,
+            ),
+            category = "zig_test",
+            identifier = identifier,
+            env = env,
+        )
+
+    src_path = _repo_path(ctx.label.package, ctx.attrs.src)
+    if ctx.attrs.split or ctx.attrs.shards:
+        # One action per file, or per share of its cases, all at once. The target's output is the directory of their stamps, which Buck2 makes itself: it exists only if they
+        # all passed, and no action of its own waits for a worker between this test and what is built behind it.
+        check_split(ctx.label.raw_target(), ctx.attrs.src.short_path, [i.short_path for i in ctx.attrs.imports], [f.short_path for f in ctx.attrs.split], sorted(ctx.attrs.env_tools.keys() + ctx.attrs.exec_tools.keys()))
+        check_shards(ctx.label.raw_target(), ctx.attrs.src.short_path, [f.short_path for f in ctx.attrs.split], ctx.attrs.shards)
+        parts = []
+        for f in [ctx.attrs.src] + ctx.attrs.split:
+            name = "{}.{}".format(ctx.label.name, _stem(f))
+            part_root = root if f == ctx.attrs.src else _zig_root(ctx, src = f, name = name)[0]
+            shards = ctx.attrs.shards.get(f.short_path, 1)
+            names = [name] if shards == 1 else ["{}.{}of{}".format(name, k + 1, shards) for k in range(shards)]
+            stamps = [ctx.actions.declare_output("parts/" + n + ".passed") for n in names]
+            parts.append(struct(name = name, src = _repo_path(ctx.label.package, f), root = part_root, filters = [test_filter(f.short_path)], passed = stamps))
+            for k in range(shards):
+                # zig's own runner takes no share of the cases; the coverage runner does, and zig starts a test program with arguments only so.
+                shard = [] if shards == 1 else ["--test-runner", ctx.attrs._runner, "--test-cmd-bin", "--test-cmd", "--shard={}/{}".format(k + 1, shards)]
+                run_part(parts[-1], stamps[k], names[k], shard)
+        out = ctx.actions.copied_dir(ctx.label.name + ".passed", {s.basename: s for p in parts for s in p.passed})
+    else:
+        out = ctx.actions.declare_output(ctx.label.name + (".json" if validation else ".passed"))
+        parts = [struct(name = ctx.label.name, src = src_path, root = root, filters = [], passed = [out])]
+        run_part(parts[0], out, None)
     info = ZigTestInfo(
         busybox = bb,
         data_manifest = data_manifest,
         env = env,
         hidden = hidden,
+        parts = parts,
         root = root,
         sources = _zig_sources(ctx),
-        src = _repo_path(ctx.label.package, ctx.attrs.src),
+        src = src_path,
         target = ctx.attrs.target,
         tools_manifest = tools_manifest,
         zig = zig,
@@ -385,9 +461,10 @@ def _zig_test_impl(ctx):
     return [DefaultInfo(default_output = out), rerun_info(ctx), info]
 
 # `zig test` of `src` (and the `test` blocks of the files it imports, the
-# `imports`), run as a build action: the target exists only if every test
-# passed. A `zig_exe` names it in `unit_tests` to be built behind it. A test
-# that runs tools names them in `env_tools`; it is then also a validation,
+# `imports`), run as a build action, or one or more per file with a `split`: the
+# target exists only if every test passed. A `zig_exe` names it in
+# `unit_tests` to be built behind it. A test that runs tools
+# names them in `env_tools`; it is then also a validation,
 # which a target that hands a tool out lists (`kcov_tool`'s `cases`), as it
 # cannot be an input of the executable it runs. It can still be in the
 # `unit_tests` of an executable it does not run (cov_zig's unit tests run a
@@ -416,6 +493,15 @@ zig_test_rule = rule(
         # zig's -O: the optimization mode the tests are built with. `Debug`
         # is zig's own default (no flag is passed).
         "optimize": attrs.string(default = "Debug"),
+        # {file: n}, the file `src` or one of `split`: its cases are spread over n actions, the k-th running every n-th case from the k-th on. For a
+        # file whose cases take long one after another. An action with no case (n is more than the file has) fails.
+        "shards": attrs.dict(attrs.string(), attrs.int(), default = {}),
+        # Test files among the `imports`, beside `src`, that are each compiled as a root of their own and run in an action of their own, all at once,
+        # beside the one that runs the cases of `src`: the target's output is the directory of their stamps, and it is there only if every action passed. Each action
+        # runs the named cases of its own file alone, so a case runs once however many files import its own. A case in a file that is neither `src` nor
+        # named here is not run. Not for a test that runs tools. zig 0.15 (its names of the tests).
+        "split": attrs.list(attrs.source(), default = []),
+        "_runner": attrs.source(default = "buildrules//rules/coverage:zig_cov_runner.zig"),
         "src": attrs.source(),
         # zig's -target. The tests run as part of the action, so it must be a
         # target the execution platform runs (the default, or another libc
@@ -425,7 +511,7 @@ zig_test_rule = rule(
         # The runner of the action (tools/zig_launch.zig), built by the
         # pinned zig directly: no test needs a shell to run.
         "_launcher": attrs.exec_dep(default = "buildrules//rules/zig:zig_launch"),
-    } | RERUN_ATTRS,
+    } | RERUN_ATTRS | _CPU_ATTR,
 )
 
 def _zig_bootstrap_exe_impl(ctx):
@@ -444,13 +530,13 @@ def _zig_bootstrap_exe_impl(ctx):
     if ctx.attrs.test_src:
         tested = [ctx.actions.declare_output(ctx.label.name + ".tested")]
         ctx.actions.run(
-            cmd_args(zig_exe, "test", "-target", ctx.attrs.target, ctx.attrs.test_src, cmd_args(tested[0].as_output(), format = "-femit-bin={}"), hidden = inputs),
+            cmd_args(zig_exe, "test", "-target", ctx.attrs.target, _cpu_flags(ctx), ctx.attrs.test_src, cmd_args(tested[0].as_output(), format = "-femit-bin={}"), hidden = inputs),
             env = env,
             category = "zig_bootstrap_test",
         )
     out = ctx.actions.declare_output(ctx.label.name)
     ctx.actions.run(
-        cmd_args(zig_exe, "build-exe", "-OReleaseSafe", "-target", ctx.attrs.target, "-fstrip", ctx.attrs.src, cmd_args(out.as_output(), format = "-femit-bin={}"), hidden = tested + passed + inputs),
+        cmd_args(zig_exe, "build-exe", "-OReleaseSafe", "-target", ctx.attrs.target, _cpu_flags(ctx), "-fstrip", ctx.attrs.src, cmd_args(out.as_output(), format = "-femit-bin={}"), hidden = tested + passed + inputs),
         env = env,
         category = "zig_bootstrap_exe",
     )
@@ -472,7 +558,7 @@ zig_bootstrap_exe_rule = rule(
         "test_src": attrs.option(attrs.source(), default = None),
         "unit_tests": attrs.list(attrs.dep(), default = []),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
-    },
+    } | _CPU_ATTR,
 )
 
 def _zig_c_library_impl(ctx):
@@ -491,6 +577,7 @@ def _zig_c_library_impl(ctx):
         "-O" + _zig_optimize(ctx),
         "-target",
         ctx.attrs.target,
+        _cpu_flags(ctx),
         "-fstrip",
         "-lc",
         "--name",
@@ -528,7 +615,7 @@ zig_c_library_rule = rule(
         "srcs": attrs.list(attrs.source()),
         "target": attrs.string(default = _DEFAULT_TARGET),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
-    },
+    } | _CPU_ATTR,
 )
 
 def _zig_shared_library_impl(ctx):
@@ -540,6 +627,9 @@ def _zig_shared_library_impl(ctx):
     # The name a program records for the library: the ELF soname, or the Mach-O install name (found through the program's rpath).
     name_flag = ["-install_name", "@rpath/" + ctx.attrs.soname] if "-macos" in ctx.attrs.target else ["-fsoname=" + ctx.attrs.soname]
     passed = [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests]
+    # Not ungated: the compile itself waits for the tests of the modules it imports (their `.passed` are hidden inputs of `root`), and for its own
+    # `unit_tests` through `passed`.
+    root, _ = _zig_root(ctx)
     ctx.actions.run(
         cmd_args(
             cmd_args(zig, "/zig", delimiter = ""),
@@ -553,9 +643,10 @@ def _zig_shared_library_impl(ctx):
             "-O" + _zig_optimize(ctx),
             "-target",
             ctx.attrs.target,
+            _cpu_flags(ctx),
             "-fstrip",
             name_flag,
-            ctx.attrs.src,
+            root,
             cmd_args(out.as_output(), format = "-femit-bin={}"),
             hidden = ctx.attrs.imports + passed,
         ),
@@ -565,11 +656,14 @@ def _zig_shared_library_impl(ctx):
 
 # A shared library of a Zig source and the files it imports by a relative name: the functions `src` exports (`export fn`) are its symbols. It
 # links libc (for the allocator and threads of a library loaded into a C program), is stripped, and is named `soname` (the file, and the ELF
-# soname or the Mach-O install name `@rpath/<soname>`). Built behind `unit_tests`, like `zig_exe`. The tests of the library's C interface
-# that load it are not among them (they need it built); they are targets of their own.
+# soname or the Mach-O install name `@rpath/<soname>`). `deps` are the `zig_module` targets it imports by
+# name. Built behind `unit_tests`, like `zig_exe`. The tests of the library's C interface that load it are not among them (they need it
+# built); they are targets of their own.
 zig_shared_library_rule = rule(
     impl = _zig_shared_library_impl,
     attrs = {
+        # `zig_module` targets `src` imports by name.
+        "deps": attrs.list(attrs.dep(providers = [ZigModuleInfo]), default = []),
         "imports": attrs.list(attrs.source(), default = []),
         "optimize": attrs.string(default = "ReleaseSafe"),
         "soname": attrs.string(),
@@ -578,7 +672,7 @@ zig_shared_library_rule = rule(
         "target": attrs.string(default = "x86_64-linux-gnu.2.34"),
         "unit_tests": attrs.list(attrs.dep(), default = []),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig_next"),
-    },
+    } | _CPU_ATTR,
 )
 
 def _conda_libs_impl(ctx):
@@ -611,12 +705,12 @@ conda_libs = _on_tool_exec(conda_libs_rule)
 # The distribution is unpacked on the tool execution platform: the pinned `unpack` of that platform runs it (rules/pins/BUCK, `:unpack`).
 zig_dist = _on_tool_exec(zig_dist_rule)
 
-zig_bootstrap_exe = _on_tool_exec(zig_bootstrap_exe_rule, targeted = True)
-zig_exe = _on_tool_exec(zig_exe_rule, targeted = True)
-zig_test = _on_tool_exec(zig_test_rule, targeted = True)
+zig_bootstrap_exe = _on_tool_exec(zig_bootstrap_exe_rule, targeted = True, compiles = True)
+zig_exe = _on_tool_exec(zig_exe_rule, targeted = True, compiles = True)
+zig_test = _on_tool_exec(zig_test_rule, targeted = True, compiles = True)
 zig_module = zig_module_rule
-zig_c_library = _on_tool_exec(zig_c_library_rule, targeted = True)
-zig_shared_library = _on_tool_exec(zig_shared_library_rule)
+zig_c_library = _on_tool_exec(zig_c_library_rule, targeted = True, compiles = True)
+zig_shared_library = _on_tool_exec(zig_shared_library_rule, compiles = True)
 
 def _zig_exe_target_test_impl(ctx):
     got = ctx.attrs.exe[ZigExeInfo].target

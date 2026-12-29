@@ -49,6 +49,43 @@ def check_exec_tool_name(who, name, taken, refuse = fail):
     elif name in taken:
         refuse("{}: exec_tools name {} is set by the action or by env_tools".format(who, name))
 
+def test_filter(path):
+    """The `--test-filter` that keeps the named tests of the file `path`, the root of its compile: zig names a test `<file stem>.test.<name>`
+    (`<file stem>.<container>.test.<name>` inside a container) and keeps one whose name holds the filter. A test of another file the root reaches is kept
+    too when its name holds the filter (a file whose stem ends in this one): it then runs twice. A test of any other file is not kept."""
+    return path.split("/")[-1].removesuffix(".zig") + "."
+
+def check_split(who, src, imports, split, tools, refuse = fail):
+    """Each file of a `zig_test`'s `split` can be a root of its own: a Zig file beside `src`, one of the `imports`, named once, and not `src`, whose
+    cases always have an action of their own. `src`, `imports` and `split` are paths from the package. `tools`: the names of the
+    tools the test runs (`env_tools`, `exec_tools`), of which a test with a `split` has none: a test that runs tools is a validation, one result."""
+    if split and tools:
+        refuse("{}: split, in a test that runs tools ({}): such a test is a validation, whose result is of one action".format(who, ", ".join(tools)))
+    seen = {}
+    for f in split:
+        if f == src:
+            refuse("{}: split names the test's own src {}, whose cases always run in an action of their own".format(who, f))
+        elif f in seen:
+            refuse("{}: split names {} twice".format(who, f))
+        elif not f.endswith(".zig"):
+            refuse("{}: split names {}, which is not a Zig file".format(who, f))
+        elif f.split("/")[:-1] != src.split("/")[:-1]:
+            refuse("{}: split names {}, which is not beside {}: as a root it could not import the files {} imports".format(who, f, src, src))
+        elif f not in imports:
+            refuse("{}: split names {}, which is not one of the imports".format(who, f))
+        seen[f] = True
+
+def check_shards(who, src, split, shards, refuse = fail):
+    """`shards` ({file: how many actions its cases are spread over}) names files that have an action of their own, `src` or one of a not empty `split`,
+    each with a number of actions that makes sense: 2 or more."""
+    for f, n in shards.items():
+        if not split:
+            refuse("{}: shards names {}, and the test has no split: without one it is one action".format(who, f))
+        elif f != src and f not in split:
+            refuse("{}: shards names {}, which is neither the test's src nor one of its split".format(who, f))
+        elif n < 2:
+            refuse("{}: shards gives {} {} action(s): it is for a file whose cases take 2 or more".format(who, f, n))
+
 def zig_closure(where, deps, refuse = fail):
     """The modules `deps` (ZigModuleInfo of the direct deps, in order) reach,
     each once, direct ones first. Refuses when two different targets of one
@@ -56,7 +93,7 @@ def zig_closure(where, deps, refuse = fail):
     out = []
     labels = {}
     for dep in deps:
-        for e in [struct(name = dep.name, label = dep.label, root = dep.root, inputs = dep.inputs, deps = dep.deps, links = dep.links)] + dep.closure:
+        for e in [struct(name = dep.name, label = dep.label, root = dep.root, inputs = dep.inputs, passed = dep.passed, deps = dep.deps, links = dep.links)] + dep.closure:
             if e.name in labels:
                 if labels[e.name] != e.label:
                     refuse("{}: two different modules are imported as \"{}\": {} and {} (a zig_module's import name is its target name)".format(where, e.name, labels[e.name], e.label))

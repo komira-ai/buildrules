@@ -3,8 +3,9 @@
 A repository's build graph as five graph tables ([table-format.md](table-format.md)) in a space of an object store
 ([manifest-and-head.md](manifest-and-head.md)): `attrs`, `targets`, `edges`, `edges_rev` and `files`. Their first producer reads Buck2's graph of one
 commit (`from_buck2.zig`); `buildrules graph` writes them and checks them against Buck2 (`graph_cmd.zig`). The layouts are in
-`graph_tables.zig` and `attrs_table.zig`, the verifier in `verify.zig`. A sixth table, `loads`, holds which files load which rule files; only
-a producer that records loads writes it (see `loads` below).
+`graph_tables.zig`, `attrs_table.zig` and `configured_table.zig`, the verifier in `verify.zig`. A sixth table, `loads`, holds which files load which rule files; only
+a producer that records loads writes it (see `loads` below). A seventh, `configured`, holds what each configured target's predicted key is
+made from; only a producer that configures the targets writes it, and none in this repository does yet (see `configured` below).
 
 ## Where the rows come from
 
@@ -197,6 +198,50 @@ over the prefix `0x02 ‖ h64(loaded)`; the value names the loader, so the scan 
 (`engine/query/affected.zig`): a rule file marks every target of each package whose build file loads it, directly or through other rule
 files.
 
+### configured
+
+What engine/key makes a target's predicted key of (engine/key/docs/target-key.md), for each configured target: a reader of the graph makes
+that key again from the store alone, with no repository and no evaluation. Buck2's uquery output holds no configured target, so the producer
+of this document writes no `configured` table and does not list it in the schema. A producer that configures its targets gives the rows to
+`writeBase` and `writeDelta` (`Graph.configured` of `from_buck2.zig`), which list `configured` at version 1, with or without rows; no
+producer in this repository does yet. The layout is in `configured_table.zig`; the farm runner's `fr_graph_predicted_key` reads it
+(`farmrunner/keys.zig`).
+
+Two kinds of row, told apart by the first byte of the key:
+
+| | bytes | from |
+|---|---|---|
+| key | `0x01` (1) ‖ `h64(configured)` (8) | a node row: `configured` is the configured label, `cell//package:name (cfg)` |
+| value | `0x00` | |
+| | configured (string) | the configured label, the text the key hashes |
+| | label (string) | the label, `cell//package:name` |
+| | rule (string) | the rule's file and name, `cell//path.bzl:name` |
+| | attributes (count, then name and canonical text, two strings, each) | each attribute's configured value in engine/attrs's canonical text, by name |
+| | sources (count, then each read) | the reads of the target's sources, by path |
+| | modules (count, then each read) | the reads of the `.bzl` modules its package loaded, by path |
+| | config keys (32) | the digest of RULES.toml's `[config]` keys |
+| | configuration name, configuration hash (two strings) | the target's configuration |
+| | engine (string) | the engine's version |
+| | execution (1 byte, then name, configuration name and hash, three strings, when `0x01`) | `0x00`: no execution platform; `0x01`: the execution platform the target resolved |
+| | deps (list) | the configured label of each dependency, sorted |
+| key | `0x02` (1) ‖ `h64(label)` (8) | a target row: `label` is the label, `cell//package:name` |
+| value | `0x00`, then label (string), then configured (string) | the configured node a build of the target builds |
+
+A read is its path (string) and what it saw: `f` and a file's SHA-256 (32), `d` and a directory's listing digest (32), `o` and another
+kind's stat digest (32), or `x` and the name of the class of the failure (string, engine/tree's `Class`). Any other byte there, or an
+execution byte other than `0x00` and `0x01`, is `error.BadRow`.
+
+A node row holds every part of its key but what its dependencies contribute: a reader makes each dependency's key first, from its own row,
+and each contributes its key (a stored graph holds no result). So an edit of one target changes the row of that target alone, and the keys
+of it and of the targets that depend on it. A target has no target row when its producer could not configure it (it is incompatible with
+the platform, or its configuration does not resolve) or could not make its key's parts; a reader answers that the graph holds no configured
+node of it.
+
+A reader that does not know `configured` ignores it: it reads the tables it knows, and a manifest lists each table by name. A reader that
+knows `configured` and opens a manifest that does not list it (one written before configured targets were recorded, or by a producer that
+records none) answers that the graph records no configured target, and makes no key; one that lists it at another version than 1 is
+refused by name.
+
 ## The manifest
 
 The five tables of a trunk are written as one manifest ([manifest-and-head.md](manifest-and-head.md)) with the schema
@@ -205,14 +250,16 @@ The five tables of a trunk are written as one manifest ([manifest-and-head.md](m
 {"attrs":1,"edges":1,"edges_rev":1,"files":1,"targets":1}
 ```
 
+A producer that writes `configured` adds `"configured":1` to the schema, and one that records loads adds `"loads":1`.
+
 A table is stored under `cas/l/<sha256 of its bytes>`, written create-only (a table already there has these bytes). A table that would have
-no row is not written, and the manifest does not list it.
+no row is not written, and the manifest's list of tables does not name it; the schema still lists it.
 
 - **Base** (`from-buck2` without `--base`): each table at level 1, kind `base`; the manifest has no parent.
 - **Delta** (`--base DIGEST`): the graph the base manifest reads (its own deltas included) is compared with the new one, table by table, in
   key order. A row whose key is new or whose value changed is written; a key that is gone gets a tombstone. Each table with a change gets one
   delta at level 0; the manifest lists the deltas, then every table of the base, and names the base and its trunk as its parent. The delta's
-  trunk must be the one after the base's (`error.TrunkOrder`: the head moves one trunk at a time, so the base is the head) and the base must list the four tables other than `attrs` at version 1, and `attrs` at version 1 when it lists it (`error.BaseSchema`). A base written before `attrs` was added does not list it: the delta then holds every `attrs` row as new, and the later manifest lists `attrs` with that delta alone.
+  trunk must be the one after the base's (`error.TrunkOrder`: the head moves one trunk at a time, so the base is the head) and the base must list the four tables other than `attrs` at version 1, and `attrs` at version 1 when it lists it (`error.BaseSchema`). A base written before `attrs` was added does not list it: the delta then holds every `attrs` row as new, and the later manifest lists `attrs` with that delta alone. `configured` is the same: listed in the new manifest when the base or the new graph lists it, at version 1 in a base that lists it (`error.BaseSchema` otherwise); a new graph with no `configured` rows over a base with some gets a tombstone for each.
 
 Then the head of the space moves to the manifest (`head.advance`: one trunk forward, or the same manifest again).
 

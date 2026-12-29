@@ -1,7 +1,7 @@
 //! output.zig: each format as `buck2 uquery` prints it, attributes in JSON and dot, the refusals, and a writer that fails at each byte.
 
 const std = @import("std");
-const fx = @import("fixture_test.zig");
+const fx = @import("fixture_kit_test.zig");
 const query = @import("query.zig");
 const output = query.output;
 const t = std.testing;

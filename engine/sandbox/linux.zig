@@ -2,15 +2,15 @@
 //! environment it is given, no network, none of the runner's descriptors, and limits; it waits for it and every process it starts, kills
 //! them all when the timeout passes, and says what it found at each declared output.
 //!
-//! How. A process is made by `clone3` into new namespaces: user, mount, network, PID, IPC and cgroup. It is PID 1 of the new PID
-//! namespace, the sandbox's init. It builds the sandbox's file system on a new tmpfs mounted at `<dir>/root`: each input bind-mounted at
-//! its sandbox path and remounted read-only, `/dev`'s five data devices bound from the runner's, and `<dir>/out` bound at `out_path`; it
-//! remounts the tmpfs read-only, makes it the root with `pivot_root`, and detaches the runner's root, so nothing of the runner's tree is
-//! reachable. There is no `/proc`: a farm job may not mount a new one (the kernel refuses it, EPERM, as the job's own hides parts of
-//! itself), and the job's own would show the command the runner's processes and their environments. The network namespace has only a
-//! `lo` that is down. The user namespace maps the runner's user and group to themselves, and the command drops every capability before its
-//! exec, its bounding set too (a runner that is root is root in the namespace): it cannot remount, and a user namespace it makes inside
-//! holds every mount locked.
+//! How. A process is made by `clone3` into new namespaces: user, mount, network, PID, IPC and cgroup. It is PID 1 of the new PID namespace,
+//! the sandbox's init. It builds the sandbox's file system on a new tmpfs mounted at `<dir>/root`: each input bind-mounted at its sandbox
+//! path and remounted read-only, `/dev`'s five data devices bound from the runner's, and `<dir>/out` (made empty, or the directory
+//! `out_start` moved there) bound at `out_path`, after the inputs, so over the directory an input holds there; it remounts the tmpfs
+//! read-only, makes it the root with `pivot_root`, and detaches the runner's root, so nothing of the runner's tree is reachable. There is
+//! no `/proc`: a farm job may not mount a new one (the kernel refuses it, EPERM, as the job's own hides parts of itself), and the job's own
+//! would show the command the runner's processes and their environments. The network namespace has only a `lo` that is down. The user
+//! namespace maps the runner's user and group to themselves, and the command drops every capability before its exec, its bounding set too
+//! (a runner that is root is root in the namespace): it cannot remount, and a user namespace it makes inside holds every mount locked.
 //!
 //! The init then forks the command, which sets its descriptors, limits and signals and execs. The command is not PID 1: the kernel gives a
 //! namespace's PID 1 none of the signals it has no handler for (a write past the file-size limit would not end it, nor a write to a closed
@@ -92,6 +92,7 @@ pub const Step = enum(u8) {
 pub const Call = enum {
     make_dir,
     make_root,
+    /// The making of the outputs directory, or the move of `out_start` into its place.
     make_out,
     make_home,
     make_tmp,
@@ -112,6 +113,11 @@ pub const Diagnostic = union(enum) {
     spec: spec_mod.Refusal,
     /// error.InputUnusable: an input's source could not be read (`errno`), or it is not what the input's kind says (`errno` 0).
     input: struct { index: usize, errno: u16 },
+    /// error.InputUnusable: the input `index`, which `out_path` is below, holds no directory there reached through directories alone:
+    /// `errno`, or 0 for a link or a file at `out_path` or on the way to it.
+    out_path: struct { index: usize, errno: u16 },
+    /// error.InputUnusable: `out_start` could not be read (`errno`), or it is not a directory (`errno` 0).
+    out_start: struct { errno: u16 },
     /// error.RunFailed: a call of the runner itself failed.
     call: struct { what: Call, errno: u16 },
     /// error.SetupFailed: a step of the set-up inside the namespaces failed, at the input, device, limit or signal `index` of that step.
@@ -143,6 +149,7 @@ const Plan = struct {
     dir: [:0]const u8,
     root: [:0]const u8,
     out_source: [:0]const u8,
+    out_start: ?[:0]const u8,
     out_target: [:0]u8,
     home: [:0]const u8,
     tmp: [:0]const u8,
@@ -196,6 +203,7 @@ fn makePlan(a: Allocator, spec: Spec, uid: usize, gid: usize) Allocator.Error!Pl
         .dir = try a.dupeZ(u8, spec.dir),
         .root = root,
         .out_source = out_source,
+        .out_start = if (spec.out_start) |s| try a.dupeZ(u8, s) else null,
         .out_target = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ root, spec.out_path }, 0),
         .home = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ out_source, spec_mod.home_name }, 0),
         .tmp = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ out_source, spec_mod.tmp_name }, 0),
@@ -498,6 +506,38 @@ fn statusOf(wait_status: u32) spec_mod.Status {
     return .{ .signaled = @intCast(linux.W.TERMSIG(wait_status)) };
 }
 
+/// Whether `path` is a directory, a symbolic link not followed: null, or the errno of the failure (0: it is something else).
+fn notDirectory(os: Os, path: [*:0]const u8) ?u16 {
+    var st: linux.Statx = undefined;
+    const rc = sys.statx(os, sys.AT_FDCWD, path, sys.AT_SYMLINK_NOFOLLOW, &st);
+    return if (sys.failed(rc) or !linux.S.ISDIR(st.mode)) sys.errno(rc) else null;
+}
+
+/// Refuses an `out_path` below an input that does not hold a directory there, each name on the way a directory: the set-up makes mount
+/// points and mounts through these names, and one that is a link would lead it elsewhere on the machine. And an `out_start` that is not
+/// a directory.
+fn checkOut(os: Os, a: Allocator, spec: Spec, diag: *Diagnostic) Error!void {
+    if (spec_mod.outHolder(spec)) |i| {
+        const in = spec.inputs[i];
+        const place = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ in.source, spec.out_path[in.path.len..] }, 0);
+        for (in.source.len + 1..place.len + 1) |k| {
+            const end = place[k];
+            if (end != '/' and end != 0) continue;
+            place[k] = 0;
+            defer place[k] = end;
+            if (notDirectory(os, place.ptr)) |e| {
+                diag.* = .{ .out_path = .{ .index = i, .errno = e } };
+                return error.InputUnusable;
+            }
+        }
+    }
+    const start = spec.out_start orelse return;
+    if (notDirectory(os, try a.dupeZ(u8, start))) |e| {
+        diag.* = .{ .out_start = .{ .errno = e } };
+        return error.InputUnusable;
+    }
+}
+
 /// Runs `spec`; see the file comment. Everything the run allocates, the result included, comes from `a`, meant to be an arena the caller
 /// frees as a whole. On an error `diag` says what failed. The directory `spec.dir` is left for the caller to remove, after a failure too.
 pub fn run(os: Os, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
@@ -520,6 +560,7 @@ pub fn run(os: Os, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
         }
     }
 
+    try checkOut(os, a, spec, diag);
     const plan = try makePlan(a, spec, sys.getuid(os), sys.getgid(os));
 
     const dirs = [_]struct { [*:0]const u8, Call }{
@@ -530,7 +571,8 @@ pub fn run(os: Os, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
         .{ plan.tmp.ptr, .make_tmp },
     };
     for (dirs) |d| {
-        const rc = sys.mkdirat(os, sys.AT_FDCWD, d[0], 0o755);
+        const start = if (d[1] == .make_out) plan.out_start else null;
+        const rc = if (start) |s| sys.rename(os, s.ptr, d[0]) else sys.mkdirat(os, sys.AT_FDCWD, d[0], 0o755);
         if (sys.failed(rc)) return callFailed(diag, d[1], rc);
     }
 

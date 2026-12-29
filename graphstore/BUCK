@@ -24,6 +24,7 @@ _SRCS = [
 _BUCK2_SRCS = [
     "attrs_table.zig",
     "bulk.zig",
+    "configured_table.zig",
     "from_buck2.zig",
     "graph_cmd.zig",
     "graph_tables.zig",
@@ -45,6 +46,7 @@ _TEST_INPUTS = [
     "docs/compaction.md",
     "docs/manifest-and-head.md",
     "docs/table-format.md",
+    "fake_s3_front.zig",
     "graph_testkit.zig",
     "graphstore.h",
     "testkit.zig",
@@ -103,6 +105,8 @@ _BUCK2_TESTS = {
     "attrs_from_uquery": "attrs_uquery_test.zig",
     "attrs_table_rows": "attrs_rows_test.zig",
     "buck2_graph_errors_propagate": "buck2_graph_failures_test.zig",
+    "configured_listed_in_base_and_delta": "configured_write_test.zig",
+    "configured_table_rows": "configured_rows_test.zig",
     "delta_layered_equals_scratch": "delta_layered_test.zig",
     "deps_rdeps_owner_match_uquery": "verify_match_test.zig",
     "graph_command": "graph_cmd_test.zig",
@@ -200,6 +204,21 @@ zig_module(
     imports = _SRCS,
     unit_tests = [":" + name for name in _GRAPH_TESTS] + [":" + name for name in _COMPACT_TESTS] + [":all_unit"],
     visibility = ["PUBLIC"],
+)
+
+# The fake S3 front of the HTTP store's tests (fake_s3_front.zig), for the tests of a program that opens an HTTP store. No program imports it.
+zig_module(
+    name = "fake_s3_front",
+    src = "fake_s3_front.zig",
+    visibility = ["//cli:"],
+)
+
+# The handle table of a C ABI, generic over the kinds of its library, welded to the C ABI's tests of it.
+zig_module(
+    name = "handles",
+    src = "handles.zig",
+    unit_tests = [":handle_use_after_close_returns_error_not_crash", ":all_unit"],
+    visibility = ["//farmrunner:"],
 )
 
 # The build graph tables from Buck2's graph and the `buildrules graph` command (it re-exports `graph`), welded to their tests.

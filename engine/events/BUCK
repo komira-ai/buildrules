@@ -23,6 +23,9 @@ engine_module(
         "writer_test.zig",
     ],
     # The `buildrules log` command (cli/src/log_cmd.zig) reads a request's log and writes its build report; `buildrules job-build`
-    # (cli/src/job_build.zig) writes the job's events.
-    visibility = ["//cli:"],
+    # (cli/src/job_build.zig) writes the job's events; the commands `build`, `test` and `run` (cli/build) print the summary of jobs.
+    visibility = [
+        "//cli:",
+        "//cli/build:",
+    ],
 )

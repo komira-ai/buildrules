@@ -19,7 +19,7 @@ For a macOS arm64 target platform the same two targets build a Mach-O archive: t
 (rules/cxx/toolchain.bzl), and `archive_check` reads Mach-O objects and holds their undefined symbols to libSystem. On every other platform nothing differs.
 """
 
-load("//rules:isa.bzl", "ISA_LEVELS", "isa_select")
+load("//rules:isa.bzl", "ISA_LEVELS", "ZIG_X86_64_BASELINE", "isa_select")
 load("//rules/core:platform.bzl", "LINUX_X86_64", "by_os_cpu", "os_cpu_keys")
 load("//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
 load(":checks.bzl", "check_cxx_namespaces")
@@ -136,7 +136,7 @@ def _baseline():
     people link must run on any machine of the family)."""
     return by_os_cpu({
         "macos_aarch64": ["-mcpu=generic"],
-        "DEFAULT": isa_select(lambda l: ["-mcpu=x86_64"] if ISA_LEVELS[l]["family"] == "x86_64" else ["-mcpu=generic"], ["-mcpu=x86_64"]),
+        "DEFAULT": isa_select(lambda l: [ZIG_X86_64_BASELINE] if ISA_LEVELS[l]["family"] == "x86_64" else ["-mcpu=generic"], [ZIG_X86_64_BASELINE]),
     })
 
 def native_static(

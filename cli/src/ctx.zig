@@ -4,6 +4,7 @@
 //! runner; `main` gives the working directory, the real streams and `spawn`.
 
 const std = @import("std");
+const build_cmd = @import("build_cmd");
 
 pub const exit_ok: u8 = 0;
 /// A failed check, a refused input, a command that did not finish.
@@ -33,6 +34,9 @@ pub const Ctx = struct {
     err: *std.Io.Writer,
     runner: Runner = &spawn,
     execer: Execer = &execReal,
+    /// What `build`, `test` and `run` hand their targets to (engine/runner/runner.zig); null: the binary's own, the local runner over this
+    /// machine (local_host.zig).
+    builder: ?build_cmd.Runner = null,
 
     pub fn say(self: *Ctx, comptime fmt: []const u8, args: anytype) void {
         self.out.print(fmt ++ "\n", args) catch {};
@@ -93,11 +97,32 @@ pub fn spawn(ctx: *Ctx, argv: []const []const u8) anyerror!u8 {
     ctx.err.flush() catch {};
     var child = std.process.Child.init(argv, ctx.a);
     child.cwd_dir = ctx.dir;
-    const term = try child.spawnAndWait();
-    return switch (term) {
-        .Exited => |c| c,
-        else => 1,
+    try started(&child);
+    return exitCode(reap(&child));
+}
+
+/// Starts `child` and waits until it runs its program. A program that cannot be run is reported by the forked child, which then exits:
+/// its error is this call's, and the child is reaped (`Child.wait` gives the error but leaves that child a zombie).
+fn started(child: *std.process.Child) !void {
+    try child.spawn();
+    child.waitForSpawn() catch |e| {
+        _ = reap(child);
+        return e;
     };
+}
+
+/// Closes the child's captured output, if there is one, so that it cannot block on a full pipe, and waits for it to end: its status.
+fn reap(child: *std.process.Child) u32 {
+    if (child.stdout) |*f| {
+        f.close();
+        child.stdout = null;
+    }
+    return std.posix.waitpid(child.id, 0).status;
+}
+
+/// The exit code of a wait's status; 1 for a child a signal ended.
+fn exitCode(status: u32) u8 {
+    return if (std.posix.W.IFEXITED(status)) std.posix.W.EXITSTATUS(status) else 1;
 }
 
 /// Runs the spec with the context's directory as the working directory. Standard error is inherited;
@@ -111,19 +136,18 @@ pub fn execReal(ctx: *Ctx, spec: Exec) anyerror!ExecResult {
     child.cwd_dir = ctx.dir;
     child.env_map = &env;
     child.stdout_behavior = if (spec.capture) .Pipe else .Inherit;
-    try child.spawn();
+    try started(&child);
     var captured: []u8 = &.{};
     if (spec.capture) {
         var buf: [4096]u8 = undefined;
         var r = child.stdout.?.reader(&buf);
-        captured = try r.interface.allocRemaining(ctx.a, .unlimited);
+        captured = r.interface.allocRemaining(ctx.a, .unlimited) catch |e| {
+            // The child is waited for all the same: no child is left.
+            _ = reap(&child);
+            return e;
+        };
     }
-    const term = try child.wait();
-    const code: u8 = switch (term) {
-        .Exited => |c| c,
-        else => 1,
-    };
-    return .{ .code = code, .stdout = captured };
+    return .{ .code = exitCode(reap(&child)), .stdout = captured };
 }
 
 /// The lines of `text` that are not in `have`, as a flat list; used to append

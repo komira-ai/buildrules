@@ -2,7 +2,8 @@
 the source-glob cases and of the unit-attribute cases (a BUCK file may not define functions)."""
 
 load("//cli/src/fixture:buildrules.lock.bzl", FIXTURE_PACKAGES = "PACKAGES", FIXTURE_RUSTC = "RUSTC", FIXTURE_UNITS = "UNITS")
-load("//rules/rust:cargo.bzl", "check_coverage_toolchain", "check_toolchain")
+load("//rules/rust:cargo.bzl", "check_toolchain")
+load("//rules/rust:coverage.bzl", "check_coverage_toolchain")
 load("@crates//:buildrules.lock.bzl", CRATES_PACKAGES = "PACKAGES", CRATES_UNITS = "UNITS")
 load("@gitcrates//:buildrules.lock.bzl", GITCRATES_UNITS = "UNITS")
 load("//rules/rust:fmt.bzl", "fmt_plan", "workspace_fmt_config")

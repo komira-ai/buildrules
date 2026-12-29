@@ -55,7 +55,7 @@ Every arm is checked.
 For macOS arm64 the pinned zig, on the linux execution platform, compiles for `aarch64-macos` at its generic arm64 CPU (rules/cxx/toolchain.bzl); the C++ runtime a program then links is the host's libc++.
 """
 
-load("//rules:isa.bzl", "ISA_LEVELS", "isa_select")
+load("//rules:isa.bzl", "ISA_LEVELS", "ZIG_X86_64_BASELINE", "isa_select")
 load("//rules/core:pinned_file.bzl", "pinned_file")
 load("//rules/core:platform.bzl", "LINUX_X86_64", "by_os_cpu")
 load("//rules/cxx:archive.bzl", "archive_files")
@@ -69,7 +69,7 @@ def _baseline():
     """The CPU flag of the platform's baseline (as rules/cxx/native.bzl): a library other people link must run on any machine of the family."""
     return by_os_cpu({
         "macos_aarch64": ["-mcpu=generic"],
-        "DEFAULT": isa_select(lambda l: ["-mcpu=x86_64"] if ISA_LEVELS[l]["family"] == "x86_64" else ["-mcpu=generic"], ["-mcpu=x86_64"]),
+        "DEFAULT": isa_select(lambda l: [ZIG_X86_64_BASELINE] if ISA_LEVELS[l]["family"] == "x86_64" else ["-mcpu=generic"], [ZIG_X86_64_BASELINE]),
     })
 
 def _each(x, f):

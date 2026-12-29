@@ -189,6 +189,15 @@ test "overrides: cfgs, native_deps and the patch reach the generated targets" {
     try t.expect(!has(try target(r.out, "other-1.0.0_libbbbbbbb", &e), "has_archive"));
 }
 
+test "overrides: a native_deps list that holds no label is written as an empty list on the crate's library, and on no other target (defect: a list that is not a label written as a bracket left open)" {
+    var e = Env.init();
+    defer e.deinit();
+    const r = try run(&e, "{\"crates\": {\"sys 1.0.0\": {\"why\": \"w\", \"native_deps\": [1]}}}", .{});
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expect(has(try target(r.out, "sys-1.0.0_libaaaaaaa", &e), "    native_deps = [],"));
+    try t.expect(!has(try target(r.out, "other-1.0.0_libbbbbbbb", &e), "native_deps"));
+}
+
 test "overrides: an override that matches no unit is refused" {
     // Defect: a version bump that leaves the override behind, silently building the C after all.
     var e = Env.init();

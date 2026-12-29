@@ -51,4 +51,5 @@
   read_timeout_ms = 120000
 
 [project]
-  ignore = .git, .zig-cache, buck-out
+  # tests/external_cell is a Buck2 project of its own too, with outputs of its own when it is built in place.
+  ignore = .git, .zig-cache, buck-out, tests/external_cell/.zig-cache, tests/external_cell/buck-out

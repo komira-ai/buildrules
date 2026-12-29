@@ -15,6 +15,12 @@
 //! | `download_file` | `download_file` | the output's declared path | none | the file | the URL, each pin given, the size when given, whether the file is executable |
 //! | `cas_artifact` | `cas_artifact` | the output's declared path | none | the file | the blob's pin (its SHA-256), its size, whether the file is executable |
 //! | `run` | as given | as given, or none | what its command, `exe` and `env` read, hidden ones too, each once | each output artifact of its command, `exe` and `env` | the command, its environment and every other argument of `run` (run.zig) |
+//! | `npm_unpack` | `npm_unpack` | the output's declared path | the tarball | the directory | the name and version its package.json must give |
+//! | `npm_tree` | `npm_tree` | the output's declared path | each unpacked package, once | the directory | each package of the tree: its path, its input (none for a bundled one) and its bins; each link to a workspace member: its path and the member's directory |
+//! | `npm_scripts` | `npm_scripts` | the output's declared path | the tree, then node | the directory | the package's path in the tree, its name and its version |
+//!
+//! The three `npm_` kinds are the engine's own, not Buck2's: the node_modules tree of a package-lock.json and the install scripts of a
+//! package of it (npm.zig; docs/design/npm-from-package-lock.md, sections 4 and 5).
 //!
 //! A write's bytes are rendered when the analysis is done (registry.zig), so a record holds them and reads no input: a path is all a
 //! write needs of an artifact, and a path is known without the artifact being built (analysis/docs/output-paths.md).
@@ -22,8 +28,8 @@
 //! **Pins.** A download is pinned by one hash or more: the bytes fetched from its URL must have each. A `cas_artifact` is a blob of the
 //! store, read by its SHA-256 and size, with no URL. A pin is written `<kind>:<hex>` (`Pin`): the kind `sha1`, `sha256`, `sha384` or
 //! `sha512`, a colon, and the digest in lowercase hexadecimal, as long as the kind's digest. A download's pins are in the order of their
-//! kinds' numbers (`HashKind`), one of each kind at most. `download_file` gives `sha1`, `sha256` and `sha512`; a `sha384` pin comes from
-//! an npm `integrity` (engine/fetch, `sriPin`).
+//! kinds' numbers (`HashKind`), one of each kind at most. `download_file` gives `sha1`, `sha256`, `sha512` and `sha384` (an npm
+//! `integrity` is one of the last three; engine/fetch reads one into a pin with `sriPin`).
 //!
 //! The bytes:
 //!
@@ -50,6 +56,14 @@
 //!              entry:                 path str  input uvarint     (an index into the inputs)
 //!              download_file:         url str  count uvarint  pin*  size opt(uvarint)  is_executable bool
 //!              cas_artifact:          pin  size uvarint  is_executable bool
+//!              npm_unpack:            name str  version str
+//!              npm_tree:              count uvarint  package*  [links count uvarint (1 at least) link*]
+//!              package:               path str  input opt(uvarint)  bin map
+//!                                     (in the order of the lockfile; an input an index into the inputs, none for a bundled package)
+//!              link:                  path str  target str     (a link to a workspace member, in the order of the lockfile: its
+//!                                                                  path and the member's directory, both below the tree's root, the
+//!                                                                  directory `""` for the root)
+//!              npm_scripts:           path str  name str  version str
 //!              run:                   exe strs  arguments strs  env map  executor u8 (0 default, 1 local_only, 2 prefer_local,
 //!                                     3 prefer_remote)  low_pass_filter bool  always_print_stderr bool  weight u8 (1 permits,
 //!                                     2 percentage) uvarint  metadata opt(env_var str  path str)  no_outputs_cleanup bool
@@ -68,12 +82,14 @@
 //!
 //! Every varint is in its shortest form, every byte that holds a choice holds one of its values, every pin is in its form (above), and
 //! the counts agree with the kind (one output for each kind but `write_macros_to_file`, which has as many as its contents, and `run`,
-//! which has at least one; one input for `copy`; none for the writes and the reads of a download or a blob; an entry's input among the
-//! inputs; one pin at least for a download, of kinds of increasing numbers; a SHA-256 for a blob), and a run's values are the ones `run` accepts
+//! which has at least one; one input for `copy` and `npm_unpack`, two for `npm_scripts`; none for the writes and the reads of a download or a blob; an entry's
+//! input among the inputs, and a package's too; one pin at least for a download, of kinds of increasing numbers; a SHA-256 for a blob),
+//! and a run's values are the ones `run` accepts
 //! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
 //! each name once, each output for the error handler an output of the action, given once; each dep file's key given once, its output
 //! an output of the action and its inputs inputs of it, increasing), so one record has one encoding. A run with no dep file ends at
-//! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md). `decode`
+//! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md); a tree with no link
+//! ends at its last package, as the records written before links did. `decode`
 //! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
 //! back equal.
 
@@ -93,6 +109,9 @@ pub const Kind = enum(u8) {
     download_file = 6,
     cas_artifact = 7,
     run = 8,
+    npm_unpack = 9,
+    npm_tree = 10,
+    npm_scripts = 11,
 };
 
 /// Whether an output is a file, a directory, or either (Buck2's `OutputType`).
@@ -258,6 +277,48 @@ pub const CasArtifact = struct {
 /// A key and its value: a variable of a run's environment, an entry of a dict of strings.
 pub const Pair = struct { key: []const u8, value: []const u8 };
 
+/// An npm package's tarball unpacked (npm.zig): what its package.json must name.
+pub const NpmUnpack = struct {
+    name: []const u8,
+    version: []const u8,
+};
+
+/// A node_modules tree laid out from a lockfile's packages (npm.zig).
+pub const NpmTree = struct {
+    /// In the order of the lockfile, each path once: an earlier package's bin takes a name of one `.bin` directory first.
+    packages: []const NpmPackage,
+    /// The links to workspace members, in the order of the lockfile.
+    links: []const NpmLink = &.{},
+};
+
+/// A link of an `NpmTree` to a workspace member.
+pub const NpmLink = struct {
+    /// Its path key in the lockfile, below the tree's root.
+    path: []const u8,
+    /// The member's directory, below the tree's root; `""` for the root itself.
+    target: []const u8,
+};
+
+/// One package of an `NpmTree`.
+pub const NpmPackage = struct {
+    /// Its path key in the lockfile, below the tree's root.
+    path: []const u8,
+    /// The index of its unpacked directory among the record's inputs; null for a bundled package, whose files come from the tarball
+    /// of the package it is below.
+    input: ?u32,
+    /// Its `bin`: each command's name and the file below the package it runs, in the lockfile's order.
+    bin: []const Pair = &.{},
+};
+
+/// The install scripts of one package of a node_modules tree run (npm.zig): its first input is the tree, its second node's directory.
+pub const NpmScripts = struct {
+    /// The package's path key in the lockfile, below the tree's root.
+    path: []const u8,
+    /// Its name and version, which its refusals are named by.
+    name: []const u8,
+    version: []const u8,
+};
+
 /// Where a run asked to run (Buck2's `ExecutorPreference`): `local_only`, `prefer_local`, `prefer_remote`, or none of them.
 pub const Executor = enum(u8) {
     default = 0,
@@ -341,6 +402,9 @@ pub const Payload = union(Kind) {
     download_file: Download,
     cas_artifact: CasArtifact,
     run: Run,
+    npm_unpack: NpmUnpack,
+    npm_tree: NpmTree,
+    npm_scripts: NpmScripts,
 };
 
 /// One action.
@@ -483,6 +547,32 @@ fn emit(w: *Out, r: Record) void {
             w.boolean(x.is_executable);
         },
         .run => |x| emitRun(w, x),
+        .npm_unpack => |x| {
+            w.str(x.name);
+            w.str(x.version);
+        },
+        .npm_tree => |x| {
+            w.uvarint(x.packages.len);
+            for (x.packages) |p| {
+                w.str(p.path);
+                w.boolean(p.input != null);
+                if (p.input) |i| w.uvarint(i);
+                w.map(p.bin);
+            }
+            // A tree with no link ends at its last package (see the file comment).
+            if (x.links.len != 0) {
+                w.uvarint(x.links.len);
+                for (x.links) |l| {
+                    w.str(l.path);
+                    w.str(l.target);
+                }
+            }
+        },
+        .npm_scripts => |x| {
+            w.str(x.path);
+            w.str(x.name);
+            w.str(x.version);
+        },
     }
 }
 
@@ -548,9 +638,13 @@ fn consistent(r: Record) bool {
     };
     if (r.outputs.len != outputs) return false;
     return switch (r.payload) {
-        .copy => r.inputs.len == 1,
+        .copy, .npm_unpack => r.inputs.len == 1,
+        .npm_scripts => r.inputs.len == 2,
         .symlinked_dir => |x| for (x.entries) |e| {
             if (e.input >= r.inputs.len) break false;
+        } else true,
+        .npm_tree => |x| for (x.packages) |p| {
+            if (p.input) |i| if (i >= r.inputs.len) break false;
         } else true,
         .download_file => |x| r.inputs.len == 0 and increasing(x.pins),
         .cas_artifact => |x| r.inputs.len == 0 and x.pin.kind == .sha256 and x.pin.valid(),
@@ -735,6 +829,18 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
         },
         .cas_artifact => .{ .cas_artifact = .{ .pin = try r.pin(a), .size = try r.uvarint(), .is_executable = try r.boolean() } },
         .run => .{ .run = try readRun(a, &r) },
+        .npm_unpack => .{ .npm_unpack = .{ .name = try r.str(), .version = try r.str() } },
+        .npm_tree => blk: {
+            const packages = try a.alloc(NpmPackage, try r.count());
+            for (packages) |*p| p.* = .{ .path = try r.str(), .input = if (try r.boolean()) try r.int(u32) else null, .bin = try r.map(a) };
+            // A tree with no link ends here (see the file comment).
+            if (r.at == r.bytes.len) break :blk .{ .npm_tree = .{ .packages = packages } };
+            const links = try a.alloc(NpmLink, try r.count());
+            if (links.len == 0) return error.Inconsistent;
+            for (links) |*l| l.* = .{ .path = try r.str(), .target = try r.str() };
+            break :blk .{ .npm_tree = .{ .packages = packages, .links = links } };
+        },
+        .npm_scripts => .{ .npm_scripts = .{ .path = try r.str(), .name = try r.str(), .version = try r.str() } },
     };
     if (r.at != bytes.len) return error.TrailingBytes;
     const rec: Record = .{ .category = category, .identifier = identifier, .inputs = inputs, .outputs = outputs, .payload = payload };

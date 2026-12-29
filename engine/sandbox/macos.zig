@@ -5,18 +5,22 @@
 //!
 //! How. macOS has no namespaces and no chroot for a user who is not root, so the sandbox is a Seatbelt profile, the kernel's sandbox,
 //! applied by the command's own process just before its exec, over a directory the run lays out. The run makes `<dir>/root` and
-//! `<dir>/out` (`dir` here is the real path of `spec.dir`), copies each input to `<root><path>` with clonefile (copy on write: no data is
-//! copied, and the copy is not the source, so nothing the command does reaches a source), and makes `<root><out_path>` a symbolic link to
-//! `<dir>/out`. The profile (`profile`) denies everything, then allows reading and executing below `root`; reading, writing and executing
-//! below `out`; what every program needs to start (reading the system's libraries and the dyld cache, the names in `/`, the metadata of
-//! `/` and of each directory down to `dir`, sysctls); reading /dev/null, /dev/zero, /dev/random and /dev/urandom and writing the first two; forking, and
-//! signalling the processes of its own sandbox. It ends with denies of the network and of making a set-user-ID file, which no rule after
-//! them lifts. A profile holds for the process and everything it starts, for good, and macOS lets no process under a profile apply
-//! another (EPERM), so the command cannot loosen it.
+//! `<dir>/out`, the second empty or the directory `out_start` moved there (`dir` here is the real path of `spec.dir`), copies each input to
+//! `<root><path>` with clonefile (copy on write: no data is copied, and the copy is not the source, so nothing the command does reaches a
+//! source), and makes `<root><out_path>` a symbolic link to `<dir>/out`. When `out_path` is below an input, a link would not do: `..` of a
+//! working directory there would lead out of `root`, not to what is beside it in the input. So the outputs directory itself is moved over
+//! the input's copy: the copy's directory goes to `<dir>/covered`, which the profile refuses, `<dir>/out` to `<root><out_path>`, and once
+//! the processes have ended, or the run has failed, back to `<dir>/out`. The profile (`profile`) denies everything, then allows reading and
+//! executing below `root`; reading, writing and executing below the outputs directory, where it is while the command runs; what every
+//! program needs to start (reading the system's libraries and the dyld cache, the names in `/`, the metadata of `/` and of each directory
+//! down to `dir`, sysctls); reading /dev/null, /dev/zero, /dev/random and /dev/urandom and writing the first two; forking, and signalling
+//! the processes of its own sandbox. It ends with denies of the network and of making a set-user-ID file, which no rule after them lifts. A
+//! profile holds for the process and everything it starts, for good, and macOS lets no process under a profile apply another (EPERM), so
+//! the command cannot loosen it.
 //!
-//! The command runs in `<root><cwd>`, from `<root><argv[0]>`, with `HOME` at `<dir>/out/.home` and `TMPDIR` at `<dir>/out/.tmp`: the
-//! machine's paths, not the sandbox's. An absolute sandbox path in an argument does not name an input; a command names its inputs
-//! relative to its working directory, as an action does.
+//! The command runs in `<root><cwd>`, from `<root><argv[0]>`, with `HOME` and `TMPDIR` at `.home` and `.tmp` of the outputs directory: the
+//! machine's paths, not the sandbox's. An absolute sandbox path in an argument does not name an input; a command names its inputs relative
+//! to its working directory, as an action does.
 //!
 //! The process. The runner forks; the child sets stdin to /dev/null and stdout and stderr to pipes, makes every other descriptor it has
 //! close on exec, sets the limits, puts every signal at its default with none blocked, starts a session of its own, enters the working
@@ -37,6 +41,8 @@
 //!   not their entries).
 //! - A refused path is EPERM, not ENOENT: the machine's file system is there, the profile refuses it.
 //! - clonefile needs the input and `dir` on one APFS volume; an input it cannot copy is refused (`InputUnusable`, with its errno).
+//! - With `out_path` below an input, the directory the input holds there and the one holding it must be writable by their owner, and so
+//!   must the outputs directory when the command ends (`uncover_out`): moving a directory changes it and what holds it.
 //! - The processes limit is RLIMIT_NPROC, which counts every process of the user, as on Linux.
 //! - A process stuck in the kernel stops and dies only when it leaves it; the sweep reads the list again until it has.
 
@@ -80,12 +86,17 @@ pub const Call = enum {
     make_dir,
     real_dir,
     make_root,
+    /// The making of the outputs directory, or the move of `out_start` into its place.
     make_out,
     make_home,
     make_tmp,
     make_canary,
     make_parent,
     link_out,
+    /// The moves that put the outputs directory over the directory the input holds at `out_path`: that one away, then this one in.
+    cover_input,
+    /// The move of the outputs directory back to `<dir>/out`.
+    uncover_out,
     open_null,
     pipe,
     kqueue,
@@ -106,6 +117,8 @@ pub const Unsupported = enum {
     address_space,
     /// A real path of `dir` holding `"`, `\` or a control character, which the profile cannot hold.
     dir_path,
+    /// An `out_path` below an input holding one of those: the profile names it.
+    out_path,
 };
 
 /// Why a run failed, beside its error.
@@ -117,6 +130,11 @@ pub const Diagnostic = union(enum) {
     unsupported: Unsupported,
     /// error.InputUnusable: an input's source could not be read or copied (`errno`), or it is not what the input's kind says (`errno` 0).
     input: struct { index: usize, errno: u16 },
+    /// error.InputUnusable: the input `index`, which `out_path` is below, holds no directory there reached through directories alone:
+    /// `errno`, or 0 for a link or a file at `out_path` or on the way to it.
+    out_path: struct { index: usize, errno: u16 },
+    /// error.InputUnusable: `out_start` could not be read (`errno`), or it is not a directory (`errno` 0).
+    out_start: struct { errno: u16 },
     /// error.RunFailed: a call of the runner itself failed; `index` is the input of `make_parent` (`inputs.len`: the outputs link's).
     call: struct { what: Call, index: usize = 0, errno: u16 },
     /// error.SetupFailed: a step of the set-up in the child failed, at the limit, signal or descriptor `index` of that step.
@@ -184,17 +202,18 @@ const Sink = struct {
     }
 };
 
-/// The profile of a run whose real directory is `dir` (absolute, `quotable`), its root `<dir>/root` and its outputs `<dir>/out`.
-pub fn profile(a: Allocator, dir: []const u8) Allocator.Error![:0]u8 {
+/// The profile of a run whose real directory is `dir` (absolute, `quotable`), its root `<dir>/root` and its outputs directory
+/// `out_dir` (`quotable` too).
+pub fn profile(a: Allocator, dir: []const u8, out_dir: []const u8) Allocator.Error![:0]u8 {
     var count: Sink = .{};
-    writeProfile(&count, dir);
+    writeProfile(&count, dir, out_dir);
     const out = try a.allocSentinel(u8, count.len, 0);
     var sink: Sink = .{ .buf = out };
-    writeProfile(&sink, dir);
+    writeProfile(&sink, dir, out_dir);
     return out;
 }
 
-fn writeProfile(s: *Sink, dir: []const u8) void {
+fn writeProfile(s: *Sink, dir: []const u8, out_dir: []const u8) void {
     s.put(profile_head);
     // A program's start reads the metadata of the directories down to its own (its real path).
     s.put("(allow file-read-metadata");
@@ -205,7 +224,7 @@ fn writeProfile(s: *Sink, dir: []const u8) void {
     s.put(")\n(allow file-read* file-map-executable process-exec");
     s.literal("subpath", dir, "/root");
     s.put(")\n(allow file-read* file-write* file-link file-clone file-map-executable process-exec");
-    s.literal("subpath", dir, "/out");
+    s.literal("subpath", out_dir, "");
     s.put(")\n");
     s.put(profile_tail);
 }
@@ -215,12 +234,17 @@ const Limit = struct { resource: usize, value: u64 };
 /// Everything the child needs, made before the fork, so the set-up allocates nothing.
 const Plan = struct {
     root: [:0]const u8,
+    /// `<dir>/out`, where the outputs directory is made and where it is when the run ends.
     out: [:0]const u8,
+    out_start: ?[:0]const u8,
     home: [:0]const u8,
     tmp: [:0]const u8,
     canary: [:0]const u8,
     targets: [][:0]u8,
-    out_link: [:0]u8,
+    /// `<root><out_path>`: the link to `out`; or, when an input holds `out_path`, where the outputs directory is while the command runs.
+    out_place: [:0]u8,
+    /// Where the directory an input holds at `out_path` goes; null when no input holds it.
+    covered: ?[:0]const u8,
     exe: [:0]const u8,
     cwd: [:0]const u8,
     argv: [:null]?[*:0]const u8,
@@ -240,10 +264,13 @@ fn makePlan(a: Allocator, spec: Spec, dir: []const u8) Allocator.Error!Plan {
     for (spec.argv, argv) |s, *p| p.* = (try a.dupeZ(u8, s)).ptr;
     const home = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ out, spec_mod.home_name }, 0);
     const tmp = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ out, spec_mod.tmp_name }, 0);
+    const out_place = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ root, spec.out_path }, 0);
+    const over = spec_mod.outHolder(spec) != null;
+    const run_out = if (over) out_place else out;
     const envp = try a.allocSentinel(?[*:0]const u8, spec.env.len + 2, null);
     for (spec.env, envp[0..spec.env.len]) |e, *p| p.* = (try std.fmt.allocPrintSentinel(a, "{s}={s}", .{ e.name, e.value }, 0)).ptr;
-    envp[spec.env.len] = (try std.fmt.allocPrintSentinel(a, "HOME={s}", .{home}, 0)).ptr;
-    envp[spec.env.len + 1] = (try std.fmt.allocPrintSentinel(a, "TMPDIR={s}", .{tmp}, 0)).ptr;
+    envp[spec.env.len] = (try std.fmt.allocPrintSentinel(a, "HOME={s}/{s}", .{ run_out, spec_mod.home_name }, 0)).ptr;
+    envp[spec.env.len + 1] = (try std.fmt.allocPrintSentinel(a, "TMPDIR={s}/{s}", .{ run_out, spec_mod.tmp_name }, 0)).ptr;
     const wanted = [_]struct { usize, ?u64 }{ .{ m.RLIMIT_FSIZE, spec.limits.file_size }, .{ m.RLIMIT_NPROC, spec.limits.processes } };
     var set: [wanted.len]Limit = undefined;
     var n_set: usize = 0;
@@ -255,16 +282,18 @@ fn makePlan(a: Allocator, spec: Spec, dir: []const u8) Allocator.Error!Plan {
     return .{
         .root = root,
         .out = out,
+        .out_start = if (spec.out_start) |s| try a.dupeZ(u8, s) else null,
         .home = home,
         .tmp = tmp,
         .canary = try std.fmt.allocPrintSentinel(a, "{s}/canary", .{dir}, 0),
         .targets = targets,
-        .out_link = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ root, spec.out_path }, 0),
+        .out_place = out_place,
+        .covered = if (over) try std.fmt.allocPrintSentinel(a, "{s}/covered", .{dir}, 0) else null,
         .exe = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ root, spec.argv[0] }, 0),
         .cwd = if (spec.cwd.len == 1) root else try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ root, spec.cwd }, 0),
         .argv = argv,
         .envp = envp,
-        .profile = try profile(a, dir),
+        .profile = try profile(a, dir, run_out),
         .limits = try a.dupe(Limit, set[0..n_set]),
         .fd_list = try a.alloc(u8, max_fds * m.fd_info_len),
         .pids = try a.alloc(i32, max_pids),
@@ -494,6 +523,62 @@ fn inputFailed(diag: *Diagnostic, index: usize, rc: isize) Error {
     return error.InputUnusable;
 }
 
+/// Whether `path` is a directory, a symbolic link not followed: null, or the errno of the failure (0: it is something else).
+fn notDirectory(sm: Mac, path: [*:0]const u8) ?u16 {
+    const mode = m.mode(sm, m.AT_FDCWD, path, false);
+    return if (m.failed(mode) or !kindMatches(.directory, @intCast(mode))) m.errno(mode) else null;
+}
+
+/// Refuses an `out_path` below an input that does not hold a directory there, each name on the way a directory: the set-up moves
+/// directories through these names, and one that is a link would lead it elsewhere on the machine. And an `out_start` that is not a
+/// directory. `sources` are the inputs' real paths.
+fn checkOut(sm: Mac, a: Allocator, spec: Spec, sources: []const [:0]const u8, diag: *Diagnostic) Error!void {
+    if (spec_mod.outHolder(spec)) |i| {
+        const source = sources[i];
+        const place = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ source, spec.out_path[spec.inputs[i].path.len..] }, 0);
+        for (source.len + 1..place.len + 1) |k| {
+            const end = place[k];
+            if (end != '/' and end != 0) continue;
+            place[k] = 0;
+            defer place[k] = end;
+            if (notDirectory(sm, place.ptr)) |e| {
+                diag.* = .{ .out_path = .{ .index = i, .errno = e } };
+                return error.InputUnusable;
+            }
+        }
+        if (!quotable(spec.out_path)) {
+            diag.* = .{ .unsupported = .out_path };
+            return error.Unsupported;
+        }
+    }
+    const start = spec.out_start orelse return;
+    if (notDirectory(sm, try a.dupeZ(u8, start))) |e| {
+        diag.* = .{ .out_start = .{ .errno = e } };
+        return error.InputUnusable;
+    }
+}
+
+/// Puts the outputs directory at `out_path` once the inputs are laid out: a link to it, or, over the directory an input holds there
+/// (moved to `covered`), itself. `n_inputs` is the index a failure to make the link's parents is given.
+fn placeOut(sm: Mac, plan: *const Plan, n_inputs: usize, diag: *Diagnostic) Error!void {
+    if (plan.covered) |covered| {
+        for ([_][2][*:0]const u8{ .{ plan.out_place.ptr, covered.ptr }, .{ plan.out.ptr, plan.out_place.ptr } }) |move| {
+            const rc = m.rename(sm, move[0], move[1]);
+            if (m.failed(rc)) return callFailed(diag, .cover_input, 0, rc);
+        }
+        return;
+    }
+    const p = parents(sm, plan.root.len, plan.out_place);
+    if (m.failed(p)) return callFailed(diag, .make_parent, n_inputs, p);
+    const linked = m.symlink(sm, plan.out.ptr, plan.out_place.ptr);
+    if (m.failed(linked)) return callFailed(diag, .link_out, 0, linked);
+}
+
+/// Moves the outputs directory from over an input back to `<dir>/out`: 0, or the raw result of the move that failed.
+fn takeOut(sm: Mac, plan: *const Plan) isize {
+    return if (plan.covered == null) 0 else m.rename(sm, plan.out_place.ptr, plan.out.ptr);
+}
+
 /// Makes the directories between `root` and `path` (`path` itself excluded), those already there kept.
 fn parents(sm: Mac, root_len: usize, path: [:0]u8) isize {
     for (root_len + 1..path.len) |i| {
@@ -527,6 +612,7 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
         const mode = m.mode(sm, m.AT_FDCWD, real.ptr, true);
         if (m.failed(mode) or !kindMatches(in.kind, @intCast(mode))) return inputFailed(diag, i, mode);
     }
+    try checkOut(sm, a, spec, sources, diag);
 
     const dir_z = try a.dupeZ(u8, spec.dir);
     const made = m.mkdir(sm, dir_z.ptr, 0o755);
@@ -550,7 +636,8 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
         .{ plan.canary.ptr, .make_canary },
     };
     for (dirs) |d| {
-        const rc = m.mkdir(sm, d[0], 0o755);
+        const start = if (d[1] == .make_out) plan.out_start else null;
+        const rc = if (start) |s| m.rename(sm, s.ptr, d[0]) else m.mkdir(sm, d[0], 0o755);
         if (m.failed(rc)) return callFailed(diag, d[1], 0, rc);
     }
     for (plan.targets, sources, 0..) |target, source, i| {
@@ -559,11 +646,26 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
         const rc = m.clonefile(sm, source.ptr, target.ptr);
         if (m.failed(rc)) return inputFailed(diag, i, rc);
     }
-    const p = parents(sm, plan.root.len, plan.out_link);
-    if (m.failed(p)) return callFailed(diag, .make_parent, spec.inputs.len, p);
-    const linked = m.symlink(sm, plan.out.ptr, plan.out_link.ptr);
-    if (m.failed(linked)) return callFailed(diag, .link_out, 0, linked);
+    try placeOut(sm, &plan, spec.inputs.len, diag);
+    const ran = runPlaced(sm, a, spec, &plan, uid, diag);
+    // After a failure too, so that the outputs directory is at `<dir>/out` again. The run's own failure is the one reported: a move back that
+    // fails after it is not, and leaves the directory at `out_place`.
+    const back = takeOut(sm, &plan);
+    var result = try ran;
+    if (m.failed(back)) return callFailed(diag, .uncover_out, 0, back);
 
+    const states = try a.alloc(spec_mod.OutputState, spec.outputs.len);
+    if (macos_outputs.check(sm, plan.out.ptr, spec.outputs, states)) |f| {
+        diag.* = .{ .output = f };
+        return error.RunFailed;
+    }
+    result.outputs = states;
+    return result;
+}
+
+/// Runs the command of `spec` in the directory laid out by `plan`, until it and every process it started have ended. The outputs are not
+/// looked at: the result holds none.
+fn runPlaced(sm: Mac, a: Allocator, spec: Spec, plan: *const Plan, uid: usize, diag: *Diagnostic) Error!Result {
     var fds = Fds{};
     defer fds.closeAll(sm);
     const null_rc = m.open(sm, "/dev/null", m.O_RDONLY | m.O_CLOEXEC, 0);
@@ -592,7 +694,7 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
     const forked = m.fork(sm);
     if (m.failed(forked)) return callFailed(diag, .fork, 0, forked);
     if (forked == 0) {
-        child(sm, &plan, fds);
+        child(sm, plan, fds);
         return error.ExitReturned;
     }
     const pid: i32 = @intCast(forked);
@@ -602,20 +704,20 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
     const watch = [_]m.Kevent{.{ .ident = @intCast(pid), .filter = m.EVFILT_PROC, .flags = m.EV_ADD, .fflags = m.NOTE_EXIT }};
     const rc = m.kevent(sm, fds.kq, &watch, &.{}, null);
     if (m.failed(rc) and !m.is(rc, .SRCH)) {
-        abandon(sm, &plan, uid, pid);
+        abandon(sm, plan, uid, pid);
         return callFailed(diag, .watch, 0, rc);
     }
 
     // Until the child is reaped, a failure of the run kills the sandbox and reaps it.
-    const got = collect(sm, a, spec, &plan, &fds, pid, uid, m.failed(rc), diag) catch |e| {
-        abandon(sm, &plan, uid, pid);
+    const got = collect(sm, a, spec, plan, &fds, pid, uid, m.failed(rc), diag) catch |e| {
+        abandon(sm, plan, uid, pid);
         return e;
     };
     var status: u32 = 0;
     var waited = m.waitpid(sm, pid, &status);
     while (m.is(waited, .INTR)) waited = m.waitpid(sm, pid, &status);
     if (m.failed(waited)) {
-        abandon(sm, &plan, uid, pid);
+        abandon(sm, plan, uid, pid);
         return callFailed(diag, .wait, 0, waited);
     }
 
@@ -630,18 +732,13 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
     }
     if (rep.len != 0) return callFailed(diag, .read_report, 0, m.err(.IO));
 
-    const states = try a.alloc(spec_mod.OutputState, spec.outputs.len);
-    if (macos_outputs.check(sm, plan.out.ptr, spec.outputs, states)) |f| {
-        diag.* = .{ .output = f };
-        return error.RunFailed;
-    }
     return .{
         .status = if (got.timed_out) .timed_out else statusOf(status),
         .stdout = got.out.bytes.items,
         .stderr = got.err.bytes.items,
         .stdout_cut = got.out.cut,
         .stderr_cut = got.err.cut,
-        .outputs = states,
+        .outputs = &.{},
     };
 }
 

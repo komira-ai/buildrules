@@ -1,10 +1,10 @@
-//! command.zig: each command's answer on the graph of fixture_test.zig stored in an object store in memory (stored_kit_test.zig), in lines and
+//! command.zig: each command's answer on the graph of fixture_kit_test.zig stored in an object store in memory (stored_kit_test.zig), in lines and
 //! as JSON, the usage errors, the refusals to open the graph, the failures of a query, of the store and of the writers, and the commands run
 //! with each allocation failing in turn. The store is frozen once the graph is in it, so a command that wrote would panic.
 
 const std = @import("std");
 const bg = @import("buck2_graph");
-const fx = @import("fixture_test.zig");
+const fx = @import("fixture_kit_test.zig");
 const kit = @import("stored_kit_test.zig");
 const query = @import("query.zig");
 const command = query.command;

@@ -426,3 +426,53 @@ test "branchListing and branchRows fail as OutOfMemory when an allocation fails"
     }
     try t.expect(finished);
 }
+
+test "missed: every arm no test took, by path, line, column and arm, a `-` and a 0 alike, and no arm a test took" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = L.Diag{};
+    // Line 10 is given before line 9 and column 30 before column 7: the order is numeric, not the file's nor the text's. The second test takes
+    // arm 0 of 3,5, which the first did not.
+    const other = "SF:src/p/z.mojo\nBRDA:10,1:try:0/1,0,4\nBRDA:10,1:try:0/1,1,0\nBRDA:9,30:rhs:0/1,0,1\nBRDA:9,30:rhs:0/1,1,-\nBRDA:9,7:br:0/1,0,0\nBRDA:9,7:br:0/1,1,1\nend_of_record\n";
+    const more = "SF:src/p/a.mojo\nBRDA:3,5:br:0/1,0,1\nBRDA:3,5:br:0/1,1,0\nend_of_record\n";
+    const sum = try sumOf(a, &d, &.{ other, ONE, more });
+    const of_a = "src/p/a.mojo:9:7: select 0/2 arm 1\nsrc/p/a.mojo:9:7: select 1/2 arm 0\nsrc/p/a.mojo:9:7: select 1/2 arm 1\n";
+    const of_z = "src/p/z.mojo:9:7: br 0/1 arm 0\nsrc/p/z.mojo:9:30: rhs 0/1 arm 1\nsrc/p/z.mojo:10:1: try 0/1 arm 1\n";
+    try t.expectEqualStrings(of_a ++ of_z, try sum.missed(a, null));
+    // Only the files asked for: the ones a total counts.
+    try t.expectEqualStrings(of_z, try sum.missed(a, &.{"src/p/z.mojo"}));
+    try t.expectEqualStrings("", try sum.missed(a, &.{}));
+    // As many as the counts leave.
+    var left: usize = 0;
+    for (try sum.counts(a)) |c| left += c.total - c.hit;
+    try t.expectEqual(left, std.mem.count(u8, try sum.missed(a, null), "\n"));
+}
+
+test "missedArms: the arms the total counts; a refused record file is refused with its reason" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const z = "SF:src/p/z.mojo\nBRDA:1,1:br:0/1,0,1\nBRDA:1,1:br:0/1,1,0\nend_of_record\n";
+    const of_a = "src/p/a.mojo:3:5: br 0/1 arm 0\nsrc/p/a.mojo:9:7: select 0/2 arm 1\nsrc/p/a.mojo:9:7: select 1/2 arm 0\nsrc/p/a.mojo:9:7: select 1/2 arm 1\n";
+    const texts = [_][]const u8{z ++ ONE};
+    try t.expectEqualStrings(of_a, (try S.missedArms(a, &.{"one.info"}, &texts, &.{"src/p/a.mojo"}, true)).text);
+    try t.expectEqualStrings(of_a ++ "src/p/z.mojo:1:1: br 0/1 arm 1\n", (try S.missedArms(a, &.{"one.info"}, &texts, &.{}, false)).text);
+    try t.expectEqualStrings("", (try S.missedArms(a, &.{"one.info"}, &texts, &.{}, true)).text);
+    const bad = try S.missedArms(a, &.{"bad.info"}, &.{"SF:a\nBRDA:1\nend_of_record\n"}, &.{"a"}, true);
+    try t.expect(std.mem.startsWith(u8, bad.refused, "bad.info:2: BRDA needs"));
+}
+
+test "missedArms fails as OutOfMemory when an allocation fails" {
+    var i: usize = 0;
+    var finished = false;
+    while (i < 4000 and !finished) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var fa = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        if (S.missedArms(fa.allocator(), &.{"one.info"}, &.{ONE}, &.{"src/p/a.mojo"}, true)) |_| {
+            finished = true;
+        } else |e| try t.expectEqual(error.OutOfMemory, e);
+    }
+    try t.expect(finished);
+}

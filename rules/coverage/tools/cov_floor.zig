@@ -1,6 +1,9 @@
 //! cov_floor: holds a package's measured coverage to its floor file: it may not fall below it.
 //!
-//!   cov_floor (--coverage <coverage.txt> | --jest-summary <coverage-summary.json>) --floor <coverage_floor.txt> --label <package> --out <file>
+//!   cov_floor (--coverage <coverage.txt> | --jest-summary <coverage-summary.json>) --floor <coverage_floor.txt> --label <package> [--missed-branches <file>] --out <file>
+//!
+//! `--missed-branches` is cov_summary's file of that name: the arms the branch total counts and no test took, one per line. When the branch
+//! figure is below its floor they are printed after the message, so a log of the failure says which branches were missed.
 //!
 //! A Node package's figures come from jest: `--jest-summary` is the `coverage-summary.json` of `jest --coverage` (the `total` object: its `lines`
 //! and `branches`, istanbul's), and a package with no branch at all has no `branches` figure.
@@ -160,6 +163,17 @@ fn judge(a: std.mem.Allocator, label: []const u8, what: []const u8, m: Measure, 
     return try std.fmt.allocPrint(a, "{s}: {s} coverage is {d}.{d:0>2}% ({d}/{d}), below its floor {d}.{d:0>2}%: coverage fell", .{ label, what, now / 100, now % 100, m.hit, m.total, floor / 100, floor % 100 });
 }
 
+/// The lines naming the missed arms of `missed` (cov_summary's `--missed-branches`), for a branch figure below its floor; empty when the figure
+/// is held, or the coverage or the floor has none.
+pub fn missedLines(a: std.mem.Allocator, label: []const u8, cov: Coverage, floor: Floor, missed: []const u8) ![]u8 {
+    const m = cov.branches orelse return "";
+    if (try bp(m) >= floor.branches orelse return "") return "";
+    var o = std.ArrayList(u8).empty;
+    var it = std.mem.tokenizeScalar(u8, missed, '\n');
+    while (it.next()) |arm| try o.print(a, "{s}: branch not taken: {s}\n", .{ label, arm });
+    return o.toOwnedSlice(a);
+}
+
 /// Adds the line for one figure above its floor (and its slack), if it is.
 fn addHint(a: std.mem.Allocator, o: *std.ArrayList(u8), label: []const u8, what: []const u8, m: Measure, floor: u64, slack: u64) !void {
     const now = try bp(m);
@@ -216,16 +230,18 @@ pub fn main() !void {
     var floor: ?[]const u8 = null;
     var label: ?[]const u8 = null;
     var out: ?[]const u8 = null;
+    var missed: ?[]const u8 = null;
     var i: usize = 1;
     while (i < argv.len) : (i += 2) {
         if (i + 1 >= argv.len) die(2, "{s} needs a value", .{argv[i]});
-        const slot: *?[]const u8 = if (std.mem.eql(u8, argv[i], "--coverage")) &coverage else if (std.mem.eql(u8, argv[i], "--jest-summary")) &jest else if (std.mem.eql(u8, argv[i], "--floor")) &floor else if (std.mem.eql(u8, argv[i], "--label")) &label else if (std.mem.eql(u8, argv[i], "--out")) &out else die(2, "unknown option {s}", .{argv[i]});
+        const slot: *?[]const u8 = if (std.mem.eql(u8, argv[i], "--coverage")) &coverage else if (std.mem.eql(u8, argv[i], "--jest-summary")) &jest else if (std.mem.eql(u8, argv[i], "--floor")) &floor else if (std.mem.eql(u8, argv[i], "--label")) &label else if (std.mem.eql(u8, argv[i], "--out")) &out else if (std.mem.eql(u8, argv[i], "--missed-branches")) &missed else die(2, "unknown option {s}", .{argv[i]});
         slot.* = argv[i + 1];
     }
-    if ((coverage == null) == (jest == null) or floor == null or label == null or out == null) die(2, "usage: cov_floor (--coverage <file> | --jest-summary <file>) --floor <file> --label <package> --out <file>", .{});
+    if ((coverage == null) == (jest == null) or floor == null or label == null or out == null) die(2, "usage: cov_floor (--coverage <file> | --jest-summary <file>) --floor <file> --label <package> [--missed-branches <file>] --out <file>", .{});
     const source = coverage orelse jest.?;
     const ctext = std.fs.cwd().readFileAlloc(a, source, 16 << 20) catch |e| die(1, "cannot read {s}: {s}", .{ source, @errorName(e) });
     const ftext = std.fs.cwd().readFileAlloc(a, floor.?, 1 << 20) catch |e| die(1, "cannot read {s}: {s}", .{ floor.?, @errorName(e) });
+    const mtext = if (missed) |p| std.fs.cwd().readFileAlloc(a, p, 16 << 20) catch |e| die(1, "cannot read {s}: {s}", .{ p, @errorName(e) }) else "";
     const cov = if (jest != null)
         parseJestSummary(a, ctext) catch |e| switch (e) {
             error.OutOfMemory => return e,
@@ -240,6 +256,7 @@ pub fn main() !void {
     };
     if (bad.len != 0) {
         for (bad) |m| std.debug.print("cov_floor: {s}\n", .{m});
+        std.debug.print("{s}", .{try missedLines(a, label.?, cov, fl, mtext)});
         std.process.exit(1);
     }
     var text = try report(a, label.?, cov);

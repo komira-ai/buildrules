@@ -26,6 +26,8 @@ engine_module(
         "transition.zig",
     ],
     test_srcs = [
+        "configured_execution_test.zig",
+        "configured_kit_test.zig",
         "configured_test.zig",
         "cquery_test.zig",
         "data_test.zig",
@@ -37,9 +39,26 @@ engine_module(
         "providers_test.zig",
         "resolve_test.zig",
         "rules_test.zig",
+        "transition_kit_test.zig",
+        "transition_reads_test.zig",
+        "transition_refusals_test.zig",
         "transition_test.zig",
     ],
+    shards = {
+        "configured_test.zig": 6,
+        "configured_execution_test.zig": 5,
+        "modifier_test.zig": 5,
+        "plugins_test.zig": 7,
+        "providers_test.zig": 3,
+        "resolve_test.zig": 7,
+        "rules_test.zig": 2,
+        "transition_test.zig": 5,
+        "transition_reads_test.zig": 3,
+        "transition_refusals_test.zig": 7,
+    },
     data = {
         "minicfg/rules.bzl": "//rules/minicfg:rules.bzl",
     },
+    # The farm runner's C ABI drives a build through it.
+    visibility = ["//farmrunner:"],
 )

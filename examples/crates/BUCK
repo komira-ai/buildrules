@@ -93,7 +93,7 @@ zig_test(
     visibility = ["PUBLIC"],
 )
 
-# The committed table, as a target: engine/anon's cargo_package_test.zig holds the derived form of cargo_package to the table form over it.
+# The committed table, as a target: engine/anon/examples/cargo_examples_test.zig holds the derived form of cargo_package to the table form over it.
 export_file(name = "buildrules.lock.bzl", src = "buildrules.lock.bzl", visibility = ["PUBLIC"])
 
 scrub_files()

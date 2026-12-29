@@ -122,7 +122,7 @@ test "spec: two inputs at one path, or one inside another, are refused at the la
     try expectRefused(s, .input_overlaps_input, 2);
 }
 
-test "spec: the outputs directory is an absolute path outside /dev and every input" {
+test "spec: the outputs directory is an absolute path outside /dev, not at an input, above one or below a file" {
     var s = base();
     for ([_][]const u8{ "", "/", "out", "/out/", "/out/../x" }) |p| {
         s.out_path = p;
@@ -138,6 +138,42 @@ test "spec: the outputs directory is an absolute path outside /dev and every inp
     try expectRefused(s, .input_overlaps_out, 0);
     s.out_path = "/bi";
     try t.expectEqual(@as(?spec.Refusal, null), try spec.validate(t.allocator, s));
+}
+
+test "spec: the outputs directory may be below a directory input, which outHolder names; an input inside it is still refused" {
+    var s = base();
+    s.inputs = &.{ exe, .{ .path = "/tree", .source = "s", .kind = .directory }, .{ .path = "/tree-b", .source = "s", .kind = .directory } };
+    s.out_path = "/tree/a/b";
+    try t.expectEqual(@as(?spec.Refusal, null), try spec.validate(t.allocator, s));
+    try t.expectEqual(@as(?usize, 1), spec.outHolder(s));
+    // At the input, or beside it under a name that starts with its own.
+    s.out_path = "/tree";
+    try expectRefused(s, .input_overlaps_out, 1);
+    try t.expectEqual(@as(?usize, null), spec.outHolder(s));
+    s.out_path = "/tree-c";
+    try t.expectEqual(@as(?spec.Refusal, null), try spec.validate(t.allocator, s));
+    try t.expectEqual(@as(?usize, null), spec.outHolder(s));
+    // Holding an input.
+    s.inputs = &.{ exe, .{ .path = "/tree/a/b/c", .source = "s", .kind = .directory } };
+    s.out_path = "/tree/a";
+    try expectRefused(s, .input_overlaps_out, 1);
+    // Below a file.
+    for ([_]spec.InputKind{ .file, .executable }) |kind| {
+        s.inputs = &.{ exe, .{ .path = "/tree", .source = "s", .kind = kind } };
+        try expectRefused(s, .input_overlaps_out, 1);
+    }
+}
+
+test "spec: the start of the outputs directory is a path with no NUL, relative or absolute" {
+    var s = base();
+    for ([_][]const u8{ "", "a\x00" }) |p| {
+        s.out_start = p;
+        try expectRefused(s, .out_start_bad, 0);
+    }
+    for ([_][]const u8{ "start", "/w/start" }) |p| {
+        s.out_start = p;
+        try t.expectEqual(@as(?spec.Refusal, null), try spec.validate(t.allocator, s));
+    }
 }
 
 test "spec: an output is one relative spelling, not .home or .tmp or below them, and not inside another output" {

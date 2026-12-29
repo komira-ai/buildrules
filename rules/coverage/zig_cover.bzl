@@ -1,8 +1,8 @@
 """The coverage of Zig test targets, and the floor a package's coverage is held to (README.md, "Zig coverage").
 
-`zig_coverage(name = "coverage", test_targets = [...], expect = [...])` runs each `zig_test` named in `test_targets` again, as the same compile and the same
-environment (its root, target, data and tools), but built with block counters and under kcov (tools/zig_cover.zig, one action per test), and
-folds the reports of all of them into `coverage.txt`: lines hit and recorded per file, then the same for blocks, and the totals over `expect`, the
+`zig_coverage(name = "coverage", test_targets = [...], expect = [...])` runs each `zig_test` named in `test_targets` again, as the same compiles and the same
+environment (its roots, target, data and tools), but built with block counters and under kcov (tools/zig_cover.zig, one action per test, and
+per file of its `split`), and folds the reports of all of them into `coverage.txt`: lines hit and recorded per file, then the same for blocks, and the totals over `expect`, the
 package's own sources. `<name>_floor` holds that text to the package's `coverage_floor.txt` (tools/cov_floor.zig): a fall below the floor fails; at or above it
 passes, and above it the check says the floor may be raised.
 
@@ -17,6 +17,59 @@ load(":checks.bzl", "check_test_targets")
 def _file(dep):
     return dep[DefaultInfo].default_outputs[0]
 
+def _cover(ctx, info, part, reports, blocks, stamps):
+    """Runs one part of a test (`ZigTestInfo.parts`) under coverage; its reports are added to `reports` and `blocks`, its stamp to `stamps`."""
+    name = part.name
+    lines = ctx.actions.declare_output(name + ".cobertura.xml")
+    blk = ctx.actions.declare_output(name + ".blocks") if ctx.attrs.blocks else None
+
+    # zig_launch's own stamp: written when the tool succeeded, a file nothing reads.
+    stamp = ctx.actions.declare_output(name + ".cover_ok")
+    cmd = cmd_args(
+        ctx.attrs._launcher[RunInfo],
+        "run",
+        "--busybox",
+        info.busybox,
+        "--exec",
+        _file(ctx.attrs._cover),
+        "--out",
+        stamp.as_output(),
+        "--stamp",
+        "ok\n",
+    )
+    if info.data_manifest != None:
+        cmd.add("--data", info.data_manifest, "--tools", info.tools_manifest)
+    cmd.add(
+        "--",
+        "--zig",
+        info.zig,
+        "--target",
+        info.target,
+        "--root",
+        part.root,
+        "--kcov",
+        _file(ctx.attrs._kcov),
+        "--normalize",
+        ctx.attrs._normalize[RunInfo],
+        "--out-lines",
+        lines.as_output(),
+        "--must-contain",
+        part.src,
+    )
+    if ctx.attrs.blocks:
+        cmd.add("--runner", ctx.attrs._runner, "--out-blocks", blk.as_output())
+    else:
+        cmd.add("--no-blocks")
+    for f in part.filters:
+        cmd.add("--test-filter", f)
+    for s in info.sources:
+        cmd.add("--include", s)
+    ctx.actions.run(cmd_args(cmd, hidden = info.hidden), category = "zig_cover", identifier = name, env = info.env)
+    reports.append(lines)
+    if blk != None:
+        blocks.append(blk)
+    stamps.append(stamp)
+
 def _impl(ctx):
     reports = []
     blocks = []
@@ -24,53 +77,11 @@ def _impl(ctx):
     check_test_targets(ctx.label.raw_target(), ctx.attrs.test_targets)
     for test in ctx.attrs.test_targets:
         info = test[ZigTestInfo]
-        name = test.label.name
-        lines = ctx.actions.declare_output(name + ".cobertura.xml")
-        blk = ctx.actions.declare_output(name + ".blocks") if ctx.attrs.blocks else None
-        # zig_launch's own stamp: written when the tool succeeded, a file nothing reads.
-        stamp = ctx.actions.declare_output(name + ".cover_ok")
-        cmd = cmd_args(
-            ctx.attrs._launcher[RunInfo],
-            "run",
-            "--busybox",
-            info.busybox,
-            "--exec",
-            _file(ctx.attrs._cover),
-            "--out",
-            stamp.as_output(),
-            "--stamp",
-            "ok\n",
-        )
-        if info.data_manifest != None:
-            cmd.add("--data", info.data_manifest, "--tools", info.tools_manifest)
-        cmd.add(
-            "--",
-            "--zig",
-            info.zig,
-            "--target",
-            info.target,
-            "--root",
-            info.root,
-            "--kcov",
-            _file(ctx.attrs._kcov),
-            "--normalize",
-            ctx.attrs._normalize[RunInfo],
-            "--out-lines",
-            lines.as_output(),
-            "--must-contain",
-            info.src,
-        )
-        if ctx.attrs.blocks:
-            cmd.add("--runner", ctx.attrs._runner, "--out-blocks", blk.as_output())
-        else:
-            cmd.add("--no-blocks")
-        for s in info.sources:
-            cmd.add("--include", s)
-        ctx.actions.run(cmd_args(cmd, hidden = info.hidden), category = "zig_cover", identifier = name, env = info.env)
-        reports.append(lines)
-        if blk != None:
-            blocks.append(blk)
-        stamps.append(stamp)
+
+        # The whole test is one program: its `src` with every file that imports, no filter.
+        parts = [struct(name = test.label.name, src = info.src, root = info.root, filters = [])] if ctx.attrs.whole else info.parts
+        for part in parts:
+            _cover(ctx, info, part, reports, blocks, stamps)
     out = ctx.actions.declare_output("coverage.txt")
     cmd = cmd_args(ctx.attrs._summary[RunInfo], "--out", out.as_output())
     for e in ctx.attrs.expect:
@@ -91,6 +102,9 @@ zig_coverage_rule = rule(
         "blocks": attrs.bool(default = True),
         "expect": attrs.list(attrs.string()),
         "test_targets": attrs.list(attrs.dep(providers = [ZigTestInfo])),
+        # Run each test as one program, in one action, whatever its `split`: for cases that do not run under kcov on their own. The `src`
+        # must import every file of the `split`, or its cases are not in the figure.
+        "whole": attrs.bool(default = False),
         "_cover": attrs.exec_dep(default = "buildrules//rules/coverage:zig_cover", providers = [RunInfo]),
         "_kcov": attrs.exec_dep(default = "buildrules//rules/coverage:kcov"),
         "_launcher": attrs.exec_dep(default = "buildrules//rules/zig:zig_launch", providers = [RunInfo]),
@@ -102,18 +116,24 @@ zig_coverage_rule = rule(
 
 def _floor_impl(ctx):
     out = ctx.actions.declare_output(ctx.label.name + ".txt")
+    cmd = cmd_args(
+        ctx.attrs._tool[RunInfo],
+        "--coverage",
+        _file(ctx.attrs.coverage),
+        "--floor",
+        ctx.attrs.floor,
+        "--label",
+        ctx.label.package,
+        "--out",
+        out.as_output(),
+    )
+
+    # A coverage that lists its missed branches (a mojo_package's `:coverage[missed_branches]`) has them named when the branch figure falls below its floor.
+    missed = ctx.attrs.coverage[DefaultInfo].sub_targets.get("missed_branches")
+    if missed != None:
+        cmd.add("--missed-branches", missed[DefaultInfo].default_outputs[0])
     ctx.actions.run(
-        cmd_args(
-            ctx.attrs._tool[RunInfo],
-            "--coverage",
-            _file(ctx.attrs.coverage),
-            "--floor",
-            ctx.attrs.floor,
-            "--label",
-            ctx.label.package,
-            "--out",
-            out.as_output(),
-        ),
+        cmd,
         category = "zig_cov_floor",
         identifier = ctx.label.name,
     )

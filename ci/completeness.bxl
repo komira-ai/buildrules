@@ -1,6 +1,10 @@
-# Whether //ci:all covers the whole tree. Run by the public CI in a job of its own, beside the shards that build:
+# Whether //ci:all covers the whole tree. Run by the public CI in two jobs of their own, beside the shards that build:
 #
-#   buck2 bxl //ci:completeness.bxl:check
+#   buck2 bxl //ci:completeness.bxl:check [-- --part all|without_cli|cli]
+#
+# `--part` (ci/cli_rows.bzl) is what the run holds: `all`, the default, everything below; `cli`, the rows of FAULTY (ci/negative.bzl) whose
+# build reaches the command line of this commit (//cli:buildrules, whose tests take most of two hours to build cold); `without_cli`, every other
+# part. The public CI runs `without_cli` in its job `completeness` and `cli` in its job `cli_checks`, each on a runner of its own.
 #
 # A target of `//...` or `crates//...` is covered when it is in the dependency closure of //ci:all or //ci:mojo (a library is welded to its
 # tests, so a test is in the closure of what it gates), when its rule only describes a configuration, or when ci/all.bzl lists it under
@@ -20,10 +24,12 @@
 # Its lists are the `values` of the target LABEL (default //ci:completeness_data, which ci/BUCK makes from the constants `check` reads).
 
 load("@buildrules//ci:affected.bzl", "affected_problems")
+load("@buildrules//ci:cli_rows.bzl", "CLI", "PARTS", "part_cases_problems")
 load("@buildrules//ci:all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE")
 load("@buildrules//ci:graph.bzl", "fallback_same", "graph_problems")
 load("@buildrules//ci:negative.bzl", "negative_problems")
 load("@buildrules//ci:negative.bzl", "farm_only_note")
+load("@buildrules//ci:negative.bzl", "faulty_problems", "faulty_rows")
 load("@buildrules//ci:no_shell.bzl", "NO_SHELL_EXCLUDED")
 load("@buildrules//ci:pr_targets_cases.bzl", "pr_targets_problems")
 
@@ -93,12 +99,26 @@ _DATA = struct(
     package_lists = PACKAGE_LISTS,
 )
 
+# The part `cli` (ci/cli_rows.bzl): the rows of FAULTY whose build reaches the command line, and nothing else.
+def _cli_part(ctx):
+    rows = faulty_rows(ctx, "cli")
+    faulty = faulty_problems(ctx, "cli")
+    if faulty:
+        fail("ci/negative: {} problem(s) with the rows of FAULTY that build {} (ci/negative.bzl, ci/cli_rows.bzl):\n  ".format(len(faulty), CLI) + "\n  ".join(faulty))
+    ctx.output.print("ok: the {} rows of FAULTY that build {} ({}) are red for their reasons and their controls build; the part without_cli holds the rest of the check".format(len(rows), CLI, ", ".join([r[0] for r in rows])))
+
 def _impl(ctx):
+    part = ctx.cli_args.part
+    if part == "cli":
+        _cli_part(ctx)
+        return
     q = ctx.uquery()
     problems = _coverage_problems(q, _DATA)
 
-    # The known defect of ci/negative, which no wildcard build reaches, is still red for the reason it carries (ci/negative.bzl).
-    negative = negative_problems(ctx)
+    # The known defect of ci/negative, which no wildcard build reaches, is still red for the reason it carries (ci/negative.bzl), with the rows of FAULTY
+    # of this part; and the cases of the split into parts over a table (ci/cli_rows.bzl).
+    negative = negative_problems(ctx, part)
+    negative += part_cases_problems()
 
     # The selector's cases over the real graph of ci/affected_fixture (ci/affected.bzl).
     affected = affected_problems(ctx)
@@ -130,11 +150,13 @@ def _impl(ctx):
     # Built after the checks above hold: a byte that differs fails the command, and `check same` names the file and the byte.
     for out in same:
         ctx.output.ensure(out)
-    ctx.output.print("ok: every target of the tree is built by //ci:all or //ci:mojo, or excluded with a reason ({} exclusions); the known defects of ci/negative are red and the Mojo gate holds; the selector's cases over its fixture hold; a pull request builds the targets its change can affect, and every other run //ci:all; every library rule has its [graph] and the fallback agrees with it on {} libraries{}".format(len(EXCLUDED), len(same) // 2, farm_only_note()))
+    ctx.output.print("ok: every target of the tree is built by //ci:all or //ci:mojo, or excluded with a reason ({} exclusions); the known defects of ci/negative are red and the Mojo gate holds; the selector's cases over its fixture hold; a pull request builds the targets its change can affect, and every other run //ci:all; every library rule has its [graph] and the fallback agrees with it on {} libraries{}{}".format(len(EXCLUDED), len(same) // 2, farm_only_note(), "" if part == "all" else "; the rows of FAULTY that build {} are the part cli".format(CLI)))
 
 check = bxl_main(
     impl = _impl,
-    cli_args = {},
+    cli_args = {
+        "part": cli_args.enum(PARTS, default = "all"),
+    },
 )
 
 # The lists of the `guard_data` target `label` (tools/guards/defs.bzl), the shape of _DATA.

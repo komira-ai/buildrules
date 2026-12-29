@@ -1,5 +1,57 @@
 # The `test` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/node:pins.bzl", "NODE")
 
-engine_module()
+engine_module(
+    # The analysis's providers and command lines a test's command is rendered from, and the evaluator and dialect it is rendered in; the
+    # action records and their inputs, the action key a test key holds; the executor's sandbox and the inputs of the target job, which a
+    # test's are laid out as; the store's records and blobs and the object store they go through; the event log; the tree and cells of
+    # the repository, and RULES.toml, whose `rerun` key a test key holds.
+    deps = [
+        "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/events:events",
+        "//engine/job:job",
+        "//engine/key:key",
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+        "//engine/store:store",
+        "//engine/tree:tree",
+        "//graphstore:buck2_graph",
+        "//starlark/eval:starlark_eval",
+        "//starlark/syntax:starlark_syntax",
+    ],
+    # The fetch npm_node_test.zig's builds download the node with, its pins checked.
+    test_deps = ["//engine/fetch:fetch"],
+    srcs = [
+        "runner.zig",
+        "selection.zig",
+        "spec.zig",
+        "test_record.zig",
+    ],
+    test_srcs = [
+        "kit_test.zig",
+        "npm_node_test.zig",
+        "npm_rules_test.zig",
+        "repository_test.zig",
+        "runner_events_test.zig",
+        "runner_failures_test.zig",
+        "runner_sweep_test.zig",
+        "runner_test.zig",
+        "selection_test.zig",
+        "spec_test.zig",
+        "test_record_test.zig",
+    ],
+    data = {
+        # The node archive and its pin, and the real node, its libraries and npm_run, which npm_node_test.zig builds and runs in the engine.
+        "node/archive": "//rules/node:" + NODE["archive"],
+        "node/dist": "//rules/node:node",
+        "node/libs": "//rules/node:native_libs",
+        "node/npm_run": "//rules/npm:npm_run",
+        "node/pins.bzl": "//rules/node:pins.bzl",
+        # The rules npm_rules_test.zig and npm_node_test.zig build and test in a repository in memory.
+        "npm/defs.bzl": "//rules/npm:defs.bzl",
+        "npm/node.bzl": "//rules/npm:node.bzl",
+    },
+)

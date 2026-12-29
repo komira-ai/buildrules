@@ -46,6 +46,7 @@ load(
 load("@prelude//cxx:headers.bzl", "HeaderMode")
 load("@prelude//linking:link_info.bzl", "LinkStyle")
 load("@prelude//python_bootstrap:toolchain.bzl", "PythonBootstrapToolchainInfo")
+load("//rules:isa.bzl", "zig_cpu")
 load("//rules/core:platform.bzl", "LINUX_X86_64", "by_os_cpu")
 
 def _refusal(bb, what):
@@ -190,7 +191,7 @@ zig_cxx_toolchain = rule(
         "macos_target": attrs.string(default = "aarch64-macos"),
         # zig target triple, with the glibc floor, e.g. x86_64-linux-gnu.2.34.
         "target": attrs.string(),
-        # zig's -mcpu without the dashes' meaning: `x86-64` is zig's baseline x86_64, `x86-64-v3` AVX2.
+        # zig's -mcpu with dashes for underscores, as rules/isa.bzl `zig_cpu()` gives it (the target platform's level, or DEFAULT_X86_64_LEVEL's).
         "target_cpu": attrs.string(),
         "zig": attrs.exec_dep(),
     },
@@ -221,15 +222,18 @@ no_python_bootstrap_toolchain = rule(
 
 def cxx_toolchains(
         target = "x86_64-linux-gnu.2.34",
-        target_cpu = "x86-64",
+        target_cpu = None,
         busybox = "buildrules//rules/pins:busybox",
         zig = "buildrules//rules/pins:zig",
         launcher = "buildrules//rules/cxx:zig_cc_launcher"):
     """Declare `:cxx`, `:cxx_no_default_deps` and `:python_bootstrap` in the calling package.
 
     Linux x86_64, and macOS arm64 for a static C library (`native_static`; the zig cross-compiles it). `target_cpu` is the CPU every compile targets, whatever worker runs it:
-    the default is zig's baseline x86_64, so the result runs on any x86_64 worker.
+    the default (None) is `zig_cpu()` of rules/isa.bzl, the target platform's ISA level or DEFAULT_X86_64_LEVEL's on a platform with none, the CPU the Rust,
+    Zig and Mojo rules compile for too.
     """
+    if target_cpu == None:
+        target_cpu = zig_cpu()
     zig_cxx_toolchain(
         name = "cxx",
         busybox = busybox,

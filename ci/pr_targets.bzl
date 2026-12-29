@@ -130,7 +130,7 @@ def group_members(ctx, labels):
         if not todo:
             break
         next = {}
-        for node in q.eval("kind('^_group$', set({}))".format(" ".join(todo))):
+        for node in q.eval("kind('^_group$', {})".format(_query_set(todo))):
             label = str(node.label)
             members[label] = [str(m) for m in node.get_attr("deps")]
             for m in members[label]:
@@ -167,6 +167,11 @@ def _forms(text, label):
             forms[""] = True
     return forms
 
+def _query_set(labels):
+    """`set(...)` of `labels` in the query language, each label a quoted word: a label may hold a character the query reads as an
+    operator, as a crate's version does (`src-zstd-sys-2.0.9+zstd.1.5.5`)."""
+    return "set({})".format(" ".join(['"' + l + '"' for l in labels]))
+
 def _references(ctx, labels):
     """How the check set names each of `labels` (`built_as`): the forms in the attributes of each of its direct dependents in the whole
     set, //ci:all included."""
@@ -175,7 +180,7 @@ def _references(ctx, labels):
     uq = ctx.uquery()
     universe = uq.eval(" + ".join(["(" + u + ")" for u in UNIVERSE]))
     references = {}
-    for node in uq.rdeps(universe, uq.eval("set({})".format(" ".join(labels))), 1):
+    for node in uq.rdeps(universe, uq.eval(_query_set(labels)), 1):
         own = str(node.label)
         text = " ".join([str(v) for v in node.get_attrs().values()])
         for l in labels:

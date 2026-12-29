@@ -117,7 +117,7 @@ test "input paths: an empty validity set and no dependencies give RULES.toml alo
     try t.expectEqual(@as(usize, 0), p.extras.len);
 }
 
-test "input paths: only the package's reads that saw a digest and the key's reads of a file or a directory bring a path in (defect: a stat, a listing, a failed or unknown read, a link or another kind brings its path in)" {
+test "input paths: only the package's reads that saw a digest and the key's reads of what is there bring a path in (a link among them); a stat, a listing, a failed or an unknown read bring none" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     var m: kit.MemStore = .{ .a = ar.allocator() };
@@ -138,12 +138,13 @@ test "input paths: only the package's reads that saw a digest and the key's read
         .{ .path = "p/gone.c", .seen = .{ .failed = .not_found } },
     };
     const got = try input_paths.of(ar.allocator(), m.store(), .{ .package = &package, .reads = &reads }, &.{}, &refusal);
-    try t.expectEqual(@as(usize, 5), got.paths.len);
+    try t.expectEqual(@as(usize, 6), got.paths.len);
     try t.expectEqualStrings("RULES.toml", got.paths[0]);
     try t.expectEqualStrings("defs/lib.bzl", got.paths[1]);
     try t.expectEqualStrings("p/RULES", got.paths[2]);
     try t.expectEqualStrings("p/a.c", got.paths[3]);
     try t.expectEqualStrings("p/inc", got.paths[4]);
+    try t.expectEqualStrings("p/link", got.paths[5]);
 }
 
 test "input paths: the paths are sorted bytewise and each is once, however often and in what order they were read (defect: paths in the order read, or a path twice, or RULES.toml not in its sorted place)" {
@@ -341,7 +342,7 @@ const Scenario = struct {
             return e;
         };
         try t.expect(c.want() == null);
-        try t.expectEqual(@as(usize, 3), got.paths.len);
+        try t.expectEqual(@as(usize, 4), got.paths.len);
         try t.expectEqual(@as(usize, 4), got.extras.len);
     }
 };

@@ -178,6 +178,7 @@ test "action key: an input a dep file left out is not counted (defect: a narrowe
 const Case = struct { r: Record, inputs: []const ?Input };
 
 const out_file = [_]record.Output{.{ .path = "out/f", .type = .file, .content_based = false }};
+const out_dir = [_]record.Output{.{ .path = "out/d", .type = .directory, .content_based = false }};
 const sha256_pin: record.Pin = .{ .kind = .sha256, .digest = &([_]u8{0x44} ** 32) };
 const sha512_pin: record.Pin = .{ .kind = .sha512, .digest = &([_]u8{0x55} ** 64) };
 const sha384_pin: record.Pin = .{ .kind = .sha384, .digest = &([_]u8{0x55} ** 48) };
@@ -204,6 +205,31 @@ const cases = [_]Case{
     .{ .r = .{ .category = "cas_artifact", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .cas_artifact = .{ .pin = sha256_pin, .size = 3 } } }, .inputs = &.{} },
     .{ .r = .{ .category = "cas_artifact", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .cas_artifact = .{ .pin = sha256_pin, .size = 4 } } }, .inputs = &.{} },
     .{ .r = .{ .category = "cas_artifact", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .cas_artifact = .{ .pin = sha256_pin, .size = 3, .is_executable = true } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "npm_unpack", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_unpack = .{ .name = "a", .version = "1.0.0" } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_unpack", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_unpack = .{ .name = "a", .version = "1.0.1" } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_unpack", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_unpack = .{ .name = "b", .version = "1.0.0" } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0 }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/c", .input = 0 }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/b", .input = 1 }, .{ .path = "node_modules/a", .input = 0 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 1 }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = null }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0, .bin = &.{ .{ .key = "a", .value = "bin/a.js" } } }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0, .bin = &.{ .{ .key = "b", .value = "bin/a.js" } } }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0, .bin = &.{ .{ .key = "a", .value = "bin/b.js" } } }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0, .bin = &.{ .{ .key = "a", .value = "bin/a.js" }, .{ .key = "b", .value = "bin/b.js" } } }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0, .bin = &.{ .{ .key = "b", .value = "bin/b.js" }, .{ .key = "a", .value = "bin/a.js" } } }, .{ .path = "node_modules/b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0 } } } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{  }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{  } } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "packages/m" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/n", .target = "packages/m" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "packages/n" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{.{ .path = "node_modules/m", .target = "" }} } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/m", .target = "packages/m" }, .{ .path = "node_modules/n", .target = "packages/n" } } } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{.{ .path = "node_modules/a", .input = 0 }}, .links = &.{ .{ .path = "node_modules/n", .target = "packages/n" }, .{ .path = "node_modules/m", .target = "packages/m" } } } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "x/node_modules/a", .name = "a", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "b", .version = "1.0.0" } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "npm_scripts", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_dir, .payload = .{ .npm_scripts = .{ .path = "node_modules/a", .name = "a", .version = "1.0.1" } } }, .inputs = &.{ in_a, in_h } },
 };
 
 /// The key of `compile` with a dep file `deps` (output 0) that tags the header `out/h/a.h` (input 1), read as `content` says (null: the
@@ -310,4 +336,52 @@ test "action key: every allocation failing in turn gives OutOfMemory, and the ke
         try expectSame(want, k.digest);
         break;
     }
+}
+
+test "action key: an npm_unpack's key changes with its name and its version, and an npm_tree's with a package's path, its input's sandbox path and digest, whether it is bundled, its bins' names and files, and the order of its packages (defect: a tree laid out differently under one key)" {
+    const tree_base = cases[24].r;
+    const before = try keyOf(tree_base, .{ .inputs = cases[24].inputs });
+    // The same record, its inputs resolved elsewhere or to other bytes.
+    var moved = in_a;
+    moved.path = "pkg/moved.tgz";
+    var digested = in_a;
+    digested.digest = fill(9);
+    var kind = in_a;
+    kind.kind = .directory;
+    for ([_]Input{ moved, digested, kind }) |x| try expectOther(before, try keyOf(tree_base, .{ .inputs = &.{ x, in_h } }));
+    // A package's input is the path it was resolved to, not its place among the record's inputs.
+    var swapped = tree_base;
+    swapped.inputs = &.{ src_h, src_a };
+    swapped.payload.npm_tree.packages = &.{ .{ .path = "node_modules/a", .input = 1 }, .{ .path = "node_modules/b", .input = 0 } };
+    try expectSame(before, try keyOf(swapped, .{ .inputs = &.{ in_h, in_a } }));
+}
+
+test "action key: an npm_tree whose package names an input past the resolution's inputs is refused" {
+    var r = cases[24].r;
+    r.payload.npm_tree.packages = &.{.{ .path = "node_modules/a", .input = 2 }};
+    try expectRefused(r, .{ .inputs = cases[24].inputs }, error.InputsMismatch, "");
+    // A bundled package names none, and one left out of a run's resolution is refused by the kind.
+    try expectRefused(cases[24].r, .{ .inputs = &.{ in_a, null } }, error.InputLeftOut, "npm_tree");
+    try expectRefused(cases[21].r, .{ .inputs = &.{null} }, error.InputLeftOut, "npm_unpack");
+}
+
+test "action key: an npm_scripts's identifier is not in its key, and one whose node is left out of the resolution is refused" {
+    const before = try keyOf(cases[42].r, .{ .inputs = cases[42].inputs });
+    var renamed = cases[42].r;
+    renamed.identifier = "scripts/elsewhere";
+    try expectSame(before, try keyOf(renamed, .{ .inputs = cases[42].inputs }));
+    try expectRefused(cases[42].r, .{ .inputs = &.{ in_a, null } }, error.InputLeftOut, "npm_scripts");
+}
+
+test "action key: an npm_tree's links are written after its packages only when it has one, so a tree with no link keeps its bytes and its key (defect: every tree's cached record lost to links, or a link left out of the key)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const plain = cases[34];
+    const linked = cases[36];
+    var refusal: action_key.Refusal = .{};
+    const without = try action_key.encode(a, plain.r, .{ .inputs = plain.inputs }, &refusal);
+    const with = try action_key.encode(a, linked.r, .{ .inputs = linked.inputs }, &refusal);
+    try t.expectEqualSlices(u8, without, with[0..without.len]);
+    try t.expectEqualSlices(u8, "\x01" ++ "\x0enode_modules/m\x0apackages/m", with[without.len..]);
 }

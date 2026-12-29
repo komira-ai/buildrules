@@ -1,7 +1,9 @@
 //! The query commands of `buildrules`: `deps`, `rdeps`, `owners`, `targets` and `uquery`, each a query of Buck2's uquery language
 //! evaluated over the graph stored in an object store at one trunk (stored_graph.zig), and its answer written as `buck2 uquery` writes it
 //! (output.zig); and `affected`, the targets an edit of a set of paths affects, in waves (affected.zig). The object store is the only thing a
-//! command reads, and `affected` asks the tree whether each path is in it: the program (cli/) opens both and hands them over.
+//! command reads, and `affected` asks the tree whether each path is in it: the program (cli/) opens both and hands them over. With no
+//! store named, the program hands over a store in memory that holds the graph of the working directory (engine/client's `local_graph`);
+//! the command then reads it as it reads any other, and `--cell` is the program's to give.
 //!
 //! Each command is one query:
 //!
@@ -38,19 +40,23 @@ pub const exit_usage: u8 = 2;
 pub const verbs = [_][]const u8{ "deps", "rdeps", "owners", "targets", "uquery", "affected" };
 
 pub const usage_text =
-    \\usage: buildrules deps TARGET [--depth N] STORE GRAPH [--json] [--output-attribute REGEX]...
-    \\       buildrules rdeps TARGET [--universe PATTERN] [--depth N] STORE GRAPH [--json] [--output-attribute REGEX]...
-    \\       buildrules owners PATH... STORE GRAPH [--json] [--output-attribute REGEX]...
-    \\       buildrules targets PATTERN... STORE GRAPH [--json] [--output-attribute REGEX]...
-    \\       buildrules uquery EXPR STORE GRAPH [--json] [--output-attribute REGEX]...
-    \\       buildrules affected --paths PATH... [--needed-for TARGET] STORE GRAPH [--json]
+    \\usage: buildrules deps TARGET [--depth N] [STORE GRAPH] [--json] [--output-attribute REGEX]...
+    \\       buildrules rdeps TARGET [--universe PATTERN] [--depth N] [STORE GRAPH] [--json] [--output-attribute REGEX]...
+    \\       buildrules owners PATH... [STORE GRAPH] [--json] [--output-attribute REGEX]...
+    \\       buildrules targets PATTERN... [STORE GRAPH] [--json] [--output-attribute REGEX]...
+    \\       buildrules uquery EXPR [STORE GRAPH] [--json] [--output-attribute REGEX]...
+    \\       buildrules affected --paths PATH... [--needed-for TARGET] [STORE GRAPH] [--json]
     \\
     \\STORE  --store DIR (a directory store) or --endpoint URL --bucket NAME (an S3 front; signed with
     \\       AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION when they are set)
     \\GRAPH  --cell CELL [--space SPACE] [--trunk N | --at DIGEST]
     \\
-    \\Each reads the build graph tables of SPACE (default main) from the store, at the head's trunk, at trunk N
-    \\(a parent of the head's manifest) or at the manifest DIGEST, and answers as `buck2 uquery` does:
+    \\With a STORE, each reads the build graph tables of SPACE (default main) from the store, at the head's trunk, at
+    \\trunk N (a parent of the head's manifest) or at the manifest DIGEST, and --cell is required. With no STORE, every
+    \\package of the working directory (RULES.toml at its root) is evaluated first and the command answers from that
+    \\graph: --cell defaults to the root cell, --space, --trunk and --at are refused, and a package that fails to
+    \\evaluate fails the command. That is slow in a big repository: write its graph to a store once
+    \\(`buildrules graph from-buck2`) and give --store. Each answers as `buck2 uquery` does:
     \\deps     deps("TARGET"[, N]): TARGET and every target it depends on (N edges at most)
     \\rdeps    rdeps("PATTERN", "TARGET"[, N]): TARGET and every target of PATTERN (default //...) that depends on it
     \\owners   owner(fileset("PATH" ...)): the targets whose sources hold each PATH (from the root of the repository)
@@ -58,10 +64,11 @@ pub const usage_text =
     \\uquery   EXPR, any expression of the uquery language
     \\affected the targets an edit of each PATH (from the root of the repository) affects: a build file marks its
     \\         package's targets; a .bzl file the targets of the packages whose build files load it, when the graph
-    \\         records loads; a path the tree lacks every target of the package above it; any other its owners; then
-    \\         every target that depends on a marked one. One line per target, wave by wave: the wave, the target,
-    \\         its rule type, its tests. Wave 0 depends on no affected target, wave k only on the waves before it.
-    \\         --needed-for keeps the affected targets TARGET needs. Notes go to stderr, or into the JSON.
+    \\         records loads (a graph evaluated from the working directory records none); a path the tree lacks every
+    \\         target of the package above it; any other its owners; then every target that depends on a marked one.
+    \\         One line per target, wave by wave: the wave, the target, its rule type, its tests. Wave 0 depends on no
+    \\         affected target, wave k only on the waves before it. --needed-for keeps the affected targets TARGET
+    \\         needs. Notes go to stderr, or into the JSON.
     \\CELL is the repository's root cell; a TARGET may name a sub-target, and the command reads its target.
     \\--json prints a JSON array, or with --output-attribute (an attribute name regex; repeatable) an object
     \\from each target to its attributes.

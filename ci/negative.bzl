@@ -15,9 +15,12 @@ load(":native_library.bzl", "native_library_problems", "native_link_cfg_problems
 load(":native_macos.bzl", "native_macos_problems")
 load(":system_libs.bzl", "system_libs_problems")
 load(":build_setting.bzl", "setting_problems")
+load(":cli_rows.bzl", "rows_of_part", "slow_labels")
 load(":docs_site.bzl", "docs_site_problems")
+load(":isa_default.bzl", "isa_default_problems")
 load(":mojo_target_cpu.bzl", "target_cpu_problems")
 load(":mojo_versions.bzl", "versions_problems")
+load(":release_ungated.bzl", "release_ungated_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
 load("//examples/mojo/member_native:buildrules.mojo.lock.bzl", MEMBER_NATIVE_GRAPH = "GRAPH")
 load("//examples/mojo/member_native/cshim:buildrules.mojo.lock.bzl", CSHIM_GRAPH = "GRAPH")
@@ -105,8 +108,9 @@ def _analyse(ctx, label, platform = PLATFORM):
     node = ctx.configured_targets(label, target_platform = platform)
     return ctx.lazy.analysis(node).catch().resolve()
 
-def negative_problems(ctx):
-    """Every way the known defect is not red for its reason, or its control does not analyse: a list of strings, empty when all is as faulty."""
+def negative_problems(ctx, part = "all"):
+    """Every way the known defect is not red for its reason, or its control does not analyse: a list of strings, empty when all is as faulty. `part`
+    is `all` or `without_cli`: the rows of FAULTY it holds (faulty_rows); the part `cli` is faulty_problems alone."""
     problems = []
 
     faulty = _analyse(ctx, FIXTURE)
@@ -129,7 +133,9 @@ def negative_problems(ctx):
             problems.append("{} is red on {}, but not for the reason it carries (expected \"{}\"): {}".format(label, platform, reason, str(got.unwrap_err())))
     problems += setting_problems(ctx)
     problems += target_cpu_problems(ctx)
-    return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx) + docs_site_problems(ctx)
+    problems += isa_default_problems(ctx)
+    problems += release_ungated_problems(ctx)
+    return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx, part) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx) + docs_site_problems(ctx)
 
 # Coverage fixtures that fail when their actions run, not at analysis (so CASES cannot hold them): built here, each must FAIL and say why. The partner
 # that is green is //examples/mojo/reexport:coverage, built by //ci:mojo: the same package with a __init__.mojo that only re-exports.
@@ -137,6 +143,7 @@ COVERAGE_REDS = [
     ("//examples/mojo/reexport_unused:coverage", "is in no report: no test compiled it, or kcov could not open it"),
     ("//examples/mojo/coverage_floors:floor_above_the_coverage", "line coverage is 60.00% (3/5), below its floor 70.00%: coverage fell"),
     ("//examples/mojo/coverage_floors:branches_floor_above_the_coverage", "branch coverage is 50.00% (1/2), below its floor 60.00%: coverage fell"),
+    ("//examples/mojo/coverage_floors:branches_floor_above_the_coverage", "examples/mojo/coverage_floors: branch not taken: examples/mojo/partial/src/partial/__init__.mojo:5:5: br 0/1 arm 0"),
     ("//examples/mojo/coverage_floors:floor_without_branches", "the tests record branches (1/2) and the floor file has no `branches` figure: add `branches 50.00`"),
     ("//examples/mojo/coverage_floors:branches_floor_on_no_decisions", "the floor file has a `branches` figure and the coverage has no branches to hold"),
     # A cargo member's coverage (rules/rust/coverage.bzl) under its floor. The figures are what llvm-cov reads of covdemo's tests: lines 18/21 and
@@ -509,6 +516,16 @@ FAULTY = [
     # A VM black-box test (rules/blackbox) whose guest image's reference names another digest than its manifest's: its `check digest` is red.
     ("//ci/faulty:blackbox_vm_test_of_another_manifest", "//rules/blackbox/tests:toy_vm", "is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; expected d53174c1b791ed2908b6f9b8c506a1020af2b9eb3a97c24c5507c865fedd67b9"),
     ("//ci/faulty:host_run_of_a_failing_test", "//ci/faulty:host_run_of_a_passing_test", "FailsByDesign"),
+    # A `zig_exe` is a copy, made behind its tests, of the file `[ungated]` names (rules/zig/zig.bzl): red when a test of its own, or of a module it imports, fails. The
+    # control is the same target's `[ungated]`, which waits for neither.
+    ("//ci/faulty:zig_exe_behind_a_failing_test", "//ci/faulty:zig_exe_behind_a_failing_test[ungated]", "FailsByDesign"),
+    ("//ci/faulty:zig_exe_importing_a_module_with_a_failing_test", "//ci/faulty:zig_exe_importing_a_module_with_a_failing_test[ungated]", "FailsByDesign"),
+    # A `zig_test` whose `shards` spread two cases over two actions, the second case failing; and one with more actions than cases. The control passes.
+    ("//ci/faulty:zig_test_shard_with_a_failing_case", "//ci/faulty:zig_test_shards_that_pass", "FailsByDesign"),
+    ("//ci/faulty:zig_test_shard_with_no_case", "//ci/faulty:zig_test_shards_that_pass", "shard 3/3 holds no case: the file has 2"),
+    # A `zig_test` whose `split` names a file with a failing case, which its src does not import (rules/zig/zig.bzl): red with that case's failure. The control
+    # splits a file that imports the failing one, whose cases are not its own: green.
+    ("//ci/faulty:zig_test_split_with_a_failing_file", "//ci/faulty:zig_test_split_beside_a_failing_import", "FailsByDesign"),
     ("//ci/faulty:pgdemo_row_without_postgres", "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", "PGDEMO_URL names no Postgres server"),
     ("//ci/faulty:lib_behind_a_failing_test", "//examples/hello:hello_lib", "this test fails by design"),
     ("//ci/faulty:mojo_test_that_fails", None, "check marker: TEST FAILED: "),
@@ -733,10 +750,17 @@ def _failures(ctx, label):
             text += str(f) + "\n"
     return text
 
-def faulty_problems(ctx):
-    """Every way a check or marker does not refuse its bad input for its reason, or its control is not green: a list of strings, empty when all hold."""
-    problems = []
-    for faulty, control, reason in FAULTY + (FAULTY_ON_A_FARM if on_a_farm() else []):
+def faulty_rows(ctx, part = "all"):
+    """The rows of FAULTY (and of FAULTY_ON_A_FARM on a farm) that the part `part` of the check holds (ci/cli_rows.bzl)."""
+    rows = FAULTY + (FAULTY_ON_A_FARM if on_a_farm() else [])
+    return rows if part == "all" else rows_of_part(rows, slow_labels(ctx, rows), part)
+
+def faulty_problems(ctx, part = "all"):
+    """Every way a check or marker of the rows of `part` (faulty_rows) does not refuse its bad input for its reason, or its control is not green, and,
+    but in the part `cli`, every way the command `buck2 test` runs is not as written: a list of strings, empty when all hold."""
+    rows = faulty_rows(ctx, part)
+    problems = [] if rows else ["the part {} of the check holds no row of FAULTY: a part that builds nothing is green with nothing held (ci/cli_rows.bzl)".format(part)]
+    for faulty, control, reason in rows:
         built, failed = _built(ctx, faulty)
         if not failed:
             problems.append("{} built ({} artifact(s)): the check it carries is gone, a failure leaves the target green".format(faulty, built))
@@ -746,7 +770,7 @@ def faulty_problems(ctx):
             built, failed = _built(ctx, control)
             if failed or not built:
                 problems.append("{} (the control of {}) must build, and it built {} artifact(s) and failed {}".format(control, faulty, built, failed))
-    return problems + test_command_problems(ctx)
+    return problems + ([] if part == "cli" else test_command_problems(ctx))
 
 # The command `buck2 test` runs for a test (its ExternalRunnerTestInfo): `check run`, the start options, then `--` and the program. No build action of CI runs it,
 # so a command that lost its options is green everywhere but under `buck2 test`; this holds the text of the command of one cargo test (the working directory, the

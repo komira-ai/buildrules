@@ -32,7 +32,8 @@ rust_binary(
     deps = [":isa_lib"],
 )
 
-# Fails unless the machine code matches the platform's level: ymm instructions at x86-64-v3 and v4, none below.
+# Fails unless the machine code matches the platform's level: ymm instructions at x86-64-v3 and v4, none below; a platform with no level builds at
+# DEFAULT_X86_64_LEVEL of rules/isa.bzl.
 isa_audit(
     name = "audit",
     binary = ":isa_bin",
@@ -40,7 +41,7 @@ isa_audit(
     visibility = ["PUBLIC"],
 )
 
-# The same check for C: `zig cc -mcpu=` follows the platform's level (cxx_toolchains(target_cpu = zig_cpu()) in toolchains/BUCK).
+# The same check for C: `zig cc`'s CPU follows the platform's level, or DEFAULT_X86_64_LEVEL with none (cxx_toolchains(target_cpu = zig_cpu()) in toolchains/BUCK).
 cxx_binary(
     name = "isa_c_bin",
     srcs = ["sum.c"],

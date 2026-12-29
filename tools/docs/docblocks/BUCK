@@ -14,6 +14,7 @@
 # :docblocks_lib, for skillbundle, and src/codes.zig its codes, classes and languages, :docblocks_codes, for the fixture gate
 # (tools/docs/fixture_gate), with the fixtures of the gate's run, :gate_fixtures.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
+load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
@@ -618,6 +619,8 @@ _CROSS = {
         deps = [_TOML],
         zig = _ZIG,
         target = triple,
+        # A release runs on any x86-64 machine, whatever level the farm compiles for (rules/isa.bzl).
+        x86_64_cpu = ZIG_X86_64_BASELINE,
         unit_tests = _UNIT_TESTS,
         visibility = ["PUBLIC"],
     )

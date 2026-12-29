@@ -15,6 +15,15 @@
 //! `copy` gives its input's digest at the output's path (or, in symlink mode, a link to the input); `symlinked_dir` builds a directory of its
 //! entries, each a copy of its input or a link to it.
 //!
+//! **npm.** `npm_unpack` and `npm_tree` run here too (npm.zig says what each does): the first unpacks one tarball the way npm does, the
+//! second lays out the node_modules tree of a lockfile as `npm ci --ignore-scripts` does, from the unpacked directories by their digests,
+//! reading no file's bytes. Each gives one directory output; a tarball or a tree npm would refuse is `error.NpmRefused` with the words in
+//! `Failure.message`. An `npm_scripts` reads the install scripts of one package of a tree here, and runs each of their commands in the
+//! sandbox, one run after another: each run may write the package's directory only (`Request.writable`), starting as the last run left it,
+//! and the action's one output is that directory once the last command ran. A command that fails gives `Outcome.failed`, as a run's does,
+//! and no later command runs; a package npm would build with node-gyp, or a script that cannot be read without a shell, is
+//! `error.NpmRefused` before anything runs.
+//!
 //! **Downloads.** A `download_file` is an ordinary action too: its key is made from its record like any other's, so from its pins, its size,
 //! its executable bit and its output, never its URL (key/docs/action-cache.md), and a mirror finds the record a first fetch wrote. On a miss
 //! the bytes are fetched by a `Fetcher` the job hands in (the `fetch` module's `Fetch`, which comes after this module): it downloads them,
@@ -51,6 +60,7 @@ const store = @import("store");
 const ac = store.ac_record;
 const records = store.records;
 const tstr = store.tstr;
+const npm = @import("npm.zig");
 
 pub const Digest = ac.Digest;
 pub const Blob = ac.Blob;
@@ -96,6 +106,18 @@ pub const Request = struct {
     /// The outputs the command must write, below the project's root.
     outputs: []const record.Output,
     timeout_seconds: ?u32,
+    /// The directory the command starts in, below the root; empty for the root.
+    cwd: []const u8 = "",
+    /// For an `npm_scripts` command, the package's directory it may write; null for a `run`, which writes its outputs only.
+    writable: ?Writable = null,
+};
+
+/// A directory of an input that a command may write (an `npm_scripts` command's package): the sandbox puts a writable directory at `at`
+/// (a path below an input directory), holding what the directory `start` (the digest of its folder record, in the store) holds, in place
+/// of what the input holds there; and what is at `at` when the command ends is the request's one output.
+pub const Writable = struct {
+    at: []const u8,
+    start: Digest,
 };
 
 /// How the command ended.
@@ -210,6 +232,8 @@ pub const Failure = struct {
     /// What the error names: the path action_key.zig refused, the input the store lacks, the output that is missing, of the wrong kind or
     /// differs between two runs, or the directory entry refused.
     path: []const u8 = "",
+    /// The words of an `error.NpmRefused`; empty for every other error.
+    message: []const u8 = "",
 };
 
 /// The errors `execute` names; any other is the store's or the sandbox's, unchanged.
@@ -234,6 +258,9 @@ pub const Error = error{
     BadOutputEntry,
     /// Two runs gave different outputs: `Failure.path` is the first output that differs.
     NotRepeatable,
+    /// An `npm_unpack` or `npm_tree` whose tarball or tree npm would refuse, or an `npm_scripts` whose scripts these rules do not run:
+    /// `Failure.message` says why.
+    NpmRefused,
 };
 
 /// The key of `act`, as action_key.zig makes it from the record and the inputs' paths, kinds, modes and digests. A refusal of action_key.zig
@@ -301,6 +328,17 @@ pub fn execute(a: Allocator, act: Action, s: ObjectStore, ns: Namespace, sandbox
             try h.output(a, o, try placed(a, c.mode, c.executable, act.inputs[0], o.path), failure);
         },
         .symlinked_dir => |d| try symlinkedDir(a, act, d, try single(r), &h, failure),
+        .npm_unpack => |u| try npm.unpack(a, act, u, s, &h, try single(r), failure),
+        .npm_tree => |t| try npm.tree(a, act, t, s, &h, try single(r), failure),
+        .npm_scripts => |x| {
+            log = try npm.scripts(a, act, x, s, sandbox, &h, try single(r), failure);
+            if (!succeeded(log.status)) return .{ .failed = .{
+                .key = k,
+                .status = log.status,
+                .stdout = try records.put_blob(s, log.stdout),
+                .stderr = try records.put_blob(s, log.stderr),
+            } };
+        },
     }
     try h.upload(s);
     const rec: ac.Record = .{
@@ -324,7 +362,7 @@ fn checkOutputPaths(outputs: []const record.Output, failure: *Failure) Error!voi
 }
 
 /// Whether `p` is a path below a root: no name of it empty (so not empty and not absolute), `.` or `..`.
-fn belowRoot(p: []const u8) bool {
+pub fn belowRoot(p: []const u8) bool {
     var names = std.mem.splitScalar(u8, p, '/');
     while (names.next()) |n| {
         if (n.len == 0 or std.mem.eql(u8, n, ".") or std.mem.eql(u8, n, "..")) return false;
@@ -332,7 +370,8 @@ fn belowRoot(p: []const u8) bool {
     return true;
 }
 
-fn succeeded(st: Status) bool {
+/// Whether a command that ended with `st` succeeded: it exited 0.
+pub fn succeeded(st: Status) bool {
     return st == .exited and st.exited == 0;
 }
 
@@ -432,8 +471,8 @@ fn placed(a: Allocator, mode: record.Mode, executable: ?bool, in: Input, at: []c
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Hashing.
 
-/// An output or an entry on its way to its digest.
-const Node = union(enum) {
+/// An output or an entry on its way to its digest. npm.zig builds with `Node`, `Building` and `Hashed`.
+pub const Node = union(enum) {
     file: struct { mode: Mode, blob: Blob },
     /// A directory already stored: the digest of its root's folder record.
     tree: Digest,
@@ -443,11 +482,11 @@ const Node = union(enum) {
 };
 
 /// A directory being built: its mode and its entries, each name once.
-const Building = struct {
+pub const Building = struct {
     mode: Mode = tstr.dir_mode,
     slots: std.ArrayList(Slot) = .empty,
 
-    const Slot = struct { name: []const u8, node: Node };
+    pub const Slot = struct { name: []const u8, node: Node };
 
     /// Puts `node` at `path` below the directory, making the directories on the way. A path that is not below it, or that meets another
     /// entry's path, is `error.BadOutputEntry`.
@@ -474,14 +513,15 @@ const Building = struct {
         try at.slots.append(a, .{ .name = name, .node = node });
     }
 
-    fn find(b: *Building, name: []const u8) ?*Node {
+    /// The node of the entry named `name`, if there is one.
+    pub fn find(b: *Building, name: []const u8) ?*Node {
         for (b.slots.items) |*s| if (std.mem.eql(u8, s.name, name)) return &s.node;
         return null;
     }
 };
 
-/// What a run or an in-process action gave, hashed: the record's outputs, and the objects to store before it.
-const Hashed = struct {
+/// What a run or an in-process action gave, hashed: the record's outputs, and the objects to store before it. npm.zig builds with it.
+pub const Hashed = struct {
     outputs: std.ArrayList(ac.Output) = .empty,
     /// The bytes of each file, for `cas/l/`.
     blobs: std.ArrayList([]const u8) = .empty,
@@ -489,13 +529,13 @@ const Hashed = struct {
     trees: std.ArrayList([]const u8) = .empty,
 
     /// The node of a file of `mode` holding `bytes`, its bytes kept for the store.
-    fn blob(h: *Hashed, a: Allocator, mode: Mode, bytes: []const u8) Allocator.Error!Node {
+    pub fn blob(h: *Hashed, a: Allocator, mode: Mode, bytes: []const u8) Allocator.Error!Node {
         try h.blobs.append(a, bytes);
         return .{ .file = .{ .mode = mode, .blob = .{ .size = bytes.len, .sha256 = tstr.digestOf(bytes) } } };
     }
 
     /// Hashes what a run left at each declared output.
-    fn produced(h: *Hashed, a: Allocator, declared: []const record.Output, got: []const Produced, failure: *Failure) anyerror!void {
+    pub fn produced(h: *Hashed, a: Allocator, declared: []const record.Output, got: []const Produced, failure: *Failure) anyerror!void {
         if (got.len != declared.len) return error.OutputsMismatch;
         for (declared, got) |o, p| {
             failure.path = o.path;
@@ -526,7 +566,7 @@ const Hashed = struct {
     }
 
     /// Adds the output `o` holding `node`, checked against its declared type, its records made. Kept sorted by path.
-    fn output(h: *Hashed, a: Allocator, o: record.Output, node: Node, failure: *Failure) (Allocator.Error || Error)!void {
+    pub fn output(h: *Hashed, a: Allocator, o: record.Output, node: Node, failure: *Failure) (Allocator.Error || Error)!void {
         failure.path = o.path;
         const directory = node == .tree or node == .dir;
         if ((o.type == .file and directory) or (o.type == .directory and node == .file)) return error.OutputWrongKind;
@@ -568,7 +608,7 @@ const Hashed = struct {
     }
 
     /// Stores every blob and folder record, create-only.
-    fn upload(h: *Hashed, s: ObjectStore) anyerror!void {
+    pub fn upload(h: *Hashed, s: ObjectStore) anyerror!void {
         for (h.blobs.items) |bytes| _ = try records.put_blob(s, bytes);
         for (h.trees.items) |bytes| {
             const object = tstr.keyOf(tstr.digestOf(bytes));

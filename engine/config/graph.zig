@@ -31,6 +31,8 @@ pub const Options = struct {
     /// engine/rule's `Options.fail_after`, given to each package's evaluation: the tests set it to refuse each allocation of the interpreter
     /// in turn, which reaches the allocations inside its arenas.
     fail_after: ?usize = null,
+    /// engine/rule's `Options.missing_sources`, given to each package's evaluation.
+    missing_sources: bool = false,
 };
 
 pub const Graph = struct {
@@ -93,7 +95,7 @@ pub const Graph = struct {
         for (g.packages.items) |p| if (p.path.eql(cp)) return p;
         var failure: rule.package.Failure = .{};
         const o = g.o;
-        const p = rule.evalPackage(g.a, .{ .gpa = o.gpa, .resolver = o.resolver, .rules = o.rules, .repository = o.repository, .package = cp, .natives = o.natives, .fail_after = o.fail_after }, &failure) catch |e| switch (e) {
+        const p = rule.evalPackage(g.a, .{ .gpa = o.gpa, .resolver = o.resolver, .rules = o.rules, .repository = o.repository, .package = cp, .natives = o.natives, .fail_after = o.fail_after, .missing_sources = o.missing_sources }, &failure) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.PackageFailed => return g.refuse("Error evaluating build file: `{s}//{s}`\n{s}", &.{ cp.cell, try buildFile(g, cp), std.mem.trimEnd(u8, failure.rendered, "\n") }),
         };

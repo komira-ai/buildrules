@@ -360,7 +360,7 @@ fn branch(st: *State, kind: Kind, arms: usize, cond: []const u8, text: []const u
     if (in_try.?) {
         if (st.fun.errorFlag(cond, dbg, st)) return tryDecision(st, at, w, cond, prof, blk);
         st.counts[@intFromEnum(Class.unknown)] += 1;
-        st.err("{s}: a br at '{s}' in a try body that is not a raising call's error flag (the i1, or field 0 of the {{ i1, ... }}, a call at this location returns, or a phi of such flags, constants and the code of a callee inlined here): whether it is the call's error check is not known: {s}", .{ where, c.token, code });
+        st.err("{s}: a br at '{s}' in a try body that is not a raising call's error flag (the i1, or field 0 of the {{ i1, ... }}, a call at this location or in the code of a callee inlined here returns, or a phi of such flags, constants and the code of a callee inlined here): whether it is the call's error check is not known: {s}", .{ where, c.token, code });
         return .{ .weights = w };
     }
     st.counts[@intFromEnum(c.class)] += 1;

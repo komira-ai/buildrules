@@ -3,10 +3,17 @@
 //!
 //! The sandbox's file system holds three things and nothing else:
 //! - each input at its sandbox path (an absolute path), read-only;
-//! - the outputs directory at `out_path`, the one writable directory. `HOME` is `<out_path>/.home` and `TMPDIR` is `<out_path>/.tmp`, both
-//!   made empty by the run, so no output may be named `.home` or `.tmp`;
+//! - the outputs directory at `out_path`, the one writable directory. It starts empty, or as the directory `out_start`, which the run moves
+//!   into place. `HOME` is `<out_path>/.home` and `TMPDIR` is `<out_path>/.tmp`, both made empty by the run, so no output may be named
+//!   `.home` or `.tmp`, and an `out_start` that holds either name fails the run;
 //! - `/dev`, holding null, zero, full, random and urandom.
 //! Every directory leading to those is made by the run and is read-only. There is no `/proc` (linux.zig says why).
+//!
+//! No input is another's path, or inside it. The outputs directory may be below a directory input: it is put over the directory the input
+//! holds at `out_path`, whose entries the command does not see, once the inputs are laid out; everything beside it is the input's, a
+//! symbolic link that leads into `out_path` included, which then leads into the outputs directory. The input must hold a directory there,
+//! reached through directories alone, no link: the run refuses any other before it makes anything. An input at `out_path` or below it is
+//! refused.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -62,8 +69,12 @@ pub const Spec = struct {
     /// The directory on this machine the run makes, which must not exist. It holds `root` (the mount point of the sandbox's root) and `out`
     /// (the outputs directory), and is left with them when the run ends; the caller removes it.
     dir: []const u8,
-    /// The absolute sandbox path of the outputs directory.
+    /// The absolute sandbox path of the outputs directory; it may be below a directory input (the file comment).
     out_path: []const u8 = "/out",
+    /// A directory on this machine that the run moves into place as `<dir>/out` instead of making that directory empty; null: empty. It is
+    /// moved, not copied: it must be on the file system of `dir` and writable by its owner, and it is gone from its path once the run has
+    /// started. A symbolic link is refused.
+    out_start: ?[]const u8 = null,
     /// The absolute sandbox path the process starts in.
     cwd: []const u8 = "/",
     /// Nanoseconds the process and its children may run; when it passes they are killed and the status is `timed_out`. Null: no limit.
@@ -130,9 +141,12 @@ pub const Reason = enum {
     input_source_bad,
     /// The same as another input's path, or inside it, or holding it.
     input_overlaps_input,
+    /// At `out_path` or below it, or a file above it.
     input_overlaps_out,
     out_path_bad,
     out_path_reserved,
+    /// An empty path, or one with a NUL.
+    out_start_bad,
     output_path_bad,
     /// `.home`, `.tmp` or below them.
     output_path_reserved,
@@ -176,8 +190,17 @@ pub fn within(a: []const u8, b: []const u8) bool {
     return std.mem.startsWith(u8, a, b) and (a.len == b.len or a[b.len] == '/');
 }
 
-fn overlaps(a: []const u8, b: []const u8) bool {
-    return within(a, b) or within(b, a);
+/// Whether the outputs directory is below the input `in`.
+fn holdsOut(in: Input, out_path: []const u8) bool {
+    return in.path.len < out_path.len and within(out_path, in.path);
+}
+
+/// The index of the input the outputs directory is below, or null. In a spec `validate` accepts there is at most one, a directory.
+pub fn outHolder(spec: Spec) ?usize {
+    for (spec.inputs, 0..) |in, i| {
+        if (holdsOut(in, spec.out_path)) return i;
+    }
+    return null;
 }
 
 fn reservedSandboxPath(p: []const u8) bool {
@@ -260,7 +283,11 @@ pub fn validate(gpa: Allocator, spec: Spec) Allocator.Error!?Refusal {
     if (!isAbsolute(spec.out_path)) return .{ .reason = .out_path_bad };
     if (reservedSandboxPath(spec.out_path)) return .{ .reason = .out_path_reserved };
     for (spec.inputs, 0..) |in, i| {
-        if (overlaps(in.path, spec.out_path)) return .{ .reason = .input_overlaps_out, .index = i };
+        const over = holdsOut(in, spec.out_path) and in.kind != .directory;
+        if (over or within(in.path, spec.out_path)) return .{ .reason = .input_overlaps_out, .index = i };
+    }
+    if (spec.out_start) |s| {
+        if (s.len == 0 or hasNul(s)) return .{ .reason = .out_start_bad };
     }
 
     for (spec.outputs, 0..) |out, i| {

@@ -208,11 +208,11 @@ program one of its packages ships (`driver_in_package`, below), as a driver in R
   on nothing else.
 
 `//rules/blackbox/tests:toy_macos` is the toy as a Mac job: the toy service and its fake built for macOS as `.tar.gz` archives, and the toy driver built
-for macOS. `//cli/blackbox:release_macos_arm64` is the release's command line: `//cli:buildrules_macos_arm64` built in the same build and packed as
+for macOS. `//cli/blackbox:release_macos_arm64` is the release's command line: `//cli:buildrules_macos_arm64[ungated]` (the compile, without the unit tests `gate` runs) built in the same build and packed as
 the tarball a release ships (`buildrules-cli-<V>-macos-arm64/buildrules`; V is `-c buildrules.release_version`, which the release passes, or `dev`), and
 `cli/blackbox/release_driver.zig`, which runs, in the fresh account's home, `buildrules --version` (the version the directory is named for), `buildrules init` of a new repository (its files, the commit pinned), `init` again (nothing changes), `buildrules check` there (exit
 1: no table yet) and `init` with a commit that is not 40 hex digits (exit 2), each step `PASS` or `FAIL`. `//cli/blackbox:release_linux_x86_64` is the same test
-as a Linux job: `//cli:buildrules_linux_x86_64` packed as a Debian package at `buildrules-cli-<V>-linux-x86_64/buildrules`, and the same driver built for
+as a Linux job: `//cli:buildrules_linux_x86_64[ungated]` packed as a Debian package at `buildrules-cli-<V>-linux-x86_64/buildrules`, and the same driver built for
 x86_64-linux-musl, which makes a home under the root's `tmp` when the job has no `HOME`.
 
 ## Loopback and a mount on a Mac: `access = ["loopback", "mount"]`
@@ -303,7 +303,7 @@ then takes `blackbox_run` built for aarch64-linux-musl and `linux-arm64` in `PLA
 result, so a red run is a release that is not made: `stage blackbox` (tools/stage/blackbox.zig) finds the
 labelled targets with `attrfilter(labels, blackbox-scheduled, //...)`, runs `buck2 test` of them once on the farm, and is green only when buck2 exits 0,
 says `local: 0` and counts every labelled target as passed. In a release `stage blackbox --release-version N` adds `-c buildrules.release_version=N` to that
-command, so a test whose package is a target built in the same build (`toy_package` of `//cli:buildrules_linux_x86_64` or `//cli:buildrules_macos_arm64`,
+command, so a test whose package is a target built in the same build (`toy_package` of `//cli:buildrules_linux_x86_64[ungated]` or `//cli:buildrules_macos_arm64[ungated]`,
 `//cli/blackbox`) runs the command line the release is about to ship, with its version, and nothing published is needed. A farm that is not configured fails the
 run; it never skips it. A test that is red on the farm by design or for something the farm does not give yet
 (`tests:fuse`, `tests:nfs_macos`, `tests:toy_vm`) is not labelled, since a labelled test that is red stops the release.

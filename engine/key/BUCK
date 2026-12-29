@@ -36,9 +36,14 @@ engine_module(
         "testdata/akey1_run.hex",
         "validity_test.zig",
     ],
+    shards = {
+        "gather_test.zig": 4,
+    },
     # What the tests configure and analyse their targets with (kit_test.zig, checkout_test.zig).
     test_deps = [
         "//engine/rules_toml:rules_toml",
         "//starlark/eval:starlark_eval",
     ],
+    # The engine's C library makes a target's predicted key with the encoding of target_key.zig (farmrunner/keys.zig).
+    visibility = ["//farmrunner:"],
 )

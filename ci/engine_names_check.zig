@@ -22,6 +22,10 @@
 //! `std.c`, each ending at a character that cannot continue a name: `disk_members`, `disk_words`. A test reads its data from disk, so
 //! tests are exempt. The rule reads text, a line at a time: `std.c` is found only as that text (not `s.c` for an alias `s`), and a name
 //! split over two lines is not found.
+//!
+//! And a third: a case of a module's tests is in a file whose cases `:unit` runs (engine/defs.bzl). A Zig file of engine/ that is not a test, or
+//! that is a kit (its name ends in `kit_test.zig`: what the test files of a module share), may hold no `test` block, since no action runs one
+//! there: a line that starts, after its spaces, with the word `test` and then a space, a `{` or a `"`.
 const std = @import("std");
 const t = std.testing;
 
@@ -64,8 +68,8 @@ pub const disk_words = [_][]const u8{"std.c"};
 /// inside the sandbox to probe the kernel (std.os.linux, environ, argv). Exact paths, not a directory: a new file there is a hit.
 pub const disk_files = [_][]const u8{ "engine/tree/dir_tree.zig", "engine/sandbox/os.zig", "engine/sandbox/fixture/escape.zig" };
 
-/// What a hit is: a service of the farm, a word of the protocol, or a call that reaches the disk around engine/tree.
-pub const Kind = enum { service, protocol, disk };
+/// What a hit is: a service of the farm, a word of the protocol, a call that reaches the disk around engine/tree, or a case no action runs.
+pub const Kind = enum { service, protocol, disk, case };
 
 /// One word found: the file (its path from the repository root), the 1-based line and the word as the list spells it.
 pub const Hit = struct { path: []const u8, line: usize, word: []const u8, kind: Kind };
@@ -118,6 +122,18 @@ pub fn diskRuled(path: []const u8) bool {
     return true;
 }
 
+/// Whether the case rule reads `path`: a Zig file of engine/ whose cases `:unit` does not run, so one that is not a test, or is a kit.
+pub fn caseRuled(path: []const u8) bool {
+    if (!std.mem.startsWith(u8, path, "engine/") or !std.mem.endsWith(u8, path, ".zig")) return false;
+    return !std.mem.endsWith(u8, path, "_test.zig") or std.mem.endsWith(u8, path, "kit_test.zig");
+}
+
+/// Whether `line` starts a `test` block.
+fn startsCase(line: []const u8) bool {
+    const text = std.mem.trimLeft(u8, line, " \t");
+    return std.mem.startsWith(u8, text, "test") and text.len > 4 and (text[4] == ' ' or text[4] == '{' or text[4] == '"');
+}
+
 /// A character that may continue a Zig name.
 fn isNameChar(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
@@ -147,6 +163,7 @@ fn holdsName(line: []const u8, name: []const u8) bool {
 pub fn scan(hits: *std.ArrayList(Hit), path: []const u8, text: []const u8) !void {
     const farm = !exempt(path) and !vendored(path);
     const disk = diskRuled(path);
+    const cases = caseRuled(path);
     const buck2 = std.mem.startsWith(u8, path, "engine/actions/");
     var lines = std.mem.splitScalar(u8, text, '\n');
     var n: usize = 0;
@@ -156,6 +173,7 @@ pub fn scan(hits: *std.ArrayList(Hit), path: []const u8, text: []const u8) !void
             for (service_words) |w| if (std.ascii.indexOfIgnoreCase(line, w) != null) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .service });
             for (protocol_words) |w| if (holdsWord(line, w, buck2)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .protocol });
         }
+        if (cases and startsCase(line)) try hits.append(.{ .path = path, .line = n, .word = "test", .kind = .case });
         if (disk) {
             for (disk_members) |w| if (holdsMember(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .disk });
             for (disk_words) |w| if (holdsName(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .disk });
@@ -170,6 +188,7 @@ pub fn report(a: std.mem.Allocator, hits: []const Hit) ![]const u8 {
         if (i != 0) try out.append('\n');
         switch (h.kind) {
             .disk => try out.writer().print("{s}:{d}: names `{s}`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)", .{ h.path, h.line, h.word }),
+            .case => try out.writer().print("{s}:{d}: a test block, which no action runs: engine_module's :unit runs the cases of the files named *_test.zig that are not *kit_test.zig (engine/defs.bzl)", .{ h.path, h.line }),
             .service, .protocol => {
                 const what = if (h.kind == .service) "a service of the farm" else "a word of the remote build protocol";
                 try out.writer().print("{s}:{d}: names `{s}` ({s}); only engine/store/farm and engine/client/farm may (engine/README.md)", .{ h.path, h.line, h.word, what });
@@ -366,7 +385,27 @@ test "the disk rule leaves tests, the files of disk_files and files that are not
     );
 }
 
-test "the real tree names the farm nowhere outside the two farm directories" {
+test "a test block in a file whose cases no action runs, a source or a kit, is named with its line; one in a test file is not" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const text = "const std = @import(\"std\");\ntest \"a case\" {}\ntest {}\n    test\"nested\" {}\ntest{}\ntest named {}\n";
+    for ([_][]const u8{ "engine/rule/rule.zig", "engine/rule/kit_test.zig", "engine/store/provider_kit_test.zig" }) |path| {
+        var want = std.ArrayList(u8).init(a);
+        for (2..7) |n| {
+            if (n != 2) try want.append('\n');
+            try want.writer().print("{s}:{d}: a test block, which no action runs: engine_module's :unit runs the cases of the files named *_test.zig that are not *kit_test.zig (engine/defs.bzl)", .{ path, n });
+        }
+        try t.expectEqualStrings(want.items, try reportOf(a, path, text));
+    }
+    for ([_][]const u8{ "engine/rule/rule_test.zig", "engine/rule/BUCK", "engine/rule/docs/a.md", "tools/x/x.zig" }) |path| {
+        try t.expectEqualStrings("", try reportOf(a, path, text));
+    }
+    // The word inside a longer one, alone on its line, or not at the start of the line starts no block.
+    try t.expectEqualStrings("", try reportOf(a, "engine/rule/rule.zig", "testing.allocator;\ntest\ntest_name = 1;\n// test \"x\" {}\n\\\\test \"x\" {}\nconst test_ = 1;\n"));
+}
+
+test "the real tree names the farm nowhere outside the two farm directories, and holds no case where no action runs it" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -410,4 +449,35 @@ test "the real tree names the farm nowhere outside the two farm directories" {
         } else false;
         try t.expect(found);
     }
+}
+
+test "engine names: engine/client/local.zig is read, and a service word in it is a finding (defect: the local runner names a service of the farm)" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const path = "engine/client/local.zig";
+    // The runner is a file of engine/client that is no farm file, and a Zig file that is no test: both rules read it.
+    try t.expect(!exempt(path));
+    try t.expect(diskRuled(path));
+    try t.expectEqualStrings(
+        "engine/client/local.zig:2: names `jobscheduler` (a service of the farm); only engine/store/farm and engine/client/farm may (engine/README.md)",
+        try reportOf(a, path, "const std = @import(\"std\");\n// each target goes to the jobscheduler\n"),
+    );
+    try t.expectEqualStrings(
+        "engine/client/local.zig:1: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)",
+        try reportOf(a, path, "const d: std.fs.Dir = undefined;\n"),
+    );
+    // The file as it is in the tree names none; the same text with a service word added is a finding on the added line.
+    const root = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"), "engine" });
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    const text = try dir.readFileAlloc(a, "client/local.zig", 16 << 20);
+    try t.expect(text.len != 0);
+    try t.expectEqualStrings("", try reportOf(a, path, text));
+    const poisoned = try std.mem.concat(a, u8, &.{ text, "\n// tierstore\n" });
+    const line = std.mem.count(u8, text, "\n") + 2;
+    try t.expectEqualStrings(
+        try std.fmt.allocPrint(a, "engine/client/local.zig:{d}: names `tierstore` (a service of the farm); only engine/store/farm and engine/client/farm may (engine/README.md)", .{line}),
+        try reportOf(a, path, poisoned),
+    );
 }

@@ -1,0 +1,37 @@
+# The tree `npm ci --ignore-scripts` made for the workspace whose package-lock.json is beside this file (npm 9, umask 022), the
+# tarballs of ../tarballs served from a server on loopback as the registry: one line for each path that is a node_modules directory
+# or below one, sorted by path in byte order:
+#   <path> dir <mode>   |   <path> file <mode> <SHA-256 of its bytes>   |   <path> link <its text>
+# The members' own files (packages/one/package.json, packages/two/package.json) are sources, not part of the tree. Written once and
+# checked in. npm's own record of the tree, node_modules/.package-lock.json, is left out: the engine's tree does not have it.
+node_modules dir 755
+node_modules/.bin dir 755
+node_modules/.bin/alpha link ../alpha/bin/alpha.js
+node_modules/.bin/beta link ../beta/cli.js
+node_modules/@scope dir 755
+node_modules/@scope/two link ../../packages/two
+node_modules/alpha dir 755
+node_modules/alpha/bin dir 755
+node_modules/alpha/bin/alpha.js file 755 21f195fd7f35daeda75de08aa2ea2befb54d3e87391d85fcd6bf80f97d7966f7
+node_modules/alpha/lib dir 755
+node_modules/alpha/lib/main.js file 644 b16cfdaed084428af8b81df244c73b4c22d3466f67dacc587c2dd683a82af0b0
+node_modules/alpha/lib/owner.sh file 744 2012cc587fe1bd7692d121c7d231d6237787786c368cb15d1da54ebda799a705
+node_modules/alpha/lib/private.txt file 644 25bc6f78b121a07272cc30e64fcac1bafac8b7fe6c72fdf8526caf15a4c6b7b9
+node_modules/alpha/lib/run.sh file 755 b77d933fde445bf412ac42dd2ad036f6154f99ddebc345b468c86bbe49744fb3
+node_modules/alpha/node_modules dir 755
+node_modules/alpha/node_modules/.bin dir 755
+node_modules/alpha/node_modules/.bin/beta link ../beta/cli.js
+node_modules/alpha/node_modules/beta dir 755
+node_modules/alpha/node_modules/beta/cli.js file 755 a4bafa7c4aea189c8474164177200c659ba542e6fc97dc1edd4fd04ffe94d539
+node_modules/alpha/node_modules/beta/package.json file 644 4cf92b890cc67e8ff35a7dc8b275780b5abb24b292f42e43c237a5ff087b42b5
+node_modules/alpha/package.json file 644 57833867f2d2c1d7324612f5c7a21267fc35ff265e71044cd0242996860f8513
+node_modules/beta dir 755
+node_modules/beta/cli.js file 755 b4ceb6a245c8f75c057b8949c00b694ab34947c93f6a4ccc09ec9b4de558102f
+node_modules/beta/package.json file 644 bbdeebbd0248b0602302ee90525391edfa4a9c3bd4813d6f2869be5f92cd50d9
+node_modules/one link ../packages/one
+packages/one/node_modules dir 755
+packages/one/node_modules/.bin dir 755
+packages/one/node_modules/.bin/beta link ../beta/cli.js
+packages/one/node_modules/beta dir 755
+packages/one/node_modules/beta/cli.js file 755 a4bafa7c4aea189c8474164177200c659ba542e6fc97dc1edd4fd04ffe94d539
+packages/one/node_modules/beta/package.json file 644 4cf92b890cc67e8ff35a7dc8b275780b5abb24b292f42e43c237a5ff087b42b5

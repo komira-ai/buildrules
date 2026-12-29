@@ -18,6 +18,7 @@ const modes = [_]struct { []const u8, u32 }{
     .{ "/w/tool", linux.S.IFREG | 0o755 },
     .{ "/w/src", linux.S.IFDIR | 0o755 },
     .{ "/w/file", linux.S.IFREG | 0o644 },
+    .{ "/w/link", linux.S.IFLNK | 0o777 },
 };
 
 fn base() spec.Spec {
@@ -319,6 +320,80 @@ test "linux: a report that is too long or neither record is the runner's failure
     try t.expectEqual(sandbox.Diagnostic{ .setup = .{ .step = .exec, .index = 0, .errno = 2 } }, p.diag);
 }
 
+/// `base()` with the outputs directory below the input /src, started from /w/start.
+fn placed() spec.Spec {
+    var s = base();
+    s.out_path = "/src/pkg/a";
+    s.out_start = "/w/start";
+    return s;
+}
+
+/// The directories `placed()` needs, beside `modes`.
+const placed_modes = modes ++ [_]struct { []const u8, u32 }{
+    .{ "/w/src/pkg", linux.S.IFDIR | 0o755 },
+    .{ "/w/src/pkg/a", linux.S.IFDIR | 0o755 },
+    .{ "/w/start", linux.S.IFDIR | 0o700 },
+};
+
+test "linux: the start of the outputs directory is moved into its place, and an outputs directory below an input is mounted after it" {
+    var f = newFake();
+    defer f.deinit();
+    f.modes = &placed_modes;
+    try runChild(&f, placed());
+    try t.expectEqualSlices(u8, &sandbox.encodeFailure(.exec, 0, @intFromEnum(linux.E.NOENT)), f.reported.items);
+    try t.expect(std.mem.startsWith(u8, f.paths.items, "/w/sb\n/w/sb/root\n/w/start -> /w/sb/out\n/w/sb/out/.home\n/w/sb/out/.tmp\n"));
+    try t.expect(std.mem.endsWith(u8, f.paths.items, "/w/sb/root/src\n/w/sb/root/src/pkg\n/w/sb/root/src/pkg/a\n"));
+    try t.expectEqual(@as(usize, 1), f.count(.renameat2));
+}
+
+test "linux: an outputs directory below an input that holds no directory there, or a link or a file on the way, is refused before anything is made" {
+    const noent = @intFromEnum(linux.E.NOENT);
+    const Mode = struct { []const u8, u32 };
+    const cases = [_]struct { []const Mode, u16 }{
+        .{ &.{}, noent },
+        .{ &.{.{ "/w/src/pkg", linux.S.IFDIR | 0o755 }}, noent },
+        .{ &.{.{ "/w/src/pkg", linux.S.IFLNK | 0o777 }}, 0 },
+        .{ &.{ .{ "/w/src/pkg", linux.S.IFDIR | 0o755 }, .{ "/w/src/pkg/a", linux.S.IFLNK | 0o777 } }, 0 },
+        .{ &.{ .{ "/w/src/pkg", linux.S.IFDIR | 0o755 }, .{ "/w/src/pkg/a", linux.S.IFREG | 0o644 } }, 0 },
+    };
+    for (cases) |c| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var f = newFake();
+        defer f.deinit();
+        f.modes = try std.mem.concat(arena.allocator(), Mode, &.{ &modes, c[0] });
+        const o = runOn(arena.allocator(), &f, placed());
+        try t.expectEqual(error.InputUnusable, o.err.?);
+        try t.expectEqual(sandbox.Diagnostic{ .out_path = .{ .index = 1, .errno = c[1] } }, o.diag);
+        try t.expectEqual(@as(usize, 0), f.count(.mkdirat) + f.count(.renameat2));
+    }
+}
+
+test "linux: a start of the outputs directory that is missing, a file or a link is refused before anything is made, and a move that fails is make_out's" {
+    for ([_]struct { []const u8, u16 }{ .{ "/w/none", @intFromEnum(linux.E.NOENT) }, .{ "/w/file", 0 }, .{ "/w/link", 0 } }) |c| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var f = newFake();
+        defer f.deinit();
+        var s = base();
+        s.out_start = c[0];
+        const o = runOn(arena.allocator(), &f, s);
+        try t.expectEqual(error.InputUnusable, o.err.?);
+        try t.expectEqual(sandbox.Diagnostic{ .out_start = .{ .errno = c[1] } }, o.diag);
+        try t.expectEqual(@as(usize, 0), f.count(.mkdirat));
+    }
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f = newFake();
+    defer f.deinit();
+    f.modes = &placed_modes;
+    f.fail_nr = .renameat2;
+    f.fail_errno = .XDEV;
+    const o = runOn(arena.allocator(), &f, placed());
+    try t.expectEqual(error.RunFailed, o.err.?);
+    try t.expectEqual(sandbox.Diagnostic{ .call = .{ .what = .make_out, .errno = @intFromEnum(linux.E.XDEV) } }, o.diag);
+}
+
 /// The set-up's calls for `base()`, in order, in the init and then in the command: the step and index a failure of each names, or null
 /// for a close, whose failure is ignored.
 fn setupCalls(list: *std.ArrayList(?struct { Step, u16 })) !void {
@@ -521,7 +596,7 @@ test "linux: an init left with no child before the command ended exits with the 
 }
 
 test "linux: a run out of memory at any allocation fails with OutOfMemory and nothing else" {
-    var s = base();
+    var s = placed();
     s.env = &.{.{ .name = "A", .value = "1" }};
     s.outputs = &.{.{ .path = "o", .kind = .file }};
     s.limits = .{ .address_space = 1, .file_size = 2, .processes = 3 };
@@ -532,6 +607,7 @@ test "linux: a run out of memory at any allocation fails with OutOfMemory and no
     var counting = t.FailingAllocator.init(whole_arena.allocator(), .{});
     var whole = newFake();
     defer whole.deinit();
+    whole.modes = &placed_modes;
     whole.stdout = &.{ "a", "b", "c", "d", "e" };
     try t.expect(runOn(counting.allocator(), &whole, s).result != null);
     var i: usize = 0;
@@ -540,6 +616,7 @@ test "linux: a run out of memory at any allocation fails with OutOfMemory and no
         defer arena.deinit();
         var f = newFake();
         defer f.deinit();
+        f.modes = &placed_modes;
         f.stdout = &.{ "a", "b", "c", "d", "e" };
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
         const o = runOn(failing.allocator(), &f, s);

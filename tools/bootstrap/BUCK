@@ -2,6 +2,7 @@
 # archive checked first. It is built by the pinned zig behind its tests, and the same program is built for the three hosts the release machine has (linux x86_64,
 # linux aarch64, macOS aarch64). Those three are published as release assets and pinned (rules/pins/bootstrap.bzl), so that an action can run `unpack` before
 # anything else has been unpacked; //ci:unpack_pin_check rebuilds the tree's copy and requires its sha256 to be the pin's.
+load("@buildrules//rules:isa.bzl", "ZIG_X86_64_BASELINE")
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "MACOS_AARCH64")
 load("@buildrules//rules/pins:hosts.bzl", "HOST_PINS")
@@ -80,6 +81,8 @@ _HOSTS = {
         imports = _SRCS,
         zig = _ZIG,
         target = triple,
+        # A release asset, pinned by its bytes (rules/pins/bootstrap.bzl): it runs on any x86-64 machine, whatever level the farm compiles for (rules/isa.bzl).
+        x86_64_cpu = ZIG_X86_64_BASELINE,
         unit_tests = [":" + name + "_unit" for name in _TESTS] + ["buildrules//rules/pins:zig_next_version"],
         visibility = ["PUBLIC"],
     )

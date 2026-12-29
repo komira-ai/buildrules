@@ -5,6 +5,9 @@
 test links or runs; registry and git crates, build scripts and proc-macros are the plain build's, so they stay shared with it. Each such test is
 run by `cov_run` (test_run.bzl): the same command as `:test`'s, the Postgres fixture included, with the profiles its programs write kept.
 
+The derived form of `cargo_package` (derived.bzl) builds and runs the same twins as anonymous targets and registers the same action in its step:
+what both forms share is here, `instrumented`, `check_coverage_toolchain`, `nested_members` and the action itself, `coverage_action`.
+
 This rule merges the profiles of every run with the pinned `llvm-profdata` and reads them with the pinned `llvm-cov` (the llvm-tools component of
 the same Rust release, rules/rust/pins.bzl) against the instrumented programs, in one action (rust_cov.zig). Its output is `coverage.txt`, the
 text cov_summary writes for the Zig and Mojo packages (rules/coverage/README.md): a row per source file of the member (those under its `tests/`,
@@ -19,19 +22,54 @@ What is counted, and what is not:
   - code in a `#[cfg(test)]` module of a source is in that source, as in llvm-cov's own report; doctests are not run (as for `:test`).
 """
 
-load(":providers.bzl", "RustCovRunInfo")
 load(":pins.bzl", "RUST_TRIPLE")
+load(":providers.bzl", "RustCovRunInfo")
+load(":select.bzl", "has_llvm_tools")
 
-def _impl(ctx):
-    if ctx.attrs.llvm_tools == None:
-        fail("{}: coverage needs the llvm-tools component (llvm-profdata, llvm-cov) of the Rust release the member compiles with, and buildrules pins none for {} (rules/rust/pins.bzl)".format(ctx.label.raw_target(), ctx.attrs.rustc))
-    out = ctx.actions.declare_output("coverage.txt")
-    lcov = ctx.actions.declare_output("coverage.lcov")
-    tools = ctx.attrs.llvm_tools[DefaultInfo].default_outputs[0]
+def instrumented(u):
+    """True for a unit that a member's `:coverage` builds with coverage counters (`<unit>_cov`): a library or binary of a workspace member compiled
+    for the target. Registry and git crates, build scripts and proc-macros (which run on the build host) stay the plain build's."""
+    return (u["source"] == "path" and u["mode"] == "build" and u["side"] == "target" and
+            u["target_kind"] != ["custom-build"] and "proc-macro" not in u["crate_types"])
+
+def check_coverage_toolchain(rustc, refuse = fail):
+    """True when a member compiled by rustc `rustc` (the table's `RUSTC`, or units.json's `rustc`) can have a `:coverage`: buildrules pins the
+    llvm-tools component of that release (rules/rust/pins.bzl), whose llvm-profdata and llvm-cov read that rustc's profiles. Otherwise `refuse`
+    is called with the reason and False is returned; `fail`, the default, stops the load (a test passes a recorder, rules/rust/refusal.bzl)."""
+    if has_llvm_tools(rustc):
+        return True
+    refuse("coverage needs the llvm-tools component (llvm-profdata, llvm-cov) of rustc {}, which rules/rust/pins.bzl does not pin".format(rustc))
+    return False
+
+def nested_members(rows, name):
+    """The directories of the members whose directory is inside member `name`'s, relative to it, sorted: `rows` is the table's PACKAGES (or
+    units.json's `packages`), each row's `path` relative to the workspace root. The workspace root as a member holds every other member. Their
+    sources are theirs to count, so `:coverage` of `name` leaves them out (`exclude`)."""
+    mine_path = rows[name]["path"]
+    nested = []
+    for other, orow in rows.items():
+        p = orow["path"]
+        if other == name or p == mine_path:
+            continue
+        if mine_path in ("", "."):
+            nested.append(p)
+        elif p.startswith(mine_path + "/"):
+            nested.append(p[len(mine_path) + 1:])
+    return sorted(nested)
+
+def coverage_action(ctx, out, lcov, tool, llvm_tools, rustc, anchor, branches, exclude, extra, runs):
+    """Registers the one action of a member's `:coverage` (rust_cov.zig), as either form of `cargo_package` gives it: it writes `out`
+    (`coverage.txt`) and `lcov`, from the profiles of `runs` (each run's `RustCovRunInfo`, in order) read against their programs. `tool` is
+    rust_cov's `RunInfo`, `llvm_tools` the unpacked llvm-tools of the member's Rust release (None, for a release that pins none, fails naming
+    `rustc`), `anchor` the member's Cargo.toml, `exclude` its `nested_members`, `extra` its `extra_srcs`, and `branches` whether its tests were
+    built with branch counters."""
+    if llvm_tools == None:
+        fail("{}: coverage needs the llvm-tools component (llvm-profdata, llvm-cov) of the Rust release the member compiles with, and buildrules pins none for {} (rules/rust/pins.bzl)".format(ctx.label.raw_target(), rustc))
+    tools = llvm_tools[DefaultInfo].default_outputs[0]
     bindir = "/lib/rustlib/" + RUST_TRIPLE + "/bin/"
-    package = cmd_args(ctx.attrs.anchor, parent = 1)
+    package = cmd_args(anchor, parent = 1)
     cmd = cmd_args(
-        ctx.attrs._tool[RunInfo],
+        tool,
         "--profdata",
         cmd_args(tools, bindir + "llvm-profdata", delimiter = ""),
         "--llvm-cov",
@@ -43,19 +81,24 @@ def _impl(ctx):
         "--lcov",
         lcov.as_output(),
         "--branches",
-        "yes" if ctx.attrs.branches else "no",
-        hidden = [tools, ctx.attrs.anchor],
+        "yes" if branches else "no",
+        hidden = [tools, anchor],
     )
-    for d in ctx.attrs.exclude:
+    for d in exclude:
         cmd.add("--exclude", d)
-    for e in ctx.attrs.extra:
+    for e in extra:
         cmd.add("--extra", e)
-    for r in ctx.attrs.runs:
-        info = r[RustCovRunInfo]
+    for info in runs:
         cmd.add("--profiles", info.profiles)
         for o in info.objects:
             cmd.add("--object", o)
     ctx.actions.run(cmd, category = "rust_coverage", identifier = ctx.label.name)
+
+def _impl(ctx):
+    out = ctx.actions.declare_output("coverage.txt")
+    lcov = ctx.actions.declare_output("coverage.lcov")
+    a = ctx.attrs
+    coverage_action(ctx, out, lcov, a._tool[RunInfo], a.llvm_tools, a.rustc, a.anchor, a.branches, a.exclude, a.extra, [r[RustCovRunInfo] for r in a.runs])
     info = [DefaultInfo(default_output = out, sub_targets = {"lcov": [DefaultInfo(default_output = lcov)]})]
     if ctx.attrs.check:
         info.append(ValidationInfo(validations = [

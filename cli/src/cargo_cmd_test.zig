@@ -87,6 +87,8 @@ test "ensureMember: inline, multi-line, empty and absent members arrays" {
     // No trailing comma on the last element.
     try t.expectEqualStrings("[workspace]\nmembers = [\n    \"a\",\n    \"b\",\n]\n", (try member(a, "[workspace]\nmembers = [\n    \"a\"\n]\n", "b")).edited);
     try t.expectEqualStrings("[workspace]\nmembers = [\"b\"]\nresolver = \"2\"\n", (try member(a, "[workspace]\nresolver = \"2\"\n", "b")).edited);
+    // A section whose last line has no newline: the members line goes at its start, and the text still ends as it did.
+    try t.expectEqualStrings("[workspace]\nmembers = [\"b\"]\nresolver = \"2\"", (try member(a, "[workspace]\nresolver = \"2\"", "b")).edited);
 }
 
 test "ensureMember: a member already listed, or covered by a glob, is not added twice" {

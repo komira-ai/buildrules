@@ -1,12 +1,33 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 5 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+Status: design, being built. Steps 1 to 9 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
 every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
 Platforms); `engine/fetch` reads an SRI string into a pin (`sriPin`) and hashes a download with SHA-256 and the pin's kind in one
-pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); and `npm_lock(path)`, a native of the build file in
-`engine/rule` (`npm.zig`), reads a package's lockfile through its recorded tree at load time and gives its entries. An entry gives the
-path of its tarball below the registry (`tarball`), not a URL: the URL is made from the `registry` setting where the download is
-declared (step 6). The other steps are not code yet.
+pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); `npm_lock(path)`, a native of the build file in
+`engine/rule` (`npm.zig`), reads a package's lockfile through its recorded tree at load time and gives its entries, a registry
+package's with the path of its tarball below the registry (`tarball`) and its URL at the `registry` setting (`url`); and
+`npm_modules` (`rules/npm/defs.bzl`) builds the tree of section 4 with a `download_file` per tarball and the engine's own actions
+`npm_unpack` and `npm_tree` (`engine/actions/npm.zig`, run in-process by `engine/job`'s executor, `npm.zig`), a workspace's links
+to its members and the members' own nested entries included (section 4, Workspaces). Its tree is the one
+`npm ci --ignore-scripts` makes. `npm_test` and `npm_build` (`rules/npm/defs.bzl`) read their script with `npm_script(path, script)`, a
+native of the build file in `engine/rule` over `engine/npm_lock`'s `script.plan`, which refuses at load time each shape of section 4,
+Running a script in the tree; each runs the commands as one command of `npm_run` (`rules/npm/run.zig`), a run action for `npm_build` and
+the command of its `ExternalRunnerTestInfo` for `npm_test`. node is `buildrules//rules/npm:node`, the pinned node toolchain of step 0
+(`rules/npm/node.bzl`): rules/node's node 24.21.0, unpacked from the archive `rules/node/pins.bzl` pins by sha256 and size, beside the
+libraries it loads, one directory of `bin/node` and `lib/`; `npm_run` runs it with `LD_LIBRARY_PATH` naming that `lib`, and
+`npm_scripts` is handed the directory. It is built for linux x86_64 only, where rules/node unpacks it. `npm_modules`
+makes the platform choice of the tree when an entry has `os`, `cpu` or `libc`: `npm_platforms(path)`, a native of the build file in
+`engine/rule` over `engine/npm_lock`'s `choose`, gives each platform's entries at load time, and the target's analysis declares the
+downloads, unpacks and tree of the entries its target platform chooses, that platform named by the config settings of
+`buildrules//platforms` (each (OS, CPU) pair in either vocabulary); it fails with that platform's refusals, or, for a platform with none of
+the three pairs, with `npm_modules: the target platform <label> has no npm os, cpu and libc`. Not built yet, and refused by name by `npm_modules`: a workspace
+member's `bin`, which npm links in `.bin` and makes executable among the member's own files.
+Install scripts (step 8, section 5) need a choice in `npm_modules`' `install_scripts`, checked when the BUCK file loads: `"skip"`,
+or `"run"`, which runs a package's scripts as the engine's `npm_scripts` action with the same pinned node, each read without a shell by
+`engine/npm_lock`'s `script.read` (section 4's reading, as `script.plan` reads step 7's), a node-gyp package refused by that action.
+The downloads, unpacks and tree are actions of the
+`npm_modules` target, so one tree and its downloads are shared by every build of that target, not yet by two targets: an action's
+key holds its output's path, which is the target's. The other steps are not code yet.
 
 The build engine reads `package-lock.json` directly. Each package's pin is the lockfile's own `integrity`. No tool
 computes a SHA-256 ahead of time, and no pin list is generated or checked in. The rules on this page are the
@@ -200,7 +221,7 @@ entry. All refusals of one file are reported together.
 | `os`, `cpu`, `libc` | read for the platform choice (section 4) |
 | `hasInstallScript: true` | read for the script choice (section 5) |
 | `hasShrinkwrap: true` (the package ships its own npm-shrinkwrap.json) | read like any other entry. npm 7 to 11 load a dependency's shrinkwrap into the tree under that package while they build it (`loadVirtual({ root: node })` in arborist's `build-ideal-tree.js`), so its packages are written to package-lock.json at their paths. npm 12 no longer reads a dependency's shrinkwrap and resolves its dependencies like any others. Either way the lockfile lists every package |
-| `bin` | the `.bin` links of the assembly. The files a `bin` names are made 0755, as npm does |
+| `bin` | the `.bin` links of the assembly. The files a `bin` names are made 0755, as npm does. Where two packages of one `node_modules` have a bin of one name, the first in the lockfile's order is linked, as npm links it; a bin naming a file its package does not have is not linked, as npm skips it |
 | the same `name@version` at several paths | one download and one unpack; the unpacked files are placed at each path |
 | the same `name@version` with two different integrities | refused: `<name>@<version> has two integrities (<a> at <path a>, <b> at <path b>)` |
 
@@ -232,7 +253,8 @@ The work is split in three, from cheap and shared to specific:
 1. **Download**, one per pin (section 6). Shared by every lockfile, every package and every repository that pins
    the same bytes.
 2. **Unpack**, one per tarball, as npm unpacks: strip the first path component, refuse `..` and absolute paths,
-   drop symlinks, modes 0644 or 0755. Then check that its package.json names the locked name and version. Its input
+   drop symlinks and hard links, a file 0644 with the tarball's execute bits (0644, 0744, 0755, ...), a directory 0755.
+   Then check that its package.json names the locked name and version. Its input
    is the downloaded file's SHA-256, so it is shared like the download.
 3. **Assemble**, one per tree: copy each unpacked package to each of its paths, make the links. Copying costs
    nothing in the store: files are stored by SHA-256, so a package at four paths is four folder records over the
@@ -283,9 +305,11 @@ workspace root, makes one tree. A BUCK file of a member uses the root's `:module
 
 ### Running a script in the tree
 
-`npm_test` and `npm_build` copy their `srcs` into a scratch directory, place the tree beside package.json, and run
-the script with the pinned node. The environment is fixed: a scratch `HOME`, `TZ=UTC`, and a `PATH` of node and the
-tree's `node_modules/.bin`. Nothing is inherited.
+`npm_test` and `npm_build` copy their `srcs` into a scratch directory, place the tree beside package.json (a link to
+the tree's `node_modules`), and run the script with the pinned node. The environment is fixed: a scratch `HOME` and
+`TMPDIR`, `TZ=UTC`, a `PATH` of node and the tree's `node_modules/.bin`, and an `LD_LIBRARY_PATH` of the toolchain's
+`lib`, beside node's `bin`. Nothing is inherited. A command is `node`
+or a bin of `node_modules/.bin`, which node runs: the sandbox has no `/usr/bin/env` for a bin's `#!` line.
 
 A script is read without a shell, because an action runs no shell: commands joined by `&&`, quotes, a backslash
 and leading `NAME=value` are understood. A pipe, a redirection, `;`, `||`, `$`, a glob, `npm` or `npx` is refused
@@ -316,12 +340,12 @@ npm_modules(
 - The root and each workspace member count too, when their package.json has a `preinstall`, `install`,
   `postinstall` or `prepare` script (npm ci runs those). They are named `"."` and by the member's path, and only
   `"skip"` is allowed for them: a project that needs such a script runs it as its own `npm_build`.
-- An installed entry with `hasInstallScript`, or a root or member script, and no choice fails the analysis of the
-  tree target. The message lists every such package once: `npm_modules: <n> packages have install scripts and no
+- An installed entry with `hasInstallScript`, or a root or member script, and no choice fails the load of the
+  BUCK file that declares the tree target, as the other refusals of `npm_modules` do. The message lists every such package once: `npm_modules: <n> packages have install scripts and no
   choice in install_scripts: <list>; add "skip" (install without the script, as npm ci --ignore-scripts) or "run"
   for each`.
 - `"skip"` installs the package without running its scripts.
-- `"run"` runs the package's lifecycle scripts as one action per package, after the tree below it exists. The
+- `"run"` runs the package's lifecycle scripts as one action per path of the package, after the tree below it exists. The
   action runs the pinned node with the shell-free reading of section 4. It has no network, only the package's
   directory is writable, and its inputs are the tree it can see and node. Its output replaces the package's
   directory in the tree. A script that needs the network fails there.
@@ -441,7 +465,10 @@ tests in the module they belong to, run on the farm.
 
 **Step 0, built elsewhere.** These steps need the engine to evaluate Starlark, analyse a target, record and run
 actions in the sandbox, store action records and run tests; a pinned node toolchain; and the download action keyed
-by its pin. Until these exist, the steps below that run in the engine wait for them.
+by its pin. Until these exist, the steps below that run in the engine wait for them. The node toolchain is built:
+`buildrules//rules/npm:node` (section 1). `engine/test/npm_node_test.zig` builds it in the engine from the real node, and runs an
+`npm_test` and an `npm_build` with it; those commands run as processes of the test, since the engine's sandbox is not yet
+reached from a build. node links the C library of the machine, which that sandbox does not mount.
 
 1. **`engine/npm_lock`: read package-lock.json.** A new module, before `rule`. It parses lockfileVersion 2 and 3
    and returns the entries, or every refusal of section 3 with its message. It is pure: bytes in, values out.

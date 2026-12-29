@@ -6,6 +6,7 @@
 //!   package `root//foo`, or the refusal's text as the error;
 //! - `canonical(attr, value)`: the same, its canonical text;
 //! - `bare(attr, value)`: `coerced` with no labels (`Ctx.labels` null);
+//! - `partial(attr, value)`: `canonical`, in a package whose missing sources are kept (`Package.missing_sources`);
 //! - `each_refused(attr, value)`: what `target` gives, or its refusal's text, after coercing once for each allocation in the
 //!   coercion's arena with that allocation refused, the package's record of the tree's answers emptied before each;
 //! - `target(attr, value)`: Buck2's text of a target's value for the attribute `x` (`coerceAttribute`) in the package `root//foo`, or
@@ -177,6 +178,7 @@ const b_canonical: eval.value.Builtin = .{ .name = "canonical", .call = canonica
 const b_coerced: eval.value.Builtin = .{ .name = "coerced", .call = coercedFn };
 const b_each_refused: eval.value.Builtin = .{ .name = "each_refused", .call = eachRefused };
 const b_literals: eval.value.Builtin = .{ .name = "literals", .call = literalsFn };
+const b_partial: eval.value.Builtin = .{ .name = "partial", .call = partialFn };
 const b_plugins: eval.value.Builtin = .{ .name = "plugins", .call = pluginsFn };
 const b_pulled: eval.value.Builtin = .{ .name = "pulled", .call = pulledFn };
 const b_records: eval.value.Builtin = .{ .name = "records", .call = recordsFn };
@@ -204,7 +206,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "ALL", "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "Unbound", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "literals", "plugins", "pulled", "records", "same", "target", "unassigned" };
+    const names: []const []const u8 = &.{ "ALL", "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "Unbound", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "literals", "partial", "plugins", "pulled", "records", "same", "target", "unassigned" };
     const values = try a.dupe(Value, &[_]Value{
         .{ .host = .{ .kind = &all_kind, .ptr = f } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
@@ -223,6 +225,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         try bound(a, receiver, &b_each_refused),
         .{ .host = .{ .kind = &fake_kind, .ptr = f } },
         try bound(a, receiver, &b_literals),
+        try bound(a, receiver, &b_partial),
         .{ .builtin = &b_plugins },
         .{ .builtin = &b_pulled },
         try bound(a, receiver, &b_records),
@@ -288,6 +291,13 @@ fn coercedFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
 
 fn canonicalFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     return coerceWith(ev, fixtureOf(self), args, .canonical);
+}
+
+fn partialFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const f = fixtureOf(self);
+    f.package.missing_sources = true;
+    defer f.package.missing_sources = false;
+    return coerceWith(ev, f, args, .canonical);
 }
 
 fn targetFn(ev: *Eval, self: ?Value, args: Args) Error!Value {

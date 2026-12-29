@@ -34,6 +34,9 @@
 //! listing of each directory below an allowed directory) goes through the package's tree, a `Recording` in the engine, so the validity set
 //! of the package lists it; the package keeps what each call answered, so a path read once is never read again, however many values
 //! name it. A symlink is a file of the package; a path that runs through one does not exist.
+//!
+//! With `Package.missing_sources`, a path the tree holds nothing at is a file all the same, the value it is in the tree it was left out of:
+//! a job's tree holds the inputs of its target alone, and the build file it evaluates declares other targets too.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -73,6 +76,8 @@ pub const Package = struct {
     repo_dir: []const u8,
     /// The name of a build file (RULES.toml's `build_file_name`): a directory below the package that holds one is a subpackage.
     build_file: []const u8,
+    /// Whether a source the tree holds nothing at is taken as a file (the module comment).
+    missing_sources: bool = false,
     /// The kind of each path of `tree` stat-ed, null when it does not exist.
     stats: std.StringHashMapUnmanaged(?tree.Kind) = .empty,
     /// The entries of each directory of `tree` listed.
@@ -234,8 +239,10 @@ pub fn sourcePath(ctx: *Ctx, path: []const u8, allow_directory: bool) Error!Node
     const pkg = lc.package orelse return ctx.fail("Expected a package: `{}` can only be specified in a build file.", &.{.{ .s = path }});
     const package: labels.CellPath = .{ .cell = try ctx.arena.dupe(u8, lc.cell), .path = try ctx.arena.dupe(u8, pkg.path) };
     const shown = try package.text(ctx.arena);
-    const kind = try member(ctx, lc, pkg, path, shown) orelse
+    const kind = try member(ctx, lc, pkg, path, shown) orelse blk: {
+        if (pkg.missing_sources and try stat(ctx, pkg, path, shown) == null) break :blk .file;
         return ctx.fail("Source file `{}` does not exist as a member of package `{}`.", &.{ .{ .s = path }, .{ .s = shown } });
+    };
     const out = try ctx.arena.create(node_value.SourceFile);
     out.* = .{ .package = package, .path = try ctx.arena.dupe(u8, path) };
     if (kind == .directory) {

@@ -1,0 +1,11 @@
+# What `buildrules init` writes (cli/src/init.zig), and this package's files for the scrub.
+load("@buildrules//rules:platforms.bzl", "buildrules_execution_platforms")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+buildrules_execution_platforms(
+    name = "exec",
+    linux_x86_64 = "buildrules//platforms:linux_x86_64",
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

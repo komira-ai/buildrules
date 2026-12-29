@@ -33,4 +33,10 @@ engine_module(
         "universe_test.zig",
         "uquery_test.zig",
     ],
+    shards = {
+        "command_test.zig": 2,
+        "uquery_test.zig": 4,
+    },
+    # The farm runner's C ABI drives a build through it.
+    visibility = ["//farmrunner:"],
 )

@@ -93,6 +93,8 @@ pinned_file(
     url = NODE["url"],
     sha256 = NODE["sha256"],
     size_bytes = NODE["size"],
+    # engine/test/npm_node_test.zig serves its bytes to the engine's fetch of the same pin.
+    visibility = ["//engine/test:"],
 )
 
 # The C++ runtime `node` links beyond glibc, from the conda-forge packages pinned in rules/pins.
@@ -104,8 +106,9 @@ conda_libs(
         "lib/libstdc++.so.6": "buildrules//rules/pins:" + PINS["libstdcxx"]["name"],
     },
     unpacker = "buildrules//rules/zig:conda_unpack",
-    # The tests of docblocks' typescript runner bind the pinned node with these libraries (tools/docs/docblocks/BUCK, langs_integration).
-    visibility = ["//tools/docs/docblocks:"],
+    # The tests of docblocks' typescript runner bind the pinned node with these libraries (tools/docs/docblocks/BUCK, langs_integration),
+    # and rules/npm's node (rules/npm:node, the node of npm_test, npm_build and npm_modules' install scripts) holds them in its lib/.
+    visibility = ["PUBLIC"],
 )
 
 # `:node`; its sub-target `:node[include]` is the Node-API headers.
@@ -136,11 +139,15 @@ node_dist(
     visibility = ["PUBLIC"],
 ) for p in NPM]
 
-# Read by the pin mirrors check of ci/BUCK (pin_mirrors_check).
+# Read by the pin mirrors check of ci/BUCK (pin_mirrors_check), and by engine/test/npm_node_test.zig, whose engine fetches the node archive
+# by this pin.
 export_file(
     name = "pins.bzl",
     src = "pins.bzl",
-    visibility = ["//ci:"],
+    visibility = [
+        "//ci:",
+        "//engine/test:",
+    ],
 )
 
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. main.zig, the entry point, is

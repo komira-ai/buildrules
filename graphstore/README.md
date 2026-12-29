@@ -10,7 +10,9 @@ newest first, a head pointer that names the newest trunk, and a reader that answ
 manifest for the same trunk that names them, deleting nothing ([docs/compaction.md](docs/compaction.md)).
 
 A repository's build graph is kept in it as five tables, `attrs`, `targets`, `edges`, `edges_rev` and `files`, whose first producer reads Buck2's graph
-of one commit and whose verifier compares them with Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)).
+of one commit and whose verifier compares them with Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)). Two
+more are optional: `loads`, which files load which rule files, and `configured`, what each configured target's predicted key is made from,
+written by a producer that configures the targets (none in this repository does yet).
 
 The modules are `//graphstore:table` (`table.zig`), `//graphstore:graph` (`graph.zig`, which re-exports `table`) and
 `//graphstore:buck2_graph` (`buck2_graph.zig`, the build graph tables and the `buildrules graph` command, which re-exports `graph`); they
@@ -24,18 +26,20 @@ A program in another language, such as Mojo, reads and writes a graph through th
 | `merge.zig` | `MergeIterator`: N tables as one stream, newest table first; the newest entry of a key wins; a tombstone (the value `0xFF`) is returned as a tombstone |
 | `keys.zig` | key helpers: `h64` (first 8 bytes of SHA-256), `be16`, `be32`, `be64` |
 | `object_store.zig` | `ObjectStore`: `get`, `get_range`, `put_create_only`, `put_replace` (compare-and-set on the SHA-256 of the bytes read); `DirStore`, objects as files under a directory |
-| `http_store.zig` | `HttpStore`: an S3 front, path-style, SigV4-signed or anonymous; `get`, `get_range`, `put_create_only`; no `put_replace` |
+| `http_store.zig` | `HttpStore`: an S3 front, path-style, SigV4-signed or anonymous; `get`, `get_range`, `put_create_only`; no `put_replace`; `unexpected_status`, the status of the last answer that was `error.UnexpectedStatus` |
 | `manifest.zig` | the manifest: canonical JSON (`encode`, `decode`), its rules (`check`), its key `graph/<space>/m/<sha256>` (`put`, `read`, which refuses bytes that do not hash to the key) |
 | `head.zig` | the head pointer `graph/<space>/head`: `read`, `advance` (one trunk forward, compare-and-set), `HeadCache` (2 seconds unless set) |
 | `reader.zig` | `GraphReader`: `open` at the head, a cached head or a manifest digest; `get` and `scan` over a table name's layers, newest first, tombstones hiding older rows |
 | `compact.zig` | leveled compaction ([docs/compaction.md](docs/compaction.md)): `plan` (pure: the trigger and the tables that go in), `jobText` and `jobId`, `run` (the merge, output tables written create-only), `replacementTables`, the result object, `compact` (all of it for one manifest) and `jobSpec` (the job, as a value) |
 | `graph_tables.zig` | the build graph tables' keys and value bytes: `edgeKey`, `encodeTarget`/`decodeTarget`, `encodeEdge`/`decodeEdge`, `encodeFile`/`decodeFile`, the extension-to-language table, `dump` |
 | `attrs_table.zig` | the `attrs` table's rows: `key`, `encodeNode`/`decodeNode` (a target's build file, dependencies, tests, inputs, oncall, tree modifiers and attributes) and `encodePackage`/`decodePackage` (a package's target names), the tagged `Value` tree, `max_depth` |
+| `configured_table.zig` | the `configured` table's rows: `key`, `encodeNode`/`decodeNode` (the parts of a configured target's predicted key and the configured labels of its dependencies) and `encodeTarget`/`decodeTarget` (the configured node a target's build builds) |
 | `from_buck2.zig` | the producer: `build` (a uquery output and a checkout to sorted rows; `HashCollision` on two names with one h64), `writeBase`, `writeDelta` (changed rows and tombstones on a base manifest) |
 | `verify.zig` | the verifier: Buck2's multi-query answers (`parseAnswers`) against deps, rdeps and owner read from the tables (`verify`), on a fixed `sample` |
 | `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
 | `bulk.zig` | `Bulk`: an arena that hands every allocation to its child (so a test that fails the child's n-th allocation fails the code's n-th) |
 | `capi.zig` | the C ABI (`graphstore.h`): store opens, `gs_open_head`, `gs_open_at_digest`, `gs_get`, `gs_scan`, `gs_scan_next`; the table and manifest builders (`gs_table_*`, `gs_manifest_*`); `gs_close`; codes with fixed numbers; views owned by handles |
+| `fake_s3_front.zig` | the S3 front the HTTP store's tests talk to, on loopback; the module `fake_s3_front`, for the tests of a program that opens an HTTP store (`cli/`) |
 | `writer.zig` | the writer behind the C ABI: `TableBuilder` (rows in key order, `KeyOrder` and `DuplicateKey` refused, written as one layer `cas/l/<sha256>` by `TableWriter`), `readLayer`, `ManifestBuilder` (`first`, `from` a parent, `setTable`, `pushLayer`, `commit` with a compare-and-set on the parent, `StaleParent`) |
 | `handles.zig` | the handle table of the C ABI: a handle names a slot, its generation and the kind of object, so a closed handle is refused and never followed |
 
@@ -114,6 +118,8 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:uquery_refusals` | uquery output the producer cannot read is refused by name, with what it refused |
 | `:graph_table_rows` | the exact bytes of each row, the refusal of an unknown version or a cut row, labels, source paths and the state of a path in the checkout |
 | `:attrs_table_rows` | the exact bytes of a node row and a package row, every tag of a value, zigzag integers; every cut, tag, flag, count, version and depth refusal by name; an allocation failure at each allocation of a decode |
+| `:configured_table_rows` | the exact bytes of a node row and a target row; every cut, read kind, flag, count and version refusal by name; an allocation failure at each allocation of a decode and an encode |
+| `:configured_listed_in_base_and_delta` | a graph with table `configured` lists it at version 1 and reads its other tables as one without; a delta writes its changed rows and tombstones, and a tombstone for each row when the new graph lists none; a base with another version is `BaseSchema` |
 | `:attrs_from_uquery` | the `attrs` rows built from uquery JSON: selects, concatenations and select failures, objects that only look like them, numbers, labels of `tests`, oncall, tree modifiers, build file, dependencies in order, inputs, package rows |
 | `:graph_command` | the command's output, usage errors and failures, a fake Buck2 for `check`, and the real runner against busybox |
 | `:graph_compact_command` | `graph compact`'s output for a compaction that runs, one reused and one with no trigger; the head as the default manifest; every usage error by name; a library failure by its name |

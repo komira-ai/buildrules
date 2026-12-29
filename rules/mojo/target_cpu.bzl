@@ -2,7 +2,7 @@
 worker that runs it, so it is always given one.
 
 On a target platform with an ISA level it is the level's (rules/isa.bzl, `ISA_LEVELS`); on one without, the fixed CPU of the platform's OS and CPU
-(rules/isa.bzl, `MOJO_DEFAULT_CPU`), chosen in either vocabulary (rules/core/platform.bzl, `by_os_cpu`). The choice is here and not in rules/isa.bzl, which loads
+(rules/isa.bzl, `MOJO_DEFAULT_CPU`; linux x86_64's is the CPU of `DEFAULT_X86_64_LEVEL`, every language's level there), chosen in either vocabulary (rules/core/platform.bzl, `by_os_cpu`). The choice is here and not in rules/isa.bzl, which loads
 nothing: the rules of other languages load that table, and the engine's tests stage it with what they load.
 """
 

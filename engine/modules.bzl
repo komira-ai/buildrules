@@ -30,5 +30,6 @@ ENGINE_MODULES = [
     "query",
     "cquery",
     "graph_use",
+    "runner",
     "client",
 ]
