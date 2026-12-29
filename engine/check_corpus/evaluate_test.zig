@@ -120,6 +120,24 @@ test "check_corpus evaluate: a target giving an attribute a value of the wrong t
     try t.expectEqual(@as(usize, 2), v.object.count());
 }
 
+test "check_corpus evaluate: a rule whose dependency requires RunInfo, as rules of Buck2's prelude declare one, loads, and its targets are evaluated" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    // prelude//target_stats/target_stats_tools.bzl declares `attrs.exec_dep(providers = [RunInfo])`, which every BUCK file of a checkout
+    // that loads the prelude reads.
+    const tools = [_][2][]const u8{
+        .{ "tools/defs.bzl", "def _impl(ctx):\n    return []\n\nrun_tool = rule(impl = _impl, attrs = {\"tool\": attrs.exec_dep(providers = [RunInfo])})\n" },
+        .{ "tools/BUCK", "load(\":defs.bzl\", \"run_tool\")\nrun_tool(name = \"t\", tool = \"//tools:x\")\n" },
+    };
+    try f.init(a, &(kit.files ++ tools));
+    var why: []const u8 = "";
+    const got = try run(a, t.allocator, &f, &.{}, &why);
+    try expectFailed(got, 0);
+    try t.expect(!std.mem.eql(u8, "absent", try attribute(a, got.json, "root//tools:t", "tool")));
+}
+
 test "check_corpus evaluate: a checkout whose directories cannot be listed is refused with the directory" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

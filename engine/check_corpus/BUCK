@@ -4,6 +4,7 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
     deps = [
+        "//engine/check_load:check_load",
         "//engine/config:config",
         "//engine/cquery:cquery",
         "//engine/labels:labels",

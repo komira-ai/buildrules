@@ -4,9 +4,10 @@
 //!
 //! The packages are the directories of the root cell that hold a build file named `BUCK`, the name Buck2 reads (the caller sets RULES.toml's
 //! `build_file_name` to it, whatever the checkout's says), that RULES.toml does not ignore and that no other cell holds, in the order of
-//! their paths. Each is evaluated once (engine/config's `Graph`), with the globals of a build file (engine/cquery's `buildFileNatives`) and
-//! Buck2's configuration (`read_config` answers the values given, or its default: engine/rule's buck2_config.zig). A package that fails
-//! is recorded with engine/config's message and the others are still evaluated: the comparison reports it.
+//! their paths. Each is evaluated once (engine/config's `Graph`), with the globals of a package whose targets are analysed (engine/check_load's
+//! `corpus.natives`, which Buck2's prelude loads with: its `attrs.exec_dep(providers = [RunInfo])` takes their `RunInfo`) and Buck2's
+//! configuration (`read_config` answers the values given, or its default: engine/rule's buck2_config.zig). A package that fails is
+//! recorded with engine/config's message and the others are still evaluated: the comparison reports it.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -17,6 +18,7 @@ const rule = @import("rule");
 const config = @import("config");
 const query = @import("query");
 const cquery = @import("cquery");
+const check_load = @import("check_load");
 const compare = @import("compare.zig");
 const graph = query.graph;
 
@@ -58,7 +60,7 @@ pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
         .rules = o.rules,
         .resolver = o.resolver,
         .repository = o.repository,
-        .natives = try cquery.command.buildFileNatives(a),
+        .natives = try check_load.corpus.natives(a),
         .external = o.external,
         .machine = o.machine,
         .buck2_config = o.buck2_config,

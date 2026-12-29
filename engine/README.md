@@ -106,7 +106,8 @@ The `buildrules` command imports `sandbox` and `store` for the sandbox bridge (`
 **Buck2's test data.** `engine/testdata` is a package of engine/ that is not a module: the harness that runs the data directories of Buck2's
 own tests against the engine ([testdata/README.md](testdata/README.md)). It imports `config`, `cquery`, `rule` and `tree`, and nothing imports it but its
 program, `tools/buck2_cases`. `cquery` imports the modules before it that it reads (`analysis`, `attrs`, `config`, `labels`, `query`, `query_syntax`, `rule`,
-`rules_toml`, `tree`), and nothing but that harness imports it.
+`rules_toml`, `tree`), and nothing imports it but that harness and `check_corpus`, which walks a checkout's build files and prints its
+unconfigured targets with it.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. `farmrunner/` puts its farm
 runner, and the input tree encoder of `store`, behind a C ABI for programs in other languages; it also imports `config`, `cquery`, `job`,
