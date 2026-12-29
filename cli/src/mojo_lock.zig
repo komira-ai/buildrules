@@ -298,6 +298,9 @@ pub const Unit = struct {
     provided: bool = false,
     /// The system libraries the unit's final link adds after every archive (format 5), as mopm lists them.
     link: []const []const u8 = &.{},
+    /// A `lib` unit's `generated` (format 8): the ids of the `generate` units whose output it compiles, as mopm lists them. A `generate` unit is a library source a
+    /// generator writes; its `srcs` are the generator's inputs, and its output is a directory the build makes, which is no file of the tree.
+    generated: []const []const u8 = &.{},
 };
 
 pub const Graph = struct {
@@ -322,8 +325,12 @@ fn field(o: std.json.ObjectMap, k: []const u8) ?std.json.Value {
 
 /// The newest unit graph format this reads: 4 adds `provided`, 5 adds `link`, 6 names every package by its full name, `<namespace>/<name>`, and gives each unit its
 /// `import` (mopm's spec/unit-graph.md, "Names"), 7 adds where a program runs (`runs_on`, `host` in the profile of a `bin` or `test` unit, mopm's "Build setting"):
-/// `mopm unit build` reads them from the unit's slice, so the table keeps the graph as mopm printed it and nothing here reads them.
-pub const newest_format: i64 = 7;
+/// `mopm unit build` reads them from the unit's slice, so the table keeps the graph as mopm printed it and nothing here reads them. 8 adds a library source a generator
+/// writes (mopm's "Generated sources"): a unit of kind `generate`, whose `srcs` are the generator's inputs, and `generated` on the library that compiles its output.
+pub const newest_format: i64 = 8;
+
+/// The first format with `generate` units and a library's `generated`.
+pub const generated_format: i64 = 8;
 
 /// The first format whose packages have full names and whose units have `import`.
 pub const names_format: i64 = 6;
@@ -407,6 +414,28 @@ fn readLink(a: std.mem.Allocator, diag: *Diag, name: []const u8, id: []const u8,
     return out.toOwnedSlice(a);
 }
 
+/// `generated` of a unit: the ids of the `generate` units whose output a `lib` unit compiles, in the graph's order. The key is a format 8 key and only a library has it (a
+/// test or a program imports the library's `.mojoc`); an empty list is what a graph without the key says. Anything else is a problem in `diag`.
+fn readGenerated(a: std.mem.Allocator, diag: *Diag, name: []const u8, id: []const u8, is_lib: bool, format: i64, v: ?std.json.Value) ![]const []const u8 {
+    const x = v orelse return &.{};
+    if (x != .array) {
+        diag.add("{s}: {s}: `generated` is not a list of unit ids", .{ name, id });
+        return &.{};
+    }
+    if (x.array.items.len == 0) return &.{};
+    if (format < generated_format) diag.add("{s}: {s}: has `generated` in a graph of format {d}; it is a format 8 key: run `buildrules mojo sync`", .{ name, id, format });
+    if (!is_lib) diag.add("{s}: {s}: `generated` is a key of a lib unit: a test or a program imports the library's .mojoc and compiles no generated source", .{ name, id });
+    var out = std.ArrayList([]const u8).empty;
+    for (x.array.items) |item| {
+        const g = str(item) orelse {
+            diag.add("{s}: {s}: `generated` is not a list of unit ids", .{ name, id });
+            return &.{};
+        };
+        try out.append(a, g);
+    }
+    return out.toOwnedSlice(a);
+}
+
 pub fn parseGraph(a: std.mem.Allocator, name: []const u8, text: []const u8, diag: *Diag) error{Invalid}!Graph {
     const root = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch {
         diag.add("{s}: the GRAPH_JSON block is not JSON", .{name});
@@ -424,9 +453,10 @@ pub fn parseGraph(a: std.mem.Allocator, name: []const u8, text: []const u8, diag
         return error.Invalid;
     };
     if (version != .integer or version.integer < 1 or version.integer > newest_format) {
-        diag.add("{s}: unit_graph format is not 1, 2, 3, 4, 5, 6 or 7 (this buildrules reads 1, 2, which adds the native unit of a member's own library, 3, which adds the system libraries a test loads, " ++
+        diag.add("{s}: unit_graph format is not 1, 2, 3, 4, 5, 6, 7 or 8 (this buildrules reads 1, 2, which adds the native unit of a member's own library, 3, which adds the system libraries a test loads, " ++
             "4, which adds the native unit whose archive a rule of the build system supplies (`provided`), 5, which adds the system libraries of a final link (`link`), " ++
-            "6, which names each package `<namespace>/<name>` and gives each unit its `import`, and 7, which says where a program runs (`runs_on`, `host`)); " ++
+            "6, which names each package `<namespace>/<name>` and gives each unit its `import`, 7, which says where a program runs (`runs_on`, `host`), " ++
+            "and 8, which adds a library source a generator writes (a `generate` unit, and `generated` on the library that compiles it)); " ++
             "a newer format needs a newer buildrules: update buildrules", .{name});
         return error.Invalid;
     }
@@ -487,6 +517,7 @@ pub fn parseGraph(a: std.mem.Allocator, name: []const u8, text: []const u8, diag
         const is_native = std.mem.eql(u8, kind, "native");
         const provided = readProvided(diag, name, id, is_native, format, field(uo, "provided"));
         const link = readLink(a, diag, name, id, is_native, format, field(uo, "link")) catch return error.Invalid;
+        const generated = readGenerated(a, diag, name, id, std.mem.eql(u8, kind, "lib"), format, field(uo, "generated")) catch return error.Invalid;
         const package = str(field(uo, "package") orelse .null) orelse "";
         const import = readImport(diag, name, id, package, format, field(uo, "import"));
         units.append(a, .{
@@ -499,6 +530,7 @@ pub fn parseGraph(a: std.mem.Allocator, name: []const u8, text: []const u8, diag
             .built = built.toOwnedSlice(a) catch return error.Invalid,
             .provided = provided,
             .link = link,
+            .generated = generated,
         }) catch return error.Invalid;
     }
     if (diag.count() != unit_problems) return error.Invalid;
@@ -512,6 +544,18 @@ pub fn parseGraph(a: std.mem.Allocator, name: []const u8, text: []const u8, diag
                 if (std.mem.eql(u8, other.id, b.unit)) found = true;
             }
             if (!found) diag.add("{s}: {s} links the native library {s}, built by {s}, but the graph has no such native unit", .{ name, u.id, b.soname, b.unit });
+        }
+        // Likewise every id of a library's `generated` names a `generate` unit of the graph (`generate:<package>/<id>`): the rules give the library's compile the output of
+        // each, and `mopm unit build` refuses a library whose `generated` names no such unit only when the library is built.
+        for (u.generated) |g| {
+            const kind: ?[]const u8 = for (units.items) |other| {
+                if (std.mem.eql(u8, other.id, g)) break other.kind;
+            } else null;
+            if (kind == null) {
+                diag.add("{s}: {s} compiles the output of {s}, but the graph has no such generate unit", .{ name, u.id, g });
+            } else if (!std.mem.eql(u8, kind.?, "generate")) {
+                diag.add("{s}: {s} compiles the output of {s}, which is a {s} unit, not a generate unit", .{ name, u.id, g, kind.? });
+            }
         }
     }
     if (diag.count() != before) return error.Invalid;

@@ -81,7 +81,12 @@ test "parseGraph: a graph of format 8 with a generate unit is read with no diagn
         try t.expectEqualStrings("generate", gen.kind);
         try t.expectEqual(@as(usize, 1), gen.srcs.len);
         try t.expectEqualStrings("proto/base.proto", gen.srcs[0].path);
-        try t.expectEqualStrings("lib", (try unitById(g, lib_id)).kind);
+        const lib = try unitById(g, lib_id);
+        try t.expectEqualStrings("lib", lib.kind);
+        try t.expectEqual(@as(usize, 1), lib.generated.len);
+        try t.expectEqualStrings(gen_id, lib.generated[0]);
+        try t.expectEqual(@as(usize, 0), gen.generated.len);
+        try t.expectEqual(@as(usize, 0), (try unitById(g, test_id)).generated.len);
     }
 }
 
@@ -124,6 +129,7 @@ test "parseGraph: an empty `generated` is what a graph without it says, in any f
         const g = try lockm.parseGraph(a, "g", try std.mem.concat(a, u8, &.{ head, lib_head, ", \"generated\": []}]}" }), &d);
         try t.expectEqual(@as(usize, 0), d.count());
         try t.expectEqual(@as(usize, 1), g.units.len);
+        try t.expectEqual(@as(usize, 0), g.units[0].generated.len);
     }
 }
 

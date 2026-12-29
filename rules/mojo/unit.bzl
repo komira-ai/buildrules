@@ -210,6 +210,14 @@ def _unit_impl(ctx):
         cmd.add("--deps", ctx.actions.copied_dir("deps", {name + ".mojoc": art for name, art in closure.items()}))
     if natives:
         cmd.add("--natives", ctx.actions.copied_dir("natives", natives))
+    # The output of each generate unit a library compiles (graph format 8): the directory the target of `generated` writes, an input of the compile, which `mopm unit
+    # build` stages below the library root at the unit's `out` with the other sources. A changed output compiles the library again; the generator's inputs are inputs
+    # of the target that writes it.
+    for gid in sorted(ctx.attrs.generated.keys()):
+        outs = ctx.attrs.generated[gid][DefaultInfo].default_outputs
+        if len(outs) != 1:
+            fail("{}: the target {} gives {} the output of {} as {} files: its default output must be one directory, the one the generator writes".format(ctx.label, ctx.attrs.generated[gid].label, ctx.attrs.unit_id, gid, len(outs)))
+        cmd.add("--generated", cmd_args(gid, "=", outs[0], delimiter = ""))
     cmd.add(setting_args(ctx.attrs.runs_on, ctx.attrs.host))
     ctx.actions.run(
         cmd,
@@ -243,6 +251,8 @@ mojo_unit_rule = rule(
         # Direct dependencies (MojoLibInfo): the targets of the units this one imports.
         "deps": attrs.list(attrs.dep(providers = [MojoLibInfo]), default = []),
         # The unit and its transitive dependencies, as the JSON graph `mopm unit build --graph` reads.
+        # A library's generated sources (graph format 8): generate unit id -> the target whose default output is the directory its generator writes.
+        "generated": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "graph": attrs.string(),
         "kind": attrs.string(),
         "launcher": attrs.exec_dep(default = "buildrules//rules/mojo:mojo_launch"),
