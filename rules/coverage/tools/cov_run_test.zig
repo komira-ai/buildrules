@@ -65,6 +65,112 @@ test "kcov's command line measures exactly the included paths under the tree, wi
     try t.expectEqualStrings("/b/t", k[6]);
 }
 
+/// The longest argument kcov v42 takes before the test binary: it reads each one as a path into a 2048-byte buffer while it looks for the binary
+/// (src/configuration.cc, the scan before getopt; src/parser-manager.cc `matchParser`; src/utils.cc `peek_file`), and ends with "Too long string!" at
+/// 2048 bytes or more.
+const kcov_arg_max = 2047;
+
+/// kcov's `--include-path=` for `includes` under the tree `/real/share`.
+fn includeArg(a: std.mem.Allocator, includes: []const []const u8) ![]const u8 {
+    var r = try parsed(a, &.{});
+    r.includes = includes;
+    return (try C.kcovArgv(a, r, "/real/share", "/work"))[4];
+}
+
+// Defect caught: every subdirectory of a directory named on its own, which is what made kcov's argument too long.
+test "kcovArgv: sources spread over many subdirectories of one directory name that directory once" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var many: [30][]const u8 = undefined;
+    for (&many, 0..) |*m, i| m.* = try std.fmt.allocPrint(a, "engine/part_{d}/file.zig", .{i});
+    try t.expectEqualStrings("--include-path=/real/share/engine", try includeArg(a, &many));
+    // The directories alone, as zig_cover gives them, are the same.
+    for (&many, 0..) |*m, i| m.* = try std.fmt.allocPrint(a, "engine/part_{d}", .{i});
+    try t.expectEqualStrings("--include-path=/real/share/engine", try includeArg(a, &many));
+}
+
+test "kcovArgv: a source in a directory's own top level and sources in its subdirectories name only that directory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("--include-path=/real/share/cli", try includeArg(a, &.{ "cli/src/a.zig", "cli", "cli/build/b.zig", "cli/version.zig", "cli/src/fixture/c.zig" }));
+    // The directory given with a trailing slash is still that directory.
+    try t.expectEqualStrings("--include-path=/real/share/cli", try includeArg(a, &.{ "cli/", "cli/src" }));
+}
+
+test "kcovArgv: two unrelated top-level directories are both named, in the order first given; a file at the top stays itself" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings(
+        "--include-path=/real/share/engine,/real/share/cli",
+        try includeArg(a, &.{ "engine/query/a.zig", "cli/src/b.zig", "engine/store/c.zig", "cli/build/d.zig" }),
+    );
+    // A name that begins with another directory's name is another directory: kcov matches whole path components.
+    try t.expectEqualStrings("--include-path=/real/share/cli,/real/share/cli_extra", try includeArg(a, &.{ "cli/a.zig", "cli_extra/b.zig" }));
+    try t.expectEqualStrings("--include-path=/real/share/top.zig,/real/share/engine", try includeArg(a, &.{ "top.zig", "engine/a.zig", "top.zig" }));
+}
+
+// Defect caught: a target whose sources span as many directories as cli's makes kcov end with "Too long string!" before the test runs.
+test "kcovArgv: a target with the directories of cli's sources, under a long working directory, gives kcov an argument it takes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The directories of the sources of cli's coverage test, as zig_cover gives them (the `--include`s of `//cli:coverage`'s action).
+    const dirs = [_][]const u8{
+        "cli",
+        "cli/build",
+        "cli/src",
+        "cli/src/fixture",
+        "engine/actions",
+        "engine/analysis",
+        "engine/analyze",
+        "engine/anon",
+        "engine/attrs",
+        "engine/check_load",
+        "engine/client",
+        "engine/config",
+        "engine/cquery",
+        "engine/dynamic",
+        "engine/events",
+        "engine/fetch",
+        "engine/job",
+        "engine/key",
+        "engine/labels",
+        "engine/npm_lock",
+        "engine/query",
+        "engine/query_syntax",
+        "engine/regex",
+        "engine/rule",
+        "engine/rules_toml",
+        "engine/runner",
+        "engine/sandbox",
+        "engine/select",
+        "engine/store",
+        "engine/test",
+        "engine/toml",
+        "engine/tree",
+        "engine/tset",
+        "graphstore",
+        "rules/mojo/tools",
+        "starlark/eval",
+        "starlark/syntax",
+        "tools/testkit",
+    };
+    // A working directory of 64 bytes, as a runner's checkout can have.
+    const tree = "/" ++ "w" ** 63;
+    var r = try parsed(a, &.{});
+    r.includes = &dirs;
+    const got = (try C.kcovArgv(a, r, tree, "/work"))[4];
+    // Each directory under the tree, joined: what kcov refused.
+    var each: usize = "--include-path=".len;
+    for (dirs, 0..) |d, i| each += tree.len + 1 + d.len + @intFromBool(i != 0);
+    try t.expect(each > kcov_arg_max);
+    try t.expect(got.len <= kcov_arg_max);
+    try t.expectEqualStrings("--include-path=" ++ tree ++ "/cli," ++ tree ++ "/engine," ++ tree ++ "/graphstore," ++ tree ++ "/rules," ++ tree ++ "/starlark," ++ tree ++ "/tools", got);
+}
+
 test "kcov's command line passes the test binary its arguments, after the binary" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
