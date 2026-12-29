@@ -24,6 +24,7 @@ zig_test(
     deps = [
         "//engine/sandbox:sandbox",
         "//engine/testdata:testdata",
+        "//tools/testkit:outside_scratch",
     ],
     zig = _ZIG,
 )
@@ -52,7 +53,10 @@ zig_test(
     name = "disk_fs_unit",
     src = "disk_fs_test.zig",
     imports = ["disk_fs.zig"],
-    deps = ["//engine/testdata:testdata"],
+    deps = [
+        "//engine/testdata:testdata",
+        "//tools/testkit:outside_scratch",
+    ],
     zig = _ZIG,
 )
 

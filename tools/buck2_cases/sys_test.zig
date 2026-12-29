@@ -58,6 +58,7 @@ test "the report is written into its existing directory; a missing directory, a 
 
 const testdata = @import("testdata");
 const linux_sandbox = @import("linux_sandbox.zig");
+const outside_scratch = @import("outside_scratch");
 const executor = testdata.executor;
 const store = testdata.store;
 const tstr = store.tstr;
@@ -511,7 +512,9 @@ test "an output read back that holds a directory that may not be listed is the f
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
+    // Outside the checkout (`outside_scratch`): buck2's file watcher of a local run fails its next command on a directory below the root
+    // that it may not list, as cli/src/local_host_test.zig says of its own.
+    var tmp = try outside_scratch.tmpDir();
     defer tmp.cleanup();
     try tmp.dir.makePath("d/locked");
     try std.posix.fchmodat(tmp.dir.fd, "d/locked", 0o000, 0);

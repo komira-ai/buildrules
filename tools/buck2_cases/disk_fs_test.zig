@@ -4,6 +4,7 @@ const std = @import("std");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 const disk_fs = @import("disk_fs.zig");
+const outside_scratch = @import("outside_scratch");
 
 fn pathIn(a: Allocator, tmp: std.testing.TmpDir, sub: []const u8) ![]const u8 {
     return std.fs.path.join(a, &.{ try tmp.dir.realpathAlloc(a, "."), sub });
@@ -66,7 +67,9 @@ test "disk fs: a read through a link that leads to itself is the file system's e
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
+    // Outside the checkout (tools/testkit/README.md): buck2's file watcher of a local run fails its next command on a link loop below the
+    // root.
+    var tmp = try outside_scratch.tmpDir();
     defer tmp.cleanup();
     try tmp.dir.symLink("loop", "loop", .{});
     const fs = disk_fs.fs();
@@ -82,7 +85,9 @@ test "disk fs: a file that is there but may not be read is the file system's err
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
+    // Outside the checkout (`outside_scratch`), as the link loop above: nothing that may not be read is left below the root that a local
+    // run's buck2 file watcher reads.
+    var tmp = try outside_scratch.tmpDir();
     defer tmp.cleanup();
     try tmp.dir.writeFile(.{ .sub_path = "f", .data = "x", .flags = .{ .mode = 0o000 } });
     const fs = disk_fs.fs();
