@@ -12,6 +12,7 @@ const t = std.testing;
 const Allocator = std.mem.Allocator;
 const sandbox_bridge = @import("sandbox_bridge.zig");
 const testkit = @import("testkit.zig");
+const outside_scratch = @import("outside_scratch");
 const Bridge = sandbox_bridge.Bridge;
 const job = @import("job");
 const executor = job.executor;
@@ -562,8 +563,9 @@ test "sandbox bridge: a directory the owner cannot make usable is left, and the 
     const run_dir = try std.fs.path.join(c.a(), &.{ c.scratch, "run-c" });
     const sandbox_dir = try std.fs.path.join(c.a(), &.{ run_dir, "sb" });
     const out_dir = try std.fs.path.join(c.a(), &.{ sandbox_dir, "out" });
-    // The outputs directory can be read but not searched, so the permissions of the directory in it cannot be changed.
-    try chmodPath(out_dir, 0o400);
+    // The outputs directory can be read but not searched, so the permissions of the directory in it cannot be changed. The case's scratch
+    // directory is outside the checkout, as `lock` requires.
+    try outside_scratch.lock(std.fs.cwd(), out_dir, 0o400);
     sandbox_bridge.removeRun(run_dir, sandbox_dir, 4096);
     try t.expectEqualStrings(run_dir, try c.onlyRun());
     try chmodPath(out_dir, 0o700);

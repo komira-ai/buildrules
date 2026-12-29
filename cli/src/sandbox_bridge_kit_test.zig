@@ -1,13 +1,17 @@
 //! What the tests of the sandbox bridge (sandbox_bridge_test.zig and sandbox_bridge_fail_test.zig) share: a bridge over a store in a
 //! scratch directory of its own (`Case`), with a runner of the test's in place of the sandbox or the real sandbox where the host lets an
 //! unprivileged process make a user namespace (`userNamespaces`), the trees a test stores, the outputs a fake run writes, and the checks
-//! that print what a run gave and fail, never panic.
+//! that print what a run gave and fail, never panic. The scratch directory of a case with the test's runner is outside the checkout
+//! (outside_scratch, tools/testkit/README.md), as those tests lock directories in it: in a local run buck2's file watcher fails the next
+//! command on a directory below the root that it may not list, or whose entries it may not stat. A case with the real sandbox keeps
+//! `std.testing.tmpDir`, as the sandbox runs commands from its inputs there, and a farm job's system temp directory may not let it.
 const std = @import("std");
 const builtin = @import("builtin");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 const sandbox_bridge = @import("sandbox_bridge.zig");
 const testkit = @import("testkit.zig");
+const outside_scratch = @import("outside_scratch");
 const Bridge = sandbox_bridge.Bridge;
 const job = @import("job");
 const executor = job.executor;
@@ -100,11 +104,18 @@ pub const Case = struct {
     calls: usize = 0,
     spec: ?sb.Spec = null,
 
+    /// A case with the test's runner, in a scratch directory outside the checkout.
     pub fn create() !*Case {
+        return in(try outside_scratch.tmpDir());
+    }
+
+    /// A case in `tmp`, which it owns: on an error it is removed.
+    fn in(tmp: t.TmpDir) !*Case {
+        var scratch = tmp;
+        errdefer scratch.cleanup();
         const c = try t.allocator.create(Case);
         errdefer t.allocator.destroy(c);
-        c.* = .{ .arena = std.heap.ArenaAllocator.init(t.allocator), .tmp = t.tmpDir(.{}), .store_dir = undefined, .ds = undefined, .bridge = undefined, .scratch = undefined };
-        errdefer c.tmp.cleanup();
+        c.* = .{ .arena = std.heap.ArenaAllocator.init(t.allocator), .tmp = scratch, .store_dir = undefined, .ds = undefined, .bridge = undefined, .scratch = undefined };
         errdefer c.arena.deinit();
         try c.tmp.dir.makePath("store");
         c.store_dir = try c.tmp.dir.openDir("store", .{});
@@ -116,7 +127,7 @@ pub const Case = struct {
         return c;
     }
 
-    /// A case whose bridge runs the real sandbox, or the test is skipped.
+    /// A case whose bridge runs the real sandbox, in `std.testing.tmpDir`, or the test is skipped.
     pub fn real() !*Case {
         try linuxOnly("running the real sandbox, whose test program is a static Linux binary");
         if (comptime builtin.os.tag == .linux) {
@@ -126,7 +137,7 @@ pub const Case = struct {
                 return error.SkipZigTest;
             }
         }
-        const c = try create();
+        const c = try in(t.tmpDir(.{}));
         c.bridge.runner = sandbox_bridge.kernel;
         return c;
     }
