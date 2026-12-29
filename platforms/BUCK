@@ -37,6 +37,20 @@ platform(
     visibility = ["PUBLIC"],
 )
 
+# A Mac job that may also bind and connect Unix sockets below its own directory: what `mojo_package(access = ["loopback"])` asks for its macOS test runs and its
+# gated library (rules/mojo/access.bzl). `macos_aarch64_loopback` is `macos_aarch64` with `macos_loopback`, the configuration of the execution platform that gives it,
+# registered after the macOS one and only when `[buildrules_re] macos_loopback_properties` is set beside `macos_aarch64_properties` (rules/platforms.bzl). No other
+# platform has the value, so an action that does not ask for it never lands there, and one that does lands nowhere else. It is never a target platform.
+constraint_setting(name = "macos_access", visibility = ["PUBLIC"])
+constraint_value(name = "macos_loopback", constraint_setting = ":macos_access", visibility = ["PUBLIC"])
+
+platform(
+    name = "macos_aarch64_loopback",
+    constraint_values = [":macos_loopback"],
+    deps = [":macos_aarch64"],
+    visibility = ["PUBLIC"],
+)
+
 # The OS and the CPU of a target platform are read in two vocabularies: this package's own constraint values (`:linux`, `:aarch64`, ...), and the prelude's
 # (`prelude//os/constraints:linux`, `prelude//cpu/constraints:arm64`, ...), which a repository that does not know buildrules puts on its platforms. Each
 # (OS, CPU) pair therefore has three config settings, and every `select` that chooses by the host lists all three with the same value (rules/core/platform.bzl,

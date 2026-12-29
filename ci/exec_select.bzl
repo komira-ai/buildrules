@@ -19,6 +19,10 @@ The linux arm64 switch (`[buildrules_re] linux_arm64_enabled`, rules/platforms.b
   disabled        switch off, both keys set (ci/exec_select_disabled.buckconfig): linux aarch64 is skipped and its platform is NOT registered although its key is set;
                   macOS arm64 is placed and equipped as in `configured`.
 
+The macOS platform whose jobs may bind Unix sockets (`macos_aarch64_loopback`, rules/platforms.bzl) is registered in `configured` alone, the one state with
+`[buildrules_re] macos_loopback_properties` set too, and examples/mojo/subdirs, which does not ask for it (`mojo_package(access = ...)`), is placed on the macOS
+platform all the same: registered after it, the loopback platform takes no action that does not require its constraint.
+
 Skipped (linux aarch64 with the switch off): every Mojo target of the package is incompatible with the platform (`configured_targets` of an incompatible target
 is `None`; `buck2 build --skip-incompatible-targets` lists it as skipped, naming `//platforms:skipped_waiting_on_linux_arm64_hardware`). The check requires that
 for every kind of target the package declares, that the constraint is the reason (the `target_compatible_with` of the target, unconfigured), and that the
@@ -39,6 +43,9 @@ LINUX_64_ONLY_PACKAGE = "//examples/mojo/uncompiled"
 # The mopm (0.0.48) that is pinned for linux x86_64 only. Analysed on the target platform it resolves for the host that platform is (`by_host`), as it does when a compile
 # on that host runs it. (A package that names it, examples/mojo/uncompiled, has a table with the graph of linux-64 alone, which an Arm platform refuses first.)
 OLD_MOPM = "toolchains//:mopm_0_0_48"
+
+# The macOS platform whose jobs may bind Unix sockets: registered only with `[buildrules_re] macos_loopback_properties` set beside the macOS workers' set.
+LOOPBACK_EXEC = "buildrules//platforms:macos_aarch64_loopback"
 
 X86_PLATFORMS = ["buildrules//platforms:linux_x86_64", "buildrules//platforms:linux_x86_64_v3"]
 X86_EXEC = "buildrules//platforms:linux_x86_64"
@@ -206,6 +213,10 @@ def exec_problems(ctx, state):
     keys = state in ("configured", "disabled")
     # What each Arm platform is in this state: placed (its workers are registered), refused (no key), or skipped (the linux arm64 switch is off).
     registered = _registered(ctx)
+    if (state == "configured") != (LOOPBACK_EXEC in registered):
+        problems.append("the execution platform {} is {} in state `{}`: it is registered exactly when `[buildrules_re] macos_loopback_properties` is set beside the macOS workers' set".format(LOOPBACK_EXEC, "registered" if LOOPBACK_EXEC in registered else "not registered", state))
+    elif LOOPBACK_EXEC in registered and registered.index(LOOPBACK_EXEC) < registered.index("buildrules//platforms:macos_aarch64"):
+        problems.append("the execution platform {} is registered before the macOS one: an action that does not ask for Unix sockets would be placed on it".format(LOOPBACK_EXEC))
     for platform, key, exec, zig, mopm, check in HOSTS:
         is_linux = platform.endswith("linux_aarch64")
         if is_linux and not arm64_on:

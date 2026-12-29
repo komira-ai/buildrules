@@ -73,6 +73,9 @@ The gate. `:lib` is a copy of `:lib_ungated` made by an action that takes the ma
 its marker only when the test passed. A failing test therefore leaves `:lib` unbuildable, and so every target that imports it (a
 member's units, a binary, `:build`, a conda package made from it). Build `:lib_ungated` to work on a library whose tests are red.
 
+Unix sockets on a Mac. `access = ["loopback"]` places the package's macOS test runs and its gated library on a Mac job that may bind and connect Unix sockets below
+its own directory (rules/mojo/access.bzl, docs/contract.md section 12.15); Linux is unchanged. Any other name, a name twice or a value that is not a list is refused.
+
 The ISA level of the target platform reaches the test and binary builds as compiler flags (rules/isa.bzl, one table for every
 toolchain) and the test runs as the platform's `exec_compatible_with`, so the farm schedules it on a worker that has the level. A platform
 with no level gives those builds the fixed CPU of its OS and CPU, never the worker's: on linux x86_64 the CPU of `DEFAULT_X86_64_LEVEL` (rules/isa.bzl), the level
@@ -84,6 +87,7 @@ of a package whose table holds graphs for several versions (`MOJOS`), and its de
 
 load("//rules:isa.bzl", "required_isa", "test_exec_compatible_with")
 load(":target_cpu.bzl", "mojo_cpu_args")
+load(":access.bzl", "package_access")
 load(":exec.bzl", "gated", "test_exec", "unit_exec", "unsupported_exec")
 load("//rules/core:pinned_file.bzl", "pinned_file")
 load("//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
@@ -456,9 +460,10 @@ def mojo_coverage_floor(name, coverage, floor, visibility = ["PUBLIC"]):
         visibility = visibility,
     )
 
-def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_env = {}, test_defines = {}, test_layout = "default", test_hang_limit_s = {}, conda = False, visibility = ["PUBLIC"]):
+def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_env = {}, test_defines = {}, test_layout = "default", test_hang_limit_s = {}, conda = False, visibility = ["PUBLIC"], access = []):
     if table == None:
         fail("mojo_package needs its table: load mojo_package from the buildrules.mojo.bzl next to mopm.toml (`buildrules mojo sync` writes it)")
+    loopback, loopback_refusal = package_access("//" + native.package_name(), access)
     mojos = _check_table(table)
     graph = table["GRAPH"]
     # The default Mojo version: the one mopm-toolchain.toml names, built on a platform that asks for none (rules/mojo/versions.bzl).
@@ -546,7 +551,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         toolchain = toolchain,
         unsupported = unsupported_platform(graphs, here + ":check"),
         unsupported_mojo = unsupported_mojo(mojos, mojo, here + ":check"),
-        exec_missing = unsupported_exec(here + ":check"),
+        exec_missing = unsupported_exec(here + ":check", loopback_refusal),
         exec_compatible_with = TOOL_EXEC,
         visibility = visibility,
     )
@@ -878,7 +883,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                 required_isa = required_isa(),
                 system_libs = [syslib_label[n] for n in u.get("loads", [])],
                 toolchain = toolchain,
-                exec_compatible_with = test_exec(),
+                exec_compatible_with = test_exec(loopback),
                 visibility = visibility,
             )
             tests.append(":" + stem)
@@ -998,7 +1003,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             # Every library the graph pins, for a label that adopts the package: a dependent's tests load what this package's tests load.
             system_libs = [syslib_label[n] for n in sorted(syslib_label.keys())],
             check = ":check",
-            exec_compatible_with = unit_exec(),
+            exec_compatible_with = unit_exec(loopback),
             visibility = visibility,
         )
 
