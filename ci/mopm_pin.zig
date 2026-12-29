@@ -857,6 +857,10 @@ test "the real tables pin mopm 0.0.168, the release of the Mojo 1.3.0 toolchain,
     try expectRealTablesPinEveryHost("0.0.168");
 }
 
+test "the real tables pin mopm 0.0.173, the release whose unit graph has a library source a generator writes (format 8), for all three hosts" {
+    try expectRealTablesPinEveryHost("0.0.173");
+}
+
 test "the real tables check fails for a release that is not pinned" {
     try t.expectError(error.TestUnexpectedResult, expectRealTablesPinEveryHost("0.0.999"));
 }

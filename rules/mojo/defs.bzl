@@ -42,6 +42,10 @@ also gets `:conda`, with the archives packed as `lib<id>.a`; `conda = True` give
 them. Any other native library (a shared one) is an entry of `natives = {"<soname>": "<target>"}`; one the lock or the graph provides may not also be named there. A member's
 `[native.<id>] kind = "shared"`, `provided = true` is such an entry under its linux-64 name (`lib<id>.so`): the units of macOS get the same target as `lib<id>.dylib`, and `:conda`
 packs it under the name of its subdir.
+A library source that a generator writes and nothing commits (`[generated.<id>]` of mopm.toml) is a generate unit of the graph (`generate:<package>/<id>`, format 8), whose
+`srcs` are the generator's inputs. `generated = {"<generate unit id>": "<target>"}` names the target whose default output is the directory the generator writes, and
+`:lib_ungated` is compiled with `--generated <id>=<dir>`, which `mopm unit build` stages below the library at the unit's `out`; every generate unit the library compiles
+has an entry and every entry names one, or `:check` fails. The tests import the compiled library and are given no generated output (docs/contract.md, section 12.15).
 Every library target carries `MojoNativeArchiveInfo` (its natives in link order, and their files), which a label that adopts the package hands to a dependent
 that links through other rules, and `:lib` carries `MojoSystemLibsInfo` (the directories of the system libraries the graph pins, rules/mojo/system_libs.bzl), which the
 label hands to a dependent whose tests run through other rules.
@@ -74,7 +78,7 @@ its marker only when the test passed. A failing test therefore leaves `:lib` unb
 member's units, a binary, `:build`, a conda package made from it). Build `:lib_ungated` to work on a library whose tests are red.
 
 Unix sockets on a Mac. `access = ["loopback"]` places the package's macOS test runs and its gated library on a Mac job that may bind and connect Unix sockets below
-its own directory (rules/mojo/access.bzl, docs/contract.md section 12.15); Linux is unchanged. Any other name, a name twice or a value that is not a list is refused.
+its own directory (rules/mojo/access.bzl, docs/contract.md section 12.16); Linux is unchanged. Any other name, a name twice or a value that is not a list is refused.
 
 The ISA level of the target platform reaches the test and binary builds as compiler flags (rules/isa.bzl, one table for every
 toolchain) and the test runs as the platform's `exec_compatible_with`, so the farm schedules it on a worker that has the level. A platform
@@ -173,17 +177,19 @@ def unit_slice(g, us, uid, profile = None):
     and profile are not inputs of this unit: they change when the dependency changes, and what this unit is built from is the dependency's `.mojoc`, an input of the
     action by its digest. mopm's `key` hashes every dependency's key, so it moves with any edit below the unit; Buck2's own action key replaces it, and a rebuild that
     leaves a dependency's `.mojoc` as it was stops there (docs/contract.md, section 12). The native units a `built` entry of the unit names stay whole (but for their
-    `key`): the archive is the unit's input, and the entry has to name a unit of the graph it is given. `profile`, when given, replaces the unit's own, but for the unit's
+    `key`): the archive is the unit's input, and the entry has to name a unit of the graph it is given. So do the generate units a library's `generated` names (format 8):
+    `mopm unit build` checks each id against a generate unit of the slice and stages the output given with `--generated` at its `out`. `profile`, when given, replaces the unit's own, but for the unit's
     build setting (`runs_on`, `host` of a graph of format 7), which it keeps: the setting chooses the program, and a coverage build measures the program the test ran
     (rules/mojo/setting.bzl).
 
-    The slice says the format the pinned mopm reads (`compile_format`): a graph of format 6 or 7 comes from a mopm that reads 6 and newer alone, an older one from a mopm
+    The slice says the format the pinned mopm reads (`compile_format`): a graph of format 6, 7 or 8 comes from a mopm that reads 6 and newer alone, an older one from a mopm
     that reads the format of what a compile needs."""
     cut = []
     wanted = {n["built"]: True for n in us[uid]["natives"] if n.get("built")}
-    for i in sorted(_closure(us, uid) + [uid] + [b for b in wanted.keys() if b in us]):
+    generates = [gid for gid in us[uid].get("generated", []) if gid in us]
+    for i in sorted(_closure(us, uid) + [uid] + [b for b in wanted.keys() if b in us] + generates):
         u = us[i]
-        if i == uid or is_native_unit(i):
+        if i == uid or is_native_unit(i) or is_generate_unit(i):
             # `loads` is for the test run, not for the compile: `mopm unit build` is given the unit without it (and the compile's own bytes do not move with a pin).
             # `link` is not given either: the system libraries end the link line with the archives the listed libraries bring, which only the unit rule knows
             # (rules/native/link.bzl), so the unit rule writes them (toolchain.cfg) and mopm adds none.
@@ -350,6 +356,49 @@ def is_native_unit(uid):
     builds from its own C sources, or a library a rule of the build supplies (`provided`: an archive, or a shared library)."""
     return uid.startswith("native:")
 
+def is_generate_unit(uid):
+    """A generate unit of the graph (`generate:<package>/<id>`, format 8): a library source a generator writes and nothing commits. Its `srcs` are the generator's inputs and
+    its `out` the directory the output becomes; no target is made for it here: the target `generated = {...}` gives runs the generator, and the library that names the unit
+    in `generated` is compiled with its output (`check_generated`)."""
+    return uid.startswith("generate:")
+
+def check_generated(here, units, root, generated, refuse = fail):
+    """`{generate unit id: target}`: the target of `generated` for each generate unit the package's own library compiles (its `generated`, format 8), the directory
+    `mopm unit build` of the library is given as `--generated <id>=<dir>`. Both ways: a unit the library compiles without an entry (the library would be compiled
+    without its generated source), and an entry for a unit the library does not compile (a table removed from mopm.toml, a typo), are refused. A path dependency's
+    generate unit needs no entry: its library is built by its own package, whose `generated` gives it. `refuse` is `fail` in a build; `mojo_package` passes a
+    recorder whose messages `:check` fails with, so a package whose table is behind its `generated` still loads."""
+    compiled = []
+    lib = None
+    for uid in sorted(units.keys()):
+        u = units[uid]
+        if u["kind"] == "lib" and u["package"] == root and not is_native_unit(uid):
+            lib = uid
+            compiled = list(u.get("generated", []))
+    given = {}
+    for gid in compiled:
+        if gid not in generated:
+            refuse("{}: the library {} compiles the output of {}, which `generated` does not give: add `generated = {{\"{}\": \"<target>\"}}` to mojo_package, the target whose output is the directory the generator writes".format(here, lib, gid, gid))
+            continue
+        given[gid] = generated[gid]
+    for gid in sorted(generated.keys()):
+        if gid not in compiled:
+            refuse("{}: `generated` gives {}, whose output the library does not compile (it compiles the output of {}): remove the entry, or add the table to mopm.toml and run `buildrules mojo sync`".format(here, gid, compiled))
+    return given
+
+def generated_cov_dirs(units, lib_root, given, refuse = fail):
+    """Where the output of each generate unit in `given` (`check_generated`'s answer) sits below the library's root, as `{relative directory: target}`: the
+    library's compiled debug info names a generated file by that path, so the branch classifier of the coverage reads it there. A unit whose `out` is not
+    below `lib_root` is refused (mopm stages the output at `out`, which its graph keeps below the library's root)."""
+    dirs = {}
+    for gid in sorted(given.keys()):
+        out = units[gid]["out"] if gid in units else ""
+        if not out.startswith(lib_root + "/"):
+            refuse("{}: its out {} is not below the library's root {}: run `buildrules mojo sync`".format(gid, out, lib_root))
+            continue
+        dirs[out[len(lib_root) + 1:]] = given[gid]
+    return dirs
+
 def native_unit_id(uid, package, refuse = fail):
     """The id of the native in its member's manifest (`[native.<id>]`) out of the unit id `native:<package>/<id>`, `package` being the unit's: what follows the
     package, which in a graph of format 6 is a full name with a `/` of its own (`native:example/app/shim`). A unit id that does not start with its package's is
@@ -460,7 +509,7 @@ def mojo_coverage_floor(name, coverage, floor, visibility = ["PUBLIC"]):
         visibility = visibility,
     )
 
-def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_env = {}, test_defines = {}, test_layout = "default", test_hang_limit_s = {}, conda = False, visibility = ["PUBLIC"], access = []):
+def mojo_package(path = ".", table = None, natives = {}, generated = {}, test_data = {}, test_env = {}, test_defines = {}, test_layout = "default", test_hang_limit_s = {}, conda = False, visibility = ["PUBLIC"], access = []):
     if table == None:
         fail("mojo_package needs its table: load mojo_package from the buildrules.mojo.bzl next to mopm.toml (`buildrules mojo sync` writes it)")
     placement = package_placement_here("//" + native.package_name(), access, native.package_name() + ":check")
@@ -541,8 +590,15 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         check_files.append(label)
         check_hashes.append(h)
         check_names.append(full)
+    # The generated sources of the package's library (format 8): the target of `generated` for each generate unit it compiles. What is wrong with the attribute is
+    # a validation of every step (`:check` fails with it), not a failure of the load, so a package whose `generated` is ahead of its table still loads to be synced.
+    generated_refused = []
+    lib_generated = check_generated(here, units, root, generated, generated_refused.append)
+    lib_roots = [u["root"] for u in units.values() if u["kind"] == "lib" and u["package"] == root and u.get("generated")]
+    lib_generated_dirs = generated_cov_dirs(units, lib_roots[0], lib_generated, generated_refused.append) if lib_roots else {}
     mojo_check_rule(
         name = name_once("check"),
+        generated_refused = generated_refused,
         expect_toolchain = by_cell(lambda v, sd: {k: x for k, x in mojos[v]["graphs"][sd]["toolchain"].items() if k != "mojo"}),
         files = check_files,
         hashes = check_hashes,
@@ -670,8 +726,9 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             package = _import_name(u["package"]),
             product = product,
             check = ":check",
-            src_paths = [s["path"] for s in u["srcs"]],
-            srcs = [_join(project, in_package(s["path"])) for s in u["srcs"]],
+            # A library that is all generated output has no `srcs` (format 8).
+            src_paths = [s["path"] for s in u.get("srcs", [])],
+            srcs = [_join(project, in_package(s["path"])) for s in u.get("srcs", [])],
             toolchain = toolchain_base if profile else toolchain,
             unit_id = by_version(lambda v: id_at(v, uid)),
             # A coverage build (`profile`) is compiled with the linux x86_64 toolchain: it stays on linux x86_64 (coverage runs there only).
@@ -770,7 +827,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     lib_srcs = {}
     if own_lib:
         prefix = own_lib["root"] + "/"
-        for s in own_lib["srcs"]:
+        for s in own_lib.get("srcs", []):
             if not s["path"].startswith(prefix):
                 fail("{}: source {} is not under the library root {}".format(here, s["path"], own_lib["root"]))
             lib_share[root_import + "/" + s["path"][len(prefix):]] = _join(project, in_package(s["path"]))
@@ -836,7 +893,8 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     for uid in sorted(units.keys()):
         u = units[uid]
         kind = u["kind"]
-        if is_native_unit(uid):
+        if is_native_unit(uid) or is_generate_unit(uid):
+            # A native unit is built above; a generate unit is the target of `generated` that runs its generator, whose output the library's compile is given.
             continue
         if kind == "prebuilt":
             if u["package"] == root:
@@ -861,7 +919,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                 exec_compatible_with = unit_exec(),
             )
         elif kind == "lib" and u["package"] == root:
-            mojo_unit_rule(name = name_once("lib_ungated"), **common(uid, "lib", u["outputs"][0]))
+            mojo_unit_rule(name = name_once("lib_ungated"), generated = lib_generated, **common(uid, "lib", u["outputs"][0]))
             libs.append(":lib")
             builds.append(":lib")
         elif kind == "bin":
@@ -988,6 +1046,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                     ir = ":" + stem + "__ir",
                     map = root_import + "/=" + _join(here_repo, in_package(own_lib["root"])) + "/",
                     srcs = lib_srcs,
+                    generated = lib_generated_dirs,
                     exec_compatible_with = LINUX_X86_64,
                     visibility = visibility,
                 )
@@ -1012,7 +1071,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     # little of it the compiler left (rules/coverage/tools/mojo_calls.zig). The tests are not `expect`ed, so nothing of them is counted.
     cov_srcs = {}
     if own_lib and covs:
-        for s in own_lib["srcs"]:
+        for s in own_lib.get("srcs", []):
             cov_srcs[_join(here_repo, in_package(own_lib["root"]), s["path"][len(own_lib["root"]) + 1:])] = _join(project, in_package(s["path"]))
         for ts in test_sources:
             cov_srcs[_join(here_repo, ts)] = _join(project, ts)
@@ -1025,7 +1084,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         unmeasured_root = here_repo,
         branches = branches,
         check = ":check",
-        expect = [_join(here_repo, in_package(own_lib["root"]), s["path"][len(own_lib["root"]) + 1:]) for s in own_lib["srcs"]] if own_lib and covs else [],
+        expect = [_join(here_repo, in_package(own_lib["root"]), s["path"][len(own_lib["root"]) + 1:]) for s in own_lib.get("srcs", [])] if own_lib and covs else [],
         reports = covs,
         srcs = cov_srcs,
         visibility = visibility,

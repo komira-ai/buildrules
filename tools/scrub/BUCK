@@ -156,6 +156,7 @@ scrub_test(
     "//examples/mojo/versions/util:scrub_files",
     "//examples/mojo/generated/lib:scrub_files",
     "//examples/mojo/generated/user:scrub_files",
+    "//examples/mojo/generator:scrub_files",
     "//examples/mojo/sibfake/diamond/bottom:scrub_files",
     "//examples/mojo/sibfake/diamond/left:scrub_files",
     "//examples/mojo/sibfake/diamond/right:scrub_files",

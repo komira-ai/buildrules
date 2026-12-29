@@ -1,4 +1,4 @@
-"""`mojo_package(access = [...])`: what a Mojo package's macOS actions ask the farm for beyond what every Mac job has (docs/contract.md, section 12.15).
+"""`mojo_package(access = [...])`: what a Mojo package's macOS actions ask the farm for beyond what every Mac job has (docs/contract.md, section 12.16).
 
 Every Mac job has TCP and UDP on the Mac's loopback, and the job service refuses it a Unix socket. A package whose tests bind and connect Unix sockets below
 their directory asks for them, as blackbox_test does, with the same names and the same checks (rules/blackbox/checks.bzl, `ACCESS` and `check_access`):

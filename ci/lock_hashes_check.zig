@@ -260,3 +260,46 @@ test "locks with no source entry at all are refused" {
     const r = try run(a, &entries);
     try expectRed(r, &.{"no source entry"});
 }
+
+/// A lock of a unit graph of format 8 (mopm's spec/unit-graph.md, "Generated sources"): the library compiles the output of a `generate` unit (`generated`), whose
+/// `srcs` are the generator's inputs and whose `out` is a directory the build writes. The library's hand-written source and the input declare `sha` for "hello\n".
+fn generatedLockText(a: std.mem.Allocator, input_sha: []const u8) ![]u8 {
+    return std.fmt.allocPrint(a, "SCHEMA = 1\nGRAPH_JSON = r'''{{\n  \"unit_graph\": 8,\n  \"units\": [\n    {{\n" ++
+        "      \"id\": \"example/app@1.0.0#mojo1.0.0/lib\",\n      \"kind\": \"lib\",\n      \"root\": \"pkg/src/app\",\n      \"srcs\": [\n" ++
+        "        {{\"path\": \"pkg/src/app/__init__.mojo\", \"sha256\": \"{s}\"}}\n      ],\n      \"generated\": [\"generate:example/app/protos\"],\n      \"deps\": []\n    }},\n    {{\n" ++
+        "      \"id\": \"generate:example/app/protos\",\n      \"kind\": \"generate\",\n      \"generator\": \"protoc-gen-mojo 0.3.1\",\n      \"out\": \"pkg/src/app/gen\",\n      \"srcs\": [\n" ++
+        "        {{\"path\": \"pkg/proto/api.proto\", \"sha256\": \"{s}\"}}\n      ],\n      \"deps\": []\n    }}\n  ]\n}}\n'''\n", .{ hello_sha, input_sha });
+}
+
+/// The report of a tree of that lock, the library's source and the input (whose text is `input`); no file of the tree is below the generate unit's `out`.
+fn generatedReport(f: *Fixture, input_sha: []const u8, input: []const u8) !Report {
+    const a = f.arena.allocator();
+    try f.write("lock", try generatedLockText(a, input_sha));
+    try f.write("init", "hello\n");
+    try f.write("proto", input);
+    const entries = [_]Entry{
+        .{ .path = "pkg/buildrules.mojo.lock.bzl", .file = try f.real("lock") },
+        .{ .path = "pkg/src/app/__init__.mojo", .file = try f.real("init") },
+        .{ .path = "pkg/proto/api.proto", .file = try f.real("proto") },
+    };
+    return run(a, &entries);
+}
+
+// Holds what the check already does for a generate unit (no change to it was needed): the output directory, which the build writes and nothing commits, is not
+// looked for among the files of the tree, so a package with a generated source is not red.
+test "a lock with a generate unit is accepted with no file below its out: the generator's inputs are read as sources, and its output is not looked for" {
+    var f = Fixture.init();
+    defer f.deinit();
+    const r = try generatedReport(&f, hello_sha, "hello\n");
+    try t.expectEqual(@as(usize, 0), r.errors.items.len);
+    try t.expectEqual(@as(usize, 1), r.locks);
+    try t.expectEqual(@as(usize, 2), r.sources);
+}
+
+// Defect caught: the inputs of a generate unit skipped, so an input edited without a sync passes and the committed table names a generator input the tree no longer has.
+test "an input of a generate unit edited after the lock was written is refused, naming it" {
+    var f = Fixture.init();
+    defer f.deinit();
+    const r = try generatedReport(&f, hello_sha, "hello, with a new message\n");
+    try expectRed(r, &.{ "pkg/buildrules.mojo.lock.bzl", "pkg/proto/api.proto", hello_sha });
+}

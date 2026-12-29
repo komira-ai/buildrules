@@ -1,4 +1,4 @@
-"""`mojo_package(access = [...])` (rules/mojo/access.bzl, docs/contract.md section 12.15): what a Mojo package's macOS actions ask the farm for, refused when the BUCK
+"""`mojo_package(access = [...])` (rules/mojo/access.bzl, docs/contract.md section 12.16): what a Mojo package's macOS actions ask the farm for, refused when the BUCK
 file loads in each way blackbox_test refuses its own `access` (rules/blackbox/checks.bzl, `check_access`), each refusal beside the accepted forms; where the
 package's test runs, gated library and `:check` are placed in each state of the configuration, with and without it (`package_placement`, the values `mojo_package`
 gives their `select`s); what the configuration says of `[buildrules_re] macos_loopback_properties` (rules/platforms.bzl, `loopback_state`); and the property set of
