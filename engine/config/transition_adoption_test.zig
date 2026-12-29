@@ -33,6 +33,8 @@ const fake_value_kind: eval.value.HostKind = .{ .name = "ConstraintValueInfo", .
 /// A host value named as a provider that has no attributes: no instance of a provider, whatever its name.
 const fake_bare_kind: eval.value.HostKind = .{ .name = "PlatformInfo", .repr = fakeRepr };
 const fake_bare_struct: eval.value.Struct = .{ .names = &.{}, .values = &.{} };
+/// A host value named as a provider whose attributes give none of its fields.
+const fake_hollow_kind: eval.value.HostKind = .{ .name = "PlatformInfo", .repr = fakeRepr, .attr = fakeAttr };
 
 /// `fake_setting(label, default)`: the other module's `ConstraintSettingInfo(label = label, default = default)`.
 fn fakeSetting(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
@@ -90,11 +92,12 @@ fn byName(_: void, x: eval.value.Named, y: eval.value.Named) bool {
 /// providers.zig's natives with `fake_platform` and `fake_index` (the other module's `ConstraintSettingInfo` as a provider).
 fn fakeNatives(a: Allocator) !@import("rule").package.Natives {
     var n = try config.providers.natives(a);
-    const globals = try a.alloc(eval.value.Named, n.globals.len + 5);
+    const globals = try a.alloc(eval.value.Named, n.globals.len + 6);
     @memcpy(globals[0..n.globals.len], n.globals);
     globals[n.globals.len + 2] = .{ .name = "fake_setting", .value = .{ .builtin = &fake_setting_builtin } };
     globals[n.globals.len + 3] = .{ .name = "fake_value", .value = .{ .builtin = &fake_value_builtin } };
     globals[n.globals.len + 4] = .{ .name = "fake_bare", .value = .{ .host = .{ .kind = &fake_bare_kind, .ptr = &fake_bare_struct } } };
+    globals[n.globals.len + 5] = .{ .name = "fake_hollow", .value = .{ .host = .{ .kind = &fake_hollow_kind, .ptr = &fake_bare_struct } } };
     globals[n.globals.len] = .{ .name = "fake_platform", .value = .{ .builtin = &fake_platform_builtin } };
     globals[n.globals.len + 1] = .{ .name = "fake_index", .value = .{ .host = .{ .kind = &fake_provider_kind, .ptr = &fake_type } } };
     std.mem.sort(eval.value.Named, globals, {}, byName);
@@ -204,6 +207,22 @@ test "transition adoption: the constraints of another module's ConfigurationInfo
 
 test "transition adoption: a value that is a host value with no attributes, named as a provider, is refused as the wrong return type" {
     try expectWithFakesRefused("def _tr(platform, refs):\n    return fake_bare\n", "transition function not marked as `split` must return a `PlatformInfo`");
+}
+
+test "transition adoption: a host value named PlatformInfo whose attributes lack its fields is refused, naming the field" {
+    try expectWithFakesRefused("def _tr(platform, refs):\n    return fake_hollow\n", "The `PlatformInfo` another module made has no field `label`");
+}
+
+/// A rule `t` whose transition `BAD` returns a dict 40 levels deep in which each level's two entries are the same dict: about 2^40
+/// paths through 41 dicts.
+fn fanOut(comptime split: []const u8) []const u8 {
+    return fx.rule_impl ++ "def _bad(platform, refs):\n    x = {}\n    for _ in range(40):\n        x = {\"a\": x, \"b\": x}\n    return x\n" ++
+        "BAD = transition(impl = _bad, refs = {}, split = " ++ split ++ ")\nt = rule(impl = _r, attrs = {}, cfg = BAD)\n";
+}
+
+test "transition adoption: a dict whose entries share a child, 40 levels deep, is refused as the wrong return type, each dict read once" {
+    try fx.expectRefusal(fanOut("False"), fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function not marked as `split` must return a `PlatformInfo`");
+    try fx.expectRefusal(fanOut("True"), fx.t_build, &.{ "//pkg:t", fx.on_linux }, fx.bad_header ++ "transition function marked `split` must return a dict of `str` to `PlatformInfo`");
 }
 
 test "transition adoption: a ref's providers are indexed by a provider, not by a string" {

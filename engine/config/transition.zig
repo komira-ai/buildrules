@@ -30,7 +30,8 @@
 //! is still providers.zig's instance, which that module's `PlatformInfo` annotation admits, and a provider of that module indexes a
 //! target's providers by the type it names; what `impl` returns made by that module's `PlatformInfo(...)` is read as providers.zig's
 //! (`adopt`: a `PlatformInfo`, `ConfigurationInfo`, `ConstraintSettingInfo` or `ConstraintValueInfo` of another module, and the values
-//! of a dict, are made again as providers.zig's).
+//! of a dict, are made again as providers.zig's, each dict and instance once however many times it is reached; one that lacks a field of
+//! its provider is refused, ``The `<provider>` another module made has no field `<field>` ``).
 //!
 //! A transition that is not split is applied again to what it returned, and must return the same configuration (Buck2's check that it
 //! is idempotent): else ``transition applied again to transition output did not produce identical `PlatformInfo`, the diff:``, then
@@ -98,7 +99,7 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
     const ev = c.session.host(@constCast(tr.module)) catch |e| return c.lift(e);
     const refs = c.refsValue(ev) catch |e| return c.lift(e);
     const attrs_value: ?Value = if (tr.attrs) |names| (c.attrsValue(ev, names, values) catch |e| return c.lift(e)) else null;
-    const first = adopt(ev, try c.call(bound, refs, attrs_value, ""), 0) catch |e| return c.lift(e);
+    const first = adopt(ev, try c.call(bound, refs, attrs_value, "")) catch |e| return c.lift(e);
     if (tr.split) {
         const d = if (first == .dict) first.dict else return g.refuse("{s}\n{s}", &.{ header, "transition function marked `split` must return a dict of `str` to `PlatformInfo`" });
         const out = try a.alloc(Split, d.map.count());
@@ -114,7 +115,7 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
     if (providers.Instance.of(first, providers.named("PlatformInfo")) == null) return g.refuse("{s}\n{s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
     const new = try a.create(data.Configuration);
     new.* = try platformConfiguration(g, header, first);
-    const again = adopt(ev, try c.call(new, refs, attrs_value, "applying transition again on transition output: "), 0) catch |e| return c.liftWith(e, "applying transition again on transition output: ");
+    const again = adopt(ev, try c.call(new, refs, attrs_value, "applying transition again on transition output: ")) catch |e| return c.liftWith(e, "applying transition again on transition output: ");
     if (providers.Instance.of(again, providers.named("PlatformInfo")) == null) return g.refuse("{s}\napplying transition again on transition output: {s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
     const second = try platformConfiguration(g, header, again);
     if (!new.eql(second)) {
@@ -129,18 +130,42 @@ const adoptable = [_]*const providers.Provider{ providers.named("ConfigurationIn
 /// `v`, with each instance of a provider of `adoptable` that another module made (engine/analysis's: a host value whose type is named
 /// as the provider and whose attributes are its fields) made again as providers.zig's instance of it, so that what an `impl` returns
 /// is read the one way whichever module's `PlatformInfo(...)` it called; the values of a dict are adopted, to `max_nesting` levels,
-/// and any other value is `v`.
-fn adopt(ev: *Eval, v: Value, depth: usize) EvalError!Value {
+/// and any other value is `v`. A dict or instance reached again (a dict whose entries share a child) is adopted once (`Adopted`), so
+/// the walk is linear in the values `v` holds. An instance of another module that lacks a field of its provider is refused.
+fn adopt(ev: *Eval, v: Value) EvalError!Value {
+    var seen: Adopted = .{};
+    return adoptIn(ev, &seen, v, 0);
+}
+
+/// What `adopt` made of each dict and instance of another module it reached, by the address of the value it read.
+const Adopted = std.AutoHashMapUnmanaged(usize, Value);
+
+fn adoptIn(ev: *Eval, seen: *Adopted, v: Value, depth: usize) EvalError!Value {
     if (depth == eval.value.max_nesting) return v;
-    if (v == .dict) {
-        const out = try emptyDict(ev);
-        for (v.dict.map.keys(), v.dict.map.values()) |k, x| try out.dict.put(ev, k.value, try adopt(ev, x, depth + 1));
-        return out;
-    }
-    const p = foreignProvider(v) orelse return v;
+    const p = foreignProvider(v);
+    if (v != .dict and p == null) return v;
+    const key = if (p == null) @intFromPtr(v.dict) else @intFromPtr(v.host.ptr);
+    if (seen.get(key)) |known| return known;
+    const out = if (p) |provider| try adoptInstance(ev, seen, v, provider, depth) else try adoptDict(ev, seen, v.dict, depth);
+    try seen.put(ev.arena, key, out);
+    return out;
+}
+
+fn adoptDict(ev: *Eval, seen: *Adopted, d: *eval.value.Dict, depth: usize) EvalError!Value {
+    const out = try emptyDict(ev);
+    for (d.map.keys(), d.map.values()) |k, x| try out.dict.put(ev, k.value, try adoptIn(ev, seen, x, depth + 1));
+    return out;
+}
+
+/// providers.zig's instance of `p` made from `v`, another module's: its fields read by name, adopted in turn.
+fn adoptInstance(ev: *Eval, seen: *Adopted, v: Value, p: *const providers.Provider, depth: usize) EvalError!Value {
     const names = providers.fieldNames(p);
     const values = try ev.arena.alloc(Value, names.len);
-    for (names, values) |n, *o| o.* = try adopt(ev, (try v.host.kind.attr.?(ev, v.host.ptr, n)).?, depth + 1);
+    for (names, values) |n, *o| {
+        const field = (try v.host.kind.attr.?(ev, v.host.ptr, n)) orelse
+            return ev.fail("The `{}` another module made has no field `{}`", &.{ .{ .s = p.name }, .{ .s = n } });
+        o.* = try adoptIn(ev, seen, field, depth + 1);
+    }
     const i = try ev.arena.create(providers.Instance);
     i.* = .{ .provider = p, .fields = .{ .names = names, .values = values } };
     return i.toValue();
