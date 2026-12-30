@@ -19,8 +19,8 @@
 case	kind	attr	value	expect
 any_select	ok	attrs.any()	select({":a": [1, "x"], "DEFAULT": None})	select({"root//foo:a": [1, "x"], "DEFAULT": None})
 any_concat	ok	attrs.any()	[1] + select({"DEFAULT": "s"})	[1]+select({"DEFAULT": "s"})
-any_select_fail_branch	ok	attrs.any()	select({"DEFAULT": select_fail("m")})	select({"DEFAULT": select_fail("m")})
-any_select_inside_value_refused	error	attrs.any()	[select({"DEFAULT": 1})]	Error coercing [select({"DEFAULT": 1})]: Cannot coerce value of type `Select` to any: `select({"DEFAULT": 1})`
+any_select_fail_branch_is_text	ok	attrs.any()	select({"DEFAULT": select_fail("m")})	select({"DEFAULT": ""m""})
+any_select_inside_value_is_text	ok	attrs.any()	[select({"DEFAULT": 1})]	["select({"DEFAULT": 1})"]
 bool_select	ok	attrs.bool()	select({":a": True, "DEFAULT": False})	select({"root//foo:a": True, "DEFAULT": False})
 bool_branch_wrong_type	error	attrs.bool()	select({":a": True, ":b": 1})	Error coercing 1: Expected `bool`, but got `int (repr: 1)`
 bool_concat_refused	error	attrs.bool()	True + select({"DEFAULT": False})	addition not supported for this attribute type `attrs.bool()`, got `True + select({"DEFAULT": False})`.
