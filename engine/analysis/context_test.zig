@@ -150,10 +150,11 @@ fn aloneRun(_: void, a: Allocator, refused: bool) !void {
 }
 
 test "ctx: an attribute holding a value the analysis does not resolve yet is refused naming the attribute, the target and the kind" {
+    // A `transition_dep` whose transition is the `TransitionInfo` of a target keeps its value when configured.
     const fs = pt.files(
         \\def _impl(ctx):
         \\    return [DefaultInfo()]
-        \\r = rule(impl = _impl, attrs = {"c": attrs.option(attrs.source(), default = None)})
+        \\r = rule(impl = _impl, attrs = {"c": attrs.option(attrs.transition_dep(cfg = "//pkg:b"), default = None)})
         \\
     ,
         \\load("//pkg:defs.bzl", "r")
@@ -161,7 +162,48 @@ test "ctx: an attribute holding a value the analysis does not resolve yet is ref
         \\r(name = "t", c = ":b")
         \\
     );
-    try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `source_label`, which the analysis does not resolve yet");
+    try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `transition_dep`, which the analysis does not resolve yet");
+}
+
+/// A rule `out` whose default outputs are its sources `srcs`, targets `//pkg:none`, `//pkg:one` and `//pkg:two` of none, one and two of
+/// them, and `//pkg:t` (rule `r`) whose attributes name them as sources; `//pkg:t` returns `OutInfo(out = <expr>)`.
+fn sourcesOf(comptime t_attrs: []const u8, comptime expr: []const u8) [4][2][]const u8 {
+    const fs = pt.files(
+        \\OutInfo = provider(fields = ["out"])
+        \\def _out(ctx):
+        \\    return [DefaultInfo(default_outputs = ctx.attrs.srcs)]
+        \\out = rule(impl = _out, attrs = {"srcs": attrs.list(attrs.source())})
+        \\def _t(ctx):
+        \\    return [DefaultInfo(), OutInfo(out =
+    ++ " " ++ expr ++ ")]\n" ++
+        \\r = rule(impl = _t, attrs = {
+        \\    "one": attrs.option(attrs.source(), default = None),
+        \\    "many": attrs.list(attrs.one_of(attrs.source(), attrs.string()), default = []),
+        \\})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "out", "r")
+        \\out(name = "none", srcs = [])
+        \\out(name = "one", srcs = ["a.txt"])
+        \\out(name = "two", srcs = ["a.txt", "b.txt"])
+        \\r(
+    ++ "name = \"t\", " ++ t_attrs ++ ")\n");
+    return .{ fs[0], fs[1], .{ "pkg/a.txt", "a\n" }, .{ "pkg/b.txt", "b\n" } };
+}
+
+test "ctx: an attrs.source naming a target is its one default output, and in a list each of its default outputs, in order" {
+    const one = comptime sourcesOf("one = \":one\"", "[repr(ctx.attrs.one), ctx.attrs.one.is_source]");
+    try kit.expectOutcome(&one, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[\"<source artifact pkg/a.txt>\", True])])");
+    // Each element of a list naming a target adds that target's default outputs (none too), a file or another value one element.
+    const many = comptime sourcesOf("many = [\":two\", \"x\", \":none\", \":one\", \"b.txt\"]", "[repr(x) for x in ctx.attrs.many]");
+    try kit.expectOutcome(&many, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[\"<source artifact pkg/a.txt>\", \"<source artifact pkg/b.txt>\", \"\\\"x\\\"\", \"<source artifact pkg/a.txt>\", \"<source artifact pkg/b.txt>\"])])");
+}
+
+test "ctx: an attrs.source naming a target of no default output, or of two, is refused with Buck2's text" {
+    const none = comptime sourcesOf("one = \":none\"", "None");
+    try kit.expectRefused(&none, "//pkg:t", "Expected a single artifact from root//pkg:none ({L}), but it returned 0 artifacts");
+    const two = comptime sourcesOf("one = \":two\"", "None");
+    try kit.expectRefused(&two, "//pkg:t", "Expected a single artifact from root//pkg:two ({L}), but it returned 2 artifacts");
 }
 
 /// A rule whose implementation fails (`boom`), and one that runs a long loop (`loop`).
