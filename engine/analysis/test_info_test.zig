@@ -96,5 +96,5 @@ test "RequiredTestLocalResource: a name by position, listing and execution named
 }
 
 test "test info: exec_group holds the default execution group, written as Buck2 writes it" {
-    try expectShows("", "ExternalRunnerTestInfo(type = \"custom\", exec_group = DefaultExecGroup).exec_group", "<execution_group DefaultExecGroup>");
+    try expectShows("", "repr(ExternalRunnerTestInfo(type = \"custom\", exec_group = DefaultExecGroup).exec_group)", "\"<execution_group DefaultExecGroup>\"");
 }

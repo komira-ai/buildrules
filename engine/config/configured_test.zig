@@ -361,7 +361,7 @@ const group_bzl =
     \\
 ;
 
-fn groupsRefusal(a: Allocator, build: []const u8) ![]const u8 {
+fn groupsRefusal(a: Allocator, comptime build: []const u8) ![]const u8 {
     const files = [_][2][]const u8{ .{ "pkg/RULES", "load(\":g.bzl\", \"default_constraint\", \"default_group\", \"named\")\n" ++ build }, .{ "pkg/g.bzl", group_bzl } };
     return kit.cqueryRefusal(a, &files, &.{ "//pkg:x", on_linux });
 }

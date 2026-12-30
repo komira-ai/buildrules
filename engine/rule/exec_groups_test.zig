@@ -57,7 +57,7 @@ test "exec_groups: toolchain rules and configuration rules declare none, and the
     try refusedGroups("r = rule(impl = len, attrs = {\"d\": attrs.exec_dep(exec_group = Link)}, is_toolchain_rule = True)", toolchain);
     try refusedGroups("r = rule(impl = len, attrs = {\"c\": attrs.exec_compatible_with(exec_group = DefaultExecGroup, default = [])}, is_toolchain_rule = True)", toolchain);
     // The default group is the only group of a toolchain rule.
-    try loads(load_r, "r = rule(impl = len, attrs = {\"d\": attrs.exec_dep(), \"c\": attrs.exec_compatible_with(exec_group = DefaultExecGroup, default = [])}, is_toolchain_rule = True)\n");
+    try loads(load_r, "r = rule(impl = len, attrs = {\"d\": attrs.exec_dep()}, is_toolchain_rule = True)\n");
     try loads(load_r, "r = rule(impl = len, attrs = {}, is_configuration_rule = True)\n");
 }
 
@@ -161,9 +161,10 @@ test "exec_groups: the checks run in Buck2's order" {
     try refusedGroups("r = rule(impl = len, attrs = {\"d\": attrs.exec_dep(exec_group = Cc)}, exec_groups = [Link, Link])", "Execution groups of a rule must have distinct names; `Link` is listed more than once");
 }
 
-test "exec_groups: anon_rule checks its attributes' groups, and declares none" {
+test "exec_groups: anon_rule checks its attributes' groups, and declares none but the default" {
     try refusedGroups("r = anon_rule(impl = len, attrs = {\"d\": attrs.exec_dep(exec_group = Cc)}, artifact_promise_mappings = {})", "Attribute `d` uses execution group `Cc`, which the rule does not declare. Declared execution groups: []");
-    try refusedGroups("r = anon_rule(impl = len, attrs = {\"a\": attrs.arg(exec_group = DefaultExecGroup)}, artifact_promise_mappings = {})", "Attribute `a` uses the default execution group, which the rule does not declare. Add `DefaultExecGroup` to `exec_groups`, or put the dependency in a named execution group");
+    // An anon rule declares no group, so the default group is its own.
+    try loads(load_r, "r = anon_rule(impl = len, attrs = {\"a\": attrs.arg(exec_group = DefaultExecGroup)}, artifact_promise_mappings = {})\n");
 }
 
 test "exec_groups: a target of a rule with named groups refuses a tool in an attrs.arg that names no group, in each branch of a select" {
