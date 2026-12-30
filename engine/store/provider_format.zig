@@ -245,6 +245,13 @@ pub const ObjectKind = enum(u8) {
     resolved_string_with_macros = 6,
 };
 
+/// The last kind of `ObjectKind`, whose kinds are 1 to it.
+const last_object_kind: u8 = blk: {
+    const kinds = std.meta.fields(ObjectKind);
+    for (kinds, 1..) |k, n| std.debug.assert(k.value == n);
+    break :blk kinds.len;
+};
+
 /// The bits a float is written as: its own, or, for any NaN, the one quiet NaN.
 pub fn floatBits(f: f64) u64 {
     return if (std.math.isNan(f)) canonical_nan else @bitCast(f);
@@ -631,6 +638,8 @@ pub const Diagnostic = struct {
     offset: usize = 0,
     /// For `UnknownVersion`: the version the bytes name.
     version: u8 = 0,
+    /// For `UnknownValue` at an object's kind (tag 27): the kind the bytes name; none for every other choice byte.
+    object_kind: ?u8 = null,
     /// For `BadAction`: why the record is not one.
     action: ?record.DecodeError = null,
 };
@@ -746,6 +755,15 @@ const In = struct {
     fn choice(r: *In, comptime E: type) DecodeError!E {
         const b = try r.byte();
         return std.meta.intToEnum(E, b) catch return r.fail(error.UnknownValue, r.pos - 1);
+    }
+
+    /// An object's kind; a byte that holds none is refused as `choice` refuses it, the kind it holds named (`Diagnostic.object_kind`).
+    fn objectKind(r: *In) DecodeError!ObjectKind {
+        const b = try r.byte();
+        return std.meta.intToEnum(ObjectKind, b) catch {
+            r.diag.object_kind = b;
+            return r.fail(error.UnknownValue, r.pos - 1);
+        };
     }
 
     fn ref(r: *In) DecodeError!u32 {
@@ -870,7 +888,7 @@ const In = struct {
             .projection => .{ .projection = .{ .kind = try r.choice(ProjectionKind), .node = try r.ref(), .index = try r.int(u32), .ordering = try r.choice(Ordering) } },
             .function => .{ .function = .{ .kind = try r.choice(FunctionKind), .module = try r.str(), .name = try r.str() } },
             .dynamic_value => .{ .dynamic_value = .{ .owner = try r.str(), .step = try r.int(u32) } },
-            .object => .{ .object = .{ .kind = try r.choice(ObjectKind), .fields = try r.fields(depth) } },
+            .object => .{ .object = .{ .kind = try r.objectKind(), .fields = try r.fields(depth) } },
         };
     }
 
@@ -960,6 +978,10 @@ pub fn explain(w: *std.Io.Writer, e: DecodeError, d: Diagnostic) std.Io.Writer.E
         error.UnknownVersion => return w.print("version {d} is not one this reader reads (it reads version {d})", .{ d.version, version }),
         error.Truncated => return w.print("the bytes end at byte {d}, inside a field", .{d.offset}),
         error.BadAction => return w.print("the action record at byte {d} is not one: {s}", .{ d.offset, @errorName(d.action.?) }),
-        else => return w.print("{s} at byte {d}", .{ @errorName(e), d.offset }),
+        error.UnknownValue => if (d.object_kind) |k| {
+            return w.print("object kind {d} at byte {d} is not one this reader reads (it reads kinds 1 to {d})", .{ k, d.offset, last_object_kind });
+        },
+        else => {},
     }
+    return w.print("{s} at byte {d}", .{ @errorName(e), d.offset });
 }

@@ -118,6 +118,7 @@ The reader takes nothing it does not know and nothing that is not canonical. Eac
 | `TrailingBytes` | bytes after the last action record |
 | `NonMinimalVarint`, `VarintOverflow` | a varint not in its shortest form; past 64 bits, or past its field |
 | `UnknownTag`, `UnknownValue`, `BadFlag` | a tag, a byte of a choice, or a bool that has none of its values |
+| `UnknownValue` (an object's kind) | the kind byte of tag 27 names no kind this reader knows: `provider format: object kind 7 at byte 13 is not one this reader reads (it reads kinds 1 to 6)` (`Diagnostic.object_kind`) |
 | `Duplicate` | a dict's key, a set's element, a field's name or a collection's provider twice; a node written twice |
 | `BadReference` | a node referring to itself or a node after it; the providers referring past the last node |
 | `Unreferenced`, `OutOfOrder` | a node nothing refers to; nodes not in the order above |
@@ -151,4 +152,17 @@ back as it. They are test data, never made by a script: a change that changes th
 ## Versions
 
 This is version 1, the first. A reader of version 1 refuses every other version by name. A later version is a new version byte, read
-by a reader that reads both; version 1's bytes keep their meaning.
+by a reader that reads both.
+
+Version 1 is still open: an object kind (tag 27) can join it, and the version byte stays 1. Kind 6, `ResolvedStringWithMacros`, joined
+it so, after the first five. A kind that joins leaves the bytes of every other value as they were, so a reader that knows it reads
+every document a writer without it wrote. A reader that does not know it refuses a document that holds it, `UnknownValue` at the kind's
+byte ("What the reader refuses"), and never reads it as another value; a reader built before kind 6 refuses a kind-6 document so.
+
+A reader meets a document only through a target's result record, which a store finds under the target's key, and the key holds the
+engine's version (engine/key/docs/target-key.md): the release number in a release build, `<MAJOR.MINOR>-dev` in any other
+(cli/version.bzl). So an engine does not look up what an engine of another release stored; two builds that share a `-dev` version do,
+and so does `job-build --engine` given another engine's version.
+
+What ends this is the first time a store is kept across engine releases: an engine reading documents that an engine of another release
+wrote. From then a new kind is a later version. No design says yet when that is.
