@@ -64,7 +64,7 @@ _TESTS = {
     for name, src in _TESTS.items()
 ]
 
-# Every test file in one program (all_test.zig says why): the coverage is measured on it.
+# Every test file in one program (all_test.zig says why): the coverage is measured on it, and nothing else builds it.
 zig_test(
     name = "all_unit",
     src = "all_test.zig",
@@ -80,7 +80,9 @@ zig_coverage(
     expect = ["tools/graph_index/" + f for f in _SRCS],
 )
 
-_UNIT_TESTS = [":" + name for name in _TESTS] + [":all_unit", _ZIG_VERSION]
+# The scenario tests gate the executables; the coverage program does not (COVERAGE_ONLY in ci/all.bzl, held by ci/coverage_only.bzl): every
+# build of an executable would run the package's tests again as one action.
+_UNIT_TESTS = [":" + name for name in _TESTS] + [_ZIG_VERSION]
 
 # The executables, built only when the unit tests passed.
 zig_exe(

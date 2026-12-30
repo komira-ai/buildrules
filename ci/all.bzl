@@ -74,6 +74,22 @@ EXCLUDED = {
 # coverage is checked against //ci:mojo instead.
 MIRROR_ONLY = "//ci:mojo"
 
+# The coverage programs: a package's test files again in one test program, which exists only so that its `zig_coverage` counts the blocks
+# its scenario programs run together (rules/coverage/README.md, "Zig coverage"); each of those files is also a test target of its own. A key
+# is a label as the selection of a pull request prints it, the value why the package has one. ci/coverage_only.bzl (run by
+# ci/completeness.bxl) fails when anything but a `zig_coverage` depends on one: a library welded to it (`unit_tests`) would make every
+# dependant run every test of the package again, serially, before it compiles. A pull request's selection (ci/pr_targets.bzl) leaves them
+# out: //ci:all builds them only as the coverage of their package, and so does the pull request, through the package's `:coverage`.
+COVERAGE_ONLY = {
+    "buildrules//cli:all_unit": "the command line's test files in one program (cli/src/all_test.zig): the instantiations of its message helpers, one per call site, count together only in one program",
+    "buildrules//graphstore:all_unit": "the graph store's test files in one program (graphstore/all_test.zig): the instantiations of graph_cmd.zig's say, fail and usage and of verify.zig's sample count together only in one program",
+    "buildrules//rules/blackbox:all_unit": "the black-box runner's test files in one program (rules/blackbox/all_test.zig), for its coverage figure",
+    "buildrules//rules/check:all_unit": "the check rules' test files in one program (rules/check/all_test.zig), for their coverage figure",
+    "buildrules//rules/postgres:all_unit": "the Postgres fixture's test files in one program (rules/postgres/all_test.zig), for its coverage figure",
+    "buildrules//tools/buck2_contract:all_unit": "the Buck2 contract's test files in one program (tools/buck2_contract/all_test.zig), for its coverage figure",
+    "buildrules//tools/graph_index:all_unit": "the graph indexer's test files in one program (tools/graph_index/all_test.zig), for its coverage figure",
+}
+
 # Rule kinds that describe a configuration and build nothing.
 NOT_BUILT_KINDS = "constraint_setting|constraint_value|config_setting|platform|_exec_platforms"
 

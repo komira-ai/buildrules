@@ -78,7 +78,8 @@ const v = try r.get("deps", &graph.table.keys.be64(7)); // null: no row, or a to
 ## Tests
 
 Each scenario is a test target of its own; building `//graphstore:table` runs the format's, `//graphstore:graph` the graph's, `//graphstore:buck2_graph` the build graph tables'. `:all_unit` is every file in one program, the one the
-coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is measured on.
+coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is measured on; nothing else builds it, so no library waits for it and a pull request
+builds it only as the coverage (`COVERAGE_ONLY` in `ci/all.bzl`, held by `ci/coverage_only.bzl`). Why the coverage needs one program: `docs/design/zig-coverage-merge.md`.
 
 | target | what it proves |
 |---|---|

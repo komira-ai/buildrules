@@ -172,7 +172,9 @@ _CAPI_C_TESTS = {
     for name, src in _CAPI_C_TESTS.items()
 ]
 
-# Every test file in one program (all_test.zig says why): the coverage is measured on it.
+# Every test file in one program (all_test.zig says why): the coverage is measured on it, and nothing else builds it. Each file is also the
+# test target above that gates the libraries below, so no library names this one in `unit_tests`: a dependant's compile would wait for
+# every test of the package again, as one action (ci/coverage_only.bzl holds this; COVERAGE_ONLY in ci/all.bzl lists it).
 zig_test(
     name = "all_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -188,12 +190,12 @@ zig_coverage(
     expect = ["graphstore/" + f for f in _SRCS + _BUCK2_SRCS + _CAPI_SRCS],
 )
 
-# The table library, welded to its tests: building it runs every scenario of the format.
+# The table library, welded to its tests: building it runs every scenario of the format, each as an action of its own.
 zig_module(
     name = "table",
     src = "table.zig",
     imports = ["keys.zig", "merge.zig"],
-    unit_tests = [":" + name for name in _TESTS] + [":all_unit"],
+    unit_tests = [":" + name for name in _TESTS],
     visibility = ["PUBLIC"],
 )
 
@@ -202,7 +204,7 @@ zig_module(
     name = "graph",
     src = "graph.zig",
     imports = _SRCS,
-    unit_tests = [":" + name for name in _GRAPH_TESTS] + [":" + name for name in _COMPACT_TESTS] + [":all_unit"],
+    unit_tests = [":" + name for name in _GRAPH_TESTS] + [":" + name for name in _COMPACT_TESTS],
     visibility = ["PUBLIC"],
 )
 
@@ -217,7 +219,7 @@ zig_module(
 zig_module(
     name = "handles",
     src = "handles.zig",
-    unit_tests = [":handle_use_after_close_returns_error_not_crash", ":all_unit"],
+    unit_tests = [":handle_use_after_close_returns_error_not_crash"],
     visibility = ["//farmrunner:"],
 )
 
@@ -226,7 +228,7 @@ zig_module(
     name = "buck2_graph",
     src = "buck2_graph.zig",
     imports = _SRCS + _BUCK2_SRCS + ["graph.zig"],
-    unit_tests = [":" + name for name in _BUCK2_TESTS] + [":all_unit"],
+    unit_tests = [":" + name for name in _BUCK2_TESTS],
     visibility = ["PUBLIC"],
 )
 
@@ -240,7 +242,7 @@ zig_module(
         imports = _SRCS + ["handles.zig"],
         soname = soname,
         target = target,
-        unit_tests = [":" + n for n in _CAPI_TESTS] + [":all_unit"],
+        unit_tests = [":" + n for n in _CAPI_TESTS],
         visibility = ["PUBLIC"],
     )
     for name, soname, target in [

@@ -133,6 +133,9 @@ hits the 99% target needs.
 
 To add a package: `zig_coverage(test_targets = [":a_unit", ...], expect = ["pkg/a.zig", ...])` after its `zig_test` targets, a `coverage_floor.txt` with today's figures
 (build `:coverage` and read its totals), and the package's `:coverage_floor` in `//ci:floors` (`ci/BUCK`; `ci/completeness.bxl` fails until it is).
+A package whose figure needs its test files in one program (the merge of several programs keeps, for a generic function, the most copies that
+ran in any one of them: `docs/design/zig-coverage-merge.md`) gives `zig_coverage` that program alone and lists it in `COVERAGE_ONLY` (`ci/all.bzl`): no library
+names it in `unit_tests` (`ci/coverage_only.bzl` fails when anything but a `zig_coverage` depends on it), and a pull request builds it only as the coverage.
 
 ## Rust coverage
 
