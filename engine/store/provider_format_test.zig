@@ -109,6 +109,7 @@ const plain_fields = [_]format.Field{
         .{ .object = .{ .kind = .required_test_local_resource, .fields = &.{.{ .name = "name", .value = .{ .string = "r" } }} } },
         .{ .object = .{ .kind = .command_line_inputs, .fields = &.{.{ .name = "artifacts", .value = .{ .list = &.{} } }} } },
         .{ .object = .{ .kind = .write_json_cli_args, .fields = &.{.{ .name = "content", .value = .none }} } },
+        .{ .object = .{ .kind = .resolved_string_with_macros, .fields = &.{.{ .name = "parts", .value = .{ .list = &.{ .{ .string = "-I" }, .{ .structure = &.{ .{ .name = "write_to_file", .value = .{ .bool = false } }, .{ .name = "source", .value = .{ .artifact = &source } } } } } } }} } },
     } } },
 };
 
@@ -304,7 +305,7 @@ test "provider format: a tag no tag has is refused, and so is each byte holding 
     try expectRefused(oneBytes("\x11\x00\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x11\x05\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x18\x03"), error.UnknownValue, at_value + 1);
-    try expectRefused(oneBytes("\x1b\x06\x00"), error.UnknownValue, at_value + 1);
+    try expectRefused(oneBytes("\x1b\x07\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x19\x04\x00\x00"), error.UnknownValue, at_value + 1);
     // An artifact's base, an output's type and binding.
     try expectRefused(oneBytes("\x14\x03"), error.UnknownValue, at_value + 1);

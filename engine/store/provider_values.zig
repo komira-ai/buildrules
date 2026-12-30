@@ -292,6 +292,7 @@ const Conv = struct {
             return .{ .object = .{ .kind = .command_line_inputs, .fields = fields } };
         }
         if (analysis.cmd_args.JsonArgs.fromValue(v)) |j| return c.object(.write_json_cli_args, &.{ "artifact", "content" }, &.{ j.artifact, j.content }, depth);
+        if (analysis.macros.Resolved.fromValue(v)) |r| return c.resolved(r, depth);
         if (h.kind == &analysis.build_info.validation_spec_kind) {
             const s = analysis.build_info.ValidationSpec.of(v);
             return c.object(.validation_spec, &.{ "name", "validation_result", "optional" }, &.{ .{ .string = s.name }, s.result, .{ .bool = s.optional } }, depth);
@@ -336,6 +337,58 @@ const Conv = struct {
     /// One of Buck2's other values (`format.Object`), its fields named `names`.
     fn object(c: *Conv, kind: format.ObjectKind, names: []const []const u8, xs: []const Value, depth: usize) ConvError!format.Value {
         return .{ .object = .{ .kind = kind, .fields = try c.named(names, xs, depth) } };
+    }
+
+    /// A `ResolvedStringWithMacros` (engine/analysis/macros.zig) as an object of one field, `parts`: a list of its parts, a literal as
+    /// a string and a macro as a struct of `write_to_file` (whether it is a `$(@...)`) and what it resolved to, one of `location` (the
+    /// `DefaultInfo` of its target), `source` (the artifact), `arg` (the value) and `query` (a struct of `expansion`, the macro's word,
+    /// `separator`, `targets`, the labels of its results, and `outputs`, a list of each result's outputs).
+    /// Refused, whatever its parts, when the list of a query's outputs would be deeper than a reader reads, as storable.zig marks it:
+    /// no path segment is then written past `segs`.
+    fn resolved(c: *Conv, r: *const analysis.macros.Resolved, depth: usize) ConvError!format.Value {
+        if (depth + 5 > format.max_depth) return c.refuse(.deep, depth);
+        c.segs[depth] = .{ .field = "parts" };
+        const parts = try c.a.alloc(format.Value, r.parts.len);
+        for (r.parts, parts, 0..) |p, *o, i| {
+            c.segs[depth + 1] = .{ .index = i };
+            o.* = switch (p) {
+                .literal => |s| .{ .string = s },
+                .macro => |m| try c.macro(m, depth + 2),
+            };
+        }
+        const fields = try c.a.dupe(format.Field, &.{.{ .name = "parts", .value = .{ .list = parts } }});
+        return .{ .object = .{ .kind = .resolved_string_with_macros, .fields = fields } };
+    }
+
+    /// One macro of a `ResolvedStringWithMacros`, met at `segs[0..depth]` (`resolved`).
+    fn macro(c: *Conv, m: analysis.macros.Resolution, depth: usize) ConvError!format.Value {
+        const name = @tagName(m.value);
+        c.segs[depth] = .{ .field = name };
+        const resolution: format.Value = switch (m.value) {
+            .location => |i| .{ .provider = try c.instance(i, depth + 1) },
+            .source, .arg => |x| try c.value(x, depth + 1),
+            .query => |q| blk: {
+                const targets = try c.a.alloc(format.Value, q.targets.len);
+                for (q.targets, targets) |t, *o| o.* = .{ .string = t };
+                c.segs[depth + 1] = .{ .field = "outputs" };
+                const outputs = try c.a.alloc(format.Value, q.outputs.len);
+                for (q.outputs, outputs, 0..) |os, *o, i| {
+                    c.segs[depth + 2] = .{ .index = i };
+                    o.* = .{ .list = try c.values(os, depth + 3) };
+                }
+                const fields = try c.a.dupe(format.Field, &.{
+                    .{ .name = "expansion", .value = .{ .string = q.expansion.word() } },
+                    .{ .name = "separator", .value = .{ .string = q.separator } },
+                    .{ .name = "targets", .value = .{ .list = targets } },
+                    .{ .name = "outputs", .value = .{ .list = outputs } },
+                });
+                break :blk .{ .structure = fields };
+            },
+        };
+        return .{ .structure = try c.a.dupe(format.Field, &.{
+            .{ .name = "write_to_file", .value = .{ .bool = m.macro.write_to_file } },
+            .{ .name = name, .value = resolution },
+        }) };
     }
 
     fn cmdArgs(c: *Conv, x: *const analysis.CmdArgs, depth: usize) ConvError!*const format.CmdArgs {

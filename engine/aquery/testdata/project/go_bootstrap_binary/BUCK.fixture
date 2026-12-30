@@ -1,0 +1,6 @@
+# A Go program built with `go build` alone, as the prelude builds its own Go tools.
+go_bootstrap_binary(
+    name = "b",
+    srcs = ["main.go"],
+    build_args = ["main.go"],
+)

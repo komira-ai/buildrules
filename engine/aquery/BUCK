@@ -20,6 +20,12 @@ prelude_actions(
         "root//export_file:e",
         "root//filegroup:f",
         "root//genrule:g",
+        "root//go_binary:b",
+        "root//go_bootstrap_binary:b",
+        "root//go_cgo:c",
+        "root//go_exported_library:e",
+        "root//go_library:l",
+        "root//go_test:t",
         "root//http_archive:ha",
         "root//http_file:h",
         "root//jar_genrule:g",
@@ -46,6 +52,8 @@ prelude_actions(
         "root//zip_file:z",
         "toolchains//:cxx",
         "toolchains//:dex",
+        "toolchains//:go",
+        "toolchains//:go_bootstrap",
         "toolchains//:java",
         "toolchains//:prebuilt_jar",
         "toolchains//:rust",
@@ -56,6 +64,7 @@ prelude_actions(
     ],
     fails = [
         "root//cxx_missing:",
+        "root//go_missing:",
         "root//jvm_missing:",
         "root//missing:",
         "root//python_missing:",
@@ -83,16 +92,18 @@ engine_module(
         "listing.zig",
         "project.zig",
     ],
-    # Each case of cxx_test.zig, of jvm_test.zig, of python_test.zig and of rust_test.zig loads the prelude and analyses the C/C++, JVM,
-    # Python or Rust fixtures: their cases are spread over actions.
+    # Each case of cxx_test.zig, go_test.zig, jvm_test.zig, python_test.zig and rust_test.zig loads the prelude and analyses the C/C++,
+    # Go, JVM, Python or Rust fixtures: their cases are spread over actions.
     shards = {
         "cxx_test.zig": 4,
+        "go_test.zig": 4,
         "jvm_test.zig": 4,
         "python_test.zig": 4,
         "rust_test.zig": 4,
     },
     test_srcs = [
         "cxx_test.zig",
+        "go_test.zig",
         "jvm_test.zig",
         "kit_test.zig",
         "listing_test.zig",
@@ -105,12 +116,13 @@ engine_module(
     data = {
         # The archive of the commit the external cell `prelude` pins, unpacked (engine/rules_toml/BUCK); the fixture project; the actions
         # Buck2 lists for its targets (`:buck2_actions`, made in this build); and the rules whose listing does not match yet, each with
-        # its reason: the generic rules' (upstream_test.zig), the C/C++ rules' (cxx_test.zig), the JVM rules' (jvm_test.zig), the
-        # Python rules' (python_test.zig) and the Rust rules' (rust_test.zig).
+        # its reason: the generic rules' (upstream_test.zig), the C/C++ rules' (cxx_test.zig), the Go rules' (go_test.zig), the JVM
+        # rules' (jvm_test.zig), the Python rules' (python_test.zig) and the Rust rules' (rust_test.zig).
         "buck2": "//engine/rules_toml:buck2",
         "buck2_actions.txt": ":buck2_actions",
         "cxx_excluded.txt": "testdata/cxx_excluded.txt",
         "excluded.txt": "testdata/excluded.txt",
+        "go_excluded.txt": "testdata/go_excluded.txt",
         "jvm_excluded.txt": "testdata/jvm_excluded.txt",
         "project": "testdata/project",
         "python_excluded.txt": "testdata/python_excluded.txt",

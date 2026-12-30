@@ -1,0 +1,6 @@
+# A Go test of a library, compiled into the library's package.
+go_test(
+    name = "t",
+    srcs = ["greet_test.go"],
+    target_under_test = "//go_library:l",
+)
