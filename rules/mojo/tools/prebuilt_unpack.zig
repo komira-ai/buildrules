@@ -9,6 +9,12 @@
 //! `mopm pack` ships the source of a program, named by the program and not by its path) with exactly the bytes of `<file>`. A member path that is empty, absolute, has an empty, `.` or `..` component, or is named
 //! twice (by `--holds`, or as the `.mojoc` or a native) is refused. Nothing is written for it: it is checked, as the natives are, before anything is written.
 //!
+//! `--source-digest <path>=<file>` (repeated) holds the `source_sha256` that `lib/mojo/<name>.mopm.json` records to mopm's digest of exactly those files
+//! (mopm `src/core/source_digest.zig`: the sha256 of a line `<sha256 of the file, lowercase hex> <path>\n` per file, sorted by the bytes of the path, each
+//! path relative to the package's directory): the caller names every file the digest must cover and gives its copy of each. A path that is empty, absolute,
+//! has an empty, `.` or `..` component, or is named twice is refused, and so is a `.mopm.json` that records no `source_sha256`. It is checked before
+//! anything is written.
+//!
 //! `--sole` holds the package to being itself: no member under `lib/mojo/` but its own `.mojoc`, `.mopm.json` and programs (`lib/mojo/<name>.bins/`) (a package that was packed from
 //! a workspace holds none of its siblings). `--depends <spec>` (repeated) or `--no-depends` holds `info/index.json` to `mojo-compiler <pin>` and then
 //! exactly those `depends` entries in that order (`mojo-<name> <range>`: each sibling is an ordinary versioned dependency). Both are checked before
@@ -257,12 +263,17 @@ pub const Options = struct {
     depends: ?[]const []const u8 = null,
     /// `--holds`: members the package must carry with exactly a file's bytes.
     holds: []const Held = &.{},
+    /// `--source-digest`: the files the package's recorded `source_sha256` is the digest of (none: not checked).
+    digested: []const Digested = &.{},
 };
 
-const usage = "usage: prebuilt_unpack <package.conda> <name> <out.mojoc> [--natives <out-dir> [--native <soname>=<sha256>]... [--native-from <soname>=<file>]...]] [--holds <member>=<file>]... [--sole] [--depends <spec>... | --no-depends]";
+const usage = "usage: prebuilt_unpack <package.conda> <name> <out.mojoc> [--natives <out-dir> [--native <soname>=<sha256>]... [--native-from <soname>=<file>]...]] [--holds <member>=<file>]... [--source-digest <path>=<file>]... [--sole] [--depends <spec>... | --no-depends]";
 
 /// A member of the package's payload that must be the bytes of a file the caller has (`--holds`).
 pub const Held = struct { member: []const u8, path: []const u8 };
+
+/// A file of the package's source digest (`--source-digest`): `path` as its line names it, relative to the package's directory, and the caller's copy `file`.
+pub const Digested = struct { path: []const u8, file: []const u8 };
 
 /// A member path of the payload: relative, every component a plain name (not empty, `.` or `..`).
 pub fn checkMember(member: []const u8) error{BadHolds}!void {
@@ -281,6 +292,7 @@ pub fn parseArgs(a: std.mem.Allocator, args: []const []const u8, why: *[]const u
     var files = std.ArrayList(NativeFile).empty;
     var depends = std.ArrayList([]const u8).empty;
     var holds = std.ArrayList(Held).empty;
+    var digested = std.ArrayList(Digested).empty;
     var depends_given = false;
     var i: usize = 3;
     while (i < args.len) : (i += 1) {
@@ -312,6 +324,27 @@ pub fn parseArgs(a: std.mem.Allocator, args: []const []const u8, why: *[]const u
                 return error.BadHolds;
             }
             try holds.append(a, .{ .member = arg[0..eq], .path = arg[eq + 1 ..] });
+            continue;
+        }
+        if (std.mem.eql(u8, flag, "--source-digest")) {
+            if (i + 1 >= args.len) return refuse(why, error.BadUsage, usage);
+            i += 1;
+            const arg = args[i];
+            const eq = std.mem.indexOfScalar(u8, arg, '=') orelse 0;
+            if (eq == 0 or eq + 1 == arg.len) {
+                why.* = try std.fmt.allocPrint(a, "--source-digest {s}: expected <path>=<file>", .{arg});
+                return error.BadSourceDigest;
+            }
+            checkMember(arg[0..eq]) catch {
+                why.* = try std.fmt.allocPrint(a, "--source-digest {s}: the path must be relative, of plain names", .{arg});
+                return error.BadSourceDigest;
+            };
+            for (digested.items) |d| {
+                if (!std.mem.eql(u8, d.path, arg[0..eq])) continue;
+                why.* = try std.fmt.allocPrint(a, "--source-digest names {s} twice", .{d.path});
+                return error.BadSourceDigest;
+            }
+            try digested.append(a, .{ .path = arg[0..eq], .file = arg[eq + 1 ..] });
             continue;
         }
         if (std.mem.eql(u8, flag, "--depends")) {
@@ -367,6 +400,7 @@ pub fn parseArgs(a: std.mem.Allocator, args: []const []const u8, why: *[]const u
     o.natives = natives.items;
     o.files = files.items;
     o.holds = holds.items;
+    o.digested = digested.items;
     if (depends_given) o.depends = depends.items;
     return o;
 }
@@ -374,6 +408,67 @@ pub fn parseArgs(a: std.mem.Allocator, args: []const []const u8, why: *[]const u
 fn refuse(why: *[]const u8, e: anyerror, msg: []const u8) anyerror {
     why.* = msg;
     return e;
+}
+
+fn lessDigested(_: void, x: Digested, y: Digested) bool {
+    return std.mem.lessThan(u8, x.path, y.path);
+}
+
+/// mopm's source digest of `files`, read from `cwd`: the sha256 of `<sha256 of the file> <path>\n` for each, sorted by the bytes of the path.
+pub fn sourceDigest(a: std.mem.Allocator, cwd: std.fs.Dir, files: []const Digested, why: *[]const u8) Error![64]u8 {
+    const sorted = try a.dupe(Digested, files);
+    defer a.free(sorted);
+    std.mem.sort(Digested, sorted, {}, lessDigested);
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    for (sorted) |f| {
+        const bytes = cwd.readFileAlloc(a, f.file, 1 << 30) catch |e| {
+            why.* = try std.fmt.allocPrint(a, "cannot read {s}: {s}", .{ f.file, @errorName(e) });
+            return e;
+        };
+        defer a.free(bytes);
+        h.update(&hex(bytes));
+        h.update(" ");
+        h.update(f.path);
+        h.update("\n");
+    }
+    var d: [32]u8 = undefined;
+    h.final(&d);
+    return std.fmt.bytesToHex(d, .lower);
+}
+
+/// The `source_sha256` a `.mopm.json` records, or null when it is not a JSON object with that field as text.
+fn recordedDigest(a: std.mem.Allocator, mopm_json: []const u8) Error!?[]const u8 {
+    const parsed = std.json.parseFromSlice(std.json.Value, a, mopm_json, .{}) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        else => return null,
+    };
+    if (parsed.value != .object) return null;
+    const field = parsed.value.object.get("source_sha256") orelse return null;
+    return if (field == .string) field.string else null;
+}
+
+/// `--source-digest`: the package's `.mopm.json` records mopm's digest of exactly `o.digested`.
+fn checkDigest(a: std.mem.Allocator, cwd: std.fs.Dir, o: Options, pkg: []const u8, why: *[]const u8) Error!void {
+    const want = try sourceDigest(a, cwd, o.digested, why);
+    const meta = try std.fmt.allocPrint(a, "lib/mojo/{s}.mopm.json", .{o.name});
+    var bad: []const u8 = "";
+    const body = members(a, pkg, &.{meta}, &bad) catch |e| {
+        why.* = try std.fmt.allocPrint(a, "{s}: {s}: {s}", .{ o.conda, bad, @errorName(e) });
+        return e;
+    };
+    const got = (try recordedDigest(a, body[0])) orelse {
+        why.* = try std.fmt.allocPrint(a, "{s}: {s} records no source_sha256", .{ o.conda, meta });
+        return error.NoSourceDigest;
+    };
+    if (!std.mem.eql(u8, got, &want)) {
+        var paths = std.ArrayList(u8).empty;
+        for (o.digested, 0..) |d, k| {
+            if (k != 0) try paths.appendSlice(a, ", ");
+            try paths.appendSlice(a, d.path);
+        }
+        why.* = try std.fmt.allocPrint(a, "{s}: {s} records source_sha256 {s}; the digest of {s} is {s}", .{ o.conda, meta, got, paths.items, want });
+        return error.SourceDigestMismatch;
+    }
 }
 
 fn hex(bytes: []const u8) [64]u8 {
@@ -427,6 +522,7 @@ pub fn run(a: std.mem.Allocator, cwd: std.fs.Dir, args: []const []const u8, why:
             return error.WrongDepends;
         }
     }
+    if (o.digested.len != 0) try checkDigest(a, cwd, o, pkg, why);
     // The libraries to hold the package to: the lock's values, then the hashes of the files the caller has.
     var wanted = std.ArrayList(Native).empty;
     try wanted.appendSlice(a, o.natives);

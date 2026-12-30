@@ -46,6 +46,7 @@ A library source that a generator writes and nothing commits (`[generated.<id>]`
 `srcs` are the generator's inputs. `generated = {"<generate unit id>": "<target>"}` names the target whose default output is the directory the generator writes, and
 `:lib_ungated` is compiled with `--generated <id>=<dir>`, which `mopm unit build` stages below the library at the unit's `out`; every generate unit the library compiles
 has an entry and every entry names one, or `:check` fails. The tests import the compiled library and are given no generated output (docs/contract.md, section 12.15).
+`:conda` stages the files of the generate units' `srcs` at their paths below the package, because `mopm pack` puts the inputs into the package's source digest.
 Every library target carries `MojoNativeArchiveInfo` (its natives in link order, and their files), which a label that adopts the package hands to a dependent
 that links through other rules, and `:lib` carries `MojoSystemLibsInfo` (the directories of the system libraries the graph pins, rules/mojo/system_libs.bzl), which the
 label hands to a dependent whose tests run through other rules.
@@ -306,6 +307,23 @@ def program_sources(units, root, pkg_dir, project, rooted, refuse = fail):
             for src in u.get("srcs", []):
                 if rooted and pkg_dir and not src["path"].startswith(pkg_dir + "/"):
                     # Refused (a program of this package outside its directory) and left out, so a recorder sees no entry for it.
+                    graph_path_in_package(src["path"], pkg_dir, rooted, refuse)
+                    continue
+                rel = graph_path_in_package(src["path"], pkg_dir, rooted, refuse)
+                out[rel] = _join(project, rel)
+    return out
+
+def generated_input_sources(units, root, pkg_dir, project, rooted, refuse = fail):
+    """The input files of the `[generated.<id>]` tables of the package `root`, for `mojo_conda`: `{"<path below the package's directory>": "<that file, relative
+    to the BUCK file>"}`. They are the `srcs` of the package's own generate units (format 8), which mopm prints from `native_files.expand` of each table's
+    `inputs` against the package's directory, the expansion `mopm pack` makes for the source digest, globs included. A path dependency's generate unit is
+    not the package's own (and is held by identity, with no `srcs`). Each path is cut to the package's directory as `graph_path_in_package` does; one that
+    is not below it is refused and left out."""
+    out = {}
+    for u in units:
+        if is_generate_unit(u["id"]) and u["package"] == root:
+            for src in u.get("srcs", []):
+                if rooted and pkg_dir and not src["path"].startswith(pkg_dir + "/"):
                     graph_path_in_package(src["path"], pkg_dir, rooted, refuse)
                     continue
                 rel = graph_path_in_package(src["path"], pkg_dir, rooted, refuse)
@@ -1106,6 +1124,8 @@ def mojo_package(path = ".", table = None, natives = {}, generated = {}, test_da
             name = name_once("conda"),
             lib = ":lib",
             bins = bin_sources,
+            # The inputs of the package's `[generated.<id>]` tables, which `mopm pack` digests: the graph's generate units name each file.
+            generated_inputs = generated_input_sources(graph["units"], root, pkg_dir, project, rooted),
             dir = pkg_dir,
             manifest = ":mopm.toml",
             members = {_relative(pkg_dir, l[2:-len(":lib")]): l[:-len(":lib")] + ":mopm.toml" for l in member_libs.values() if l != None},

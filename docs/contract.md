@@ -825,9 +825,15 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
   nothing under `lib/mojo/` but the package's own `.mojoc` and `.mopm.json`, and, after the compiler, exactly the listed dependencies in order. A package that lists programs
   (`[targets] bins`) is packed in the same workspace with the source of each program at `<dir>/<path>`, the path as the manifest writes it, because `mopm pack` reads and ships it
   (at `lib/mojo/<import>.bins/<name>.mojo`, named by the program's `name` and not by its path: `{ name = "greet", path = "bins/tools/say.mojo" }` is `lib/mojo/<import>.bins/greet.mojo`); `mojo_package` takes the programs from the package's own `bin` units of the graph, and `mojo_conda` takes them as `bins = {"<path>": <file>}`.
-  Nothing else of the package is staged. A program path that leaves the package's directory (absolute, climbing out with `..`, or naming the directory itself), goes through a directory with `..` or ends in `/` or `/.`, or lands on a file already staged, is refused when the
-  rule is analysed. A package with neither members nor programs passes its manifest alone. `mojo_conda_holds(holds = {"<member>": <file>})` requires the `.conda` to carry each
-  member with exactly the file's bytes; with `sole = True` the package's own programs (`lib/mojo/<import>.bins/`) are part of it.
+  A package with generated sources (section 12.15) is packed in the same workspace with each input of its `[generated.<id>]` tables at `<dir>/<path>`, the path from the package's
+  directory that mopm expands the table's `inputs` to (globs included), because `mopm pack` puts each input that lies outside the library directory into the package's source digest
+  (`source_sha256` of the `.mopm.json`) and refuses one that matches no file; `mojo_package` takes the inputs from the `srcs` of the package's own generate units of the graph, which are
+  that expansion, and `mojo_conda` takes them as `generated_inputs = {"<path>": <file>}`. An input that is a file already staged (the manifest, a program) is staged once. The generated
+  sources are not staged: they are in the `.mojoc`.
+  Nothing else of the package is staged. A program or input path that leaves the package's directory (absolute, climbing out with `..`, or naming the directory itself), goes through a directory with `..` or ends in `/` or `/.`, and a program that lands on a file already staged, are refused when the
+  rule is analysed. A package with no members, programs or inputs of generated sources passes its manifest alone. `mojo_conda_holds(holds = {"<member>": <file>})` requires the `.conda` to carry each
+  member with exactly the file's bytes; with `sole = True` the package's own programs (`lib/mojo/<import>.bins/`) are part of it. `mojo_conda_holds(source_digest = {"<path>": <file>})` requires
+  the `source_sha256` the package's `.mopm.json` records to be mopm's digest of exactly those files (a line `<sha256> <path>` per file, sorted by path).
 - `--toolchain`: a directory assembled from `mojo_launch` (as `mojo_compile`), the wrapper (`wrapper`), the compiler closure (`compiler`), the zig (`zig`), `CLOSURE_SHA256`
   and `toolchain.cfg`. `mojo_launch` puts the wrapper's options (where the closure and the zig are) in front of mopm's arguments, inserts the ISA flags after `build`,
   and rewrites mopm's `--source-root` for `precompile` (below). It runs no compiler and owns no policy.
@@ -1248,6 +1254,8 @@ before anything is compiled, and stages the `.mojo` files of `<dir>` below the l
   those alone. A library may be wholly a generator's output: `out` is the library directory itself (`[targets] lib = { path = "generated/<name>" }` and
   `out = "generated/<name>"`), and the library's unit has no `srcs`. The classifier then reads the output directory as the library's root, and `:coverage` counts
   nothing (lines and branches `0/0`, every row not counted: `cov_summary --expect-none`).
+- packs the package with its inputs: `:conda` stages each file of the package's generate units' `srcs` at its path below the package, where `mopm pack` reads the inputs
+  for the source digest (section 12, `mojo_conda`); the generated output is in the `.mojoc` and is not staged.
 - runs nothing new in a sync: mopm hashes the inputs, so `buildrules mojo check` and `//ci:lock_hashes` read them as sources of the generate unit, files of the tree with
   a path and a sha256 like any other, and an input edited without a sync is stale. The output is in no table and on no disk but the build's: nothing checks it.
 
@@ -1255,7 +1263,9 @@ The generator is the package's own target. `examples/mojo/generator` builds `gre
 the target platform) into the directory of its `[generated.greeting]`; its test compares the compiled `greeting()` with `greeting.txt` staged as its data, so it is red
 when the library was compiled from output the input of the same build did not make. `examples/mojo/generated_root` is a package that imports by path
 `greeting_proto`, a library that is wholly that generator's output: its test passes against the compiled output, its `:coverage` counts nothing, and the importing
-package's table holds its generate unit by identity only.
+package's table holds its generate unit by identity only. Its `:conda_holds` requires the source digest of its `.conda` to be that of its manifest and of
+`greeting.txt`, which lies outside its library directory, and `examples/mojo/generated_root/edited_input` packs it with other bytes for that input and holds its digest
+to those bytes.
 
 ### 12.16 Unix sockets on a Mac: `mojo_package(access = ["loopback"])`
 
