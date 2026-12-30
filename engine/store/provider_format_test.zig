@@ -316,6 +316,30 @@ test "provider format: a tag no tag has is refused, and so is each byte holding 
     try t.expectEqualStrings("provider format: UnknownValue at byte 13", try explained(arena.allocator(), error.UnknownValue, .{ .offset = 13 }));
 }
 
+/// What `format.explain` writes of the refusal of `bytes`, made in `a`; `bytes` must be refused.
+fn refusal(a: Allocator, bytes: []const u8) ![]const u8 {
+    var diag: format.Diagnostic = .{};
+    if (format.decode(a, bytes, &diag)) |_| return error.TestUnexpectedResult else |e| return explained(a, e, diag);
+}
+
+test "provider format: a version-1 document holding an object kind this reader does not know is refused, naming the kind and its byte" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The kind past the last this reader knows, the byte below the first, and the largest byte: each in a provider's field.
+    try t.expectEqualStrings("provider format: object kind 7 at byte 13 is not one this reader reads (it reads kinds 1 to 6)", try refusal(a, oneBytes("\x1b\x07\x00")));
+    try t.expectEqualStrings("provider format: object kind 0 at byte 13 is not one this reader reads (it reads kinds 1 to 6)", try refusal(a, oneBytes("\x1b\x00\x00")));
+    try t.expectEqualStrings("provider format: object kind 255 at byte 13 is not one this reader reads (it reads kinds 1 to 6)", try refusal(a, oneBytes("\x1b\xff\x00")));
+    // Inside a list, the byte is the kind's own, not the list's.
+    try t.expectEqualStrings("provider format: object kind 7 at byte 15 is not one this reader reads (it reads kinds 1 to 6)", try refusal(a, oneBytes("\x07\x01\x1b\x07\x00")));
+    // The last kind this reader knows is read.
+    var diag: format.Diagnostic = .{};
+    const d = try format.decode(a, oneBytes("\x1b\x06\x00"), &diag);
+    try t.expectEqual(format.ObjectKind.resolved_string_with_macros, d.providers[0].fields[0].value.object.kind);
+    // Another choice byte that holds none of its values is refused as before, the kind not named.
+    try t.expectEqualStrings("provider format: UnknownValue at byte 13", try refusal(a, oneBytes("\x11\x05\x00")));
+}
+
 test "provider format: a projection's order past the five is refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
