@@ -1,7 +1,7 @@
 //! What the tests of the provider format share: a repository in memory whose targets are analysed as a job analyses them (`Fixture`):
 //! with engine/actions's `ctx.actions`, transitive sets (engine/tset) and dynamic steps (engine/dynamic), and the storable kinds of
-//! both; `write` of what one target gave; a document as text (`describe`); and each write again with its allocations refused, one at a
-//! time (`everyAllocationFails`).
+//! both, each query of a query macro giving the target's dependencies named `tool`; `write` of what one target gave; a document as
+//! text (`describe`); and each write again with its allocations refused, one at a time (`everyAllocationFails`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -9,6 +9,7 @@ const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const config = @import("config");
+const attrs = @import("attrs");
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");
 const actions = @import("actions");
@@ -147,6 +148,7 @@ pub const Fixture = struct {
             .finish = r.finishHook(),
             .context = &r.context,
             .storable_kinds = &storable_kinds,
+            .queries = .{ .ctx = f, .resolve = query },
         }, &f.failure) catch |e| {
             std.debug.print("analysis of {s}: {s}\n{s}\n", .{ n.label.label.name, f.failure.message, f.failure.rendered });
             return e;
@@ -154,6 +156,13 @@ pub const Fixture = struct {
         const d: Done = .{ .node = n, .collection = c, .records = x.records };
         try f.done.append(f.a, d);
         return d;
+    }
+
+    /// Every query (of a query macro) gives the target's dependencies named `tool`.
+    fn query(_: *anyopaque, a: Allocator, n: *const config.configured.Node, _: *const attrs.node_value.Query, _: *[]const u8) error{ OutOfMemory, Refused }![]const labels.ConfiguredLabel {
+        var out: std.ArrayList(labels.ConfiguredLabel) = .empty;
+        for (n.deps) |d| if (std.mem.eql(u8, d.label.label.name, "tool")) try out.append(a, d.label);
+        return out.items;
     }
 
     fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const analysis.Collection {
