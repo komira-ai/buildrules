@@ -8,6 +8,7 @@ test "aquery: the module answers to the name engine/modules.bzl lists it by" {
 }
 
 test {
+    _ = @import("cxx_test.zig");
     _ = @import("listing_test.zig");
     _ = @import("project_test.zig");
     _ = @import("upstream_test.zig");

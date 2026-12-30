@@ -222,7 +222,23 @@ fn normalizesBothLayouts(a: Allocator) !void {
         .{ "P/buck-out/v2/art/root/0123456789abcdef/__t__/x", "P/$OUT(root//:t)/x" },
         // A content-based path has no configuration: an output of an action, or an input in the aquery's placeholder directory.
         .{ "[z, buck-out/v2/art/root/pkg/sub/__t__/output_artifacts/o/z.zip, buck-out/v2/art/root/__z__/aquery_placeholder/entries]", "[z, $OUT(root//pkg/sub:t)/o/z.zip, $OUT(root//:z)/entries]" },
+        // An argument file: the path after the `@`.
+        .{ "[ld, @buck-out/v2/art/root/0123456789abcdef/pkg/__b__/b.argsfile]", "[ld, @$OUT(root//pkg:b)/b.argsfile]" },
+        .{ "@out/root/pkg/b__0123456789abcdef/b.argsfile", "@$OUT(root//pkg:b)/b.argsfile" },
+        .{ "@pkg/a.c", "@pkg/a.c" },
+        .{ "@", "@" },
+        // An output of an anon target with a content-based path, as Buck2's aquery prints it, and as the engine has it.
+        .{ "@buck-out/v2/art-anon/anonaquery_placeholder/___compiler_type_flags_anon_rule__/compiler_type_args", "@$OUT(anon//:_compiler_type_flags_anon_rule)/compiler_type_args" },
+        .{ "buck-out/v2/art-anon/anonoutput_artifacts/__a__/d/o", "$OUT(anon//:a)/d/o" },
+        .{ "@out/anon/_compiler_type_flags_anon_rule__0123456789abcdef/compiler_type_args", "@$OUT(anon//:_compiler_type_flags_anon_rule)/compiler_type_args" },
         // Not output paths: left as they are.
+        .{ "buck-out/v2/art-anon/anonaquery_placeholder/__a__", "buck-out/v2/art-anon/anonaquery_placeholder/__a__" },
+        .{ "buck-out/v2/art-anon/aquery_placeholder/__a__/x", "buck-out/v2/art-anon/aquery_placeholder/__a__/x" },
+        .{ "buck-out/v2/art-anon/anonother/__a__/x", "buck-out/v2/art-anon/anonother/__a__/x" },
+        .{ "buck-out/v2/art-anon/anonaquery_placeholder/a/x", "buck-out/v2/art-anon/anonaquery_placeholder/a/x" },
+        .{ "buck-out/v2/art-anon/anonaquery_placeholder/__a/x", "buck-out/v2/art-anon/anonaquery_placeholder/__a/x" },
+        .{ "buck-out/v2/art-anon/anonaquery_placeholder/a__/x", "buck-out/v2/art-anon/anonaquery_placeholder/a__/x" },
+        .{ "buck-out/v2/art-anon/anonaquery_placeholder/____/x", "buck-out/v2/art-anon/anonaquery_placeholder/____/x" },
         .{ "buck-out/v2/art/root/pkg/__t__/other/x", "buck-out/v2/art/root/pkg/__t__/other/x" },
         .{ "buck-out/v2/art/root/pkg/__t__/output_artifacts", "buck-out/v2/art/root/pkg/__t__/output_artifacts" },
         .{ "buck-out/v2/art/root/nothash/pkg/__t__/x", "buck-out/v2/art/root/nothash/pkg/__t__/x" },

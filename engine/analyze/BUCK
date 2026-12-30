@@ -6,6 +6,7 @@ engine_module(
     deps = [
         "//engine/actions:actions",
         "//engine/analysis:analysis",
+        "//engine/anon:anon",
         "//engine/config:config",
         "//engine/dynamic:dynamic",
         "//engine/labels:labels",

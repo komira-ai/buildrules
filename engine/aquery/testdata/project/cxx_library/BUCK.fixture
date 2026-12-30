@@ -1,0 +1,19 @@
+# A C and C++ library with a private and an exported header, two flags in a fixed order, a flag the target platform's OS selects, and a
+# dependency on a prebuilt library.
+cxx_library(
+    name = "l",
+    srcs = [
+        "a.c",
+        "b.cpp",
+    ],
+    headers = ["a.h"],
+    exported_headers = ["l.h"],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    preprocessor_flags = ["-DL_PRIVATE"],
+    exported_preprocessor_flags = ["-DL_PUBLIC"],
+    deps = ["//prebuilt_cxx_library:p"],
+    visibility = ["PUBLIC"],
+)

@@ -81,13 +81,25 @@ const defs_bzl =
     \\
     \\proj = rule(impl = _proj, attrs = {})
     \\
+    \\def _an(ctx):
+    \\    return [DefaultInfo(default_output = ctx.actions.write("a.txt", "an", has_content_based_path = False))]
+    \\
+    \\an = anon_rule(impl = _an, attrs = {}, artifact_promise_mappings = {"out": lambda p: p[DefaultInfo].default_outputs[0]})
+    \\
+    \\def _uses(ctx):
+    \\    x = ctx.actions.anon_target(an, {})
+    \\    ctx.actions.write("u.txt", ctx.actions.assert_short_path(x.artifact("out"), short_path = "a.txt"))
+    \\    return [DefaultInfo()]
+    \\
+    \\uses = rule(impl = _uses, attrs = {})
+    \\
 ;
 
 const repository = [_][2][]const u8{
     .{ "prelude/prelude.bzl", prelude_bzl },
     .{ "defs.bzl", defs_bzl },
     .{ "cfg/RULES", "constraint_setting(name = \"os\")\nconstraint_value(name = \"linux_os\", constraint_setting = \":os\")\nconstraint_value(name = \"exec_os\", constraint_setting = \":os\")\nplatform(name = \"linux\", constraint_values = [\":linux_os\"])\nplatform(name = \"exec\", constraint_values = [\":exec_os\"])\n" },
-    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\", \"fwd\", \"gen\", \"proj\")\ngen(name = \"g\")\nfwd(name = \"fw\", dep = \":g\")\nproj(name = \"pj\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\nfiles(name = \"v\", deps = [\":g\"])\n" },
+    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\", \"fwd\", \"gen\", \"proj\", \"uses\")\ngen(name = \"g\")\nfwd(name = \"fw\", dep = \":g\")\nproj(name = \"pj\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\nfiles(name = \"v\", deps = [\":g\"])\nuses(name = \"an\")\n" },
     .{ "pkg/a.txt", "a" },
     .{ "other_dir/RULES", "load(\"@root//:defs.bzl\", \"files\")\nfiles(name = \"y\", srcs = [\"c.txt\"], visibility = [\"PUBLIC\"])\n" },
     .{ "other_dir/c.txt", "c" },
@@ -183,6 +195,16 @@ test "project: an action that produced a default output of its own target is lis
 
 test "project: a default output that is a projection of an output lists no action for it, only the target's own" {
     try expect("root//pkg:pj", "linux", &.{ "root//pkg:pj (root//cfg:linux#", ")\nwrite out/root/pkg/pj__", "/p.txt: p\n" });
+}
+
+test "project: an anon target the target asks for is analysed; its action is not listed, only the target's own, which names its output" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try analysed(a, "root//pkg:an", "linux");
+    try t.expect(holds(got, &.{ "root//pkg:an (root//cfg:linux#", ")\nwrite out/root/pkg/an__", "/u.txt: out/anon/an__", "/a.txt\n" }));
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, got, "write out/"));
+    try expect("root//pkg:an", "linux", &.{ "/u.txt: out/anon/an__", "/a.txt\n" });
 }
 
 test "project: a command line that names an output of a dependency gives its path below the project's root" {

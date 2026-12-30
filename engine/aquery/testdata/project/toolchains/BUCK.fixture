@@ -1,4 +1,4 @@
-# The toolchains cell of the project: the toolchains the prelude's generic rules read, each over a fake tool (toolchains.bzl) that no
+# The toolchains cell of the project: the toolchains the prelude's generic and C/C++ rules read, each over a fake tool (toolchains.bzl) that no
 # action of these fixtures runs.
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
@@ -7,13 +7,77 @@ load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_to
 load(":toolchains.bzl", "fake_tool", "fake_zip_file_toolchain")
 
 fake_tool(
+    name = "fake_ar",
+    tool = "fake-ar",
+)
+
+fake_tool(
+    name = "fake_as",
+    tool = "fake-as",
+)
+
+fake_tool(
+    name = "fake_cc",
+    tool = "fake-cc",
+)
+
+fake_tool(
     name = "fake_create_zip",
     tool = "fake-create-zip",
 )
 
 fake_tool(
+    name = "fake_cxx",
+    tool = "fake-cxx",
+)
+
+fake_tool(
+    name = "fake_ld",
+    tool = "fake-ld",
+)
+
+fake_tool(
+    name = "fake_nm",
+    tool = "fake-nm",
+)
+
+fake_tool(
+    name = "fake_objcopy",
+    tool = "fake-objcopy",
+)
+
+fake_tool(
     name = "fake_python",
     tool = "fake-python",
+)
+
+fake_tool(
+    name = "fake_strip",
+    tool = "fake-strip",
+)
+
+# The C/C++ toolchain of the prelude's cxx rules: the prelude's own cxx_toolchain rule over the fake tools, a GNU linker and archiver, and a
+# compiler flag the target platform's OS selects. `generate_linker_maps` is given: its default selects on constraints of a cell other than the prelude.
+cxx_toolchain(
+    name = "cxx",
+    archiver = ":fake_ar",
+    archiver_type = "gnu",
+    assembler = ":fake_as",
+    c_compiler = ":fake_cc",
+    # Two flags in a fixed order (cxx_test.zig swaps them in the engine's actions), then one the target platform's OS selects.
+    c_compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--toolchain-linux"],
+        "config//os:macos": ["--toolchain-macos"],
+    }),
+    compiler_type = "clang",
+    cxx_compiler = ":fake_cxx",
+    generate_linker_maps = False,
+    linker = ":fake_ld",
+    linker_type = "gnu",
+    nm = ":fake_nm",
+    objcopy_for_shared_library_interface = ":fake_objcopy",
+    strip = ":fake_strip",
+    visibility = ["PUBLIC"],
 )
 
 system_genrule_toolchain(

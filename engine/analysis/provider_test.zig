@@ -288,6 +288,16 @@ test "provider: a provider names the type of its instances in an annotation, a b
     try expectShowsRefused(defs, "pick(1)", "Value `1` of type `int` does not match the type annotation `MyInfo` for argument `a`");
 }
 
+test "provider: a provider type, a builtin's or one provider() made, is a typing.Callable, and a value that cannot be called is not (defect: the prelude's `ctor: typing.Callable` refusing CCompilerInfo)" {
+    const defs = foo ++
+        \\def take(ctor: typing.Callable):
+        \\    return ctor
+        \\
+    ;
+    try expectShows(defs, "[take(FooInfo)(b = \"x\"), take(RunInfo)(args = [\"a\"])]", "[FooInfo(a=3, b=\"x\"), RunInfo(args=cmd_args(\"a\"))]");
+    try expectShowsRefused(defs, "take(1)", "Value `1` of type `int` does not match the type annotation `typing.Callable` for argument `ctor`");
+}
+
 test "provider: isinstance of a provider is whether the value is an instance of it, a builtin's or one `provider()` made" {
     try expectShows(type_defs, "[isinstance(MyInfo(x = 1), MyInfo), isinstance(OtherInfo(y = 1), MyInfo), isinstance(RunInfo(), RunInfo), isinstance(MyInfo(x = 1), RunInfo), isinstance(RunInfo(), MyInfo), isinstance(1, MyInfo), isinstance(1, RunInfo)]", "[True, False, True, False, False, False, False]");
 }

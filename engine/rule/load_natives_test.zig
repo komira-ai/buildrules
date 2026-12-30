@@ -87,6 +87,26 @@ test "load natives: regex compiles a pattern into a BuckRegex with Buck2's metho
     try expectRun("error: regex: the text `\u{e9}` is not ASCII, and the pattern uses a Unicode class", "regex(\"\\\\w\").replace_all(\"\u{e9}\", \"x\")\n");
 }
 
+test "load natives: regexOf gives the pattern and program of a regex() value, and null for any other value (what cmd_args' replace_regex reads)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = "root//defs/x.bzl";
+    const file = [_][2][]const u8{.{ "defs/x.bzl", "r = regex(\"b+\")\ns = \"b+\"\n" }};
+    var w: kit.World = undefined;
+    try w.init(a, &file, &.{});
+    var failure: rule.package.Failure = .{};
+    var m = try w.load(t.allocator, &.{path}, null, null, &failure);
+    defer m.deinit();
+    try t.expect(m.loaded[0].failure == null);
+    const module = m.host.session.modules.get(path).?.?;
+    const r = rule.load_natives.regexOf(module.symbol("r").exported).?;
+    try t.expectEqualStrings("b+", r.pattern);
+    try t.expectEqualStrings("a-c", try r.re.replaceAll(a, "abbc", "-"));
+    try t.expect(rule.load_natives.regexOf(module.symbol("s").exported) == null);
+    try t.expect(rule.load_natives.regexOf(.none) == null);
+}
+
 test "load natives: regex_match is whether the pattern matches anywhere in the string" {
     try expectRun("True False\n", "print(regex_match(\"^[a-z]*$\", \"hello\"), regex_match(\"^[a-z]*$\", \"1234\"))\n");
     try expectRun("error: regex `[` is refused: unclosed character class", "regex_match(\"[\", \"a\")\n");

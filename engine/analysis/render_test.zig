@@ -57,6 +57,18 @@ test "render: relative_to changes only artifacts and cell paths, the innermost o
     );
 }
 
+test "render: replace_regex takes a regex() value as its pattern, as the prelude's Xcode argsfiles give it (defect: a regex() pattern read as a string)" {
+    try expect("",
+        \\[get_args(x) for x in [
+        \\        cmd_args("-filter-error=x", "-O2", replace_regex = [(regex("-filter-error=.+"), "-fcolor-diagnostics")]),
+        \\        cmd_args("ab", replace_regex = [(regex("a"), "b"), ("b", "c")]),
+        \\        cmd_args("ab", replace_regex = (regex("(a)(b)"), "$2$1")),
+        \\    ]]
+    ,
+        \\[["-fcolor-diagnostics", "-O2"], ["cc"], ["ba"]]
+    );
+}
+
 test "render: replace_regex applies before format within one cmd_args, after an inner cmd_args' format, each pair in order" {
     try expect("",
         \\[get_args(x) for x in [

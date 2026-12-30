@@ -146,7 +146,6 @@ test "write: allow_args = True gives the artifact and the files its macros write
 test "write: each parameter's type is checked with Buck2's words, and a parameter the engine does not implement is refused by name" {
     try kit.expectBodyRefused("    ctx.actions.write(\"w\")\n", "write: missing argument for content");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\")\n", "write_json: missing argument for content");
-    try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], use_dep_files_placeholder_for_content_based_paths = True)\n", "ctx.actions.write_json: `use_dep_files_placeholder_for_content_based_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(1, \"x\")\n", "Type of parameter `output` doesn't match, expected `Artifact | OutputArtifact | str`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", 1)\n", "Type of parameter `content` doesn't match, expected `" ++ analysis.typing.arg_or_list_text ++ "`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", (\"a\",))\n", "Type of parameter `content` doesn't match, expected `" ++ analysis.typing.arg_or_list_text ++ "`, actual `tuple (repr: (\"a\",))`");
@@ -155,7 +154,6 @@ test "write: each parameter's type is checked with Buck2's words, and a paramete
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", has_content_based_path = 1)\n", "Type of parameter `has_content_based_path` doesn't match, expected `None | bool`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", use_dep_files_placeholder_for_content_based_paths = 1)\n", "Type of parameter `use_dep_files_placeholder_for_content_based_paths` doesn't match, expected `bool`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", dep_files_fingerprint_using_canonical_paths = True)\n", "ctx.actions.write: `dep_files_fingerprint_using_canonical_paths` is not supported by the engine yet");
-    try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", use_dep_files_placeholder_for_content_based_paths = True)\n", "ctx.actions.write: `use_dep_files_placeholder_for_content_based_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = \"g\")\n", "ctx.actions.write: `exec_group` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = False)\n", "ctx.actions.write: `exec_group` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write_json(1, [])\n", "Type of parameter `output` doesn't match, expected `Artifact | OutputArtifact | str`, actual `int (repr: 1)`");
@@ -164,6 +162,19 @@ test "write: each parameter's type is checked with Buck2's words, and a paramete
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], use_dep_files_placeholder_for_content_based_paths = 1)\n", "Type of parameter `use_dep_files_placeholder_for_content_based_paths` doesn't match, expected `bool`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], dep_files_fingerprint_using_canonical_paths = True)\n", "ctx.actions.write_json: `dep_files_fingerprint_using_canonical_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], exec_group = \"g\")\n", "ctx.actions.write_json: `exec_group` is not supported by the engine yet");
+}
+
+test "write: use_dep_files_placeholder_for_content_based_paths = True writes what a write without it writes, for write and write_json (defect: the prelude's redacted argsfiles refused)" {
+    try kit.expectBody(
+        \\    a = test_artifact("a.c")
+        \\    w = ctx.actions.write("w", "x")
+        \\    ctx.actions.write("p", ["-I", w, a], use_dep_files_placeholder_for_content_based_paths = True)
+        \\    ctx.actions.write("q", ["-I", w, a], use_dep_files_placeholder_for_content_based_paths = False)
+        \\    ctx.actions.write_json("j", [w, a], use_dep_files_placeholder_for_content_based_paths = True)
+    , "ok\nwrite w [] -> [{t}/w file]: \"x\"" ++
+        "\nwrite p [] -> [{t}/p file]: \"-I\\n{t}/w\\n./a.c\"" ++
+        "\nwrite q [] -> [{t}/q file]: \"-I\\n{t}/w\\n./a.c\"" ++
+        "\nwrite_json j [] -> [{t}/j file]: \"[\\\"{t}/w\\\",\\\"./a.c\\\"]\"");
 }
 
 test "write_json: with_inputs = True gives a WriteJsonCliArgs that writes the file's path and reads it and what the content reads" {
