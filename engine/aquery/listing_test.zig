@@ -421,3 +421,48 @@ fn comparesPathsRelativeToAnotherOutput(a: Allocator) !void {
 test "listing: a path a script writes relative to another output of its target matches in both layouts" {
     try sweep(comparesPathsRelativeToAnotherOutput);
 }
+
+fn normalizesAbsolutePathsBelowBuck2sProject(a: Allocator) !void {
+    const cases = [_][2][]const u8{
+        // Below a project staged in another buck-out: from the last `/buck-out/v2/`, after a `/`, as the engine's.
+        .{ "/w/buck-out/v2/art/b/0123456789abcdef/x/__y__/y.work/project/buck-out/v2/art/root/pkg/__t__/aquery_placeholder/a.go", "/$OUT(root//pkg:t)/a.go" },
+        .{ "@/w/buck-out/v2/art/root/0123456789abcdef/pkg/__t__/f.argsfile", "@/$OUT(root//pkg:t)/f.argsfile" },
+        .{ "/out/root/pkg/t__0123456789abcdef/a.go", "/$OUT(root//pkg:t)/a.go" },
+        // No output path after the last `/buck-out/v2/`: the earlier one found by a `/` is normalized, as before.
+        .{ "/w/buck-out/v2/art/root/0123456789abcdef/pkg/__t__/buck-out/v2/x", "/w/$OUT(root//pkg:t)/buck-out/v2/x" },
+        // A path that begins with `/buck-out/v2/` has no root before it: normalized after the `/` like any other.
+        .{ "/buck-out/v2/art/root/0123456789abcdef/pkg/__t__/a", "/$OUT(root//pkg:t)/a" },
+        .{ "/w/buck-out/v2/none", "/w/buck-out/v2/none" },
+    };
+    for (cases) |c| try t.expectEqualStrings(c[1], try listing.normalize(a, c[0]));
+}
+
+test "listing: an absolute path below Buck2's project, itself staged below another buck-out, is written as the engine's is" {
+    try sweep(normalizesAbsolutePathsBelowBuck2sProject);
+}
+
+fn comparesCommandLineRelativePaths(a: Allocator) !void {
+    // go_bootstrap_binary: `-o` relative to the directory of its sources, which Buck2's aquery prints as a content-based output.
+    const srcs = [_]listing.Attr{.{ .name = "kind", .value = "symlinkeddir" }};
+    const buck2_run = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[go, --workdir, " ++ buck2_dir ++ "/__srcs__, -o, ../../output_artifacts/b]" } };
+    const engine_run = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[go, --workdir, " ++ engine_dir ++ "/__srcs__, -o, ../b]" } };
+    const want = [_]listing.Action{ act(&buck2_run, &.{"b"}), act(&srcs, &.{"__srcs__"}) };
+    const got = [_]listing.Action{ act(&engine_run, &.{"b"}), act(&srcs, &.{"__srcs__"}) };
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &want, buck2_dir, &got, engine_dir)).len);
+    // Another output named in the engine's command line is a difference that names it.
+    const other = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[go, --workdir, " ++ engine_dir ++ "/__srcs__, -o, ../c]" } };
+    const lines = try listing.compare(a, &want, buck2_dir, &.{ act(&other, &.{"b"}), act(&srcs, &.{"__srcs__"}) }, engine_dir);
+    try t.expectEqual(@as(usize, 1), lines.len);
+    try t.expectEqualStrings("action \"b\" cmd: Buck2 \"[go, --workdir, $OUT(root//pkg:t)/__srcs__, -o, $OUT(root//pkg:t)/b]\", the engine \"[go, --workdir, $OUT(root//pkg:t)/__srcs__, -o, $OUT(root//pkg:t)/c]\"", lines[0]);
+    // A relative path glued to a flag is left as it is on both sides. A directory of Buck2's layout with nothing below its cell, or
+    // nothing below its configuration, has no content-based directory to try: the actions still compare.
+    const plain = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[cc, -I../include]" } };
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&plain, &.{"o"})}, buck2_dir, &.{act(&plain, &.{"o"})}, engine_dir)).len);
+    for ([_][]const u8{ "buck-out/v2/art/root", "buck-out/v2/art/root/0123456789abcdef" }) |short| {
+        try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&buck2_run, &.{"b"})}, short, &.{act(&buck2_run, &.{"b"})}, short)).len);
+    }
+}
+
+test "listing: a command line's path relative to another output of its target matches in both layouts, and another output differs" {
+    try sweep(comparesCommandLineRelativePaths);
+}

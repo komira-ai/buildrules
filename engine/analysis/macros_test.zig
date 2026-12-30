@@ -4,9 +4,9 @@
 //!
 //! The repository: `pkg/defs.bzl` declares `tool` (its default output `tool.sh` and `RunInfo(args = cmd_args(tool.sh, "--fast"))`),
 //! `two` (default outputs `a.o` and `b.o`, other output `h.d`, a sub-target `one` of `a.o` alone), `none` (`DefaultInfo()` alone),
-//! `vars` and `vars2` (`TemplatePlaceholderInfo`s) and `r`, whose attributes `a` and `b` (default `""`) are `attrs.arg()`s and `deps`
-//! a list of dependencies; the implementation of `r` returns `OutInfo(out = <the test's expression>)`, `a` the value of its `a`. An
-//! output is at `out/<target>/<path>`.
+//! `vars` and `vars2` (`TemplatePlaceholderInfo`s), `bad` (a sub-target whose `OutInfo` holds a lambda) and `r`, whose attributes `a`
+//! and `b` (default `""`) are `attrs.arg()`s and `deps` a list of dependencies; the implementation of `r` returns `OutInfo(out = <the
+//! test's expression>)`, `a` the value of its `a`. An output is at `out/<target>/<path>`.
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
@@ -39,6 +39,9 @@ const defs =
     \\def _vars2(ctx):
     \\    return [DefaultInfo(), TemplatePlaceholderInfo(unkeyed_variables = {"cc": "gcc", "ldflags": "-lm"})]
     \\vars2 = rule(impl = _vars2, attrs = {})
+    \\def _bad(ctx):
+    \\    return [DefaultInfo(sub_targets = {"s": [DefaultInfo(), OutInfo(out = lambda: 1)]})]
+    \\bad = rule(impl = _bad, attrs = {})
     \\def _r(ctx):
     \\    a = ctx.attrs.a
     \\    return [DefaultInfo(), OutInfo(out =
@@ -51,12 +54,13 @@ const defs_tail =
 ;
 
 const targets =
-    \\load("//pkg:defs.bzl", "none", "r", "tool", "two", "vars", "vars2")
+    \\load("//pkg:defs.bzl", "bad", "none", "r", "tool", "two", "vars", "vars2")
     \\tool(name = "tool")
     \\two(name = "two")
     \\none(name = "none")
     \\vars(name = "vars")
     \\vars2(name = "vars2")
+    \\bad(name = "bad")
     \\
 ;
 
@@ -214,6 +218,14 @@ test "macros: the value is a ResolvedStringWithMacros, equal to the string of it
     try expectFails("a = \"-O2\"", "a.startswith(1)", "Type of parameter `prefix` doesn't match, expected `str`, actual `int (repr: 1)`");
     try expectFails("a = \"-O2\"", "a.startswith()", "startswith: missing argument for prefix");
     try expectOut("a = \"-O2\"", "[a == 1, hasattr(a, \"nope\"), hasattr(a, \"startswith\")]", "[False, False, True]");
+}
+
+test "macros: a store keeps the value when what each of its macros resolved to is storable, and not when a location's DefaultInfo holds a lambda" {
+    try expectOut("a = \"-c $(location :two)$(@location :none)$(source a.c)$(cc)\", deps = [\":vars\"]", "a",
+        \\"-c $(location <build artifact a.o bound to root//pkg:two ({L})>)@$(location ...)$(source root//pkg/a.c)"clang""
+    );
+    const fs = files("a = \"-I$(location :bad)\"", "a");
+    try kit.expectOutcomeOf(&fs, "//pkg:t", "storable false: Providers([" ++ pt.default_info ++ ", OutInfo(out=\"-I$(location ...)\")])", true);
 }
 
 test "macros: two values resolved apart are equal when each part is: the same literal, target, file or placeholder value" {

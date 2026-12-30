@@ -34,7 +34,11 @@
 //! normalized. The directory it is relative to is not always that of the output the file is written to (http_archive's unpack script
 //! writes the archive's path relative to the directory it unpacks into, another output of the target): the bases tried are the
 //! directory of the file's first output, then each output of each action of the target taken as a directory; the first under which the
-//! path is an output path is taken, else the first.
+//! path is an output path is taken, else the first. In Buck2's layout each output is also tried where its aquery prints it with a
+//! content-based path (go_bootstrap_binary's `-o ../../output_artifacts/<name>`, from the directory of its sources). A command line's
+//! relative paths are resolved so too, with no directory of its own first: a path no output's directory makes an output path stays as
+//! it is. An absolute path below Buck2's project root (go_test's `test_env.json`, whose project is staged below another `buck-out/`) is
+//! normalized from its last `/buck-out/v2/`, after a `/`, as the engine's absolute paths below its empty project root are.
 //!
 //! **Which actions.** Buck2's `all_actions` of a target gives each action once: first those that produced the `default_outputs` of its
 //! `DefaultInfo` (whichever target declared them: an alias's are its actual's), then the target's own. project.zig lists the engine's so.
@@ -312,6 +316,14 @@ fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
         const n = try normalizeWord(a, word[1..]);
         return if (n.ptr == word[1..].ptr) word else std.mem.concat(a, u8, &.{ "@", n });
     }
+    // An absolute path below Buck2's project root, which is itself below another `buck-out/`: the output path after its last
+    // `/buck-out/v2/`, after a `/` as the engine's are (the file comment).
+    if (word.len > 0 and word[0] == '/') {
+        if (std.mem.lastIndexOf(u8, word, "/buck-out/v2/")) |at| {
+            const n = try normalizePath(a, word[at + 1 ..]);
+            if (at != 0 and n.ptr != word[at + 1 ..].ptr) return std.mem.concat(a, u8, &.{ "/", n });
+        }
+    }
     var start: usize = 0;
     while (true) {
         const rest = word[start..];
@@ -464,6 +476,10 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
             if (std.mem.eql(u8, name, "contents") and x.outputs.len != 0) {
                 const full = try std.mem.concat(a, u8, &.{ dir, "/", x.outputs[0] });
                 value = try resolveRelative(a, value, try directories(a, xs, full[0 .. std.mem.lastIndexOfScalar(u8, full, '/').?], dir));
+            } else if (std.mem.eql(u8, name, "cmd")) {
+                // A command line's relative path is taken from no directory of its own: one no output's directory makes an output path
+                // is left as it is (taken from the empty directory).
+                value = try resolveRelative(a, value, try directories(a, xs, "", dir));
             }
             try attrs.append(a, .{ .name = name, .value = try normalize(a, value) });
         }
@@ -472,19 +488,29 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
     return out;
 }
 
-/// The directories a written file's relative paths are taken from: `own` (the directory of the file), then each output of each action
-/// of the target (`xs`, its outputs below `dir`) as a directory.
+/// The directories a value's relative paths are taken from: `own` (the directory of a written file), then each output of each action
+/// of the target (`xs`, its outputs below `dir`) as a directory, then, in Buck2's layout, each output again where its aquery prints a
+/// content-based one (`contentDir`): as an input (`aquery_placeholder`), then as an output (`output_artifacts`).
 fn directories(a: Allocator, xs: []const Action, own: []const u8, dir: []const u8) Allocator.Error![]const []const u8 {
-    var n: usize = 1;
-    for (xs) |x| n += x.outputs.len;
-    const out = try a.alloc([]const u8, n);
-    out[0] = own;
-    var k: usize = 1;
-    for (xs) |x| for (x.outputs) |o| {
-        out[k] = try std.mem.concat(a, u8, &.{ dir, "/", o });
-        k += 1;
-    };
-    return out;
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(a, own);
+    for (xs) |x| for (x.outputs) |o| try out.append(a, try std.mem.concat(a, u8, &.{ dir, "/", o }));
+    if (try contentDir(a, dir)) |content| {
+        for ([_][]const u8{ "aquery_placeholder", "output_artifacts" }) |sub| {
+            for (xs) |x| for (x.outputs) |o| try out.append(a, try std.mem.concat(a, u8, &.{ content, "/", sub, "/", o }));
+        }
+    }
+    return out.items;
+}
+
+/// The directory of a target's content-based outputs in Buck2's layout, `buck-out/v2/art/<cell>/<pkg>/__<name>__`, from its directory
+/// `buck-out/v2/art/<cell>/<hash>/<pkg>/__<name>__` (`targetDir`): the directory without its hash. Null for the engine's layout.
+fn contentDir(a: Allocator, dir: []const u8) Allocator.Error!?[]const u8 {
+    const prefix = "buck-out/v2/art/";
+    if (!std.mem.startsWith(u8, dir, prefix)) return null;
+    const cell_end = std.mem.indexOfScalarPos(u8, dir, prefix.len, '/') orelse return null;
+    const hash_end = std.mem.indexOfScalarPos(u8, dir, cell_end + 1, '/') orelse return null;
+    return try std.mem.concat(a, u8, &.{ dir[0..cell_end], dir[hash_end..] });
 }
 
 /// The key an action is matched by: its first output's short path, or empty when it has no output.

@@ -1,6 +1,8 @@
-# The toolchains cell of the project: the toolchains the prelude's generic and C/C++ rules read, each over a fake tool (toolchains.bzl) that no
+# The toolchains cell of the project: the toolchains the prelude's generic, C/C++ and Go rules read, each over a fake tool (toolchains.bzl) that no
 # action of these fixtures runs.
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains/go:go_bootstrap_toolchain.bzl", "go_bootstrap_distr", "go_bootstrap_toolchain")
+load("@prelude//toolchains/go:go_toolchain.bzl", "go_distr", "go_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
 load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
@@ -104,5 +106,60 @@ noop_test_toolchain(
 fake_zip_file_toolchain(
     name = "zip_file",
     create_zip = ":fake_create_zip",
+    visibility = ["PUBLIC"],
+)
+
+# The Go toolchains of the prelude's Go rules: the prelude's own go_distr, go_toolchain, go_bootstrap_distr and go_bootstrap_toolchain
+# rules over the directory goroot/, which stands for a Go distribution (no action of these fixtures runs a tool projected from it). The
+# GOOS and GOARCH of the toolchain, and a compiler flag, are those the target platform selects; the distribution's tools are those of the
+# execution platform, linux x86_64.
+go_distr(
+    name = "go_distr",
+    go_os_arch = ("linux", "amd64"),
+    go_root = "goroot",
+    version = "1.23",
+)
+
+go_toolchain(
+    name = "go",
+    # Two build tags in a fixed order (go_test.zig swaps them in the engine's actions), then one the target platform's OS selects: `go
+    # list` takes them as one argument.
+    build_tags = ["first_tag", "second_tag"] + select({
+        "config//os:linux": ["linux_tag"],
+        "config//os:macos": ["macos_tag"],
+    }),
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--go-linux"],
+        "config//os:macos": ["--go-macos"],
+    }),
+    env_go_arch = select({
+        "config//cpu:arm64": "arm64",
+        "config//cpu:x86_64": "amd64",
+    }),
+    env_go_os = select({
+        "config//os:linux": "linux",
+        "config//os:macos": "darwin",
+    }),
+    go_distr = ":go_distr",
+    visibility = ["PUBLIC"],
+)
+
+go_bootstrap_distr(
+    name = "go_bootstrap_distr",
+    go_os_arch = ("linux", "amd64"),
+    go_root = "goroot",
+)
+
+go_bootstrap_toolchain(
+    name = "go_bootstrap",
+    env_go_arch = select({
+        "config//cpu:arm64": "arm64",
+        "config//cpu:x86_64": "amd64",
+    }),
+    env_go_os = select({
+        "config//os:linux": "linux",
+        "config//os:macos": "darwin",
+    }),
+    go_bootstrap_distr = ":go_bootstrap_distr",
     visibility = ["PUBLIC"],
 )

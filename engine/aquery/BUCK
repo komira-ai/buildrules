@@ -20,6 +20,12 @@ prelude_actions(
         "root//export_file:e",
         "root//filegroup:f",
         "root//genrule:g",
+        "root//go_binary:b",
+        "root//go_bootstrap_binary:b",
+        "root//go_cgo:c",
+        "root//go_exported_library:e",
+        "root//go_library:l",
+        "root//go_test:t",
         "root//http_archive:ha",
         "root//http_file:h",
         "root//prebuilt_cxx_library:p",
@@ -29,6 +35,8 @@ prelude_actions(
         "root//test_suite:ts",
         "root//zip_file:z",
         "toolchains//:cxx",
+        "toolchains//:go",
+        "toolchains//:go_bootstrap",
     ],
     platforms = [
         "root//platforms:linux-x86_64",
@@ -36,6 +44,7 @@ prelude_actions(
     ],
     fails = [
         "root//cxx_missing:",
+        "root//go_missing:",
         "root//missing:",
     ],
     source = "//engine/rules_toml:buck2",
@@ -60,12 +69,14 @@ engine_module(
         "listing.zig",
         "project.zig",
     ],
-    # Each case of cxx_test.zig loads the prelude and analyses the C/C++ fixtures: its cases are spread over actions.
+    # Each case of cxx_test.zig and go_test.zig loads the prelude and analyses the C/C++ or Go fixtures: their cases are spread over actions.
     shards = {
         "cxx_test.zig": 4,
+        "go_test.zig": 4,
     },
     test_srcs = [
         "cxx_test.zig",
+        "go_test.zig",
         "kit_test.zig",
         "listing_test.zig",
         "project_test.zig",
@@ -75,11 +86,12 @@ engine_module(
     data = {
         # The archive of the commit the external cell `prelude` pins, unpacked (engine/rules_toml/BUCK); the fixture project; the actions
         # Buck2 lists for its targets (`:buck2_actions`, made in this build); and the rules whose listing does not match yet, each with
-        # its reason: the generic rules' (upstream_test.zig) and the C/C++ rules' (cxx_test.zig).
+        # its reason: the generic rules' (upstream_test.zig), the C/C++ rules' (cxx_test.zig) and the Go rules' (go_test.zig).
         "buck2": "//engine/rules_toml:buck2",
         "buck2_actions.txt": ":buck2_actions",
         "cxx_excluded.txt": "testdata/cxx_excluded.txt",
         "excluded.txt": "testdata/excluded.txt",
+        "go_excluded.txt": "testdata/go_excluded.txt",
         "project": "testdata/project",
     },
 )

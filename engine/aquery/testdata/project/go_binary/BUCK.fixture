@@ -1,0 +1,7 @@
+# A Go binary linked with a library, with a linker flag.
+go_binary(
+    name = "b",
+    srcs = ["main.go"],
+    linker_flags = ["--link-flag"],
+    deps = ["//go_library:l"],
+)
