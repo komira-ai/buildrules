@@ -29,6 +29,8 @@
 //!   (`prelude//prelude.bzl`), and the build files of every cell, an external cell's own included, see it. Each member of its exported
 //!   `native` struct is also a global of the build file (Buck2's `native_globals_for_buck_files`, as the prelude's `native = _native` gives
 //!   its rules), winning over a symbol of the same name; `native` exported as anything but a struct is refused;
+//! - a `.bzl` file outside the cell of the `globals` file, loaded once that file has run: also each symbol it exports (Buck2's prelude
+//!   import of every `.bzl` file outside the prelude's cell), so its `native` is the prelude's struct; not the members of `native`;
 //! - every file: `__internal__`, the namespace of `sub_packages()`, which only a build file may call.
 //!
 //! The natives, with Buck2's parameters and texts. A native that needs the build file's context fails elsewhere with
@@ -220,6 +222,8 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         const m = h.session.run(.{ .path = try cp.text(a), .text = file.text, .file_type = .bzl, .at = at }) catch |e| return h.failed(failure, e);
         h.globals = m;
         predeclared = try overlay(a, h.base, m);
+        h.bzl_predeclared = predeclared;
+        h.globals_cell = cp.cell;
         predeclared = try nativeMembers(a, predeclared, m, failure);
     }
     h.file = .build;
@@ -376,6 +380,11 @@ pub const Host = struct {
     loaded: std.ArrayList([]const u8) = .empty,
     /// The module of RULES.toml's `globals` file, once evaluated.
     globals: ?*eval.module.Module = null,
+    /// What a `.bzl` file outside the cell of the `globals` file sees once that file has run: every file's names with each symbol it exports
+    /// over them (Buck2 imports the prelude's public symbols into every `.bzl` file outside the prelude's cell, its `native` struct included).
+    bzl_predeclared: ?eval.resolve.Predeclared = null,
+    /// The cell of the `globals` file: its own `.bzl` files see only every file's names (Buck2's `is_prelude_path`).
+    globals_cell: []const u8 = "",
     /// The file the session runs at the top of its stack: the build file, a package file, or neither (RULES.toml's `globals` file).
     file: enum { none, package, build } = .none,
     /// The package file being evaluated, while one is.
@@ -463,7 +472,9 @@ pub const Host = struct {
         for (h.loaded.items) |f| {
             if (std.mem.eql(u8, f, file)) break;
         } else try h.loaded.append(h.a, file);
-        return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path } };
+        // A file of the globals file's cell, or one loaded before that file ran, is evaluated with every file's names.
+        const over = if (std.mem.eql(u8, got.file.cell, h.globals_cell)) null else h.bzl_predeclared;
+        return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path }, .predeclared = over };
     }
 
     /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `host_info`, `native`, `rule`, `transition` and the natives, sorted.

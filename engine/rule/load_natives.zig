@@ -11,6 +11,7 @@
 //! | `host_info()`, bound to the package | the struct Buck2 gives (functions/host_info.rs): `os` and `arch`, a struct of `is_<name>` flags each, the one of the machine its caller names true (`Machine`), `is_unknown` when it names none; `buck2 = True`; `xcode`, a struct of `version_string`, `major_version`, `minor_version`, `patch_version` and `build_number`, each `None` (the engine reads no Xcode) |
 //! | `warning(x, /)` | `None`; the message goes where `print` writes, after `warning: ` (Buck2 logs it) |
 //! | `bxl` | the types of Buck2's `bxl` namespace (`bxl.Context`, `bxl.ConfiguredTargetNode`, ...), for annotations: no value is of one, as this engine runs no BXL script; the namespace's functions are not here |
+//! | `get_path_without_materialization(artifact, ctx, /, *, abs=False)`, `get_paths_without_materialization(cmd_line, ctx, /, *, abs=False)` | names Buck2 registers for every file (buck2_bxl's `register_artifact_function`), so that a `.bzl` file a BXL script loads, and a build file loads too, resolves them; a call fails, needing a `bxl.Context`, which no value is here |
 //!
 //! A `BuckRegex` has Buck2's methods: `match(str)` (a match anywhere), `any_match(strs)`, `all_match(strs)` and `replace_all(str,
 //! replacement)` (the `regex` crate's `replace_all`); `repr` is `regex("<pattern>")`, the pattern escaped as Rust's `{:?}` writes a
@@ -31,6 +32,8 @@ const Error = eval.interp.Error;
 pub const globals = [_]eval.value.Named{
     .{ .name = "BuckRegex", .value = .{ .builtin = &b_buck_regex } },
     .{ .name = "bxl", .value = .{ .structure = &bxl } },
+    .{ .name = "get_path_without_materialization", .value = .{ .builtin = &b_get_path } },
+    .{ .name = "get_paths_without_materialization", .value = .{ .builtin = &b_get_paths } },
     .{ .name = "regex", .value = .{ .builtin = &b_regex } },
     .{ .name = "regex_match", .value = .{ .builtin = &b_regex_match } },
     .{ .name = "sha1", .value = .{ .builtin = &b_sha1 } },
@@ -327,3 +330,15 @@ const bxl_values = blk: {
 };
 
 var bxl: eval.value.Struct = .{ .names = &bxl_type_names, .values = &bxl_values, .kind = .namespace };
+
+const b_get_path: eval.value.Builtin = .{ .name = "get_path_without_materialization", .call = bxlOnly("get_path_without_materialization") };
+const b_get_paths: eval.value.Builtin = .{ .name = "get_paths_without_materialization", .call = bxlOnly("get_paths_without_materialization") };
+
+/// The call of a BXL function named `name`, which needs a `bxl.Context`: no value is one here, so every call fails.
+fn bxlOnly(comptime name: []const u8) *const fn (*Eval, ?Value, Args) Error!Value {
+    return struct {
+        fn call(ev: *Eval, _: ?Value, _: Args) Error!Value {
+            return ev.fail("`{}()` needs a `bxl.Context`, and the build engine runs no BXL script", &.{.{ .s = name }});
+        }
+    }.call;
+}

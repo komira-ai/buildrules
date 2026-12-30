@@ -64,6 +64,12 @@ test "nodes: a scalar, a string and an enum variant are the value they are" {
     try expectValue(.{ .string = "v" }, .{ .enum_variant = "v" });
 }
 
+test "nodes: a source is its package then its path, as Buck2 displays it, three slashes in the root package" {
+    try expectValue(.{ .text = "root///AGENTS.md" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "" }, .path = "AGENTS.md" } });
+    try expectValue(.{ .text = "root//pkg/a.c" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "pkg" }, .path = "a.c" } });
+    try expectValue(.{ .text = "root//pkg/sub/b.c" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "pkg" }, .path = "sub/b.c" } });
+}
+
 test "nodes: a list, a tuple, a concatenation and a dict hold their members' values in order" {
     const xs = [_]NV{ .{ .int = 1 }, .{ .string = "s" } };
     const want = [_]graph.Value{ .{ .int = 1 }, .{ .string = "s" } };
