@@ -234,7 +234,15 @@ test "glob: each allocation failing in turn gives error.OutOfMemory, and then th
                 try t.expectEqual(error.InvalidLabel, e);
                 break;
             };
-            try t.expectEqual(entries.len, got.entries.len + got.unignored.len);
+            // The same answers as the set compiled with no failure, for paths each entry of the sets matches or does not.
+            var f2: labels.Failure = .{};
+            const want = try glob.compile(arena.allocator(), entries, &f2);
+            for ([_][]const u8{ "plain", "a/x.txt", "out/x", "ad", "q/deep", "m/n/z", "x/y", "b/c", "c", "d", "e/f", "s*", "zz" }) |p| {
+                const w = want.match(p);
+                const g = got.match(p);
+                try t.expectEqual(w == null, g == null);
+                if (w) |text| try t.expectEqualStrings(text, g.?);
+            }
             break;
         }
     }
