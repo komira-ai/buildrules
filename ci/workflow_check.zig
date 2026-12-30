@@ -292,6 +292,11 @@ const buck2 = "./buck2 ";
 const graph_check = "buildrules graph check ";
 const graph_check_local = "--buck2-config " ++ mode_key ++ "=local";
 
+/// The command line's `check-corpus` evaluates the packages of the checkout as Buck2 does (docs/corpus-differences.md), its `read_config`
+/// answering each `--config KEY=VALUE`: it reads the platforms local mode declares only when it is given the mode its uquery ran with.
+const corpus_check = "check-corpus ";
+const corpus_check_local = "--config " ++ mode_key ++ "=local";
+
 /// `./buck2` subcommands that load no graph, so no execution platform is analysed and no mode is needed. Everything else is held to
 /// local mode (an allow-list of the exempt, so a subcommand this parser has not heard of, or a global flag before it, is not exempt).
 const no_graph = [_][]const u8{ "kill", "--version" };
@@ -433,8 +438,10 @@ pub fn pinnedUses(a: std.mem.Allocator, f: *Findings, workflow: []const u8, loca
     return uses;
 }
 
-/// The local-mode rules for every `./buck2` command and every `buildrules graph check` of `workflow`: the flag on each command that loads the
-/// graph, `--buck2-config buildrules_re.mode=local` on each graph check (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run any way but the literal `./buck2`, and no
+/// The local-mode rules for every `./buck2` command, every `buildrules graph check` and every `buildrules check-corpus` of `workflow`: the flag
+/// on each command that loads the graph, `--buck2-config buildrules_re.mode=local` on each graph check and `--config buildrules_re.mode=local`
+/// on each corpus check (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run
+/// any way but the literal `./buck2`, and no
 /// remote-execution endpoint. Returns the number of `./buck2 build` commands.
 pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usize {
     var builds: usize = 0;
@@ -463,8 +470,15 @@ pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usiz
             mode_on_graph += std.mem.count(u8, inv, mode_key);
             if (!hasArgs(inv, graph_check_local)) try add(a, f, "a `buildrules graph check` runs buck2 without `{s}`: {s}", .{ graph_check_local, cmd });
         }
+        from = 0;
+        while (std.mem.indexOfPos(u8, cmd, from, corpus_check)) |i| {
+            const inv = untilSeparator(cmd[i..]);
+            from = i + corpus_check.len;
+            mode_on_graph += std.mem.count(u8, inv, mode_key);
+            if (!hasArgs(inv, corpus_check_local)) try add(a, f, "a `buildrules check-corpus` evaluates the packages without `{s}`: {s}", .{ corpus_check_local, cmd });
+        }
     }
-    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph or a `buildrules graph check`", .{mode_key});
+    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`", .{mode_key});
     var mit = std.mem.splitScalar(u8, workflow, '\n');
     while (mit.next()) |line| {
         var from: usize = 0;
@@ -1628,6 +1642,11 @@ test "the engine-corpus check runs in cli_checks, each step as written: one drop
     }
     // the comparison with no page of listed differences: every difference fails, and the page's rows are never held to the code
     try expectFinding(a, r, try mutate(a, r.wf, " --listed docs/corpus-differences.md", ""), "the engine-corpus check");
+    // the engine evaluating the packages in another mode than Buck2's uquery: the platforms of local mode are not those it reads
+    const mode = " --config buildrules_re.mode=local";
+    try expectFinding(a, r, try mutate(a, r.wf, mode, ""), "a `buildrules check-corpus` evaluates the packages without `--config buildrules_re.mode=local`");
+    // the mode moved to a command after the corpus check, an echo, is outside every command that loads the graph
+    try expectFinding(a, r, try mutate(a, r.wf, mode ++ " --cell-dir", " --cell-dir prelude=x && echo" ++ mode ++ " --cell-dir"), "appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`");
 }
 
 test "each step of a side-by-side check runs in the job whose steps write the files it reads" {
