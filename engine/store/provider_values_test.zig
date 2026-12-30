@@ -847,6 +847,9 @@ test "provider values: an attrs.arg value's macros are kept with what each resol
         \\provider root//pkg/defs.bzl:OutInfo out=resolved_string_with_macros{parts=["-I", macro{write_to_file=True, location=:DefaultInfo(sub_targets={}, default_outputs=[], other_outputs=[])}, macro{write_to_file=False, arg="clang"}, macro{write_to_file=False, query=query_result{expansion="query_outputs", separator=",", targets=["root//pkg:t"], outputs=[[artifact <src root// x>]]}}], anon_target_compatible=False}
         \\
     , try kit.describe(a, doc));
+    // Every allocation of the same write refused in turn gives out of memory, then the bytes: each macro's value and each part of the
+    // query's result.
+    try kit.everyAllocationFails(WriteRun{ .in = in });
 }
 
 /// The flag the analysis of `//pkg:t` gave its providers, whose field `out` holds its `attrs.arg` value `flag` inside `n` lists, and
