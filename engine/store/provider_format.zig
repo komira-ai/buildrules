@@ -233,7 +233,8 @@ pub const DynamicValue = struct { owner: []const u8, step: u32 };
 
 /// A value of one of Buck2's other types a provider may hold, as its fields: `ValidationSpec` (`name`, `validation_result`,
 /// `optional`), `CommandExecutorConfig` (its fields), `RequiredTestLocalResource` (`name`, `listing`, `execution`),
-/// `CommandLineInputs` (`artifacts`, `groups`) and `WriteJsonCliArgs` (`artifact`, `content`).
+/// `CommandLineInputs` (`artifacts`, `groups`), `WriteJsonCliArgs` (`artifact`, `content`) and `ResolvedStringWithMacros` (`parts`:
+/// provider_values.zig, `resolved`).
 pub const Object = struct { kind: ObjectKind, fields: []const Field };
 pub const ObjectKind = enum(u8) {
     validation_spec = 1,
@@ -241,6 +242,7 @@ pub const ObjectKind = enum(u8) {
     required_test_local_resource = 3,
     command_line_inputs = 4,
     write_json_cli_args = 5,
+    resolved_string_with_macros = 6,
 };
 
 /// The bits a float is written as: its own, or, for any NaN, the one quiet NaN.

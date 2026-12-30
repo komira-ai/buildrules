@@ -1,0 +1,13 @@
+# A Go library with cgo: a Go file that imports "C", a C file and a header, built with cgo enabled; the pinned prelude has no rule
+# `cgo_library`, and go_library builds cgo sources.
+go_library(
+    name = "c",
+    srcs = [
+        "add.c",
+        "add.go",
+    ],
+    headers = ["add.h"],
+    override_cgo_enabled = True,
+    cxx_preprocessor_flags = ["-DCGO_FIXTURE"],
+    visibility = ["PUBLIC"],
+)

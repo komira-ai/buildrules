@@ -65,8 +65,9 @@ engine_module(
         "vectors/tree_record_v1_child.bin": "//third_party/tree_vectors:tree_record_v1_child.bin",
         "vectors/tree_record_v1_root.bin": "//third_party/tree_vectors:tree_record_v1_root.bin",
     },
-    # What the tests of the provider format analyse their targets with (provider_kit_test.zig).
+    # What the tests of the provider format analyse their targets with (provider_kit_test.zig), and the query a query macro holds.
     test_deps = [
+        "//engine/attrs:attrs",
         "//engine/config:config",
         "//engine/labels:labels",
         "//engine/rules_toml:rules_toml",

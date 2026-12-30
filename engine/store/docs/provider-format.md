@@ -69,11 +69,15 @@ each field's name, a string, and its value). Two providers of one collection hav
 | 24 | projection of a set | its kind (byte: 1 arguments, 2 JSON), a reference, the projection's index (varint), its order (byte: 1 `preorder`, 2 `postorder`, 3 `topological`, 4 `bfs`, 5 `dfs`) |
 | 25 | function | its kind (byte: 1 a `def`, 2 a rule, 3 a transitive set definition), its module (string), its name (string) |
 | 26 | dynamic value | its owner (string), the number of its step (varint) |
-| 27 | one of Buck2's other values | its kind (byte: 1 `ValidationSpec`, 2 `CommandExecutorConfig`, 3 `RequiredTestLocalResource`, 4 a command line's inputs, 5 `WriteJsonCliArgs`), fields |
+| 27 | one of Buck2's other values | its kind (byte: 1 `ValidationSpec`, 2 `CommandExecutorConfig`, 3 `RequiredTestLocalResource`, 4 a command line's inputs, 5 `WriteJsonCliArgs`, 6 `ResolvedStringWithMacros`), fields |
 
 The fields of tag 27: `ValidationSpec` has `name`, `validation_result` and `optional`; `CommandExecutorConfig` its own fields;
 `RequiredTestLocalResource` has `name`, `listing` and `execution`; a command line's inputs (`cmd_args(...).inputs`) have `artifacts`
-and `groups`; `WriteJsonCliArgs` has `artifact` and `content`.
+and `groups`; `WriteJsonCliArgs` has `artifact` and `content`; `ResolvedStringWithMacros` (a value of `attrs.arg()`) has `parts`, a list
+of its parts in order: a literal is a string, and a macro a struct of `write_to_file` (a bool: a `$(@...)` macro) and what the macro
+resolved to, one field of four: `location` (the `DefaultInfo` of the target it names, a provider instance), `source` (the artifact),
+`arg` (the value: a `RunInfo` or a placeholder's value) or `query` (a struct of `expansion`, the macro's word such as
+`"query_outputs"`, `separator`, a string, `targets`, a list of the results' labels, and `outputs`, a list of each result's outputs).
 
 **artifact**: its base, a byte and then:
 
