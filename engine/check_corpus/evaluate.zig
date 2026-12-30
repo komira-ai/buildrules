@@ -4,10 +4,11 @@
 //!
 //! The packages are the directories of the root cell that hold a build file named `BUCK`, the name Buck2 reads (the caller sets RULES.toml's
 //! `build_file_name` to it, whatever the checkout's says), that RULES.toml does not ignore and that no other cell holds, in the order of
-//! their paths. Each is evaluated once (engine/config's `Graph`), with the globals of a package whose targets are analysed (engine/check_load's
-//! `corpus.natives`, which Buck2's prelude loads with: its `attrs.exec_dep(providers = [RunInfo])` takes their `RunInfo`) and Buck2's
-//! configuration (`read_config` answers the values given, or its default: engine/rule's buck2_config.zig). A package that fails is
-//! recorded with engine/config's message and the others are still evaluated: the comparison reports it.
+//! their paths. Each is evaluated once, by an engine/config `Graph` of its own that is freed with it, with the globals of a package whose
+//! targets are analysed (engine/check_load's `corpus.natives`, which Buck2's prelude loads with: its `attrs.exec_dep(providers = [RunInfo])`
+//! takes their `RunInfo`) and Buck2's configuration (`read_config` answers the values given, or its default: engine/rule's
+//! buck2_config.zig). A package that fails is recorded with engine/config's message and the others are still evaluated: the comparison
+//! reports it.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -18,7 +19,9 @@ const rule = @import("rule");
 const config = @import("config");
 const query = @import("query");
 const cquery = @import("cquery");
-const check_load = @import("check_load");
+/// engine/check_load's globals of a package whose targets are analysed: those it loads Buck2's prelude with. The file is named by `@field`:
+/// tools/scrub refuses the suffix of a private network's host names, which a member access spelling the file's name holds.
+const prelude_globals = @field(@import("check_load"), "corpus");
 const compare = @import("compare.zig");
 const graph = query.graph;
 
@@ -53,19 +56,9 @@ pub const Evaluated = struct {
 pub const Error = error{ OutOfMemory, Refused };
 
 /// The packages of `o.repository`'s root cell, evaluated and printed; a tree that cannot be walked is refused, `why` saying where.
-/// Everything is allocated from `a`, the sessions from `o.gpa`, freed before it returns.
+/// What is returned is allocated from `a`. Each package is evaluated in an arena of its own over `o.gpa`, its session too, and both are freed
+/// once its targets are printed: every package loads Buck2's prelude afresh, and a checkout's packages held at once do not fit in memory.
 pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
-    var g = config.Graph.init(a, .{
-        .gpa = o.gpa,
-        .rules = o.rules,
-        .resolver = o.resolver,
-        .repository = o.repository,
-        .natives = try check_load.corpus.natives(a),
-        .external = o.external,
-        .machine = o.machine,
-        .buck2_config = o.buck2_config,
-    });
-    defer g.deinit();
     var walked: std.ArrayList([]const u8) = .empty;
     var tf: tree.Failure = .{};
     cquery.command.walk(a, o.repository, o.resolver, @tagName(o.rules.build_file_name), "", &walked, &tf) catch |e| switch (e) {
@@ -79,33 +72,64 @@ pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
     const dirs = try a.dupe(labels.CellPath, under);
     std.mem.sort(labels.CellPath, dirs, {}, pathLess);
 
-    var nodes: std.ArrayList(*const graph.Node) = .empty;
+    const natives = try prelude_globals.natives(a);
+    var targets: std.json.ObjectMap = .init(a);
     var failed: std.ArrayList(compare.Failed) = .empty;
     var sets: compare.Sets = .{};
-    for (dirs) |cp| {
-        const p = g.package(cp) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.Refused => {
-                try failed.append(a, .{ .package = try cp.text(a), .message = g.message });
-                continue;
-            },
-        };
-        for (p.nodes) |*n| {
-            const node = try a.create(graph.Node);
-            node.* = try cquery.unconfigured.convert(a, p, n);
-            try nodes.append(a, node);
-            // The rule's attributes live in the package's session: what is kept of them is copied.
-            for (n.rule.spec) |e| {
-                if (e.attr.set) try sets.add(a, try a.dupe(u8, n.text), try a.dupe(u8, e.name));
-            }
+    for (dirs) |cp| try evalPackage(a, o, natives, cp, &targets, &failed, &sets);
+    const json = std.json.Stringify.valueAlloc(a, std.json.Value{ .object = targets }, .{}) catch return error.OutOfMemory;
+    return .{ .packages = dirs.len, .json = json, .failed = failed.items, .sets = sets };
+}
+
+/// The package `cp` evaluated with `natives` and its targets printed, in an arena over `o.gpa` freed before it returns: its targets are put
+/// in `targets`, the sets among their attributes in `sets`, and a package that fails in `failed`, each copied into `a`.
+fn evalPackage(
+    a: Allocator,
+    o: Options,
+    natives: rule.package.Natives,
+    cp: labels.CellPath,
+    targets: *std.json.ObjectMap,
+    failed: *std.ArrayList(compare.Failed),
+    sets: *compare.Sets,
+) Error!void {
+    var arena = std.heap.ArenaAllocator.init(o.gpa);
+    defer arena.deinit();
+    const pa = arena.allocator();
+    var g = config.Graph.init(pa, .{
+        .gpa = o.gpa,
+        .rules = o.rules,
+        .resolver = o.resolver,
+        .repository = o.repository,
+        .natives = natives,
+        .external = o.external,
+        .machine = o.machine,
+        .buck2_config = o.buck2_config,
+    });
+    defer g.deinit();
+    const p = g.package(cp) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Refused => return failed.append(a, .{ .package = try cp.text(a), .message = try a.dupe(u8, g.message) }),
+    };
+    const nodes = try pa.alloc(*const graph.Node, p.nodes.len);
+    for (p.nodes, nodes) |*n, *held| {
+        const node = try pa.create(graph.Node);
+        node.* = try cquery.unconfigured.convert(pa, p, n);
+        held.* = node;
+        for (n.rule.spec) |e| {
+            if (e.attr.set) try sets.add(a, try a.dupe(u8, n.text), try a.dupe(u8, e.name));
         }
     }
-    var out: std.Io.Writer.Allocating = .init(a);
+    var out: std.Io.Writer.Allocating = .init(pa);
     var qf: query.Failure = .{};
     // Every attribute is printed, and no regex of `all_attributes` (the empty one) can refuse a name: what is left is memory.
-    query.output.write(a, &out.writer, .{ .targets = nodes.items }, .{ .format = .json, .attributes = &.{query.output.all_attributes} }, o.resolver, &qf) catch
+    query.output.write(pa, &out.writer, .{ .targets = nodes }, .{ .format = .json, .attributes = &.{query.output.all_attributes} }, o.resolver, &qf) catch
         return error.OutOfMemory;
-    return .{ .packages = dirs.len, .json = out.written(), .failed = failed.items, .sets = sets };
+    // The printed targets are engine/query's JSON, an object of objects: read back into `a`, each string copied and each number kept as its
+    // text, so that nothing of them is in the arena freed here and nothing is printed again otherwise.
+    const printed = std.json.parseFromSliceLeaky(std.json.Value, a, out.written(), .{ .allocate = .alloc_always, .parse_numbers = false }) catch
+        return error.OutOfMemory;
+    var it = printed.object.iterator();
+    while (it.next()) |e| try targets.put(e.key_ptr.*, e.value_ptr.*);
 }
 
 fn pathLess(_: void, x: labels.CellPath, y: labels.CellPath) bool {

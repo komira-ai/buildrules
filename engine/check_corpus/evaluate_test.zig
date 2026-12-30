@@ -1,6 +1,6 @@
 //! `evaluate` (evaluate.zig) over kit_test.zig's checkout: the packages it reads (BUCK files of the root cell, not ignored, in no other
 //! cell), their targets as uquery prints them, the attributes declared as sets, Buck2's configuration, a package that fails with Buck2's
-//! message for an attribute of the wrong type, and a tree that cannot be listed.
+//! message for an attribute of the wrong type, a package's memory freed before the next, and a tree that cannot be listed.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -136,6 +136,75 @@ test "check_corpus evaluate: a rule whose dependency requires RunInfo, as rules 
     const got = try run(a, t.allocator, &f, &.{}, &why);
     try expectFailed(got, 0);
     try t.expect(!std.mem.eql(u8, "absent", try attribute(a, got.json, "root//tools:t", "tool")));
+}
+
+/// An allocator over `under` that keeps the most bytes it held at once.
+const Peak = struct {
+    under: Allocator,
+    live: usize = 0,
+    most: usize = 0,
+
+    fn allocator(p: *Peak) Allocator {
+        return .{ .ptr = p, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn grew(p: *Peak, from: usize, to: usize) void {
+        p.live = p.live - from + to;
+        p.most = @max(p.most, p.live);
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        const m = p.under.rawAlloc(len, alignment, ret) orelse return null;
+        p.grew(0, len);
+        return m;
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) bool {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        if (!p.under.rawResize(memory, alignment, len, ret)) return false;
+        p.grew(memory.len, len);
+        return true;
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) ?[*]u8 {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        const m = p.under.rawRemap(memory, alignment, len, ret) orelse return null;
+        p.grew(memory.len, len);
+        return m;
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        p.under.rawFree(memory, alignment, ret);
+        p.grew(memory.len, 0);
+    }
+};
+
+/// The most bytes the evaluation of kit_test.zig's checkout with `extra` more packages of the rule `thing` holds at once over its `gpa`.
+fn peakWith(comptime extra: usize) !usize {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var more: [extra][2][]const u8 = undefined;
+    for (&more, 0..) |*m, i| m.* = .{ try std.fmt.allocPrint(a, "more{d}/BUCK", .{i}), "load(\"//:defs.bzl\", \"thing\")\nthing(name = \"m\")\n" };
+    var f: kit.Fixture = undefined;
+    try f.init(a, &(kit.files ++ more));
+    var peak: Peak = .{ .under = t.allocator };
+    var why: []const u8 = "";
+    const got = try run(a, peak.allocator(), &f, &.{}, &why);
+    try t.expectEqual(@as(usize, 2 + extra), got.packages);
+    try expectFailed(got, 0);
+    try t.expectEqual(@as(usize, 0), peak.live);
+    return peak.most;
+}
+
+test "check_corpus evaluate: a package's memory is freed before the next is evaluated, so more packages hold no more at once" {
+    // Each package loads its rules afresh, as each of a checkout loads Buck2's prelude: held until the end, the packages of a checkout do
+    // not fit in memory.
+    const few = try peakWith(1);
+    const many = try peakWith(13);
+    try t.expect(many < 2 * few);
 }
 
 test "check_corpus evaluate: a checkout whose directories cannot be listed is refused with the directory" {
