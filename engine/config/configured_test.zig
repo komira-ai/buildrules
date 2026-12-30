@@ -278,17 +278,17 @@ fn queryNodes(_: void, a: Allocator, refused: bool) !void {
     const tool_l = try fill(a, "root//pkg:tool ({L})");
     const tc = try fill(a, "root//pkg:tc ({M}) ({L})");
     if (refused) return;
-    // A query value: each literal a dep built for the target's configuration, in the order of the literals (by text).
+    // A query value: each literal a dep built for the target's configuration, in the order they stand in its reprint.
     try expectTexts(&.{ a_m, b_m }, v_deps);
     try t.expectEqualSlices(attrs.types.DepKind, &.{ .dep, .dep }, v.dep_kinds);
     const q = v.get("q").?.query;
-    try t.expectEqualStrings("deps(:a) + :b", q.text);
+    try t.expectEqualStrings("( deps(root//pkg:a) + root//pkg:b)", q.text);
     try t.expectEqual(@as(usize, 2), q.literals.len);
-    try t.expectEqual(@as(usize, 5), q.literals[0].start);
-    try t.expectEqual(@as(usize, 7), q.literals[0].end);
+    try t.expectEqual(@as(usize, 7), q.literals[0].start);
+    try t.expectEqual(@as(usize, 18), q.literals[0].end);
     try t.expectEqualStrings(a_m, q.literals[0].target.text);
-    try t.expectEqual(@as(usize, 11), q.literals[1].start);
-    try t.expectEqual(@as(usize, 13), q.literals[1].end);
+    try t.expectEqual(@as(usize, 22), q.literals[1].start);
+    try t.expectEqual(@as(usize, 33), q.literals[1].end);
     try t.expectEqualStrings(b_m, q.literals[1].target.text);
     // A query macro of an arg likewise, each macro's literals its own.
     try expectTexts(&.{ a_m, b_m }, m_deps);
@@ -296,7 +296,7 @@ fn queryNodes(_: void, a: Allocator, refused: bool) !void {
     const parts = m.get("cmd").?.arg.parts;
     try t.expectEqualStrings(a_m, parts[0].macro.what.query.literals[0].target.text);
     try t.expectEqualStrings(b_m, parts[2].macro.what.query.literals[0].target.text);
-    try t.expectEqualStrings("deps(:a, 1)", parts[0].macro.what.query.query);
+    try t.expectEqualStrings("deps(root//pkg:a, 1)", parts[0].macro.what.query.query);
     // Each dependency once, with the kind it was first met as, the attributes in the order of their names: `tool` in the query macro
     // of `cmd` (a dep, in the target's configuration), `b` in `deps`, `tool` again as an exec_dep (in the execution platform's
     // configuration, so another node), `a` in the query (`b` met again), and the toolchain with the execution platform.
@@ -308,13 +308,13 @@ test "configured: each target literal of an attrs.query and of a query macro is 
     try kit.sweepRuns({}, queryNodes);
 }
 
-test "configured: cquery prints a query attribute as written, and a target whose query literal is incompatible is refused as for any dep" {
+test "configured: cquery prints a query attribute as its reprint, and a target whose query literal is incompatible is refused as for any dep" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const files = [_][2][]const u8{.{ "pkg/RULES", query_build }};
     const got = try kit.cquery(a, &files, linux_then_mac, &.{ "//pkg:v", on_mac, "-a", "q" });
-    try t.expectEqualStrings(try fill(a, "exit 0\nout:\n{\n  \"root//pkg:v ({M})\": {\n    \"q\": \"deps(:a) + :b\"\n  }\n}\nerr:\n"), got);
+    try t.expectEqualStrings(try fill(a, "exit 0\nout:\n{\n  \"root//pkg:v ({M})\": {\n    \"q\": \"( deps(root//pkg:a) + root//pkg:b)\"\n  }\n}\nerr:\n"), got);
     var repo = try kit.Repo.init(a, &files, linux_then_mac);
     var g = try repo.graph(a, a);
     defer g.deinit();

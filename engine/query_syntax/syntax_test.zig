@@ -200,3 +200,8 @@ test "syntax: context of a span shorter than three bytes is a single caret, and 
     }
     try t.expect(i > 0);
 }
+
+test "syntax: a text is an unquoted word when it is one or more ASCII letters, digits and bytes of `*/@._:$#%-`, and nothing else" {
+    for ([_][]const u8{ "a", "Z9", "root//pkg:name", "*/@._:$#%-", "0", "123abc", "None" }) |s| try t.expect(syntax.isUnquotedWord(s));
+    for ([_][]const u8{ "", " ", "a b", "root//pkg:name[sub]", "root//:libc++", "it's", "a\"b", "a,b", "(a)", "a\n", "caf\u{e9}" }) |s| try t.expect(!syntax.isUnquotedWord(s));
+}

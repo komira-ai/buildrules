@@ -163,7 +163,7 @@ test "each kind of value in JSON: scalars, escapes, containers, labels, sources,
         \\assert_eq(node_json(attrs.source(), "a.c"), '"root//foo/a.c"')
         \\assert_eq(node_json(attrs.plugin_dep(kind = LintPlugin), ":p"), '"root//foo:p"')
         \\assert_eq(node_json(attrs.arg(), "$(location :a)"), '"$(location root//foo:a)"')
-        \\assert_eq(node_json(attrs.query(), "deps(:a)"), '"deps(:a)"')
+        \\assert_eq(node_json(attrs.query(), "deps(:a)"), '"deps(root//foo:a)"')
         \\assert_eq(node_json(attrs.transition_dep(cfg = "//cfg:t"), ":a"), '"root//foo:a"')
         \\assert_eq(node_json(attrs.transition_dep(), (":a", "//cfg:t")), '[\n  "root//foo:a",\n  "root//cfg:t"\n]')
         \\assert_eq(node_json(attrs.string(), select({})), '{\n  "__type": "selector",\n  "entries": {}\n}')
@@ -181,7 +181,7 @@ test "a dict's key in JSON is the text of the key, of every kind that gives a st
         \\assert_eq(key(attrs.source(), "a.c"), '{\n  "root//foo/a.c": 1\n}')
         \\assert_eq(key(attrs.plugin_dep(kind = LintPlugin), ":p"), '{\n  "root//foo:p": 1\n}')
         \\assert_eq(key(attrs.arg(), "x"), '{\n  "x": 1\n}')
-        \\assert_eq(key(attrs.query(), ":q"), '{\n  ":q": 1\n}')
+        \\assert_eq(key(attrs.query(), ":q"), '{\n  "root//foo:q": 1\n}')
         \\assert_eq(key(attrs.transition_dep(cfg = "//cfg:t"), ":a"), '{\n  "root//foo:a": 1\n}')
         \\assert_eq(key(attrs.one_of(attrs.int(), attrs.string()), "s"), '{\n  "s": 1\n}')
     );

@@ -181,7 +181,7 @@ test "macros: a source is its artifact, read by the command; a query is refused 
         \\[["-c pkg/a.c"], "\"-c $(source root//pkg/a.c)\"", ["pkg/a.c"]]
     );
     try expectFails("a = \"$(query_targets deps(:two))\"", "None",
-        \\Error resolving `$(query_targets deps(:two))`.
+        \\Error resolving `$(query_targets deps(root//pkg:two))`.
         \\
         \\Caused by:
         \\    the query of `root//pkg:t ({L})` is not evaluated: the analysis is given no way to evaluate queries

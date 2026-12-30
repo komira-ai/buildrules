@@ -293,7 +293,7 @@ source_empty_dir_allowed	ok	attrs.source(allow_directory=True)	"empty"	"root//fo
 transition_dep_pair_unquoted	ok	attrs.transition_dep()	(":a", "//cfg:t")	root//foo:a
 transition_dep_with_cfg	ok	attrs.transition_dep(cfg="//cfg:t")	":a"	root//foo:a
 arg_raw	ok	attrs.arg()	"$(location :x) --flag"	"$(location root//foo:x) --flag"
-query_raw	ok	attrs.query()	"deps(:x)"	"deps(:x)"
+query_raw	ok	attrs.query()	"deps(:x)"	"deps(root//foo:x)"
 label_relative	ok	attrs.label()	":x"	"root//foo:x"
 plugin_dep_label	ok	attrs.plugin_dep(kind=RustProcMacro)	":m"	"root//foo:m"
 canonical_dep_providers	canonical	attrs.dep(providers=[RunInfo, FooInfo])	":a"	dep("root//foo:a", providers = [("", "RunInfo"), ("root//foo/defs.bzl", "FooInfo")])
@@ -307,7 +307,7 @@ canonical_source_label	canonical	attrs.source()	":gen"	source_label("root//foo:g
 canonical_source	canonical	attrs.source()	"a.c"	source("root", "foo", "a.c")
 canonical_source_dir	canonical	attrs.source(allow_directory=True)	"dir"	source_dir("root", "foo", "dir", ["dir/x.c", "dir/y/z.c"])
 canonical_arg	canonical	attrs.arg()	"$(exe :t) \"q\""	arg(exe(exec_dep, "root//foo:t"), " \\"q\\"")
-canonical_query	canonical	attrs.query()	"deps(:x)"	query("deps(:x)")
+canonical_query	canonical	attrs.query()	"deps(:x)"	query("deps(root//foo:x)")
 canonical_plugin_dep	canonical	attrs.plugin_dep(kind=RustProcMacro)	"//p:m"	plugin_dep("root//p:m")
 source_missing	error	attrs.source()	"missing.c"	Error coercing "missing.c": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.
 source_in_subpackage	error	attrs.source()	"sub/s.c"	Error coercing "sub/s.c": Coercing `sub/s.c` as a source: Source file `sub/s.c` does not exist as a member of package `root//foo`.
