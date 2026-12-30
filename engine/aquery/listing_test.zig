@@ -227,6 +227,14 @@ fn normalizesBothLayouts(a: Allocator) !void {
         .{ "@out/root/pkg/b__0123456789abcdef/b.argsfile", "@$OUT(root//pkg:b)/b.argsfile" },
         .{ "@pkg/a.c", "@pkg/a.c" },
         .{ "@", "@" },
+        // A one-letter option glued to an output path (rustc's `-o<path>`): the path after the letter; any other such word is left.
+        .{ "[rustc, -obuck-out/v2/art/root/rust/__l__/output_artifacts/LPPeD/libl.rs]", "[rustc, -o$OUT(root//rust:l)/LPPeD/libl.rs]" },
+        .{ "-oout/root/rust/l__0123456789abcdef/LPPeD/libl.rs", "-o$OUT(root//rust:l)/LPPeD/libl.rs" },
+        .{ "-L@out/root/t__0123456789abcdef/x", "-L@out/root/t__0123456789abcdef/x" },
+        .{ "-opkg/a.rs", "-opkg/a.rs" },
+        .{ "--out/root/t__0123456789abcdef/x", "--out/root/t__0123456789abcdef/x" },
+        .{ "-1out/root/t__0123456789abcdef/x", "-1out/root/t__0123456789abcdef/x" },
+        .{ "-o", "-o" },
         // An output of an anon target with a content-based path, as Buck2's aquery prints it, and as the engine has it.
         .{ "@buck-out/v2/art-anon/anonaquery_placeholder/___compiler_type_flags_anon_rule__/compiler_type_args", "@$OUT(anon//:_compiler_type_flags_anon_rule)/compiler_type_args" },
         .{ "buck-out/v2/art-anon/anonoutput_artifacts/__a__/d/o", "$OUT(anon//:a)/d/o" },

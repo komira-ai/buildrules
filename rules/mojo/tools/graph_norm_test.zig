@@ -305,3 +305,146 @@ test "a format 3 graph with a path dependency: the system_libs array is not a un
         try t.expectEqual(@as(usize, 4), parsed.object.get("units").?.array.items.len);
     }
 }
+
+// A format 8 graph in mopm's layout: `planner` imports by path `wire_proto`, a library that is wholly the output of its generator (`out` is its root, it has
+// no source of its own), and has a generated source of its own. Defect caught: the member's generate unit kept whole, so the table of every package that imports
+// it would hold the member's .proto hashes and turn red at each edit of them.
+const generated_path_dep =
+    \\{
+    \\  "unit_graph": 8,
+    \\  "package": "example/planner@0.1.0",
+    \\  "units": [
+    \\    {
+    \\      "id": "example/planner@0.1.0#mojo1.0.0/lib",
+    \\      "package": "example/planner",
+    \\      "kind": "lib",
+    \\      "root": "src/planner",
+    \\      "srcs": [
+    \\        {"path": "src/planner/__init__.mojo", "sha256": "aa"}
+    \\      ],
+    \\      "generated": ["generate:example/planner/table"],
+    \\      "deps": ["example/wire_proto@0.1.0#mojo1.0.0/lib"],
+    \\      "natives": [],
+    \\      "outputs": ["planner.mojoc"],
+    \\      "key": "calkey"
+    \\    },
+    \\    {
+    \\      "id": "example/wire_proto@0.1.0#mojo1.0.0/lib",
+    \\      "package": "example/wire_proto",
+    \\      "kind": "lib",
+    \\      "root": "proto/generated/wire_proto",
+    \\      "srcs": [],
+    \\      "generated": ["generate:example/wire_proto/wire_proto"],
+    \\      "deps": [],
+    \\      "natives": [],
+    \\      "outputs": ["wire_proto.mojoc"],
+    \\      "key": "protokey"
+    \\    },
+    \\    {
+    \\      "id": "generate:example/planner/table",
+    \\      "package": "example/planner",
+    \\      "kind": "generate",
+    \\      "generator": "table_gen 1",
+    \\      "out": "src/planner/table",
+    \\      "srcs": [
+    \\        {"path": "table.txt", "sha256": "tt"}
+    \\      ],
+    \\      "deps": [],
+    \\      "natives": [],
+    \\      "key": "tablekey"
+    \\    },
+    \\    {
+    \\      "id": "generate:example/wire_proto/wire_proto",
+    \\      "package": "example/wire_proto",
+    \\      "kind": "generate",
+    \\      "generator": "protoc-gen-mojo 2",
+    \\      "out": "proto/generated/wire_proto",
+    \\      "srcs": [
+    \\        {"path": "proto/wire.proto", "sha256": "pp"},
+    \\        {"path": "proto/event.proto", "sha256": "ee"}
+    \\      ],
+    \\      "deps": [],
+    \\      "natives": [],
+    \\      "key": "genkey"
+    \\    }
+    \\  ]
+    \\}
+    \\
+;
+
+test "a path dependency's generate unit is kept by identity: its inputs and key go, the unit stays; the package's own generate unit is kept whole" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try N.identityOnly(a, generated_path_dep);
+    try t.expectEqualStrings(
+        \\{
+        \\  "unit_graph": 8,
+        \\  "package": "example/planner@0.1.0",
+        \\  "units": [
+        \\    {
+        \\      "id": "example/planner@0.1.0#mojo1.0.0/lib",
+        \\      "package": "example/planner",
+        \\      "kind": "lib",
+        \\      "root": "src/planner",
+        \\      "srcs": [
+        \\        {"path": "src/planner/__init__.mojo", "sha256": "aa"}
+        \\      ],
+        \\      "generated": ["generate:example/planner/table"],
+        \\      "deps": ["example/wire_proto@0.1.0#mojo1.0.0/lib"],
+        \\      "natives": [],
+        \\      "outputs": ["planner.mojoc"]
+        \\    },
+        \\    {
+        \\      "id": "example/wire_proto@0.1.0#mojo1.0.0/lib",
+        \\      "package": "example/wire_proto",
+        \\      "kind": "lib",
+        \\      "root": "proto/generated/wire_proto",
+        \\      "generated": ["generate:example/wire_proto/wire_proto"],
+        \\      "deps": [],
+        \\      "natives": [],
+        \\      "outputs": ["wire_proto.mojoc"]
+        \\    },
+        \\    {
+        \\      "id": "generate:example/planner/table",
+        \\      "package": "example/planner",
+        \\      "kind": "generate",
+        \\      "generator": "table_gen 1",
+        \\      "out": "src/planner/table",
+        \\      "srcs": [
+        \\        {"path": "table.txt", "sha256": "tt"}
+        \\      ],
+        \\      "deps": [],
+        \\      "natives": [],
+        \\      "key": "tablekey"
+        \\    },
+        \\    {
+        \\      "id": "generate:example/wire_proto/wire_proto",
+        \\      "package": "example/wire_proto",
+        \\      "kind": "generate",
+        \\      "generator": "protoc-gen-mojo 2",
+        \\      "out": "proto/generated/wire_proto",
+        \\      "deps": [],
+        \\      "natives": []
+        \\    }
+        \\  ]
+        \\}
+        \\
+    , got);
+    // An edit of the member's inputs leaves the committed form as it was; an edit of the package's own input changes it.
+    const edited = try std.mem.replaceOwned(u8, a, generated_path_dep, "\"sha256\": \"pp\"", "\"sha256\": \"p2\"");
+    const rekeyed = try std.mem.replaceOwned(u8, a, edited, "\"key\": \"genkey\"", "\"key\": \"genkey2\"");
+    try t.expectEqualStrings(got, try N.identityOnly(a, rekeyed));
+    const own = try std.mem.replaceOwned(u8, a, generated_path_dep, "\"sha256\": \"tt\"", "\"sha256\": \"t2\"");
+    try t.expect(!std.mem.eql(u8, got, try N.identityOnly(a, own)));
+}
+
+test "a generate unit of a package that is no member keeps its inputs and key: only a path dependency's units are its table's" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `wire_proto` read from a registry (a prebuilt unit, no `root`): it is no member, so nothing of the stray generate unit with its package is taken.
+    const prebuilt = try std.mem.replaceOwned(u8, a, generated_path_dep, "      \"kind\": \"lib\",\n      \"root\": \"proto/generated/wire_proto\",", "      \"kind\": \"prebuilt\",");
+    const got = try N.identityOnly(a, prebuilt);
+    try t.expectEqualStrings(prebuilt, got);
+}

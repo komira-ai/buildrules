@@ -1,0 +1,7 @@
+# A Rust binary linked with a Rust library, with a linker flag.
+rust_binary(
+    name = "b",
+    srcs = ["main.rs"],
+    linker_flags = ["--link-flag"],
+    deps = ["//rust_library:l"],
+)

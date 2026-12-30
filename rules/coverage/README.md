@@ -103,7 +103,8 @@ the column of `return`). Blocks of the `test` blocks themselves are left out (a 
 What both figures leave out:
 
 - **Code the compiler emitted none for.** Zig analyses what is referenced, so a function no test reaches has no lines and no blocks, and the percentage is an
-  upper bound (for Mojo the sources are read for the functions no test compiled, above; for Zig they are not). `expect` names a package's own sources; a file in it that no test compiled fails the summary (`... is in no report`), and the files a package
+  upper bound (for Mojo the sources are read for the functions no test compiled, above; for Zig they are not). `expect` names a package's own sources (a Mojo
+  library that is wholly a generator's output has none: `mojo_package` gives `cov_summary --expect-none`, and every row is then not counted, the totals 0/0); a file in it that no test compiled fails the summary (`... is in no report`), and the files a package
   leaves out of `expect` (an entry point no test imports, a file of constants) say why in its BUCK file. One exception, for Mojo: its report omits a source
   with no executable line, so `mojo_package` also gives `cov_summary` the text of each source (`--src <expected path>=<file>`), and an expected source that no
   report names but that holds nothing beyond comments, docstrings, `import` / `from ... import` statements (a re-export `__init__.mojo`) and top-level alias
