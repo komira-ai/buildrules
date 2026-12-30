@@ -334,6 +334,33 @@ test "provider format: a tag no tag has is refused, and so is each byte holding 
     try t.expectEqualStrings("provider format: UnknownValue at byte 13", try explained(arena.allocator(), error.UnknownValue, .{ .offset = 13 }));
 }
 
+/// What `format.explain` writes of the refusal of `bytes`, made in `a`; `bytes` must be refused.
+fn refusal(a: Allocator, bytes: []const u8) ![]const u8 {
+    var diag: format.Diagnostic = .{};
+    if (format.decode(a, bytes, &diag)) |_| return error.TestUnexpectedResult else |e| return explained(a, e, diag);
+}
+
+test "provider format: a document holding an object kind its version has not is refused, naming the kind, its byte and the version" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // In bytes of version 1: the first kind past version 1's last (a kind of version 2), the byte below the first, the largest byte.
+    try t.expectEqualStrings("provider format: object kind 7 at byte 13 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x1b\x07\x00")));
+    try t.expectEqualStrings("provider format: object kind 0 at byte 13 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x1b\x00\x00")));
+    try t.expectEqualStrings("provider format: object kind 255 at byte 13 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x1b\xff\x00")));
+    // Inside a list, the byte is the kind's own, not the list's.
+    try t.expectEqualStrings("provider format: object kind 7 at byte 15 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x07\x01\x1b\x07\x00")));
+    // In bytes of version 2: the first kind past its last, and the byte below the first.
+    try t.expectEqualStrings("provider format: object kind 9 at byte 13 is not one of version 2 (it has kinds 1 to 8)", try refusal(a, oneBytes2("\x1b\x09\x00")));
+    try t.expectEqualStrings("provider format: object kind 0 at byte 13 is not one of version 2 (it has kinds 1 to 8)", try refusal(a, oneBytes2("\x1b\x00\x00")));
+    // The last kind of version 1 is read in bytes of version 1.
+    var diag: format.Diagnostic = .{};
+    const d = try format.decode(a, oneBytes("\x1b\x06\x00"), &diag);
+    try t.expectEqual(format.ObjectKind.resolved_string_with_macros, d.providers[0].fields[0].value.object.kind);
+    // Another choice byte that holds none of its values is refused as before, the kind not named.
+    try t.expectEqualStrings("provider format: UnknownValue at byte 13", try refusal(a, oneBytes("\x11\x05\x00")));
+}
+
 test "provider format: a projection's order past the five is refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

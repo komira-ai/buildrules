@@ -128,6 +128,7 @@ The reader takes nothing it does not know and nothing that is not canonical. Eac
 | `TrailingBytes` | bytes after the last action record |
 | `NonMinimalVarint`, `VarintOverflow` | a varint not in its shortest form; past 64 bits, or past its field |
 | `UnknownTag`, `UnknownValue`, `BadFlag` | a tag, a byte of a choice, or a bool that has none of its values; a tag of version 2 (28, 29) in bytes of version 1, or a kind of tag 27 of version 2 (7, 8) |
+| `UnknownValue` (an object's kind) | the kind byte of tag 27 names no kind the bytes' version has: `provider format: object kind 7 at byte 13 is not one of version 1 (it has kinds 1 to 6)`, and in bytes of version 2 `... is not one of version 2 (it has kinds 1 to 8)` (`Diagnostic.object_kind`, `Diagnostic.version`) |
 | `Duplicate` | a dict's key, a set's element, a field's name or a collection's provider twice; a node written twice |
 | `BadReference` | a node referring to itself or a node after it; the providers referring past the last node |
 | `Unreferenced`, `OutOfOrder` | a node nothing refers to; nodes not in the order above |
@@ -179,3 +180,7 @@ same bytes again. The reader reads both: in bytes of version 1 the tags 28 and 2
 of version 1 alone refuses a document of version 2 by its version (`UnknownVersion`) before it reads a value, so it never reads a value
 of version 2 as something else. A later version is a new version byte, read by a reader that reads it and those before it; their bytes keep their
 meaning.
+
+Kind 6 of tag 27, `ResolvedStringWithMacros`, joined version 1 after its first five kinds, with the version byte kept at 1: a reader
+built before it refuses a version 1 document that holds it, `UnknownValue` at the kind's byte ("What the reader refuses"), and never
+reads it as another value. The kinds after it came with a new version, version 2, so version 1's kinds are 1 to 6.

@@ -266,6 +266,18 @@ pub const ObjectKind = enum(u8) {
     }
 };
 
+/// The last object kind of version `v` (1 or `version`): the kinds of a version are 1 to it.
+fn lastKindOf(v: u8) u8 {
+    return if (v == 1) @intFromEnum(ObjectKind.last_of_version_1) else last_object_kind;
+}
+
+/// The last kind of `ObjectKind`, whose kinds are 1 to it.
+const last_object_kind: u8 = blk: {
+    const kinds = std.meta.fields(ObjectKind);
+    for (kinds, 1..) |k, n| std.debug.assert(k.value == n);
+    break :blk kinds.len;
+};
+
 /// An artifact tag (engine/analysis/tag.zig): the analysis that made it (its owner's text, with its dynamic step's when one made it)
 /// and its number there. Two tags are one tag when both are equal.
 pub const ArtifactTag = struct { owner: []const u8, index: u32 };
@@ -679,8 +691,11 @@ pub const DecodeError = Allocator.Error || error{
 pub const Diagnostic = struct {
     /// The offset of the field refused; for `Truncated`, the length of the bytes, where they were cut.
     offset: usize = 0,
-    /// For `UnknownVersion`: the version the bytes name.
+    /// For `UnknownVersion`, and for `UnknownValue` at an object's kind: the version the bytes name.
     version: u8 = 0,
+    /// For `UnknownValue` at an object's kind (tag 27): the kind the bytes name, one their version has not; none for every other
+    /// choice byte.
+    object_kind: ?u8 = null,
     /// For `BadAction`: why the record is not one.
     action: ?record.DecodeError = null,
 };
@@ -935,13 +950,22 @@ const In = struct {
         };
     }
 
-    /// An object's kind: one of version 2 only in bytes of version 2.
+    /// An object's kind: one of version 2 only in bytes of version 2. A byte that holds no kind of the bytes' version is refused as
+    /// `choice` refuses it, the kind and the version named (`Diagnostic.object_kind`, `Diagnostic.version`).
     fn objectKind(r: *In) DecodeError!ObjectKind {
-        const k = try r.choice(ObjectKind);
+        const at = r.pos;
+        const b = try r.byte();
+        const k = std.meta.intToEnum(ObjectKind, b) catch return r.unknownKind(b, at);
         if (!k.newer()) return k;
-        if (r.version == 1) return r.fail(error.UnknownValue, r.pos - 1);
+        if (r.version == 1) return r.unknownKind(b, at);
         r.newer = true;
         return k;
+    }
+
+    fn unknownKind(r: *In, b: u8, at: usize) DecodeError {
+        r.diag.object_kind = b;
+        r.diag.version = r.version;
+        return r.fail(error.UnknownValue, at);
     }
 
     /// An artifact tag, the value of version 2 whose tag byte is at `at`: bytes of version 1 hold none.
@@ -1037,6 +1061,10 @@ pub fn explain(w: *std.Io.Writer, e: DecodeError, d: Diagnostic) std.Io.Writer.E
         error.UnknownVersion => return w.print("version {d} is not one this reader reads (it reads versions 1 and {d})", .{ d.version, version }),
         error.Truncated => return w.print("the bytes end at byte {d}, inside a field", .{d.offset}),
         error.BadAction => return w.print("the action record at byte {d} is not one: {s}", .{ d.offset, @errorName(d.action.?) }),
-        else => return w.print("{s} at byte {d}", .{ @errorName(e), d.offset }),
+        error.UnknownValue => if (d.object_kind) |k| {
+            return w.print("object kind {d} at byte {d} is not one of version {d} (it has kinds 1 to {d})", .{ k, d.offset, d.version, lastKindOf(d.version) });
+        },
+        else => {},
     }
+    return w.print("{s} at byte {d}", .{ @errorName(e), d.offset });
 }
