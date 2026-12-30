@@ -1,0 +1,9 @@
+# A bootstrap library of two modules.
+python_bootstrap_library(
+    name = "l",
+    srcs = [
+        "a.py",
+        "b.py",
+    ],
+    visibility = ["PUBLIC"],
+)
