@@ -25,8 +25,8 @@
 //! has no configuration in Buck2's aquery: `buck-out/v2/art/<cell>/<pkg>/__<name>__/output_artifacts/<path>` as an output of an action,
 //! `buck-out/v2/art/<cell>/<pkg>/__<name>__/aquery_placeholder/<path>` as an input (as that listing prints them). `normalize` writes all
 //! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word, follows a `/` in one, follows the `@` that begins one
-//! (an argument file, `@<path>`), or follows a one-letter option that begins one (`-o<path>`, rustc's output). An output of an anon target with a
-//! content-based path (engine/anon's `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
+//! (an argument file, `@<path>`), or follows a one-letter option that begins one (`-o<path>`, rustc's output). An output of an anon
+//! target with a content-based path (engine/anon's `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
 //! `buck-out/v2/art-anon/anon<output_artifacts or aquery_placeholder>/__<name>__/<path>`, the engine's `out/anon/<name>__<key>/<path>`:
 //! both normalize to `$OUT(anon//:<name>)/<path>`. A path relative to an output's
 //! directory (`relative_to`) climbs a different number of directories in each layout: in a written file's contents, each such path (a

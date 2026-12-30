@@ -260,7 +260,7 @@ pub const Fixture = struct {
 /// artifact the promise of `p` was fulfilled with checked (`check`), then None; and `test_anon(output, digits)`, the analysis that owns
 /// `output` made an anon target's, whose digits are `digits` (`Owner.anon`), then None; `test_tag(n)`, the artifact tag number `n` of
 /// `root//pkg:t` (tag.zig, `make`); and `test_tags(x)`, the tags render.zig gives each input and output of `x`, a list of strings
-/// `in <path>: <n> ...` for the inputs, then `out <path>: <n> ...` for the outputs, each tag written by its number; and
+/// `in <path>: <n> ...` for the inputs, then `out <path>: <n> ...` for the outputs, each tag written by its number;
 /// `test_clash(x, watch)`, a walk of `x` that watches the tags of the list `watch` as a run's dep files do (cmd_args.zig, `clashOf`):
 /// None, or `[<the input>, "<n>", "<n>"]` for the first input met with two of them at once, with the numbers of those two; and
 /// `test_builtin_label()`, the `ConfiguredTargetLabel` of `root//pkg:t` in Buck2's built-in configuration `<unbound>` (label.zig, `make`).
