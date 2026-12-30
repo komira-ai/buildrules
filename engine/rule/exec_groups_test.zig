@@ -167,7 +167,7 @@ test "exec_groups: anon_rule checks its attributes' groups, and declares none bu
     try loads(load_r, "r = anon_rule(impl = len, attrs = {\"a\": attrs.arg(exec_group = DefaultExecGroup)}, artifact_promise_mappings = {})\n");
 }
 
-test "exec_groups: a target of a rule with named groups refuses a tool in an attrs.arg that names no group, in each branch of a select" {
+test "exec_groups: a target of a rule with named groups refuses a tool in an attrs.arg that names no group (engine/attrs's exec_group_test holds the branches of a select)" {
     const bzl =
         \\Link = exec_group()
         \\r = rule(impl = len, attrs = {
@@ -185,8 +185,6 @@ test "exec_groups: a target of a rule with named groups refuses a tool in an att
     const refusal = "Target `root//pkg:x`: attribute `a` contains `$(exe root//pkg:t)`, a tool, in an `attrs.arg()` without `exec_group`. The rule declares named execution groups, so an `attrs.arg()` that refers to tools must name its execution group; this is fixed in the rule, by giving that `attrs.arg()` an `exec_group`, not in the BUCK file";
     const direct = fs.of(bzl, load_r ++ "r(name = \"x\", a = \"$(exe :t)\")\n");
     try kit.expectRefused(&direct, .{}, refusal);
-    const chosen = fs.of(bzl, load_r ++ "r(name = \"x\", a = select({\"DEFAULT\": \"-c\", \"//c:a\": \"$(exe :t)\"}))\n");
-    try kit.expectRefused(&chosen, .{}, refusal);
     // A tool in an arg that names its group, or no tool, is accepted.
     try loads(load_r ++ "r(name = \"x\", a = \"-c $(location :t)\", g = \"$(exe :t)\")\n", bzl);
 }
