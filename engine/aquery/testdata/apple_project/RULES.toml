@@ -1,0 +1,40 @@
+# The project of the prelude's Apple rules (engine/aquery/BUCK, apple_test.zig): the project of testdata/project, but with a cell
+# `config` of its own (config/) where that project aliases `config` to the prelude. The transitions of the Apple rules name targets of
+# `config//` that the prelude's open-source build does not hold; config/ declares them, each an alias of the prelude's where it has one.
+# buckconfig.txt is the same project in Buck2's syntax.
+
+build_file_name = "BUCK"
+globals = "prelude//prelude.bzl"
+execution_platforms = ["exec"]
+
+[cells]
+root = "."
+config = "config"
+fbsource = "fbsource"
+none = "none"
+toolchains = "toolchains"
+
+[cell_aliases]
+buck = "none"
+fbcode = "none"
+fbcode_macros = "none"
+ovr_config = "prelude"
+
+[external_cells.prelude]
+git = "https://github.com/facebook/buck2.git"
+commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
+sha256 = "43f050d388ea0dd33ab162c974bba72a94d49f1e19fa0b4ec3cc4f455f99d0f7"
+subdir = "prelude"
+
+[platforms]
+exec = "root//platforms:linux-x86_64"
+linux-x86_64 = "root//platforms:linux-x86_64"
+macos-arm64 = "root//platforms:macos-arm64"
+
+# Buck2's `[apple] resources_toolchain_enabled`: the prelude's apple_bundle and apple_test macros add a resource bundle target to each
+# bundle unless it is false, and that target depends on prelude//apple/tools:apple-tools, which the prelude's open-source build leaves
+# without its ad hoc code signing tool, so that it fails its analysis (apple/tools/BUCK).
+[config.resources_toolchain_enabled]
+type = "string"
+default = "false"
+doc = "Whether the prelude's apple_bundle and apple_test add a resource bundle target."

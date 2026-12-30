@@ -1,0 +1,20 @@
+# The prelude's CPU constraint and its values, as `config//cpu/constraints`, and the universal (multi-architecture) setting the Apple
+# transitions read, which the prelude does not hold.
+load("//:defs.bzl", "settings")
+
+[
+    configuration_alias(
+        name = n,
+        actual = "prelude//cpu/constraints:" + n,
+        visibility = ["PUBLIC"],
+    )
+    for n in ["arm32", "arm64", "cpu", "x86_32", "x86_64"]
+]
+
+configuration_alias(
+    name = "arm64_32",
+    actual = "prelude//cpu/constraints:cpu[arm64_32]",
+    visibility = ["PUBLIC"],
+)
+
+settings([("universal", ["universal-enabled"])])

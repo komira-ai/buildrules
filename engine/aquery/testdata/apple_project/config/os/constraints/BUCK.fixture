@@ -1,0 +1,9 @@
+# The prelude's OS constraint and its values, as `config//os/constraints`.
+[
+    configuration_alias(
+        name = n,
+        actual = "prelude//os/constraints:" + n,
+        visibility = ["PUBLIC"],
+    )
+    for n in ["android", "freebsd", "iphoneos", "linux", "macos", "none", "os", "wasi", "watchos", "windows"]
+]

@@ -1,0 +1,156 @@
+# The toolchains cell of the Apple project: the prelude's own apple_toolchain, swift_toolchain and required_reasons_tools over fake tools
+# (toolchains.bzl) that no action of these fixtures runs, an SDK and a platform named by paths no action reads, and the darwin C/C++
+# toolchain they build with.
+load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain", "system_python_toolchain")
+load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load(":toolchains.bzl", "fake_apple_tools", "fake_empty_toolchain", "fake_tool")
+
+[
+    fake_tool(
+        name = "fake_" + n,
+        tool = "fake-" + n.replace("_", "-"),
+    )
+    for n in [
+        "actool",
+        "ar",
+        "as",
+        "cc",
+        "codesign",
+        "codesign_allocate",
+        "copy_scene_kit_assets",
+        "cxx",
+        "dsymutil",
+        "ibtool",
+        "ld",
+        "libtool",
+        "lipo",
+        "momc",
+        "nm",
+        "objcopy",
+        "python",
+        "rr_analyzer",
+        "rr_validator",
+        "strip",
+        "swift_stdlib_tool",
+        "swiftc",
+        "xctest",
+    ]
+]
+
+# The C/C++ toolchain of the Apple toolchain: the prelude's own cxx_toolchain over the fake tools, a darwin linker and a BSD archiver, an
+# Apple platform name and a minimum OS version (the prelude's Apple rules read both), and a compiler flag the target platform's OS selects.
+cxx_toolchain(
+    name = "cxx",
+    archiver = ":fake_ar",
+    archiver_type = "bsd",
+    assembler = ":fake_as",
+    c_compiler = ":fake_cc",
+    c_compiler_flags = ["--toolchain-flag"] + select({
+        "config//os:linux": ["--toolchain-linux"],
+        "config//os:macos": ["--toolchain-macos"],
+    }),
+    compiler_type = "clang",
+    cxx_compiler = ":fake_cxx",
+    generate_linker_maps = False,
+    linker = ":fake_ld",
+    linker_type = "darwin",
+    minimum_os_version = "15.0",
+    nm = ":fake_nm",
+    objcopy_for_shared_library_interface = ":fake_objcopy",
+    platform_name = "macosx-arm64",
+    strip = ":fake_strip",
+    visibility = ["PUBLIC"],
+)
+
+required_reasons_tools(
+    name = "required_reasons_tools",
+    analyzer = ":fake_rr_analyzer",
+    validator = ":fake_rr_validator",
+)
+
+swift_toolchain(
+    name = "swift",
+    architecture = "arm64",
+    swift_stdlib_tool = ":fake_swift_stdlib_tool",
+    swiftc = ":fake_swiftc",
+    _internal_sdk_path = "fake-sdk",
+)
+
+# The Apple toolchains the prelude's rules name: of apple_library, apple_binary and apple_test; of apple_bundle; of the resources. Each
+# is the prelude's apple_toolchain of the macOS SDK, with a dsymutil flag the target platform's OS selects.
+[
+    apple_toolchain(
+        name = n,
+        actool = ":fake_actool",
+        architecture = "arm64",
+        codesign = ":fake_codesign",
+        codesign_allocate = ":fake_codesign_allocate",
+        copy_scene_kit_assets = ":fake_copy_scene_kit_assets",
+        cxx_toolchain = ":cxx",
+        dsymutil = ":fake_dsymutil",
+        dsymutil_flags = select({
+            "config//os:linux": ["--dsymutil-linux"],
+            "config//os:macos": ["--dsymutil-macos"],
+        }),
+        ibtool = ":fake_ibtool",
+        libtool = ":fake_libtool",
+        lipo = ":fake_lipo",
+        momc = ":fake_momc",
+        required_reasons_tools = ":required_reasons_tools",
+        sdk_name = "macosx",
+        swift_toolchain = ":swift",
+        version = "15.0",
+        xcode_version = "1600",
+        xctest = ":fake_xctest",
+        _internal_platform_path = "fake-platform",
+        _internal_sdk_path = "fake-sdk",
+        visibility = ["PUBLIC"],
+    )
+    for n in ["apple-bundle", "apple-default", "apple-resources"]
+]
+
+# The Apple tools of the prelude's Apple rules: the fixture's (toolchains.bzl).
+fake_apple_tools(
+    name = "apple-tools",
+    visibility = ["PUBLIC"],
+)
+
+# No Xcode toolchain: the prelude reads one only when its DefaultInfo has an output.
+[
+    fake_empty_toolchain(
+        name = n,
+        visibility = ["PUBLIC"],
+    )
+    for n in ["apple-xctoolchain", "apple-xctoolchain-bundle-id"]
+]
+
+system_genrule_toolchain(
+    name = "genrule",
+    visibility = ["PUBLIC"],
+)
+
+# The interpreters of the prelude's own tools (its Python binaries and bootstrap Python binaries), fake ones.
+python_bootstrap_toolchain(
+    name = "python_bootstrap",
+    interpreter = ":fake_python",
+    visibility = ["PUBLIC"],
+)
+
+system_python_toolchain(
+    name = "python",
+    host_interpreter = "fake-python-host",
+    interpreter = "fake-python",
+    visibility = ["PUBLIC"],
+)
+
+remote_test_execution_toolchain(
+    name = "remote_test_execution",
+    visibility = ["PUBLIC"],
+)
+
+noop_test_toolchain(
+    name = "test",
+    visibility = ["PUBLIC"],
+)

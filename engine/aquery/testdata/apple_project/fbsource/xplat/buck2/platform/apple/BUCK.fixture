@@ -1,0 +1,16 @@
+# The targets of Meta's repository that the defaults of the prelude's Apple bundle and test attributes name: the provisioning profiles
+# (no files: an ad hoc signature reads none) and the simulators of apple_test.
+load("@toolchains//:toolchains.bzl", "fake_empty", "fake_simulator")
+
+fake_empty(
+    name = "provisioning_profile_sources",
+    visibility = ["PUBLIC"],
+)
+
+[
+    fake_simulator(
+        name = n,
+        visibility = ["PUBLIC"],
+    )
+    for n in ["ipad_simulator", "iphone_booted_simulator", "iphone_unbooted_simulator", "watch_simulator"]
+]

@@ -1,0 +1,12 @@
+# An Android library of one Java source over the resources, with two compiler flags in a fixed order and one the target platform's OS
+# selects.
+android_library(
+    name = "l",
+    srcs = ["A.java"],
+    deps = ["//android_resource:r"],
+    extra_arguments = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    visibility = ["PUBLIC"],
+)

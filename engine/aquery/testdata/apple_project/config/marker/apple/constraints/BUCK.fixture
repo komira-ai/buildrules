@@ -1,0 +1,4 @@
+# The marker of the defaults of the prelude's apple_bundle and apple_test attributes.
+load("//:defs.bzl", "constraints")
+
+constraints([("embed_xctest_frameworks", ["enabled"])])

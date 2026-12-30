@@ -1,0 +1,3 @@
+# The Apple rules of the fixture project whose actions in the engine do not match Buck2's yet, one per line: `<target>: <reason>`.
+# apple_test.zig fails when a rule listed here matches, or one not listed does not.
+root//apple_test:t: Buck2 fails its analysis at the pin (the prelude reads `ctx.attrs.privacy_manifest`, which apple_test does not declare: apple_bundle_resources.bzl:165), so it has no listing; apple_test.zig holds the engine to the same failure

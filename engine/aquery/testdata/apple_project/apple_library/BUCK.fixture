@@ -1,0 +1,19 @@
+# An Objective-C and C library with a private and an exported header, two flags in a fixed order and a flag the target platform's OS
+# selects. Its Apple tools are the fixture's (the prelude's own fail their analysis in its open-source build: toolchains/toolchains.bzl).
+apple_library(
+    name = "l",
+    srcs = [
+        "a.m",
+        "b.c",
+    ],
+    headers = ["a.h"],
+    exported_headers = ["l.h"],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    preprocessor_flags = ["-DL_PRIVATE"],
+    exported_preprocessor_flags = ["-DL_PUBLIC"],
+    _apple_tools = "toolchains//:apple-tools",
+    visibility = ["PUBLIC"],
+)
