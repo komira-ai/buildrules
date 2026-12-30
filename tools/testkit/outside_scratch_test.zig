@@ -2,11 +2,7 @@ const std = @import("std");
 const t = std.testing;
 const outside = @import("outside_scratch.zig");
 
-/// Whether `path` is `dir` or below it; both are absolute and resolved, as `realpath` gives them.
-fn below(dir: []const u8, path: []const u8) bool {
-    if (!std.mem.startsWith(u8, path, dir)) return false;
-    return path.len == dir.len or std.mem.endsWith(u8, dir, "/") or path[dir.len] == '/';
-}
+const below = outside.below;
 
 /// Whether `dir` is the directory the test runs in or below it.
 fn belowCwd(dir: std.fs.Dir) !bool {
@@ -83,4 +79,61 @@ test "dirNamed makes the directory, takes one that is there, and is refused in a
     const taken: outside.Name = "ffffffffffffffff".*;
     try tmp.dir.writeFile(.{ .sub_path = &taken, .data = "" });
     try t.expectError(error.NotDir, outside.dirNamed(base, taken));
+}
+
+/// The permission bits of `sub_path` below `dir`, following a link.
+fn modeOf(dir: std.fs.Dir, sub_path: []const u8) !std.posix.mode_t {
+    return (try dir.statFile(sub_path)).mode & 0o7777;
+}
+
+test "lock gives a directory and a file outside the working directory the mode, one with no permissions at all included, and gives it back" {
+    var tmp = try outside.tmpDir();
+    defer tmp.cleanup();
+    try tmp.dir.makePath("d/inner");
+    try tmp.dir.writeFile(.{ .sub_path = "f", .data = "f" });
+    try outside.lock(tmp.dir, "d", 0o000);
+    try t.expectEqual(@as(std.posix.mode_t, 0o000), try modeOf(tmp.dir, "d"));
+    try outside.lock(tmp.dir, "d", 0o700);
+    try t.expectEqual(@as(std.posix.mode_t, 0o700), try modeOf(tmp.dir, "d"));
+    try outside.lock(tmp.dir, "f", 0o000);
+    try t.expectEqual(@as(std.posix.mode_t, 0o000), try modeOf(tmp.dir, "f"));
+    try outside.lock(tmp.dir, "f", 0o600);
+    try t.expectEqual(@as(std.posix.mode_t, 0o600), try modeOf(tmp.dir, "f"));
+}
+
+test "lock refuses a path below the working directory, and the working directory itself, and changes nothing" {
+    var inside = t.tmpDir(.{});
+    defer inside.cleanup();
+    try inside.dir.makeDir("d");
+    const before = try modeOf(inside.dir, "d");
+    try t.expectError(error.InsideWorkingDirectory, outside.lock(inside.dir, "d", 0o000));
+    try t.expectEqual(before, try modeOf(inside.dir, "d"));
+    // The working directory, with the mode it has: were it not refused, nothing would change.
+    const cwd_mode = try modeOf(std.fs.cwd(), ".");
+    try t.expectError(error.InsideWorkingDirectory, outside.lock(std.fs.cwd(), ".", cwd_mode));
+}
+
+test "lock follows a link: to a directory outside it changes that directory, to one below the working directory it is refused" {
+    var tmp = try outside.tmpDir();
+    defer tmp.cleanup();
+    try tmp.dir.makeDir("d");
+    try tmp.dir.symLink("d", "to_d", .{ .is_directory = true });
+    try outside.lock(tmp.dir, "to_d", 0o500);
+    try t.expectEqual(@as(std.posix.mode_t, 0o500), try modeOf(tmp.dir, "d"));
+    try outside.lock(tmp.dir, "d", 0o700);
+    var inside = t.tmpDir(.{});
+    defer inside.cleanup();
+    try inside.dir.makeDir("in");
+    const before = try modeOf(inside.dir, "in");
+    const target = try inside.dir.realpathAlloc(t.allocator, "in");
+    defer t.allocator.free(target);
+    try tmp.dir.symLink(target, "to_in", .{ .is_directory = true });
+    try t.expectError(error.InsideWorkingDirectory, outside.lock(tmp.dir, "to_in", 0o000));
+    try t.expectEqual(before, try modeOf(inside.dir, "in"));
+}
+
+test "lock of a path that is not there is FileNotFound" {
+    var tmp = try outside.tmpDir();
+    defer tmp.cleanup();
+    try t.expectError(error.FileNotFound, outside.lock(tmp.dir, "missing", 0o000));
 }

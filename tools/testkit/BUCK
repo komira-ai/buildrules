@@ -1,7 +1,7 @@
 # tools/testkit: what the tests of several packages share (README.md).
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -14,13 +14,41 @@ zig_test(
     zig = _ZIG,
 )
 
-# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to.
-zig_coverage(
-    test_targets = [":outside_scratch_unit"],
-    expect = ["tools/testkit/outside_scratch.zig"],
+zig_test(
+    name = "locks_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "locks_check_test.zig",
+    imports = ["locks_check.zig"],
+    zig = _ZIG,
 )
 
-# The scratch directory, outside the checkout, of a test that makes a file name that is not UTF-8 (outside_scratch.zig).
+# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to. locks_main.zig only forwards to
+# locks_check.zig.
+zig_coverage(
+    test_targets = [
+        ":locks_unit",
+        ":outside_scratch_unit",
+    ],
+    expect = [
+        "tools/testkit/locks_check.zig",
+        "tools/testkit/outside_scratch.zig",
+    ],
+)
+
+# The check that no test takes the owner's read or search away from a path itself, but with `lock` of outside_scratch (locks_check.zig);
+# //ci:tests_lock_outside_checkout runs it over every package's files.
+zig_exe(
+    name = "locks",
+    exec_compatible_with = LINUX_X86_64,
+    src = "locks_main.zig",
+    imports = ["locks_check.zig"],
+    unit_tests = [":locks_unit"],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The scratch directory, outside the checkout, of a test that makes a file name that is not UTF-8, a link loop or a path its owner may
+# not read or search, and `lock`, which gives such a mode only outside the working directory (outside_scratch.zig).
 zig_module(
     name = "outside_scratch",
     src = "outside_scratch.zig",

@@ -10,6 +10,7 @@ const t = std.testing;
 const Allocator = std.mem.Allocator;
 const sandbox_bridge = @import("sandbox_bridge.zig");
 const testkit = @import("testkit.zig");
+const outside_scratch = @import("outside_scratch");
 const Bridge = sandbox_bridge.Bridge;
 const job = @import("job");
 const executor = job.executor;
@@ -176,8 +177,9 @@ test "sandbox bridge: an allocation that fails fails the run with out of memory,
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The failures of the file system, and the states a run is read in without the real sandbox.
 
+/// Gives `name` below `out` the mode, with `lock`: the case's scratch directory, `out` among it, is outside the checkout.
 fn lockPath(out: std.fs.Dir, name: []const u8, mode: std.posix.mode_t) !void {
-    try std.posix.fchmodat(out.fd, name, mode, 0);
+    try outside_scratch.lock(out, name, mode);
 }
 
 fn writeModes(c: *Case, _: sb.Spec, out: std.fs.Dir) anyerror!void {

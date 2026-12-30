@@ -118,6 +118,8 @@ pub const Type = union(enum) {
             .str => v == .string,
             .callable => switch (v) {
                 .function, .builtin, .bound, .record_type, .enum_type, .partial => true,
+                // A host value that can be called (a provider type of the host's, as the prelude's `ctor: typing.Callable` takes one).
+                .host => |h| h.kind.call != null,
                 else => false,
             },
             .list => |x| v == .list and all(x, v.list.items.items),

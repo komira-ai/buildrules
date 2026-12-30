@@ -19,8 +19,14 @@
 //! it does in Buck2. A value in the content of `write_json` that it does not write is refused here (``Expected `<json type>`, but got
 //! `...` ``), at any depth.
 //!
-//! The parameters Buck2 has and the engine does not implement yet (`dep_files_fingerprint_using_canonical_paths`,
-//! `use_dep_files_placeholder_for_content_based_paths`, `exec_group`) are accepted at their defaults and refused otherwise, by name.
+//! `use_dep_files_placeholder_for_content_based_paths = True` writes, in Buck2, a fixed placeholder for the path of each artifact of the
+//! content whose path is made from its content, so that the file does not change when only such a path does (the prelude's
+//! `<argsfile>_redacted` files, cxx/compile.bzl's `write_for_dep_file_filtering`). No path of the engine is made from content
+//! (engine/analysis's docs/output-paths.md): a write with it writes what one without it writes, as Buck2's does for a content whose
+//! paths are not made from content.
+//!
+//! The parameters Buck2 has and the engine does not implement yet (`dep_files_fingerprint_using_canonical_paths`, `exec_group`) are
+//! accepted at their defaults and refused otherwise, by name.
 //!
 //! **Category and identifier.** `write` and `write_json` register an action of the category `write` and `write_json`, identified by
 //! the path the output was declared with. A `write_macros_to_file` action, identified by the short path of the write's output, has one
@@ -65,7 +71,6 @@ pub fn write(ev: *Eval, this: ?Value, args: Args) Error!Value {
     if (given[7]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
     if (given[8]) |v| try checkParam(ev, "use_dep_files_placeholder_for_content_based_paths", &typing.bool, v);
     try registry.unsupported(ev, "write", "dep_files_fingerprint_using_canonical_paths", given[5]);
-    try registry.unsupported(ev, "write", "use_dep_files_placeholder_for_content_based_paths", given[8]);
     try registry.unsupported(ev, "write", "exec_group", given[9]);
     const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[7]));
     return writeOf(ev, x, out, given[1].?, .{
@@ -169,7 +174,6 @@ pub fn writeJson(ev: *Eval, this: ?Value, args: Args) Error!Value {
     if (given[6]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
     if (given[7]) |v| try checkParam(ev, "use_dep_files_placeholder_for_content_based_paths", &typing.bool, v);
     try registry.unsupported(ev, "write_json", "dep_files_fingerprint_using_canonical_paths", given[3]);
-    try registry.unsupported(ev, "write_json", "use_dep_files_placeholder_for_content_based_paths", given[7]);
     try registry.unsupported(ev, "write_json", "exec_group", given[8]);
     const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[6]));
     // What the content reads is checked now (Buck2's `CommandLineInputVisitor::new(false)`); nothing is collected.

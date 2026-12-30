@@ -134,8 +134,10 @@ pub const Project = struct {
 
     /// The actions Buck2's `ctx.aquery().all_actions(node)` gives for a target literal, each once: the action that produced each of the
     /// `default_outputs` of the target's `DefaultInfo`, in their order, whichever analysis declared it (an alias's are its actual's),
-    /// then the target's own actions in the order it registered them. A default output no action produced (a source file, or a
-    /// projection of an output) gives none.
+    /// then the target's own actions in the order it registered them, not those of an anon target it analysed (Buck2's listing has an
+    /// anon target's outputs as inputs only; an anon target's action that produced a default output is still listed, as the first loop
+    /// lists any analysis's). A default output no action produced (a source file, or a projection of an output) gives
+    /// none.
     fn listed(p: *Project, r: analyze.Result) Allocator.Error![]const actions.record.Record {
         var found: std.ArrayList(*const actions.record.Record) = .empty;
         const info = r.providers.get(analysis.builtin.named("DefaultInfo")).?;
@@ -146,7 +148,9 @@ pub const Project = struct {
             };
             try include(p.a, &found, p.producer(path) orelse continue);
         }
-        for (r.actions) |*x| try include(p.a, &found, x);
+        var own = r.actions.len;
+        for (r.anon) |e| own -= e.actions.?.records.len;
+        for (r.actions[0..own]) |*x| try include(p.a, &found, x);
         const out = try p.a.alloc(actions.record.Record, found.items.len);
         for (found.items, out) |x, *y| y.* = x.*;
         return out;

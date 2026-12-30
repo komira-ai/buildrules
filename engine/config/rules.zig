@@ -14,6 +14,7 @@
 //! | `configuration_alias` | `actual` | the providers of `actual` |
 //! | `execution_platform` | `platform`, `local_enabled`, `remote_enabled` | `ExecutionPlatformInfo(label, configuration of `platform`, executor)` |
 //! | `execution_platforms` | `platforms` | `ExecutionPlatformRegistrationInfo`: each `platforms` entry's, or, with `platforms` None, one platform of the target's label with no constraint that runs locally |
+//! | `none_rule` | none | `ConfigurationInfo` of one constraint, of the setting and the value both the target's label: a select key no platform matches (prelude/none.bzl, `prelude//:none`, which the prelude's toolchain dependencies select on) |
 //!
 //! A constraint value is read from a label that may name a sub-target (`//os/constraints:os[linux]`), in `constraint_values` of a
 //! `config_setting` and of a `platform`, in `actual` of a `configuration_alias` and as a select key; the providers of a label with a
@@ -64,6 +65,7 @@ pub const Kind = enum {
     configuration_alias,
     execution_platform,
     execution_platforms,
+    none_rule,
 };
 
 /// The configuration rule `n` is of, by its rule's name; null for any other rule. (A rule that makes a node is named: the package
@@ -173,6 +175,11 @@ fn compute(g: *Graph, l: labels.Label) Error!Info {
         .configuration_alias => return aliasInfo(g, n),
         .execution_platform => return executionPlatformInfo(g, n),
         .execution_platforms => return executionPlatformsInfo(g, n),
+        .none_rule => {
+            const one = try g.a.alloc(Constraint, 1);
+            one[0] = .{ .setting = target, .value = target };
+            return .{ .config_setting = .{ .constraints = one, .values = &.{} } };
+        },
     }
 }
 

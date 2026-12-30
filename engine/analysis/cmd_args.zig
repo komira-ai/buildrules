@@ -8,8 +8,8 @@
 //! (repr: (1,))` ``), an element of a list with ``Expected `...`, but got `int (repr: 1)` ``. `format = "{}"` is no format; `quote`
 //! is `"shell"` or refused (``Unknown quoting style `x` ``); `parent` and the parent of `relative_to = (origin, n)` fit in 32 bits
 //! (``Integer value is too big to fit in u32: -1``). `replace_regex` is a `(pattern, replacement)` pair or a list of them, each
-//! pattern a string read by engine/regex when the `cmd_args` is made (``regex parse error in `<pattern>`: <why>``); Buck2's `regex()`
-//! values are not made by the engine.
+//! pattern a string read by engine/regex when the `cmd_args` is made (``regex parse error in `<pattern>`: <why>``), or a `regex()` value
+//! (engine/rule's load_natives.zig), read when it was made.
 //!
 //! A `cmd_args` is written `cmd_args("a", "b", hidden=["h"], format="x{}y", quote="shell")`: its arguments, its hidden ones when it
 //! has some, then each option set, in Buck2's order. Its type is `cmd_args`. It is equal only to itself and is not hashable, as in
@@ -267,6 +267,11 @@ fn replacements(ev: *Eval, v: Value) Error![]const Replacement {
     const pairs: []const Value = if (v == .tuple) &.{v} else v.list.items.items;
     const out = try ev.arena.alloc(Replacement, pairs.len);
     for (pairs, out) |p, *r| {
+        // A `regex()` value is compiled already; a string is compiled now.
+        if (@import("rule").load_natives.regexOf(p.tuple[0])) |c| {
+            r.* = .{ .pattern = c.pattern, .regex = c.re, .replacement = p.tuple[1].string };
+            continue;
+        }
         const pattern = p.tuple[0].string;
         var why: []const u8 = "";
         const re = regex.compile(ev.arena, pattern, &why) catch |e| switch (e) {
