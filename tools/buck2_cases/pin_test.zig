@@ -117,7 +117,9 @@ fn work(a: Allocator, sub: []const u8) ![]u8 {
 /// What the release `zst` (a zstd file of the program) prints for `--version`, run from `dir` with `dir` as its only HOME.
 fn releaseVersion(a: Allocator, zst: []const u8, dir: std.fs.Dir) ![]const u8 {
     var reader: std.Io.Reader = .fixed(zst);
-    var zstd = std.compress.zstd.Decompress.init(&reader, &.{}, .{ .window_len = 1 << 27 });
+    const window_len = 1 << 27;
+    const window = try a.alloc(u8, window_len + std.compress.zstd.block_size_max);
+    var zstd = std.compress.zstd.Decompress.init(&reader, window, .{ .window_len = window_len });
     var binary: std.Io.Writer.Allocating = .init(a);
     _ = try zstd.reader.streamRemaining(&binary.writer);
     try dir.writeFile(.{ .sub_path = "buck2", .data = binary.written(), .flags = .{ .mode = 0o755 } });

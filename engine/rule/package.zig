@@ -484,17 +484,20 @@ pub const Host = struct {
         const internal_values = try a.dupe(Value, &.{try bound(a, self, &b_sub_packages)});
         const internal = try a.create(eval.value.Struct);
         internal.* = .{ .names = internal_names, .values = internal_values, .kind = .namespace };
-        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 10 + members.items.len - 1);
-        named.appendAssumeCapacity(.{ .name = "DefaultExecGroup", .value = attrs.exec_group.default });
-        named.appendAssumeCapacity(.{ .name = "__internal__", .value = .{ .structure = internal } });
-        named.appendAssumeCapacity(.{ .name = "anon_rule", .value = anon_rule_v });
-        named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
-        named.appendAssumeCapacity(.{ .name = "exec_group", .value = exec_group_v });
-        named.appendAssumeCapacity(.{ .name = "host_info", .value = host_info_v });
-        named.appendAssumeCapacity(.{ .name = "native", .value = .{ .structure = ns } });
-        named.appendAssumeCapacity(.{ .name = "plugins", .value = plugins.namespace });
-        named.appendAssumeCapacity(.{ .name = "rule", .value = rule_v });
-        named.appendAssumeCapacity(.{ .name = "transition", .value = transition_v });
+        const fixed = [_]eval.value.Named{
+            .{ .name = "DefaultExecGroup", .value = attrs.exec_group.default },
+            .{ .name = "__internal__", .value = .{ .structure = internal } },
+            .{ .name = "anon_rule", .value = anon_rule_v },
+            .{ .name = "attrs", .value = attrs_ns.values[0] },
+            .{ .name = "exec_group", .value = exec_group_v },
+            .{ .name = "host_info", .value = host_info_v },
+            .{ .name = "native", .value = .{ .structure = ns } },
+            .{ .name = "plugins", .value = plugins.namespace },
+            .{ .name = "rule", .value = rule_v },
+            .{ .name = "transition", .value = transition_v },
+        };
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, fixed.len + members.items.len - 1);
+        named.appendSliceAssumeCapacity(&fixed);
         named.appendSliceAssumeCapacity(members.items[1..]);
         // The stubs first, so that a module that implements one replaces it.
         return globalsOf(a, eval.builtins.universe, &.{ &@import("stubs.zig").globals, named.items, &@import("load_natives.zig").globals, h.natives.globals });
