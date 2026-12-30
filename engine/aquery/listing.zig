@@ -309,8 +309,9 @@ pub fn normalize(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
 }
 
 /// One word, its output path normalized: one that is the word, or follows a `/` in it (a prefix glued to a path, such as command_alias's
-/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`), or follows the `@` of an argument file, or follows a one-letter option glued to it (rustc's
-/// `-o<path>`); the first that is one.
+/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`), or follows the `@` of an argument file, or follows the last `/buck-out/v2/` of an absolute path
+/// below Buck2's project root (go_test's `test_env.json`), or follows a one-letter option glued to it (rustc's `-o<path>`); the first
+/// that is one.
 fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
     // An argument file, `@<path>` (the prelude's `@<argsfile>`): the path after the `@`.
     if (word.len > 1 and word[0] == '@') {

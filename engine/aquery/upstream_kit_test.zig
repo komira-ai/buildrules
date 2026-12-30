@@ -1,7 +1,8 @@
 //! What the tests that compare the engine's actions with Buck2's share (upstream_test.zig for the prelude's generic rules, cxx_test.zig
-//! for its C/C++ rules, rust_test.zig for its Rust rules): the fixture project testdata/project with the prelude mounted and Buck2's
-//! listing of it (`Upstream`), the comparison of a list of rules for both target platforms with the rules an exclusions file lists
-//! (`compareRules`), and the helpers of the tests of a missing attribute, of a platform's flags and of a changed flag order.
+//! for its C/C++ rules, go_test.zig for its Go rules, rust_test.zig for its Rust rules): the fixture project testdata/project with the
+//! prelude mounted and Buck2's listing of it (`Upstream`), the comparison of a list of rules for both target platforms with the rules an
+//! exclusions file lists (`compareRules`), and the helpers of the tests of a missing attribute, of a platform's flags and of a changed
+//! flag order.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
