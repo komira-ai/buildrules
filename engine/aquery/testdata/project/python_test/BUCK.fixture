@@ -1,0 +1,6 @@
+# A Python test of one module over a library.
+python_test(
+    name = "t",
+    srcs = ["test_a.py"],
+    deps = ["//python_library:l"],
+)
