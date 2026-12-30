@@ -55,8 +55,8 @@ test "exec_group: a group assigned to DefaultExecGroup, or to no global, is refu
 test "exec_group: attrs.exec_dep, attrs.toolchain_dep and attrs.arg in a group have the type they have without one, and the group in it" {
     try kit.expectRuns(
         \\Link = exec_group()
-        \\assert_eq(repr(attrs.exec_dep(exec_group = Link, default = "//tools:t")), "attrs.dep(default=root//tools:t)")
-        \\assert_eq(repr(attrs.toolchain_dep(exec_group = Link, default = "//tools:t")), "attrs.dep(default=root//tools:t)")
+        \\assert_eq(repr(attrs.exec_dep(exec_group = Link, default = "//tools:t")), 'attrs.dep(default="root//tools:t")')
+        \\assert_eq(repr(attrs.toolchain_dep(exec_group = Link, default = "//tools:t")), 'attrs.dep(default="root//tools:t")')
         \\assert_eq(repr(attrs.arg(exec_group = Link)), "attrs.arg()")
         \\assert_eq(group(attrs.exec_dep(exec_group = Link)), "Link")
         \\assert_eq(group(attrs.toolchain_dep(exec_group = Link)), "Link")
