@@ -67,9 +67,9 @@ test "exec_group: attrs.exec_dep, attrs.toolchain_dep and attrs.arg in a group h
         \\assert_eq(group(attrs.exec_dep(exec_group = DefaultExecGroup)), None)
         \\assert_eq(group(attrs.toolchain_dep(exec_group = DefaultExecGroup)), None)
         \\assert_eq(group(attrs.arg(exec_group = DefaultExecGroup)), None)
-        \\assert_eq(coerced(attrs.exec_dep(exec_group = Link), ":a"), "root//foo:a")
-        \\assert_eq(coerced(attrs.toolchain_dep(exec_group = DefaultExecGroup), ":a"), "root//foo:a")
-        \\assert_eq(coerced(attrs.arg(exec_group = Link), "-x $(location :a)"), "-x $(location root//foo:a)")
+        \\assert_eq(coerced(attrs.exec_dep(exec_group = Link), ":a"), '"root//foo:a"')
+        \\assert_eq(coerced(attrs.toolchain_dep(exec_group = DefaultExecGroup), ":a"), '"root//foo:a"')
+        \\assert_eq(coerced(attrs.arg(exec_group = Link), "-x $(location :a)"), '"-x $(location root//foo:a)"')
     );
 }
 
