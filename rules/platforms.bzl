@@ -45,6 +45,14 @@ compile cannot target another platform than the one it runs on. A farm that has 
 The linux aarch64 platform is registered only while `[buildrules_re] linux_arm64_enabled = true` (default false: linux arm64 farm hardware is not racked); while it is
 off the key is ignored and every Mojo target configured for linux aarch64 is incompatible, "skipped: waiting on linux-arm64 hardware" (`linux_arm64_gate`).
 
+Unix sockets on a Mac (remote mode). A farm's Mac job may bind and connect Unix sockets below its own directory only when it is asked with the properties of
+`[buildrules_re] macos_loopback_properties` (the key of blackbox_test's `access = ["loopback"]`, rules/blackbox/checks.bzl `ACCESS`). With that key and
+`macos_aarch64_properties` both set, one more platform is registered after the macOS one, `//platforms:macos_aarch64_loopback`: the macOS workers' set with the
+key's pairs added, its configuration `macos_aarch64` with the constraint `//platforms:macos_loopback`. Only the macOS test runs and the gated library of a Mojo
+package that asks for it (`mojo_package(access = ["loopback"])`, rules/mojo/access.bzl) require that constraint; every other action is placed as before. In local
+mode on a Mac the key is not read: a Mac that runs Buck2 itself runs no job sandbox, so the same platform is registered beside the Mac's own, both local, and a
+package that asks is placed there with no key.
+
 A key that is absent registers no platform of that kind and no value of it is ever committed. A Mojo package built for such a platform then fails analysis
 and names the key (`:check`, rules/mojo/exec.bzl).
 A repo whose platforms/BUCK does not call buildrules_execution_platforms must register `buildrules//platforms:linux_aarch64` and `macos_aarch64` itself, each with the
@@ -56,6 +64,7 @@ and the `exec_isa` constraint of its level in its configuration; only an action 
 `exec_compatible_with` (test runs) is placed on it, and the farm then requires a worker that reports at least the level.
 """
 
+load("//rules/blackbox:checks.bzl", "ACCESS", "access_properties")
 load("//rules/core:platform.bzl", "by_os_cpu", "machine_name")
 
 def _mode():
@@ -116,6 +125,37 @@ def exec_platform_ready(host):
     if _mode() == "local":
         return host_name() == host
     return bool(read_root_config("buildrules_re", EXTRA_HOST_KEYS[host], "").strip())
+
+# The `[buildrules_re]` key whose pairs a Mac job that binds Unix sockets adds to the macOS workers' set: the one blackbox_test's `loopback` reads.
+MACOS_LOOPBACK_KEY = ACCESS["loopback"]
+
+def loopback_state(who, mode, macos_ready, read):
+    """Where the macOS test runs of `who`, a Mojo package that asks for `loopback`, go: `(placed, refusal)`. `mode` is `[buildrules_re] mode`, `macos_ready`
+    whether a macOS execution platform is registered (`exec_platform_ready`), `read(key)` the root cell's `[buildrules_re]` value of a key (None when unset).
+
+    Local mode on a Mac (`macos_ready`): `(True, "")`, the loopback twin of the local Mac, which runs no job sandbox and needs no key; on another machine
+    `(False, "")`, as there is no macOS platform. No macOS platform in remote mode: `(False, "")`, the package is refused naming the macOS key
+    (`exec_platform_missing`). Remote with Macs and `MACOS_LOOPBACK_KEY` holding key=value pairs: `(True, "")`, the platform that gives Unix sockets.
+    Remote with Macs and the key unset, empty or malformed: `(False, refusal)`, the refusal of blackbox_test's `access_properties`, which names the key; and a
+    key that holds no pair (only commas) is refused too, naming it, since it would ask the farm for nothing."""
+    if mode == "local" or not macos_ready:
+        return mode == "local" and macos_ready, ""
+    refusals = []
+    pairs = access_properties(who, ["loopback"], read, refuse = refusals.append)
+    if not refusals and not pairs:
+        refusals.append("{}: `[buildrules_re] {}` holds no key=value pair: set it to the platform properties with which the farm gives a Mac job Unix sockets below the job's directory".format(who, MACOS_LOOPBACK_KEY))
+    return not refusals, "\n".join(refusals)
+
+def loopback_platform_properties(macos, read):
+    """The property set of the macOS platform that gives Unix sockets: the macOS workers' set `macos` with the pairs of `MACOS_LOOPBACK_KEY` (read by `read`, as
+    `loopback_state` reads it) added, as blackbox_test adds them to a Mac test's executor (rules/blackbox/checks.bzl, `executor_properties`)."""
+    props = dict(macos)
+    props.update(access_properties(_MACOS_LOOPBACK, ["loopback"], read))
+    return props
+
+def macos_loopback_here(who):
+    """`loopback_state` in this configuration (the root cell's `[buildrules_re]`)."""
+    return loopback_state(who, _mode(), exec_platform_ready("macos-aarch64"), lambda key: read_root_config("buildrules_re", key, None))
 
 def exec_platform_missing(host, who):
     """The refusal of `who` on a target platform of `host` whose execution platform is not registered, or "" when it is."""
@@ -203,6 +243,13 @@ def _impl(ctx):
             executor_config = _executor(None if ctx.attrs.local else ctx.attrs.properties),
         ),
     ]
+    # Local mode on a Mac: the twin that gives Unix sockets, on the same machine, after the Mac's own (the module doc, "Unix sockets on a Mac").
+    if ctx.attrs.local_loopback:
+        platforms.append(ExecutionPlatformInfo(
+            label = ctx.attrs.local_loopback.label.raw_target(),
+            configuration = ctx.attrs.local_loopback[PlatformInfo].configuration,
+            executor_config = _executor(None),
+        ))
     # The platforms of the other hosts a farm has workers for (one property set each; absent = not registered). They come after the linux x86_64 ones: a
     # target with no constraint on its execution platform is placed on the first.
     for host, props in sorted(ctx.attrs.host_properties.items()):
@@ -231,6 +278,8 @@ _exec_platforms = rule(
         "isa_platforms": attrs.dict(attrs.string(), attrs.dep(providers = [PlatformInfo]), default = {}),
         "linux_x86_64": attrs.dep(providers = [PlatformInfo]),
         "local_platform": attrs.option(attrs.dep(providers = [PlatformInfo]), default = None),
+        # Local mode on a Mac: the macOS platform that gives Unix sockets, registered after `local_platform` with the same local executor.
+        "local_loopback": attrs.option(attrs.dep(providers = [PlatformInfo]), default = None),
         # Empty in local mode.
         "properties": attrs.dict(attrs.string(), attrs.string()),
         "local": attrs.bool(default = False),
@@ -283,17 +332,25 @@ def darwin_hosts_here():
 _DEFAULT_HOST_PLATFORMS = {
     "linux-aarch64": "buildrules//platforms:linux_aarch64",
     "macos-aarch64": "buildrules//platforms:macos_aarch64",
+    "macos-aarch64-loopback": "buildrules//platforms:macos_aarch64_loopback",
 }
+
+# The name in `host_platforms` of the macOS platform that gives Unix sockets (the module doc, "Unix sockets on a Mac"). It sorts after `macos-aarch64`, so the
+# platform is registered after the macOS one and an action that does not ask for Unix sockets is never placed on it.
+_MACOS_LOOPBACK = "macos-aarch64-loopback"
 
 def buildrules_execution_platforms(name, linux_x86_64, isa_platforms = {}, host_platforms = {}, visibility = None):
     """`isa_platforms`: REAPI `ISA` value (`x86-64-v3`) -> the execution platform of that level (platforms/BUCK `exec_<id>`).
     `host_platforms`: `<os>-<cpu>` -> the platform of that kind (linux x86_64 needs none: it is `linux_x86_64`): the one local mode registers on a machine of
-    that kind, and the one remote mode registers when `[buildrules_re] <os>_<cpu>_properties` is set. Empty: the platforms of buildrules (`buildrules//platforms`).
+    that kind, and the one remote mode registers when `[buildrules_re] <os>_<cpu>_properties` is set; and `macos-aarch64-loopback` -> the macOS platform that
+    gives Unix sockets, registered when `[buildrules_re] macos_loopback_properties` is set too (the module doc; buildrules' own when not named). Empty: the
+    platforms of buildrules (`buildrules//platforms`).
 
     Remote unless `[buildrules_re] mode = local` (the module doc)."""
     if not host_platforms:
         host_platforms = _DEFAULT_HOST_PLATFORMS
     local_platform = None
+    local_loopback = None
     host_exec = {}
     host_properties = {}
     if _mode() == "local":
@@ -306,6 +363,8 @@ def buildrules_execution_platforms(name, linux_x86_64, isa_platforms = {}, host_
                 fail("`[buildrules_re] mode = local` on a {} machine: buildrules knows linux-x86_64 and {}.".format(host, ", ".join(sorted(host_platforms.keys())) or "no other host"))
             # The x86-64 ISA platforms cannot run here, so none is registered.
             local_platform = host_platforms[host]
+            if host == "macos-aarch64":
+                local_loopback = host_platforms.get(_MACOS_LOOPBACK, _DEFAULT_HOST_PLATFORMS[_MACOS_LOOPBACK])
             isa_platforms = {}
     else:
         for host, key in sorted(EXTRA_HOST_KEYS.items()):
@@ -315,12 +374,18 @@ def buildrules_execution_platforms(name, linux_x86_64, isa_platforms = {}, host_
                 fail("`[buildrules_re] {}` is set but this platforms/BUCK names no platform for {}: pass host_platforms = {{\"{}\": ...}}.".format(key, host, host))
             host_exec[host] = host_platforms[host]
             host_properties[host] = _properties(key)
+        # A malformed key registers nothing here: the package that asks for Unix sockets is refused naming it (`loopback_state`), as a blackbox test is.
+        placed, _ = macos_loopback_here("buildrules_execution_platforms")
+        if placed:
+            host_exec[_MACOS_LOOPBACK] = host_platforms.get(_MACOS_LOOPBACK, _DEFAULT_HOST_PLATFORMS[_MACOS_LOOPBACK])
+            host_properties[_MACOS_LOOPBACK] = loopback_platform_properties(host_properties["macos-aarch64"], lambda key: read_root_config("buildrules_re", key, None))
     _exec_platforms(
         name = name,
         host_exec = host_exec,
         host_properties = host_properties,
         linux_x86_64 = linux_x86_64,
         local_platform = local_platform,
+        local_loopback = local_loopback,
         isa_platforms = isa_platforms,
         properties = _properties("linux_x86_64_properties") if _mode() == "remote" else {},
         local = _mode() == "local",
