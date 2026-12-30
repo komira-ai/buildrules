@@ -8,7 +8,8 @@
 //! - `bare(attr, value)`: `coerced` with no labels (`Ctx.labels` null);
 //! - `partial(attr, value)`: `canonical`, in a package whose missing sources are kept (`Package.missing_sources`);
 //! - `each_refused(attr, value)`: what `target` gives, or its refusal's text, after coercing once for each allocation in the
-//!   coercion's arena with that allocation refused, the package's record of the tree's answers emptied before each;
+//!   coercion's arena with that allocation refused, the package's record of the tree's answers emptied before each; with a third
+//!   argument, in a package whose missing sources are kept, as `partial` has it;
 //! - `target(attr, value)`: Buck2's text of a target's value for the attribute `x` (`coerceAttribute`) in the package `root//foo`, or
 //!   the refusal's text as the error;
 //! - `same(attr, value, attr2, value2)`: whether the two coerced values are equal, failing when equal values hash apart;
@@ -27,6 +28,7 @@
 //! - `RunInfo`, `DefaultInfo` (built-in providers), `FooInfo` (a provider of `root//foo/defs.bzl`), and `LintPlugin` (a plugin kind of
 //!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`); `ALL`, the host's `plugins.All`; `Unbound`, a
 //!   plugin kind the host refuses as not yet assigned to a global;
+//! - `boom`: a value the kit's own selector refuses with the interpreter's error `boom`, at any type;
 //! - `fake`: a value the kit's own selector reads (`Ctx.selector`, and the environment's for a default), in place of engine/select's
 //!   `select()`: it is coerced, at any type, to the default the coercion was given, or to the string `"no default"`.
 //!
@@ -131,6 +133,11 @@ fn writeUnbound(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
 }
 const fixture_kind: eval.value.HostKind = .{ .name = "kit", .repr = writeKit };
 const fake_kind: eval.value.HostKind = .{ .name = "Fake", .repr = writeFake };
+const boom_kind: eval.value.HostKind = .{ .name = "Boom", .repr = writeBoom };
+
+fn writeBoom(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll("boom");
+}
 
 fn writeFake(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     return w.writeAll("fake");
@@ -140,7 +147,8 @@ fn writeFake(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
 /// its.
 const fake_selector: attrs.coerce.Selector = .{ .coerce = coerceFake };
 
-fn coerceFake(_: *attrs.coerce.Ctx, _: *const attrs.AttrType, v: Value, default: ?attrs.NodeValue) attrs.coerce.Error!?attrs.NodeValue {
+fn coerceFake(ctx: *attrs.coerce.Ctx, _: *const attrs.AttrType, v: Value, default: ?attrs.NodeValue) attrs.coerce.Error!?attrs.NodeValue {
+    if (v == .host and v.host.kind == &boom_kind) return ctx.ev.fail("boom", &.{});
     if (v != .host or v.host.kind != &fake_kind) return null;
     return default orelse .{ .string = "no default" };
 }
@@ -217,7 +225,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "ALL", "DefaultExecGroup", "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "Unbound", "assert_eq", "attrs", "bare", "canonical", "coerced", "compat", "each_refused", "exec_group", "fake", "group", "literals", "marks", "partial", "plugins", "pulled", "records", "same", "target", "tool", "unassigned" };
+    const names: []const []const u8 = &.{ "ALL", "DefaultExecGroup", "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "Unbound", "assert_eq", "attrs", "bare", "boom", "canonical", "coerced", "compat", "each_refused", "exec_group", "fake", "group", "literals", "marks", "partial", "plugins", "pulled", "records", "same", "target", "tool", "unassigned" };
     const values = try a.dupe(Value, &[_]Value{
         .{ .host = .{ .kind = &all_kind, .ptr = f } },
         attrs.exec_group.default,
@@ -232,6 +240,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         .{ .builtin = &b_assert_eq },
         ns.values[0],
         .{ .builtin = &b_bare },
+        .{ .host = .{ .kind = &boom_kind, .ptr = f } },
         try bound(a, receiver, &b_canonical),
         try bound(a, receiver, &b_coerced),
         .{ .builtin = &b_compat },
@@ -270,10 +279,13 @@ fn attrOf(ev: *Eval, v: Value) Error!*const attrs.Attr {
 /// `each_refused(attr, value)`: a target's value for the attribute `x` (`coerceAttribute`) coerced again once for each allocation the
 /// coercion makes in its own arena, with that allocation refused: each such coercion must stop with out of memory, which the call that
 /// coerced reports as the interpreter's (`attrs.raise`). The package's record of the tree's answers is emptied before each coercion, so
-/// each reads the tree again. Gives Buck2's text of the value, or the text of its refusal.
+/// each reads the tree again. A third argument has the package keep its missing sources, as `partial` does. Gives Buck2's text of the
+/// value, or the text of its refusal.
 fn eachRefused(ev: *Eval, self: ?Value, args: Args) Error!Value {
-    try args.count(ev, "each_refused", 2, 2);
+    try args.count(ev, "each_refused", 2, 3);
     const f = fixtureOf(self);
+    f.package.missing_sources = args.positional.len == 3;
+    defer f.package.missing_sources = false;
     const attr = try attrOf(ev, args.positional[0]);
     var where = f.labelsIn();
     var k: usize = 0;

@@ -69,3 +69,15 @@ test "transition: a global names a transition once, while the module that made i
     export_as(&loaded, "again");
     try t.expectEqual(@as(?[]const u8, null), loaded.name);
 }
+
+test "transition: its id is written whole into a writer that holds it, and refused by each writer that holds less" {
+    const want = "root//tr.bzl:TO";
+    var buf: [want.len]u8 = undefined;
+    for (0..want.len) |n| {
+        var w: std.Io.Writer = .fixed(buf[0..n]);
+        try t.expectError(error.WriteFailed, kit.to_transition.format(&w));
+    }
+    var w: std.Io.Writer = .fixed(&buf);
+    try kit.to_transition.format(&w);
+    try t.expectEqualStrings(want, w.buffered());
+}

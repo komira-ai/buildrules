@@ -240,6 +240,7 @@ test "glob: the common prefix of includes counts characters, not bytes" {
     try t.expectEqualStrings("donn\u{e9}es/", glob.commonPrefix(&.{ "donn\u{e9}es/*.h", "donn\u{e9}es/*.c" }));
     try t.expectEqualStrings("\u{e9}", glob.commonPrefix(&.{"\u{e9}"}));
     try t.expectEqualStrings("", glob.commonPrefix(&.{}));
+    try t.expectEqualStrings("", glob.commonPrefix(&.{ "*.h", "a/*.c" }));
 }
 
 test "glob: an ignored build file does not make a subpackage, and a name that is not UTF-8 in a subpackage still fails" {
@@ -357,7 +358,10 @@ fn globCalls(_: void, a: Allocator) !void {
     _ = try run(a, pkg, &.{ "x*", "[!x]*", "[a-c]*", "[ab]*" }, &.{}, true);
     _ = try run(a, pkg, &.{"**a"}, &.{}, true);
     _ = try run(a, pkg, &.{"a/"}, &.{}, true);
+    _ = try run(a, pkg, &.{"?*"}, &.{}, true);
     _ = try run(a, pkg, &.{"*"}, &.{"../*"}, true);
+    var sf: tree.Failure = .{};
+    _ = try glob.subPackages(a, pkg, &sf);
     try mem.addFile("pkg/\xff", "");
     _ = try run(a, pkg, &.{"*"}, &.{}, true);
 }

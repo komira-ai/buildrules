@@ -128,3 +128,36 @@ test "attrs.option takes a default that may be None: None, or what the selector 
     );
     try kit.expectError("attrs.option(attrs.int(), default = fake)", "`attrs.option` `default` parameter must be `None` or absent, got `\"no default\"`.\n`None` as an attribute value always picks the default. For `attrs.option`, if the default isn't `None`, there is no way to express `None`.");
 }
+
+test "an error of the interpreter from the selector ends the coercion as it is, at the top, inside a list and under a one_of" {
+    try kit.expectError("coerced(attrs.int(), boom)", "boom");
+    try kit.expectError("target(attrs.int(), boom)", "boom");
+    try kit.expectError("coerced(attrs.list(attrs.int()), [1, boom])", "boom");
+    try kit.expectError("coerced(attrs.one_of(attrs.int(), attrs.string()), boom)", "boom");
+}
+
+test "each allocation refused in a package that keeps its missing sources stops a one_of with out of memory, and a refusal is still its alternatives' text" {
+    try kit.expectRuns(
+        \\assert_eq(each_refused(attrs.one_of(attrs.int(), attrs.string()), "x", True), '"x"')
+        \\assert_eq(each_refused(attrs.one_of(attrs.int(), attrs.bool(), attrs.string()), "y", True), '"y"')
+        \\assert_eq(each_refused(attrs.one_of(attrs.int(), attrs.bool()), "a", True), 'Error coercing attribute `x` of type `attrs.one_of(attrs.int(), attrs.bool())`: Error coercing "a": one_of fails, the errors against each alternative in turn were:\nExpected `int`, but got `string (repr: "a")`\nExpected `bool`, but got `string (repr: "a")`')
+    );
+}
+
+test "a refusal nested ten lists deep is the chain of ten contexts, and each allocation refused while the chain grows stops it with out of memory" {
+    try kit.expectRuns(
+        \\def nested(depth):
+        \\    ty = attrs.int()
+        \\    value = "s"
+        \\    shown = '"s"'
+        \\    chain = 'Error coercing "s": Expected `int`, but got `string (repr: "s")`'
+        \\    for _ in range(depth):
+        \\        ty = attrs.list(ty)
+        \\        value = [value]
+        \\        shown = "[" + shown + "]"
+        \\        chain = "Error coercing " + shown + ": " + chain
+        \\    return (ty, value, "Error coercing attribute `x` of type `" + repr(ty) + "`: " + chain)
+        \\ty, value, want = nested(10)
+        \\assert_eq(each_refused(ty, value), want)
+    );
+}

@@ -348,3 +348,55 @@ test "groups are the same group when the name and the file are" {
     try t.expectEqualStrings("Link", named.text());
     try t.expectEqualStrings("DefaultExecGroup", default_ref.text());
 }
+
+test "ref: a value that is not a group names none, and is not read" {
+    try t.expect(try attrs.exec_group.ref(undefined, .none) == null);
+    try t.expect(try attrs.exec_group.ref(undefined, .{ .string = "g" }) == null);
+}
+
+test "firstUngroupedTool: an allocation refused while the tool inside a select's branch, a concat's part or a tuple's item is written stops it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const exe = try macroArg(a, .{ .exe = .{ .target = target, .kind = .exec_dep } });
+    const branches = try a.dupe(attrs.node_value.Select.Branch, &.{.{ .condition = "root//c:a", .value = exe }});
+    const in_select: NodeValue = .{ .select = &.{ .branches = branches, .default = null } };
+    const in_default: NodeValue = .{ .select = &.{ .branches = &.{}, .default = &exe } };
+    const in_concat: NodeValue = .{ .concat = &.{exe} };
+    const in_tuple: NodeValue = .{ .tuple = &.{exe} };
+    const in_list: NodeValue = .{ .list = &.{exe} };
+    const in_dict_key: NodeValue = .{ .dict = &.{.{ .key = exe, .value = .none }} };
+    const in_dict_value: NodeValue = .{ .dict = &.{.{ .key = .none, .value = exe }} };
+    const cases = [_]struct { ty: *const AttrType, v: NodeValue }{
+        .{ .ty = &arg_ty, .v = in_select },
+        .{ .ty = &arg_ty, .v = in_default },
+        .{ .ty = &arg_ty, .v = in_concat },
+        .{ .ty = &tuple_ty, .v = in_tuple },
+        .{ .ty = &list_ty, .v = in_list },
+        .{ .ty = &dict_ty, .v = in_dict_key },
+        .{ .ty = &dict_ty, .v = in_dict_value },
+    };
+    for (cases) |c| {
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+        try t.expectError(error.OutOfMemory, attrs.exec_group.firstUngroupedTool(failing.allocator(), c.ty, c.v));
+    }
+}
+
+test "namedGroups: an allocation refused at a group stops the walk wherever the group stands, and an arg with no group adds none" {
+    const link: attrs.types.ExecGroupId = .{ .name = "Link", .cell = "root", .path = "defs.bzl" };
+    const in_link: AttrType = .{ .dep = .{ .kind = .exec_dep, .group = link } };
+    const in_list: AttrType = .{ .list = &in_link };
+    const in_option: AttrType = .{ .option = &in_link };
+    const as_key: AttrType = .{ .dict = .{ .key = &in_link, .value = &string_ty, .sorted = false } };
+    const as_value: AttrType = .{ .dict = .{ .key = &string_ty, .value = &in_link, .sorted = false } };
+    const in_tuple: AttrType = .{ .tuple = &.{&in_link} };
+    const in_one_of: AttrType = .{ .one_of = &.{ &string_ty, &in_link } };
+    for ([_]AttrType{ in_list, in_option, as_key, as_value, in_tuple, in_one_of }) |ty| {
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+        var out: std.ArrayList(attrs.types.ExecGroupId) = .empty;
+        try t.expectError(error.OutOfMemory, ty.namedGroups(failing.allocator(), &out));
+    }
+    var none: std.ArrayList(attrs.types.ExecGroupId) = .empty;
+    try arg_ty.namedGroups(t.allocator, &none);
+    try t.expectEqual(@as(usize, 0), none.items.len);
+}

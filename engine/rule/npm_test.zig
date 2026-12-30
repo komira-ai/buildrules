@@ -461,3 +461,8 @@ test "npm_platforms: the lockfile is read as npm_lock reads it: through the pack
     try t.expectError(error.PackageFailed, rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = broken_repo.resolver, .rules = broken_repo.rules, .repository = broken.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure));
     try t.expectEqualStrings("npm_platforms: cannot look for npm-shrinkwrap.json beside `package-lock.json`: cannot stat `pkg/npm-shrinkwrap.json`: AccessDenied", failure.message);
 }
+
+test "npm_lock: an empty path names the package's own directory, which is refused as no file" {
+    try refused("npm_lock(\"\")\n", &.{}, "npm_lock: cannot read ``: `pkg` is a directory, not a file");
+    try refused("npm_script(\"\", \"test\")\n", &.{}, "npm_script: cannot read ``: `pkg` is a directory, not a file");
+}

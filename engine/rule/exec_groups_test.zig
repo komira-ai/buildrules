@@ -185,6 +185,8 @@ test "exec_groups: a target of a rule with named groups refuses a tool in an att
     const refusal = "Target `root//pkg:x`: attribute `a` contains `$(exe root//pkg:t)`, a tool, in an `attrs.arg()` without `exec_group`. The rule declares named execution groups, so an `attrs.arg()` that refers to tools must name its execution group; this is fixed in the rule, by giving that `attrs.arg()` an `exec_group`, not in the BUCK file";
     const direct = fs.of(bzl, load_r ++ "r(name = \"x\", a = \"$(exe :t)\")\n");
     try kit.expectRefused(&direct, .{}, refusal);
+    // A target that gives no value for the arg (its default holds no tool) is accepted.
+    try loads(load_r ++ "r(name = \"x\")\n", bzl);
     // A tool in an arg that names its group, or no tool, is accepted.
     try loads(load_r ++ "r(name = \"x\", a = \"-c $(location :t)\", g = \"$(exe :t)\")\n", bzl);
 }

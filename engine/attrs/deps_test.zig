@@ -326,3 +326,16 @@ test "the namespace made with each of its allocations refused stops with out of 
     }
     try std.testing.expectEqual(@as(usize, attrs.namespace.names.len + 3), k);
 }
+
+test "configuration_label and configured_dep refuse a doc that is no string, a providers that is no sequence and an argument they do not take" {
+    try kit.expectError("attrs.configuration_label(doc = 1)", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try kit.expectError("attrs.configured_dep(nope = 1)", "attrs.configured_dep: unexpected keyword argument \"nope\"");
+    try kit.expectError("attrs.configured_dep(providers = 1)", "Type of parameter `providers` doesn't match, expected `list | tuple`, actual `int (repr: 1)`");
+    try kit.expectError("attrs.configured_dep(doc = 1)", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
+}
+
+test "an environment that gives no plugins.All reads no value as it" {
+    const env: attrs.Env = .{ .resolver = undefined, .provider = undefined, .plugin_kind = undefined };
+    try std.testing.expect(!env.all_plugins(.none));
+    try std.testing.expect(!env.all_plugins(.{ .string = "All" }));
+}

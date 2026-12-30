@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
+const reprint = @import("reprint.zig");
 
 test "query: a bare word, a quoted word and a word of set() are literals, each the label in full in the reprint, with the range of its text without the quotes" {
     try kit.expectRuns(
@@ -185,4 +186,63 @@ test "query: a query macro is shown as its expansion and the reprint of its quer
         \\assert_eq(coerced(a, "$(query_targets_and_outputs ';' kind(cxx, :a))"), '"$(query_targets_and_outputs \';\' kind(\'cxx\', root//foo:a))"')
         \\assert_eq(canonical(a, "$(query_targets deps(:a))"), 'arg(query(query_targets, None, "deps(root//foo:a)"))')
     );
+}
+
+/// An allocator over `backing` that refuses its `fail_at`-th allocation and never grows an allocation in place, so a list that outgrows
+/// its capacity asks for a new allocation wherever it grows.
+const Refusing = struct {
+    backing: std.mem.Allocator,
+    fail_at: usize,
+    count: usize = 0,
+    refused: bool = false,
+
+    fn allocator(r: *Refusing) std.mem.Allocator {
+        return .{ .ptr = r, .vtable = &.{
+            .alloc = alloc,
+            .resize = std.mem.Allocator.noResize,
+            .remap = std.mem.Allocator.noRemap,
+            .free = std.mem.Allocator.noFree,
+        } };
+    }
+
+    fn alloc(ptr: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const r: *Refusing = @ptrCast(@alignCast(ptr));
+        defer r.count += 1;
+        if (r.count == r.fail_at) {
+            r.refused = true;
+            return null;
+        }
+        return r.backing.rawAlloc(len, alignment, ret_addr);
+    }
+};
+
+test "reprint: each allocation refused while the reprint grows stops it with out of memory, wherever in the text the growth falls, and the rest are the same reprint" {
+    const longest = 330;
+    const pad_bytes: [longest]u8 = @splat('x');
+    for (0..longest + 1) |n| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const pad = pad_bytes[0..n];
+        const text = try std.fmt.allocPrint(a, "kind('{s}', deps(:a + //x:y, 12) ^ :a - set(w 'v x' :a) + fileset(f.c 'g h' \"it's\"))", .{pad});
+        const want = try std.fmt.allocPrint(a, "kind('{s}', ((( deps(( root//foo:a + root//x:y), 12) ^ root//foo:a) - set(w 'v x' root//foo:a)) + fileset(f.c 'g h' \"it's\")))", .{pad});
+        var failure: @import("query_syntax").Failure = .{};
+        const expr = try @import("query_syntax").syntax.parse(a, text, &failure);
+        var targets: reprint.Targets = .empty;
+        try targets.put(a, ":a", .{ .label = .{ .cell = "root", .package = "foo", .name = "a" }, .text = "root//foo:a" });
+        try targets.put(a, "//x:y", .{ .label = .{ .cell = "root", .package = "x", .name = "y" }, .text = "root//x:y" });
+        var k: usize = 0;
+        while (true) : (k += 1) {
+            var refusing: Refusing = .{ .backing = a, .fail_at = k };
+            const got = reprint.query(refusing.allocator(), &expr, &targets);
+            if (refusing.refused) {
+                try std.testing.expectError(error.OutOfMemory, got);
+                continue;
+            }
+            const value = try got;
+            try std.testing.expectEqualStrings(want, value.text);
+            try std.testing.expectEqual(@as(usize, 4), value.literals.len);
+            break;
+        }
+    }
 }
