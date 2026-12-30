@@ -1,0 +1,2 @@
+# A bootstrap binary without its required `main`: the package fails to load.
+python_bootstrap_binary(name = "m")

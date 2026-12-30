@@ -130,6 +130,56 @@ test "configured: a dependency in a dict, a tuple, a one_of or naming a sub-targ
     );
 }
 
+/// A rule `src_user` of an `attrs.source` and a list of them; `//pkg:gen` the target they name, `//pkg:arm_only` one only Linux arm64
+/// takes.
+const source_files = [_][2][]const u8{
+    .{ "pkg/defs.bzl", "def _impl(ctx):\n    return [DefaultInfo()]\nsrc_user = rule(impl = _impl, attrs = {\"src\": attrs.option(attrs.source(), default = None), \"srcs\": attrs.list(attrs.source(), default = [])})\n" },
+    .{ "pkg/RULES",
+        \\load("//pkg:defs.bzl", "src_user")
+        \\stub(name = "gen")
+        \\stub(name = "arm_only", target_compatible_with = ["//cfg:is_linux_arm64"])
+        \\src_user(name = "u", src = ":gen", srcs = [":gen[sub]", "RULES"])
+        \\src_user(name = "bad", srcs = [":arm_only"])
+        \\
+    },
+};
+
+test "configured: an attrs.source naming a target is a dep built for the target's configuration, printed with its configured label, and one incompatible makes its target refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const argv = [_][]const u8{ "//pkg:u", on_mac, "-a", "src", "-a", "srcs" };
+    const want = try fill(a,
+        \\exit 0
+        \\out:
+        \\{
+        \\  "root//pkg:u ({M})": {
+        \\    "src": "root//pkg:gen ({M})",
+        \\    "srcs": [
+        \\      "root//pkg:gen[sub] ({M})",
+        \\      "root//pkg/RULES"
+        \\    ]
+        \\  }
+        \\}
+        \\err:
+        \\
+    );
+    try t.expectEqualStrings(want, try kit.cquery(a, &source_files, linux_then_mac, &argv));
+    try kit.expectCqueryWith(&source_files, linux_then_mac, &argv, want);
+    // The target is a dependency of the node, a `dep`, once for the attribute and its sub-target.
+    var repo = try kit.Repo.init(a, &source_files, linux_then_mac);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    var ts = config.configured.Targets.init(&g);
+    const mac = try a.create(config.Configuration);
+    mac.* = try config.platform.configurationOf(&g, try kit.label(&repo, a, "//cfg:macos_arm64"));
+    const u = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:u")), mac, .pattern)).?;
+    try expectTexts(&.{try fill(a, "root//pkg:gen ({M})")}, try labelTexts(a, u.deps));
+    try t.expectEqualSlices(attrs.types.DepKind, &.{.dep}, u.dep_kinds);
+    const why = "root//pkg:bad ({M}) does not pass compatibility check (will be error in future) because its transitive dep root//pkg:arm_only\n    is incompatible with {M} (root//cfg:is_linux_arm64 unsatisfied), check the target's compatibility attributes";
+    try t.expectEqualStrings(try fill(a, try std.mem.concat(a, u8, &.{ "exit 1\nout:\nerr:\n", why, "\n" })), try kit.cquery(a, &source_files, linux_then_mac, &.{ "//pkg:bad", on_mac }));
+}
+
 test "configured: the target of each macro of an attrs.arg is a dependency of the macro's kind, printed with its configured label" {
     // `$(exe)` and `$(location_exec)` name exec_deps, built for Linux, the execution platform; `$(location)`, `$(exe_target)` and a keyed
     // placeholder name deps, built for the target's macOS; `$(location_toolchain)` the toolchain, built for macOS with Linux.

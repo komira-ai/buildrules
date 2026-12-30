@@ -1,0 +1,10 @@
+# A Python binary packaged in place over a library, with two package build flags in a fixed order and one the target platform's OS selects.
+python_binary(
+    name = "b",
+    main = "main.py",
+    deps = ["//python_library:l"],
+    inplace_build_args = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+)

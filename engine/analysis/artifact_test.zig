@@ -272,8 +272,8 @@ test "artifact: a source artifact: its attributes, how it is written, and that i
     try expectFails("    ctx.actions.run(outputs = [ctx.attrs.src])\n", "//pkg:t", "attempted to use source artifact <source artifact pkg/a.c> as the output of an action. Source artifacts may not be outputs.", &.{});
 }
 
-test "artifact: a source naming a target is refused naming the attribute, as the analysis does not resolve it yet" {
-    try expectFails("", "//pkg:lab", "attribute `src` of `root//pkg:lab ({L})` holds a value of kind `source_label`, which the analysis does not resolve yet", &.{});
+test "artifact: a source naming a target of no default output is refused with Buck2's text" {
+    try expectFails("", "//pkg:lab", "Expected a single artifact from root//pkg:b ({L}), but it returned 0 artifacts", &.{});
 }
 
 test "artifact: a dependency's artifacts are those of a finished analysis: written with their path and owner, never an output again" {

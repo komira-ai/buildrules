@@ -1,8 +1,8 @@
-# The toolchains cell of the project: the toolchains the prelude's generic, C/C++ and Rust rules read, each over a fake tool (toolchains.bzl)
-# that no action of these fixtures runs.
+# The toolchains cell of the project: the toolchains the prelude's generic, C/C++, Python and Rust rules read, each over a fake tool
+# (toolchains.bzl) that no action of these fixtures runs.
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
-load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain")
+load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
 load("@prelude//toolchains:rust.bzl", "system_rust_toolchain")
 load(":toolchains.bzl", "fake_tool", "fake_zip_file_toolchain")
@@ -89,6 +89,14 @@ system_genrule_toolchain(
 python_bootstrap_toolchain(
     name = "python_bootstrap",
     interpreter = ":fake_python",
+    visibility = ["PUBLIC"],
+)
+
+# The Python toolchain of the prelude's python rules: the prelude's own system_python_toolchain, its interpreters named by fake commands.
+system_python_toolchain(
+    name = "python",
+    host_interpreter = "fake-python-host",
+    interpreter = "fake-python",
     visibility = ["PUBLIC"],
 )
 
