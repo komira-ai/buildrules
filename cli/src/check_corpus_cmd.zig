@@ -17,6 +17,10 @@ pub const Io = struct {
     dir: std.fs.Dir,
     out: *std.Io.Writer,
     err: *std.Io.Writer,
+    /// What the engine's command runs in, each package's evaluation among it, given back once the package's targets are printed: an
+    /// allocator that frees. The context's `gpa` is the program's arena, which keeps all it is given, and a checkout whose every package
+    /// loads Buck2's prelude does not fit in memory held at once.
+    sessions: Allocator = std.heap.smp_allocator,
 };
 
 /// The largest file the command reads: Buck2's query output for a large checkout is tens of megabytes.
@@ -55,7 +59,7 @@ fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
     var page: ?[]const u8 = null;
     if (args.listed) |path| page = io.dir.readFileAlloc(a, path, max_file_bytes) catch |e| return command.fail(io.err, &.{ "cannot read ", path, ": ", @errorName(e) });
     return command.run(.{
-        .gpa = io.gpa,
+        .gpa = io.sessions,
         .out = io.out,
         .err = io.err,
         .repo = repo.tree(),

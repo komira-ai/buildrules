@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const kit = @import("testkit.zig");
+const check_corpus_cmd = @import("check_corpus_cmd.zig");
 const t = std.testing;
 
 const page = "| kind | node | attribute | Buck2 | engine | question |\n|---|---|---|---|---|---|\n";
@@ -78,4 +79,82 @@ test "check_corpus_cmd: --help prints the command's usage" {
     const r = h.run(&.{ "check-corpus", "--help" });
     try t.expectEqual(@as(u8, 0), r.code);
     try t.expect(std.mem.startsWith(u8, r.out, "usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE]"));
+}
+
+/// An allocator over `under` that keeps the bytes it holds and the most it held at once.
+const Peak = struct {
+    under: std.mem.Allocator,
+    live: usize = 0,
+    most: usize = 0,
+
+    fn allocator(p: *Peak) std.mem.Allocator {
+        return .{ .ptr = p, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn grew(p: *Peak, from: usize, to: usize) void {
+        p.live = p.live - from + to;
+        p.most = @max(p.most, p.live);
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        const m = p.under.rawAlloc(len, alignment, ret) orelse return null;
+        p.grew(0, len);
+        return m;
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) bool {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        if (!p.under.rawResize(memory, alignment, len, ret)) return false;
+        p.grew(memory.len, len);
+        return true;
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) ?[*]u8 {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        const m = p.under.rawRemap(memory, alignment, len, ret) orelse return null;
+        p.grew(memory.len, len);
+        return m;
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const p: *Peak = @ptrCast(@alignCast(ctx));
+        p.under.rawFree(memory, alignment, ret);
+        p.grew(memory.len, 0);
+    }
+};
+
+/// The most bytes `sessions` holds at once while the command runs over the checkout of `checkout` with `extra` more packages; every byte
+/// is given back by the end.
+fn sessionsPeak(extra: usize) !usize {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try checkout(h);
+    var path: [32]u8 = undefined;
+    for (0..extra) |i| {
+        const dir = try std.fmt.bufPrint(&path, "repo/more{d}", .{i});
+        try h.tmp.dir.makePath(dir);
+        var sub = try h.tmp.dir.openDir(dir, .{});
+        defer sub.close();
+        try sub.writeFile(.{ .sub_path = "BUCK", .data = "x = read_config(\"buildrules_re\", \"mode\", \"remote\")\n" });
+    }
+    var peak: Peak = .{ .under = t.allocator };
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var err: std.Io.Writer.Allocating = .init(t.allocator);
+    defer err.deinit();
+    const code = check_corpus_cmd.run(.{ .gpa = t.allocator, .dir = h.tmp.dir, .out = &out.writer, .err = &err.writer, .sessions = peak.allocator() }, &.{ "--repo", "repo", "--against", "q.json" });
+    try t.expectEqualStrings("", err.written());
+    try t.expectEqual(@as(u8, 0), code);
+    try t.expectEqual(@as(usize, 0), peak.live);
+    return peak.most;
+}
+
+test "check_corpus_cmd: the packages are evaluated over an allocator that frees, so more packages hold no more at once" {
+    // The program's context gives an arena, which would keep every package's evaluation to the end.
+    const io: check_corpus_cmd.Io = .{ .gpa = t.allocator, .dir = std.fs.cwd(), .out = undefined, .err = undefined };
+    try t.expectEqual(std.heap.smp_allocator.vtable, io.sessions.vtable);
+    const few = try sessionsPeak(1);
+    const many = try sessionsPeak(13);
+    try t.expect(many < 2 * few);
 }

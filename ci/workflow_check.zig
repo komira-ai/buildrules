@@ -1670,13 +1670,14 @@ test "each step of a side-by-side check runs in the job whose steps write the fi
     const candidate = "      - name: The pinned package, with no candidate\n        run: " ++ blackbox_candidate[0] ++ "\n";
     const moved = try mutate(a, try mutate(a, r.wf, candidate, ""), "      - name: Coverage side by side, step 1\n", candidate ++ "      - name: Coverage side by side, step 1\n");
     try expectFinding(a, r, moved, "a step of the check of which package a black-box test runs " ++ outside ++ "cli_checks` job");
-    // with no `cli_checks` job, every step of it is outside its job
+    // with no `cli_checks` job, every step of it is outside its job: those of the side-by-side checks, the black-box candidate and the
+    // engine-corpus check
     const gone = try check(a, try mutate(a, r.wf, "  cli_checks:\n", "  command_line:\n"), r.ds, r.cb, r.sb);
     var outside_count: usize = 0;
     for (gone.items) |m| {
         if (std.mem.indexOf(u8, m, outside ++ "cli_checks` job") != null) outside_count += 1;
     }
-    var want: usize = blackbox_candidate.len;
+    var want: usize = blackbox_candidate.len + corpus.len;
     for (side_by_side) |step| {
         if (std.mem.eql(u8, step.job, "cli_checks")) want += 1;
     }
