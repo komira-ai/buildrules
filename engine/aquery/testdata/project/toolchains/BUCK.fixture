@@ -1,11 +1,13 @@
-# The toolchains cell of the project: the toolchains the prelude's generic, C/C++, Python and Rust rules read, each over a fake tool
+# The toolchains cell of the project: the toolchains the prelude's generic, C/C++, JVM, Python and Rust rules read, each over a fake tool
 # (toolchains.bzl) that no action of these fixtures runs.
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:dex.bzl", "system_noop_dex_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:java.bzl", "system_java_bootstrap_toolchain", "system_prebuilt_jar_bootstrap_toolchain")
 load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
 load("@prelude//toolchains:rust.bzl", "system_rust_toolchain")
-load(":toolchains.bzl", "fake_tool", "fake_zip_file_toolchain")
+load(":toolchains.bzl", "fake_java_test_toolchain", "fake_kotlin_toolchain", "fake_tool", "fake_zip_file_toolchain")
 
 fake_tool(
     name = "fake_ar",
@@ -30,6 +32,36 @@ fake_tool(
 fake_tool(
     name = "fake_cxx",
     tool = "fake-cxx",
+)
+
+fake_tool(
+    name = "fake_java",
+    tool = "fake-java",
+)
+
+fake_tool(
+    name = "fake_javac",
+    tool = "fake-javac",
+)
+
+fake_tool(
+    name = "fake_jlink",
+    tool = "fake-jlink",
+)
+
+fake_tool(
+    name = "fake_jmod",
+    tool = "fake-jmod",
+)
+
+fake_tool(
+    name = "fake_kapt_base64_encoder",
+    tool = "fake-kapt-base64-encoder",
+)
+
+fake_tool(
+    name = "fake_kotlinc",
+    tool = "fake-kotlinc",
 )
 
 fake_tool(
@@ -81,8 +113,79 @@ cxx_toolchain(
     visibility = ["PUBLIC"],
 )
 
+# The dex toolchain of the prelude's java and kotlin rules: the prelude's own, with no dexer.
+system_noop_dex_toolchain(
+    name = "dex",
+    visibility = ["PUBLIC"],
+)
+
+# The dex toolchain that two prebuilt jars of the prelude name: the Java toolchain's jar builder and zip scrubber
+# (prelude//toolchains/android/src/com/facebook/buck/util/zip).
+system_noop_dex_toolchain(
+    name = "empty_dex",
+    visibility = ["PUBLIC"],
+)
+
 system_genrule_toolchain(
     name = "genrule",
+    visibility = ["PUBLIC"],
+)
+
+# The Java toolchain of the prelude's java and kotlin rules: the prelude's own system_java_bootstrap_toolchain over the fake tools; its own
+# tools (prelude//java/tools) are bootstrap Python binaries over the fake interpreter.
+system_java_bootstrap_toolchain(
+    name = "java",
+    java = ":fake_java",
+    javac = ":fake_javac",
+    jlink = ":fake_jlink",
+    jmod = ":fake_jmod",
+    jrt_fs_jar = "jrt-fs.jar",
+    visibility = ["PUBLIC"],
+)
+
+# The Java test toolchain: the fixture's own rule (toolchains.bzl), with the main classes the prelude's java_test_toolchain gives.
+fake_java_test_toolchain(
+    name = "java_test",
+    junit5_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.JupiterMain"],
+    junit_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.JUnitMain"],
+    test_runner_library_jar = "testrunner.jar",
+    testng_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.TestNGMain"],
+    visibility = ["PUBLIC"],
+)
+
+# The Kotlin toolchain: the fixture's own rule (toolchains.bzl), its compiler and encoder fake tools, its standard library and annotation
+# processor prebuilt jars of this cell.
+fake_kotlin_toolchain(
+    name = "kotlin",
+    annotation_processing_jar = ":kotlin_annotation_processing",
+    kapt_base64_encoder = ":fake_kapt_base64_encoder",
+    kotlin_stdlib = ":kotlin_stdlib",
+    kotlin_version = "2.0.0",
+    kotlinc = ":fake_kotlinc",
+    visibility = ["PUBLIC"],
+)
+
+prebuilt_jar(
+    name = "kotlin_annotation_processing",
+    binary_jar = "kotlin-annotation-processing.jar",
+)
+
+prebuilt_jar(
+    name = "kotlin_stdlib",
+    binary_jar = "kotlin-stdlib.jar",
+)
+
+# The prebuilt jar toolchain of the prelude's prebuilt_jar: the prelude's own, over the fake java.
+system_prebuilt_jar_bootstrap_toolchain(
+    name = "prebuilt_jar",
+    java = ":fake_java",
+    visibility = ["PUBLIC"],
+)
+
+# The prebuilt jar toolchain that the same two prebuilt jars of the prelude name.
+system_prebuilt_jar_bootstrap_toolchain(
+    name = "prebuilt_jar_bootstrap_no_snapshot",
+    java = ":fake_java",
     visibility = ["PUBLIC"],
 )
 

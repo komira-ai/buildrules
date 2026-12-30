@@ -235,6 +235,18 @@ fn normalizesBothLayouts(a: Allocator) !void {
         .{ "--out/root/t__0123456789abcdef/x", "--out/root/t__0123456789abcdef/x" },
         .{ "-1out/root/t__0123456789abcdef/x", "-1out/root/t__0123456789abcdef/x" },
         .{ "-o", "-o" },
+        // An absolute path (a write's `absolute = True`): the project's root, whatever it is, then the last output path of the word; in
+        // Buck2's, the root is itself inside an output (that of the action that ran it), and the engine's root is empty.
+        .{ "/w/buck-out/v2/art/b/0123456789abcdef/e/__a__/a.work/project/buck-out/v2/art/root/java_test/__t__/aquery_placeholder/t.json", "$ROOT/$OUT(root//java_test:t)/t.json" },
+        .{ "/out/root/java_test/t__0123456789abcdef/t.json", "$ROOT/$OUT(root//java_test:t)/t.json" },
+        .{ "{\"K\":\"/r/buck-out/v2/art/root/0123456789abcdef/__t__/x\"}", "{\"K\":\"$ROOT/$OUT(root//:t)/x\"}" },
+        .{ "/usr/bin/env", "/usr/bin/env" },
+        .{ "/", "/" },
+        // An absolute path glued to a one-letter option.
+        .{ "-o/r/out/root/t__0123456789abcdef/x", "-o$ROOT/$OUT(root//:t)/x" },
+        .{ "-L/usr/lib", "-L/usr/lib" },
+        // A word that is not absolute keeps its first output path, the rest of the word after it.
+        .{ "buck-out/v2/art/b/0123456789abcdef/e/__a__/p/out/root/t__0123456789abcdef/x", "$OUT(b//e:a)/p/out/root/t__0123456789abcdef/x" },
         // An output of an anon target with a content-based path, as Buck2's aquery prints it, and as the engine has it.
         .{ "@buck-out/v2/art-anon/anonaquery_placeholder/___compiler_type_flags_anon_rule__/compiler_type_args", "@$OUT(anon//:_compiler_type_flags_anon_rule)/compiler_type_args" },
         .{ "buck-out/v2/art-anon/anonoutput_artifacts/__a__/d/o", "$OUT(anon//:a)/d/o" },

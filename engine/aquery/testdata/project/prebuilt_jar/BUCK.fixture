@@ -1,0 +1,6 @@
+# A jar of the package, with its sources jar.
+prebuilt_jar(
+    name = "p",
+    binary_jar = "p.jar",
+    source_jar = "p-sources.jar",
+)

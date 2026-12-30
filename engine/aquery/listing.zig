@@ -25,16 +25,18 @@
 //! has no configuration in Buck2's aquery: `buck-out/v2/art/<cell>/<pkg>/__<name>__/output_artifacts/<path>` as an output of an action,
 //! `buck-out/v2/art/<cell>/<pkg>/__<name>__/aquery_placeholder/<path>` as an input (as that listing prints them). `normalize` writes all
 //! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word, follows a `/` in one, follows the `@` that begins one
-//! (an argument file, `@<path>`), or follows a one-letter option that begins one (`-o<path>`, rustc's output). An output of an anon
-//! target with a content-based path (engine/anon's `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
+//! (an argument file, `@<path>`), or follows a one-letter option that begins one (`-o<path>`, rustc's output). An absolute path (a write's
+//! `absolute = True`) is below the root of the project each side analysed, a directory of its own (Buck2's inside the output of the action
+//! that ran it, the engine's empty): a word that begins `/` and holds an output path after one of its `/` is written `$ROOT/` and that
+//! path normalized, the last such path of the word. An output of an anon target with a content-based path (engine/anon's
+//! `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
 //! `buck-out/v2/art-anon/anon<output_artifacts or aquery_placeholder>/__<name>__/<path>`, the engine's `out/anon/<name>__<key>/<path>`:
-//! both normalize to `$OUT(anon//:<name>)/<path>`. A path relative to an output's
-//! directory (`relative_to`) climbs a different number of directories in each layout: in a written file's contents, each such path (a
-//! part of a word beginning `../` at the start of the word or after a `/`) is first made a path below the project's root, then
-//! normalized. The directory it is relative to is not always that of the output the file is written to (http_archive's unpack script
-//! writes the archive's path relative to the directory it unpacks into, another output of the target): the bases tried are the
-//! directory of the file's first output, then each output of each action of the target taken as a directory; the first under which the
-//! path is an output path is taken, else the first.
+//! both normalize to `$OUT(anon//:<name>)/<path>`. A path relative to an output's directory (`relative_to`) climbs a different number of
+//! directories in each layout: in a written file's contents, each such path (a part of a word beginning `../` at the start of the word or
+//! after a `/`) is first made a path below the project's root, then normalized. The directory it is relative to is not always that of the
+//! output the file is written to (http_archive's unpack script writes the archive's path relative to the directory it unpacks into,
+//! another output of the target): the bases tried are the directory of the file's first output, then each output of each action of the
+//! target taken as a directory; the first under which the path is an output path is taken, else the first.
 //!
 //! **Which actions.** Buck2's `all_actions` of a target gives each action once: first those that produced the `default_outputs` of its
 //! `DefaultInfo` (whichever target declared them: an alias's are its actual's), then the target's own. project.zig lists the engine's so.
@@ -306,17 +308,26 @@ pub fn normalize(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
 
 /// One word, its output path normalized: one that is the word, or follows a `/` in it (a prefix glued to a path, such as command_alias's
 /// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`), or follows the `@` of an argument file, or follows a one-letter option glued to it (rustc's
-/// `-o<path>`); the first that is one.
+/// `-o<path>`); the first that is one. An absolute path is `$ROOT/` and the last output path after one of its `/`, when it holds one.
 fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
+    // An absolute path (`absolute = True` of a write): the project's root, then the output path; the last output path in it.
+    if (word.len > 1 and word[0] == '/') {
+        var at = word.len;
+        while (std.mem.lastIndexOfScalar(u8, word[0..at], '/')) |slash| : (at = slash) {
+            const rest = word[slash + 1 ..];
+            const n = try normalizePath(a, rest);
+            if (n.ptr != rest.ptr) return std.mem.concat(a, u8, &.{ "$ROOT/", n });
+        }
+    }
     // An argument file, `@<path>` (the prelude's `@<argsfile>`): the path after the `@`.
     if (word.len > 1 and word[0] == '@') {
         const n = try normalizeWord(a, word[1..]);
         return if (n.ptr == word[1..].ptr) word else std.mem.concat(a, u8, &.{ "@", n });
     }
     // A one-letter option and its path in one word, `-o<path>` (the prelude's rustc output argument): the path after the letter, when
-    // it is an output path.
+    // it is an output path, or an absolute path that holds one.
     if (word.len > 2 and word[0] == '-' and std.ascii.isAlphabetic(word[1])) {
-        const n = try normalizePath(a, word[2..]);
+        const n = if (word[2] == '/') try normalizeWord(a, word[2..]) else try normalizePath(a, word[2..]);
         if (n.ptr != word[2..].ptr) return std.mem.concat(a, u8, &.{ word[0..2], n });
     }
     var start: usize = 0;
