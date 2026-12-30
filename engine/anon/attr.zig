@@ -19,7 +19,7 @@
 //!
 //! | type | takes | gives |
 //! |---|---|---|
-//! | `any` | None, a bool, an int, a string, a list, a tuple, a dict (each item as `any`) | the same; any other value is refused, ``Cannot coerce value of type `<type>` to any: `<repr>` `` (see below) |
+//! | `any` | None, a bool, an int, a string, a list, a tuple, a dict (each item as `any`), or any other value | the same; any other value is its `str()` text (see below) |
 //! | `bool`, `int`, `string` | a value of that type | it |
 //! | `enum` | a string, lowercased, one of the variants: else ``enum called with `<s>`, only allowed: `a`, `b` `` | the variant |
 //! | `list` | a list or a tuple | a list |
@@ -34,8 +34,8 @@
 //! | `label` | a `ProvidersLabel` or a `TargetLabel` | a `ProvidersLabel` |
 //! | any other (`transition_dep`, `query`, `plugin_dep`) | nothing: ``Attr value of type `<type>` not supported`` | |
 //!
-//! Buck2 takes any other value for `any` with a deprecation warning, as its `str()`; the engine has no warnings and refuses it: a
-//! function, a provider or a struct given to an anon target would be a value its digest cannot name.
+//! Buck2 takes any other value for `any` as its `str()`, reporting `Cannot coerce value of type ... to any` as a deprecation only; the engine
+//! takes the same text, which the digest names as it names a string.
 //!
 //! **Defaults** (Buck2's `from_attr_ref`): a default of `any`, `bool`, `int`, `string`, `enum`, `list`, `tuple`, `dict`, `option` or
 //! `one_of` holding such is the anon target's value; any other is refused, ``Anon targets do not support default values for `<type>`,
@@ -409,7 +409,7 @@ const Coercer = struct {
                 for (xs) |x| out.items.appendAssumeCapacity(try c.any(x));
                 return .{ .list = out };
             },
-            else => return ev.fail("Cannot coerce value of type `{}` to any: `{}`", &.{ .{ .t = v }, .{ .v = v } }),
+            else => return c.plain(.{ .string = try eval.value.toStr(ev, v) }),
         }
     }
 
