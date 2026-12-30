@@ -343,7 +343,10 @@ const Conv = struct {
     /// a string and a macro as a struct of `write_to_file` (whether it is a `$(@...)`) and what it resolved to, one of `location` (the
     /// `DefaultInfo` of its target), `source` (the artifact), `arg` (the value) and `query` (a struct of `expansion`, the macro's word,
     /// `separator`, `targets`, the labels of its results, and `outputs`, a list of each result's outputs).
+    /// Refused, whatever its parts, when the list of a query's outputs would be deeper than a reader reads, as storable.zig marks it:
+    /// no path segment is then written past `segs`.
     fn resolved(c: *Conv, r: *const analysis.macros.Resolved, depth: usize) ConvError!format.Value {
+        if (depth + 5 > format.max_depth) return c.refuse(.deep, depth);
         c.segs[depth] = .{ .field = "parts" };
         const parts = try c.a.alloc(format.Value, r.parts.len);
         for (r.parts, parts, 0..) |p, *o, i| {

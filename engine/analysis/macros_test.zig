@@ -4,9 +4,9 @@
 //!
 //! The repository: `pkg/defs.bzl` declares `tool` (its default output `tool.sh` and `RunInfo(args = cmd_args(tool.sh, "--fast"))`),
 //! `two` (default outputs `a.o` and `b.o`, other output `h.d`, a sub-target `one` of `a.o` alone), `none` (`DefaultInfo()` alone),
-//! `vars` and `vars2` (`TemplatePlaceholderInfo`s), `bad` (a sub-target whose `OutInfo` holds a lambda) and `r`, whose attributes `a`
-//! and `b` (default `""`) are `attrs.arg()`s and `deps` a list of dependencies; the implementation of `r` returns `OutInfo(out = <the
-//! test's expression>)`, `a` the value of its `a`. An output is at `out/<target>/<path>`.
+//! `vars` and `vars2` (`TemplatePlaceholderInfo`s), `bad` (a sub-target whose `OutInfo` holds a lambda), `_nest(v, n)` (`v` inside `n`
+//! lists) and `r`, whose attributes `a` and `b` (default `""`) are `attrs.arg()`s and `deps` a list of dependencies; the implementation
+//! of `r` returns `OutInfo(out = <the test's expression>)`, `a` the value of its `a`. An output is at `out/<target>/<path>`.
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
@@ -42,6 +42,10 @@ const defs =
     \\def _bad(ctx):
     \\    return [DefaultInfo(sub_targets = {"s": [DefaultInfo(), OutInfo(out = lambda: 1)]})]
     \\bad = rule(impl = _bad, attrs = {})
+    \\def _nest(v, n):
+    \\    for i in range(n):
+    \\        v = [v]
+    \\    return v
     \\def _r(ctx):
     \\    a = ctx.attrs.a
     \\    return [DefaultInfo(), OutInfo(out =
@@ -226,6 +230,23 @@ test "macros: a store keeps the value when what each of its macros resolved to i
     );
     const fs = files("a = \"-I$(location :bad)\"", "a");
     try kit.expectOutcomeOf(&fs, "//pkg:t", "storable false: Providers([" ++ pt.default_info ++ ", OutInfo(out=\"-I$(location ...)\")])", true);
+}
+
+/// The storable flag the analysis gives `//pkg:t`, whose `out` holds the value of `a = "-O2"` in a list inside `n` lists.
+fn storableNested(a: std.mem.Allocator, comptime n: []const u8) !bool {
+    var f: kit.Fixture = undefined;
+    try f.init(a, &files("a = \"-O2\"", "_nest([a], " ++ n ++ ")"));
+    defer f.deinit();
+    return (try f.analyse("//pkg:t")).storable;
+}
+
+test "macros: a store does not keep the value when the list of a query's outputs, five levels below it, would be as deep as a store reads, whatever its parts" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    // The value is at depth n + 2: inside 992 lists that list would be at 999, read; inside 993 at 1000, refused (engine/store's
+    // provider_values_test.zig writes the same two).
+    try t.expect(try storableNested(arena.allocator(), "992"));
+    try t.expect(!try storableNested(arena.allocator(), "993"));
 }
 
 test "macros: two values resolved apart are equal when each part is: the same literal, target, file or placeholder value" {

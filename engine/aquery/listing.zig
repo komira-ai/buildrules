@@ -465,8 +465,9 @@ pub fn targetDir(a: Allocator, label: []const u8, layout: Layout) Allocator.Erro
     };
 }
 
-/// The actions of one side made comparable: each compared attribute normalized, a written file's relative paths resolved from the
-/// directory of its output (`dir` and the output's short path give it).
+/// The actions of one side made comparable: each compared attribute normalized, after a written file's relative paths are resolved from
+/// the directory of its output (`dir` and the output's short path give it) and a command line's from no directory of its own, each
+/// then from the target's outputs (`directories`).
 fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error![]Action {
     const out = try a.alloc(Action, xs.len);
     for (xs, out) |x, *y| {

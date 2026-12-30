@@ -359,7 +359,7 @@ test "provider values: every allocation of a write refused in turn gives out of 
     try kit.everyAllocationFails(Run{ .in = (try f.analyse("//pkg:t")).in() });
 }
 
-/// A rule `r` whose providers hold its `attrs.arg` values (`flags`), a `tool` with one default output, a `vars` whose placeholder `cc`
+/// A rule `r` whose providers hold its `attrs.arg` values (`flags`, inside `wrap` lists), a `tool` with one default output, a `vars` whose placeholder `cc`
 /// is `gcc`, and a `bad` whose `DefaultInfo` holds a sub-target a store cannot keep (a lambda).
 const resolved_bzl =
     \\OutInfo = provider(fields = ["out"])
@@ -381,9 +381,12 @@ const resolved_bzl =
     \\bad = rule(impl = _bad, attrs = {})
     \\
     \\def _impl(ctx):
-    \\    return [DefaultInfo(), OutInfo(out = ctx.attrs.flags)]
+    \\    out = ctx.attrs.flags
+    \\    for i in range(ctx.attrs.wrap):
+    \\        out = [out]
+    \\    return [DefaultInfo(), OutInfo(out = out)]
     \\
-    \\r = rule(impl = _impl, attrs = {"deps": attrs.list(attrs.dep(), default = []), "flags": attrs.list(attrs.arg())})
+    \\r = rule(impl = _impl, attrs = {"deps": attrs.list(attrs.dep(), default = []), "flags": attrs.list(attrs.arg()), "wrap": attrs.int(default = 0)})
     \\
 ;
 
@@ -449,6 +452,34 @@ test "provider values: an attrs.arg value whose macro resolved to a value a stor
     );
 }
 
+/// The flag the analysis of `//pkg:t` gave its providers, whose field `out` holds the `attrs.arg` value `-O2` in a list inside `n`
+/// lists, and the refusal `write` gives, or null when it writes them.
+fn nestedResolved(a: Allocator, comptime n: []const u8) !struct { storable: bool, refusal: ?[]const u8 } {
+    var f: kit.Fixture = undefined;
+    try f.init(a, &resolvedFiles("[\"-O2\"], wrap = " ++ n));
+    defer f.deinit();
+    const d = try f.analyse("//pkg:t");
+    var refusal: values.Refusal = .{};
+    _ = values.write(a, d.in(), &refusal) catch |e| switch (e) {
+        error.Unstorable => return .{ .storable = d.collection.storable, .refusal = refusal.message },
+        else => return e,
+    };
+    return .{ .storable = d.collection.storable, .refusal = null };
+}
+
+test "provider values: an attrs.arg value whose query outputs would nest as deep as a store reads is refused at its own depth, one a level less is written, as the analysis marked them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The value is at depth n + 2 (the field's list at 1, then n lists, then the flags' list); the list of a query's outputs would be
+    // five below it, so inside 992 lists that list is at 999, read, and inside 993 at 1000, which a reader refuses.
+    const fits = try nestedResolved(a, "992");
+    try t.expect(fits.storable);
+    try t.expectEqual(null, fits.refusal);
+    const deep = try nestedResolved(a, "993");
+    try t.expect(!deep.storable);
+    try t.expectEqualStrings(message("providers[OutInfo].out" ++ "[0]" ** 994, "a value nested deeper than 1000"), deep.refusal.?);
+}
 /// The message for the target `//pkg:t` of `kit.one(top, body)`, whose providers a store cannot keep: `path` holds `what`.
 fn message(comptime path: []const u8, comptime what: []const u8) []const u8 {
     return "the rule `r` of `root//pkg/defs.bzl` returned providers a store cannot keep: `" ++ path ++ "` holds " ++ what ++

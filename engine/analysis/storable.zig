@@ -139,7 +139,10 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
 /// Whether the `ResolvedStringWithMacros` `r`, at `depth`, is storable: what each of its macros resolved to is. A store keeps it as a
 /// list of its parts, each macro a struct of what it resolved to (engine/store/docs/provider-format.md, tag 27): a location's
 /// `DefaultInfo`, a source's artifact and an argument's value three levels below `r`, each output of a query six.
+/// Refused when the list of a query's outputs, five levels below `r`, would be as deep as a store reads, whatever the parts are: the
+/// store refuses it at the same depth (provider_values.zig), and no level below `r` is skipped by the checks of `at`.
 fn resolved(r: *const macros.Resolved, others: []const Kind, depth: usize) bool {
+    if (depth + 5 >= eval.value.max_nesting) return false;
     var all = true;
     for (r.parts) |p| switch (p) {
         .literal => {},
