@@ -1,6 +1,6 @@
 # The coercion of select() to each attribute type, one row per case, with Buck2's texts at facebook/buck2 commit
-# 6507dd157a6f81a810c48583edf1758dd0c337c5: app/buck2_interpreter_for_build/src/attrs/coerce/coerced_attr.rs (a selector, its keys, its
-# branches and a sum), app/buck2_node/src/attrs/attr_type.rs (`supports_concat`), app/buck2_node/src/attrs/coerced_attr.rs (the display of
+# 5b3b13d3eacefe325bf971369197e33c5f4b3968: app/buck2_interpreter_for_build/src/attrs/coerce/coerced_attr.rs (a selector, its keys, its
+# branches and a sum), app/buck2_node/src/attrs/attr_type.rs (`supports_concat`), app/buck2_node/src/attrs/coerced/select.rs (the display of
 # a selector, a concat, select_fail and select_incompatible), and tests/core/configurations/test_nested_select_coercion_data and
 # test_select_concat_data (the rows buck2_nested_select_coercion and buck2_select_concat).
 # cases_test.zig runs each row in a session of the interpreter with the kit of kit_test.zig: an attribute is made in the file

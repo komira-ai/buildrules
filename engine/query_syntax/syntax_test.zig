@@ -96,6 +96,29 @@ test "syntax: the tree of a query, the span of each expression and the words of 
     try t.expectEqualStrings("c", g.args[2].kind.string);
 }
 
+test "syntax: a word that starts with a digit is a word, not an integer" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: failures.Failure = .{};
+
+    const q = "kind(2to3, //foo:bar)";
+    const call = (try syntax.parse(a, q, &f)).kind.function;
+    try t.expectEqualStrings("2to3", call.args[0].kind.string);
+    try t.expectEqual(@as(usize, 5), call.args[0].span.start);
+    try t.expectEqual(@as(usize, 9), call.args[0].span.end);
+    try t.expectEqual(@as(u64, 2), (try syntax.parse(a, "deps(//foo:bar, 2)", &f)).kind.function.args[1].kind.integer);
+    try t.expectEqualStrings("0abc", (try syntax.parse(a, "kind(0abc, //a:b)", &f)).kind.function.args[0].kind.string);
+    try t.expectEqualStrings("01abc", (try syntax.parse(a, "kind(01abc, //a:b)", &f)).kind.function.args[0].kind.string);
+    try t.expectEqualStrings("12-3", (try syntax.parse(a, "deps(//a:b, 12-3)", &f)).kind.function.args[1].kind.string);
+    try t.expectEqualStrings("1.5", (try syntax.parse(a, "kind(1.5, //a:b)", &f)).kind.function.args[0].kind.string);
+    try t.expectEqualStrings("2to3", (try syntax.parse(a, "set(2to3)", &f)).kind.set[0].text);
+    // Spaces around `-` keep it an operator.
+    try t.expectEqual(syntax.BinaryOp.except, (try syntax.parse(a, "1 - 3", &f)).kind.ops.rest[0].op);
+    try expectRefused("kind(2\u{e9}, //foo:bar)", 6, "`,` or `)`");
+    try t.expectEqualStrings("2\u{e9}", (try syntax.parse(a, "kind('2\u{e9}', //foo:bar)", &f)).kind.function.args[0].kind.string);
+}
+
 test "syntax: each allocation failing in turn gives error.OutOfMemory, then the same tree or failure" {
     const Case = struct { q: []const u8, parses: bool };
     for ([_]Case{

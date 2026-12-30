@@ -214,7 +214,7 @@ test "glob: a name that is not UTF-8 fails with its path, as Buck2's listing doe
     try t.expectEqualStrings("failed pattern \xff*: `\xff*` is not UTF-8", try run(a, memPackage(&mem), &.{"\xff*"}, &.{}, true));
 }
 
-test "glob: from 100 files on, only files starting with the includes' common prefix byte for byte are matched, as in Buck2" {
+test "glob: the answer does not depend on the number of files, as in Buck2" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -226,14 +226,20 @@ test "glob: from 100 files on, only files starting with the includes' common pre
     }
     // 97 more: 100 files.
     for (0..97) |n| try large.addFile(try std.fmt.allocPrint(a, "pkg/fill/f{d}", .{n}), "");
-    // The prefix `src/` is compared case-sensitively, though the pattern matches either case.
+    // The pattern matches either case of `src/` whatever the size of the package.
     try t.expectEqualStrings("SRC/foo src/bar", try run(a, memPackage(&small), &.{"src/**/*"}, &.{}, true));
-    try t.expectEqualStrings("src/bar", try run(a, memPackage(&large), &.{"src/**/*"}, &.{}, true));
-    // Buck2 cuts `\u{e9}*` after 2 characters, counted from a byte offset: the prefix is the whole pattern, which no file starts with.
+    try t.expectEqualStrings("SRC/foo src/bar", try run(a, memPackage(&large), &.{"src/**/*"}, &.{}, true));
     try t.expectEqualStrings("\u{e9}x", try run(a, memPackage(&small), &.{"\u{e9}*"}, &.{}, true));
-    try t.expectEqualStrings("", try run(a, memPackage(&large), &.{"\u{e9}*"}, &.{}, true));
+    try t.expectEqualStrings("\u{e9}x", try run(a, memPackage(&large), &.{"\u{e9}*"}, &.{}, true));
     // An include starting with a wildcard has no prefix: every file is matched.
     try t.expectEqualStrings("SRC/foo src/bar", try run(a, memPackage(&large), &.{"*/*"}, &.{"fill/*"}, true));
+}
+
+test "glob: the common prefix of includes counts characters, not bytes" {
+    try t.expectEqualStrings("\u{e9}", glob.commonPrefix(&.{"\u{e9}*"}));
+    try t.expectEqualStrings("donn\u{e9}es/", glob.commonPrefix(&.{ "donn\u{e9}es/*.h", "donn\u{e9}es/*.c" }));
+    try t.expectEqualStrings("\u{e9}", glob.commonPrefix(&.{"\u{e9}"}));
+    try t.expectEqualStrings("", glob.commonPrefix(&.{}));
 }
 
 test "glob: an ignored build file does not make a subpackage, and a name that is not UTF-8 in a subpackage still fails" {

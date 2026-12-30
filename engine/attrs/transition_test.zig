@@ -27,8 +27,9 @@ test "transition: a transition object is the cfg of attrs.transition_dep and att
 
 test "transition: a cfg that is no transition object, a label for a split one, and a transition no global names are refused" {
     try kit.expectError("attrs.transition_dep(cfg = 1)", "cfg parameter is not a transition object: 1");
-    try kit.expectError("attrs.split_transition_dep(cfg = \"//c:t\")", "cfg parameter is not a transition object: \"//c:t\"");
-    try kit.expectError("attrs.split_transition_dep(cfg = None)", "cfg parameter is not a transition object: None");
+    try kit.expectError("attrs.split_transition_dep(cfg = \"//c:t\")", "Type of parameter `cfg` doesn't match, expected `Transition`, actual `string (repr: \"//c:t\")`");
+    try kit.expectError("attrs.split_transition_dep(cfg = None)", "Type of parameter `cfg` doesn't match, expected `Transition`, actual `NoneType (repr: None)`");
+    try kit.expectError("attrs.split_transition_dep(cfg = 1)", "Type of parameter `cfg` doesn't match, expected `Transition`, actual `int (repr: 1)`");
     try kit.expectError("attrs.split_transition_dep()", "attrs.split_transition_dep: missing argument for cfg");
     try kit.expectError("attrs.transition_dep(cfg = unassigned)", "Transition must be assigned to a variable, e.g. `android_cpus = transition(...)`");
     try kit.expectError("attrs.split_transition_dep(cfg = unassigned)", "Transition must be assigned to a variable, e.g. `android_cpus = transition(...)`");

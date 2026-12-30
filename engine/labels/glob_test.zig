@@ -1,8 +1,10 @@
 //! The `ignore` entries (glob.zig): paths and globs of each form matched and not matched, and each entry refused, with its message.
 //!
-//! The first cases are Buck2's `file_ignores` test (app/buck2_common/src/file_ops/delegate.rs, facebook/buck2
-//! 6507dd157a6f81a810c48583edf1758dd0c337c5) and the `project.ignore` of its package listing test (tests/core/errors): the spec
-//! `**/*.java , some/dir/**, one/*, recursive, trailing_slash` and `package_listing/*red/**`.
+//! The first cases are Buck2's `file_ignores` test (app/buck2_common/src/ignores/file_ignores.rs, facebook/buck2
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968): the spec `**/*.java , some/dir/**, one/*, recursive, trailing_slash`; the spec
+//! `package_listing/*red/**` is this module's own case. The `!` entries follow Buck2's `test_negated_patterns` and
+//! `test_negated_pattern_must_name_a_path` (app/buck2_common/src/ignores/ignore_set.rs) and tests/core/fs/test_ignores.rs, with the
+//! difference that `Ignore.match` also walks the directories above a path.
 
 const std = @import("std");
 const labels = @import("labels.zig");
@@ -135,6 +137,54 @@ test "glob: parts of `**` may follow one another" {
     });
 }
 
+test "glob: a `!` entry un-ignores what it matches, wherever in the list it stands (Buck2: test_negated_patterns)" {
+    const spec: []const []const u8 = &.{ "!kept.gen", "**/*.gen", "**/*.gen/**", "!shown/*.gen/keep" };
+    try expectMatches(spec, &.{
+        .{ "a/x.gen", "**/*.gen" },
+        .{ "a/x.gen/f", "**/*.gen" },
+        .{ "kept.gen", null },
+        .{ "kept.gen/sub/f", null },
+        .{ "src/kept.gen", "**/*.gen" },
+        // The directory above it is ignored, which `Ignore.match` takes into account.
+        .{ "shown/x.gen", "**/*.gen" },
+        .{ "shown/x.gen/keep", "**/*.gen" },
+        .{ "shown/x.gen/other", "**/*.gen" },
+        .{ "shown/keep", null },
+    });
+    // The same entries with the `!` entries last, and one un-ignoring the directory too.
+    try expectMatches(&.{ "**/*.gen", "**/*.gen/**", "!shown/*.gen", "!shown/*.gen/keep", "!kept.gen" }, &.{
+        .{ "a/x.gen/f", "**/*.gen" },
+        .{ "kept.gen/sub/f", null },
+        .{ "shown/x.gen", null },
+        .{ "shown/x.gen/keep", null },
+        .{ "shown/x.gen/other", "**/*.gen/**" },
+    });
+    try expectMatches(&.{ "ignored", "!ignored/inside" }, &.{
+        .{ "ignored/inside", "ignored" },
+        .{ "ignored/other", "ignored" },
+    });
+    // The text after `!` loses its leading whitespace and trailing `/`, as an ignoring entry's `/` is read by the loader.
+    try expectMatches(&.{ "**/b", "!  x/b/" }, &.{ .{ "x/b", null }, .{ "x/b/c", null }, .{ "y/b", "**/b" } });
+}
+
+test "glob: a `!` that names no path is refused, and a `!` entry is read as a glob like any other (Buck2: test_negated_pattern_must_name_a_path)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "!", "!/", "!  ", "! /" }) |entry| {
+        var f: labels.Failure = .{};
+        try t.expectError(error.InvalidLabel, glob.compile(a, &.{ "a", entry }, &f));
+        try t.expectEqualStrings("`project.ignore` has a `!` entry that names no path", f.message);
+        try t.expectEqualStrings(entry, f.input);
+        try t.expectEqual(labels.Class.bad_ignore, f.class);
+    }
+    _ = try compiled(a, &.{ "a", "! b/" });
+    var f: labels.Failure = .{};
+    try t.expectError(error.InvalidLabel, glob.compile(a, &.{"!a/{b"}, &f));
+    try t.expectEqualStrings("ignore entry `a/{b`: a `{` with no `}`", f.message);
+    try t.expectEqualStrings("a/{b", f.input);
+}
+
 test "glob: an entry that is not a glob glob.zig reads is refused with the entry and why" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -169,6 +219,8 @@ test "glob: each allocation failing in turn gives error.OutOfMemory, and then th
         &.{ "ok", "a/{b" },
         &.{"a/[]"},
         &.{ "x[]a]", "s\\*", "{a\\,b,c}", "x/**/**/y" },
+        &.{ "a", "!b/*", "! c", "{d,e}" },
+        &.{ "a", "!b/{" },
     };
     for (sets) |entries| {
         var i: usize = 0;
@@ -182,7 +234,7 @@ test "glob: each allocation failing in turn gives error.OutOfMemory, and then th
                 try t.expectEqual(error.InvalidLabel, e);
                 break;
             };
-            try t.expectEqual(entries.len, got.entries.len);
+            try t.expectEqual(entries.len, got.entries.len + got.unignored.len);
             break;
         }
     }
