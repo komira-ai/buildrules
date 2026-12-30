@@ -7,9 +7,9 @@ which upstream_test.zig holds to the commit RULES.toml pins.
 
 load("@buildrules//rules/core:unpack.bzl", "UNPACK", "unpack_cmd")
 
-# The most bytes the archive may decompress to: the pinned archive decompresses to a tar of 71915520 bytes (62668547 bytes of files), and
-# 96 MiB leaves room without letting a bomb through.
-_MAX_OUTPUT = 96 * 1024 * 1024
+# The most bytes the archive may decompress to: the pinned archive decompresses to a tar of 91607040 bytes (81235673 bytes of files), and
+# 128 MiB leaves room without letting a bomb through.
+_MAX_OUTPUT = 128 * 1024 * 1024
 
 def _impl(ctx):
     out = ctx.actions.declare_output(ctx.label.name, dir = True)

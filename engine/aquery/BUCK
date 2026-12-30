@@ -44,7 +44,7 @@ prelude_actions(
         "root//rust_missing:",
     ],
     source = "//engine/rules_toml:buck2",
-    prelude = "buck2-6507dd157a6f81a810c48583edf1758dd0c337c5/prelude",
+    prelude = "buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude",
     exec_compatible_with = LINUX_X86_64,
 )
 
