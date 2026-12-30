@@ -30,11 +30,22 @@ test "ctx: its label, attrs, actions and plugins, each written as Buck2 writes i
 test "ctx: ctx.label is the target's label: its name, package, cell, sub-target and path, raw and configured" {
     try expectShows("[ctx.label.name, ctx.label.package, ctx.label.cell, ctx.label.sub_target, repr(ctx.label.path), type(ctx.label.path), type(ctx.label)]", "[\"t\", \"pkg\", \"root\", None, \"root//pkg\", \"CellPath\", \"Label\"]");
     try expectShows("[repr(ctx.label.raw_target()), type(ctx.label.raw_target()), repr(ctx.label.configured_target()), type(ctx.label.configured_target())]", "[\"root//pkg:t\", \"TargetLabel\", \"root//pkg:t ({L})\", \"ConfiguredTargetLabel\"]");
-    try expectShows("[dir(ctx.label), dir(ctx.label.configured_target()), dir(ctx.label.raw_target())]", "[[\"cell\", \"cell_root\", \"configured_target\", \"name\", \"package\", \"path\", \"project_root\", \"raw_target\", \"sub_target\"], [\"cell\", \"name\", \"package\", \"path\", \"raw_target\"], [\"cell\", \"name\", \"package\", \"path\"]]");
+    try expectShows("[dir(ctx.label), dir(ctx.label.configured_target()), dir(ctx.label.raw_target())]", "[[\"cell\", \"cell_root\", \"configured_target\", \"name\", \"package\", \"path\", \"project_root\", \"raw_target\", \"sub_target\"], [\"cell\", \"config\", \"name\", \"package\", \"path\", \"raw_target\"], [\"cell\", \"name\", \"package\", \"path\"]]");
     try expectShows("[ctx.label.configured_target().raw_target() == ctx.label.raw_target(), ctx.label == ctx.label.raw_target(), hasattr(ctx.label.raw_target(), \"raw_target\"), hasattr(ctx.label.configured_target(), \"sub_target\"), hasattr(ctx.label, \"nope\")]", "[True, False, False, False, False]");
     try expectShows("[json.encode([ctx.label, ctx.label.path]), len({ctx.label: 1, ctx.label.path: 2, ctx.label.raw_target(): 3})]", "[\"[\\\"root//pkg:t ({L})\\\",\\\"root//pkg\\\"]\", 3]");
     try expectShowsRefused("ctx.label.raw_target(1)", "raw_target: got 1 arguments, want at most 0");
     try expectShowsRefused("ctx.label.configured_target(1)", "configured_target: got 1 arguments, want at most 0");
+}
+
+test "ctx: a configured target label's config() is the target's configuration, its name the platform's label and its hash the 16 digits after `#`" {
+    // As Buck2's `StarlarkConfiguration`: the prelude's Rust rules write `<raw target>#<hash>` in `-Cmetadata`.
+    const c = "ctx.label.configured_target().config()";
+    try expectShows("[repr(" ++ c ++ "), type(" ++ c ++ "), dir(" ++ c ++ "), " ++ c ++ ".name, " ++ c ++ ".name + \"#\" + " ++ c ++ ".hash == repr(" ++ c ++ "), len(" ++ c ++ ".hash), hasattr(" ++ c ++ ", \"nope\")]", "[\"{L}\", \"Configuration\", [\"hash\", \"name\"], \"root//cfg:linux\", True, 16, False]");
+    try expectShows("[hasattr(ctx.label, \"config\"), hasattr(ctx.label.raw_target(), \"config\")]", "[False, False]");
+    try expectShowsRefused(c[0 .. c.len - 2] ++ "(1)", "config: got 1 arguments, want at most 0");
+    // A built-in configuration has a name and no hash the engine computes: reading it fails, naming the configuration.
+    try expectShows("[repr(test_builtin_label().config()), test_builtin_label().config().name]", "[\"<unbound>\", \"<unbound>\"]");
+    try expectShowsRefused("test_builtin_label().config().hash", "the configuration `<unbound>` is one of Buck2's built-in configurations, whose hash the build engine does not compute");
 }
 
 /// A rule `r` of an attribute of each kind of value, and a dependency of each kind; `//pkg:t` returns `OutInfo(out = <expr>)`.

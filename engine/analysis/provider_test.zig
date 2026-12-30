@@ -211,6 +211,16 @@ test "provider: Buck2's type names are globals a type annotation writes: `Provid
     inline for (@import("typing.zig").type_names) |n| try refusedOnce(defs, n ++ "()", not_callable);
 }
 
+test "provider: a field of type ConfiguredProvidersLabel, Buck2's other name of the type Label, holds a target's label and refuses its raw target" {
+    // As the prelude's `RustDependency(label = field(ConfiguredProvidersLabel))` holds a dependency's label.
+    const defs =
+        \\LabelInfo = provider(fields = {"l": ConfiguredProvidersLabel})
+        \\
+    ;
+    try expectShows(defs, "LabelInfo(l = ctx.label).l == ctx.label", "True");
+    try expectShowsRefused(defs, "LabelInfo(l = ctx.label.raw_target())", "Value for parameter `l` mismatches type `Label`: `root//pkg:t`");
+}
+
 test "provider: a field's type may be any type expression, a tuple type among them" {
     const defs =
         \\PairInfo = provider(fields = {"t": (int, str)})

@@ -137,13 +137,8 @@ test "check_load: every .bzl file of the pinned prelude loads, but the files Buc
     try t.expectEqual(report.files.len - excluded.len, report.loaded());
 }
 
-test "check_load: the rules a build file gets from the prelude are the rules Buck2 gives it at the pin" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var u: Upstream = undefined;
-    try u.init(a);
-    defer u.deinit();
+/// The rules the engine gives the build file of the probe, in the order it prints them.
+fn engineRules(a: Allocator, u: *Upstream) ![]const []const u8 {
     var printed: std.Io.Writer.Allocating = .init(a);
     var failure: rule.package.Failure = .{};
     var p = rule.evalPackage(a, .{
@@ -164,15 +159,44 @@ test "check_load: the rules a build file gets from the prelude are the rules Buc
     var got: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.splitScalar(u8, printed.written(), '\n');
     while (lines.next()) |line| if (std.mem.startsWith(u8, line, "RULE ")) try got.append(a, line["RULE ".len..]);
+    return got.items;
+}
+
+test "check_load: the rules a build file gets from the prelude are the rules Buck2 gives it at the pin" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var u: Upstream = undefined;
+    try u.init(a);
+    defer u.deinit();
+    const got = try engineRules(a, &u);
     const want = try entries(a, try readWork(a, "buck2_rules.txt"), false);
     var log: std.Io.Writer.Allocating = .init(a);
-    for (want) |n| if (!has(got.items, n)) try log.writer.print("missing (Buck2 has it): {s}\n", .{n});
-    for (got.items) |n| if (!has(want, n)) try log.writer.print("extra (Buck2 has not): {s}\n", .{n});
-    try log.writer.print("rules {d} (Buck2: {d}):", .{ got.items.len, want.len });
-    for (got.items) |n| try log.writer.print(" {s}", .{n});
+    for (want) |n| if (!has(got, n)) try log.writer.print("missing (Buck2 has it): {s}\n", .{n});
+    for (got) |n| if (!has(want, n)) try log.writer.print("extra (Buck2 has not): {s}\n", .{n});
+    try log.writer.print("rules {d} (Buck2: {d}):", .{ got.len, want.len });
+    for (got) |n| try log.writer.print(" {s}", .{n});
     std.debug.print("\n{s}\n", .{log.written()});
-    try t.expectEqual(want.len, got.items.len);
-    for (want, got.items) |w, g| try t.expectEqualStrings(w, g);
+    try t.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try t.expectEqualStrings(w, g);
+}
+
+test "check_load: neither Buck2 nor the engine gives a build file a rule named prebuilt_rust_library or rust_toolchain at the pin" {
+    // At the pin the prelude has no `prebuilt_rust_library` rule, and its Rust toolchain rule is prelude//toolchains:rust.bzl's
+    // `system_rust_toolchain`, which a build file loads; `rust_binary`, `rust_library` and `rust_test` are macros of its `native`, which
+    // call the rules, so they are not in either list.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var u: Upstream = undefined;
+    try u.init(a);
+    defer u.deinit();
+    const want = try entries(a, try readWork(a, "buck2_rules.txt"), false);
+    const got = try engineRules(a, &u);
+    for ([_][]const []const u8{ want, got }) |rules| {
+        try t.expect(has(rules, "cxx_library"));
+        for ([_][]const u8{ "prebuilt_rust_library", "rust_toolchain", "rust_library" }) |n| try t.expect(!has(rules, n));
+    }
 }
 
 test "check_load: loading the prelude's files in reverse order gives each file the same outcome and the same rules" {

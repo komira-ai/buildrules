@@ -1,0 +1,23 @@
+# A Rust library of two source files with an edition, two flags in a fixed order, a flag the target platform's OS selects, and a
+# dependency on a second Rust library.
+rust_library(
+    name = "l",
+    srcs = [
+        "lib.rs",
+        "m.rs",
+    ],
+    edition = "2021",
+    rustc_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    deps = [":d"],
+    visibility = ["PUBLIC"],
+)
+
+# The library `l` depends on.
+rust_library(
+    name = "d",
+    srcs = ["d.rs"],
+    crate_root = "d.rs",
+)

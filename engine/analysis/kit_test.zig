@@ -262,7 +262,8 @@ pub const Fixture = struct {
 /// `root//pkg:t` (tag.zig, `make`); and `test_tags(x)`, the tags render.zig gives each input and output of `x`, a list of strings
 /// `in <path>: <n> ...` for the inputs, then `out <path>: <n> ...` for the outputs, each tag written by its number; and
 /// `test_clash(x, watch)`, a walk of `x` that watches the tags of the list `watch` as a run's dep files do (cmd_args.zig, `clashOf`):
-/// None, or `[<the input>, "<n>", "<n>"]` for the first input met with two of them at once, with the numbers of those two.
+/// None, or `[<the input>, "<n>", "<n>"]` for the first input met with two of them at once, with the numbers of those two; and
+/// `test_builtin_label()`, the `ConfiguredTargetLabel` of `root//pkg:t` in Buck2's built-in configuration `<unbound>` (label.zig, `make`).
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -286,6 +287,7 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_tag", .value = .{ .builtin = &b_test_tag } },
         .{ .name = "test_tags", .value = .{ .builtin = &b_test_tags } },
         .{ .name = "test_clash", .value = .{ .builtin = &b_test_clash } },
+        .{ .name = "test_builtin_label", .value = .{ .builtin = &b_test_builtin_label } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -512,6 +514,12 @@ const b_argv: eval.value.Builtin = .{ .name = "test_argv", .call = argvOf };
 const b_freeze: eval.value.Builtin = .{ .name = "test_freeze", .call = freezeOf };
 const b_walk_json: eval.value.Builtin = .{ .name = "test_walk_json", .call = walkJson };
 const b_from_dynamic: eval.value.Builtin = .{ .name = "test_from_dynamic", .call = fromDynamic };
+const b_test_builtin_label: eval.value.Builtin = .{ .name = "test_builtin_label", .call = builtinLabel };
+
+fn builtinLabel(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_builtin_label", 0, 0);
+    return analysis.label.make(ev.arena, .configured_target, .{ .label = .{ .cell = "root", .package = "pkg", .name = "t" }, .cfg = .{ .name = "<unbound>" } });
+}
 
 fn fromDynamic(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "test_from_dynamic", 1, 1);
