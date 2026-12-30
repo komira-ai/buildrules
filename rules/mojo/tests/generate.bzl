@@ -150,3 +150,35 @@ def an_out_outside_the_library_is_refused(refuse = fail):
         if u["id"] == GEN:
             u["out"] = "src/application/gen"
     generated_cov_dirs(_units(g), "src/app", {GEN: "//pkg:protos"}, refuse)
+
+def _wholly_generated(out):
+    """`graph8` with the library made wholly a generator's output, as mopm writes it: no source of its own, and the generate unit's `out` is `out`."""
+    g = graph8()
+    for u in g["units"]:
+        if u["id"] == LIB:
+            u["srcs"] = []
+        if u["id"] == GEN:
+            u["out"] = out
+    return g
+
+def an_out_that_is_the_library_root_is_the_classifiers_root(refuse = fail):
+    """A library that is wholly a generator's output (`[targets] lib` and the table's `out` the same directory, as each of a repository's protobuf packages is): the
+    `out` equal to the library's root is accepted, the library is given its generate unit, and the classifier is given the directory as its own root (`"."`), never
+    an empty name."""
+    g = _wholly_generated("src/app")
+    given = check_generated("pkg", _units(g), "example/app", {GEN: "//pkg:protos"}, refuse)
+    if given != {GEN: "//pkg:protos"}:
+        refuse("the library is given {}".format(given))
+    got = generated_cov_dirs(_units(g), "src/app", given, refuse)
+    if got != {".": "//pkg:protos"}:
+        refuse("the classifier is given {}".format(got))
+
+def an_out_above_the_library_is_refused(refuse = fail):
+    """A generate unit whose `out` holds the library's root (`src` for `src/app`): refused, as mopm stages a library from its root and the output would be staged above it."""
+    g = _wholly_generated("src")
+    generated_cov_dirs(_units(g), "src/app", {GEN: "//pkg:protos"}, refuse)
+
+def an_out_beside_the_library_is_refused(refuse = fail):
+    """A generate unit whose `out` is in another directory of the package (`proto/gen`), sharing no part of the library's root: refused."""
+    g = _wholly_generated("proto/gen")
+    generated_cov_dirs(_units(g), "src/app", {GEN: "//pkg:protos"}, refuse)

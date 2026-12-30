@@ -286,8 +286,19 @@ test "cov_summary: a source no report names is refused, and so is a report that 
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        try proc.expectRefusal("no arguments", try summaryRun(a, &tmp, null, &.{}), 2, &.{"usage: cov_summary --out <file> [--expect <path>]... [--blocks <file>]... [--branch-lcov <file>]... [--missed-branches <file>] [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>..."});
+        try proc.expectRefusal("no arguments", try summaryRun(a, &tmp, null, &.{}), 2, &.{"usage: cov_summary --out <file> [--expect <path>]... [--expect-none] [--blocks <file>]... [--branch-lcov <file>]... [--missed-branches <file>] [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>..."});
         try proc.expectRefusal("an unknown option", try summaryRun(a, &tmp, REPORT, &.{ "--bogus", "report.xml" }), 2, &.{"cov_summary: unknown option --bogus"});
+    }
+    {
+        // --expect-none says the package has no source of its own: with an --expect as well it is a usage error, and nothing is written.
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try proc.expectRefusal("--expect-none with --expect", try summaryRun(a, &tmp, REPORT, &.{ "--expect-none", "--expect", "rules/pkg/a.zig", "report.xml" }), 2, &.{"cov_summary: --expect-none says the package has no source of its own, and --expect names rules/pkg/a.zig"});
+        try std.testing.expectError(error.FileNotFound, tmp.dir.access("coverage.txt", .{}));
+        // Alone, it counts no file the report names: the row is listed and not counted, and the total is 0/0.
+        try proc.expectOk("--expect-none alone", try summaryRun(a, &tmp, REPORT, &.{ "--expect-none", "report.xml" }));
+        const text = try tmp.dir.readFileAlloc(a, "coverage.txt", 1 << 16);
+        try std.testing.expectEqualStrings("rules/pkg/a.zig 1/2 50% (not counted)\ntotal 0/0 0%\n", text);
     }
 }
 

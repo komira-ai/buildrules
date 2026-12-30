@@ -1,9 +1,10 @@
-# The toolchains cell of the project: the toolchains the prelude's generic, C/C++ and Python rules read, each over a fake tool (toolchains.bzl)
-# that no action of these fixtures runs.
+# The toolchains cell of the project: the toolchains the prelude's generic, C/C++, Python and Rust rules read, each over a fake tool
+# (toolchains.bzl) that no action of these fixtures runs.
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
 load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load("@prelude//toolchains:rust.bzl", "system_rust_toolchain")
 load(":toolchains.bzl", "fake_tool", "fake_zip_file_toolchain")
 
 fake_tool(
@@ -101,6 +102,19 @@ system_python_toolchain(
 
 remote_test_execution_toolchain(
     name = "remote_test_execution",
+    visibility = ["PUBLIC"],
+)
+
+# The Rust toolchain of the prelude's rust rules: the prelude's own system_rust_toolchain, whose tools are the words `rustc`, `rustdoc` and
+# `clippy-driver` (no fixture action runs them), with a default edition, a flag, and a flag the target platform's OS selects. Its target
+# triple is its default, which the platform's OS and CPU select.
+system_rust_toolchain(
+    name = "rust",
+    default_edition = "2021",
+    rustc_flags = ["--toolchain-flag"] + select({
+        "config//os:linux": ["--toolchain-linux"],
+        "config//os:macos": ["--toolchain-macos"],
+    }),
     visibility = ["PUBLIC"],
 )
 

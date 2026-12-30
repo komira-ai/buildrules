@@ -387,16 +387,20 @@ def check_generated(here, units, root, generated, refuse = fail):
     return given
 
 def generated_cov_dirs(units, lib_root, given, refuse = fail):
-    """Where the output of each generate unit in `given` (`check_generated`'s answer) sits below the library's root, as `{relative directory: target}`: the
-    library's compiled debug info names a generated file by that path, so the branch classifier of the coverage reads it there. A unit whose `out` is not
-    below `lib_root` is refused (mopm stages the output at `out`, which its graph keeps below the library's root)."""
+    """Where the output of each generate unit in `given` (`check_generated`'s answer) sits in the library, as `{directory relative to the library's root: target}`:
+    the library's compiled debug info names a generated file by that path, so the branch classifier of the coverage reads it there. A unit whose `out` is the
+    library's root itself (a library that is wholly a generator's output, `[targets] lib` and `out` the same directory) is `"."`, the classifier's own root;
+    mopm refuses a source below an `out` and two `out` that overlap, so such a library has no other source and no other generated directory. A unit whose
+    `out` is neither the root nor below it is refused (mopm stages the output at `out`, which its graph keeps at or below the library's root)."""
     dirs = {}
     for gid in sorted(given.keys()):
         out = units[gid]["out"] if gid in units else ""
-        if not out.startswith(lib_root + "/"):
-            refuse("{}: its out {} is not below the library's root {}: run `buildrules mojo sync`".format(gid, out, lib_root))
-            continue
-        dirs[out[len(lib_root) + 1:]] = given[gid]
+        if out == lib_root:
+            dirs["."] = given[gid]
+        elif out.startswith(lib_root + "/"):
+            dirs[out[len(lib_root) + 1:]] = given[gid]
+        else:
+            refuse("{}: its out {} is neither the library's root {} nor below it: run `buildrules mojo sync`".format(gid, out, lib_root))
     return dirs
 
 def native_unit_id(uid, package, refuse = fail):
@@ -1085,6 +1089,8 @@ def mojo_package(path = ".", table = None, natives = {}, generated = {}, test_da
         branches = branches,
         check = ":check",
         expect = [_join(here_repo, in_package(own_lib["root"]), s["path"][len(own_lib["root"]) + 1:]) for s in own_lib.get("srcs", [])] if own_lib and covs else [],
+        # A library with no source of its own (format 8: wholly a generator's output, `out` its root) counts nothing; its generated files are not measured.
+        expect_none = bool(own_lib and covs and not own_lib.get("srcs")),
         reports = covs,
         srcs = cov_srcs,
         visibility = visibility,

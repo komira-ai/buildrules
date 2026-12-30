@@ -1,0 +1,2 @@
+# A Rust library without its required `name`: the package fails to load.
+rust_library(srcs = ["lib.rs"])

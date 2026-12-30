@@ -497,6 +497,11 @@ const Flow = struct { lines: []const u8, branches: []const u8, unc: S.Uncompiled
 
 /// cov_summary's main after the reading of its inputs, for report texts, branch record texts, the expected sources and their texts.
 fn flow(a: std.mem.Allocator, reports: []const []const u8, brs: []const []const u8, expect: []const []const u8, srcs: []const [2][]const u8) !Flow {
+    return flowWith(a, reports, brs, expect, srcs, false);
+}
+
+/// `flow`, `none` saying whether `--expect-none` was given.
+fn flowWith(a: std.mem.Allocator, reports: []const []const u8, brs: []const []const u8, expect: []const []const u8, srcs: []const [2][]const u8, none: bool) !Flow {
     var files: std.StringArrayHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(usize, bool)) = .empty;
     for (reports) |r| try S.addReport(a, &files, r);
     const origins = try a.alloc([]const u8, brs.len);
@@ -504,12 +509,13 @@ fn flow(a: std.mem.Allocator, reports: []const []const u8, brs: []const []const 
     var diag = branch_lcov.Diag{};
     const found = try S.countUncompiled(a, &files, origins, brs, expect, srcs, readLib, &diag);
     const rows = try S.withEmptySources(a, try S.summarize(a, &files), found.counted, srcs, readLib);
-    const lines = try S.renderScoped(a, rows, found.counted, "", expect.len != 0);
+    const scoped = S.isScoped(expect.len, none);
+    const lines = try S.renderScoped(a, rows, found.counted, "", scoped);
     var branches: []const u8 = "";
     if (brs.len != 0) {
         const all_origins = try std.mem.concat(a, []const u8, &.{ origins, &.{"uncompiled"} });
         const all_texts = try std.mem.concat(a, []const u8, &.{ brs, &.{found.unc.branches} });
-        branches = switch (try S.branchListingScoped(a, all_origins, all_texts, rows, found.counted, expect.len != 0)) {
+        branches = switch (try S.branchListingScoped(a, all_origins, all_texts, rows, found.counted, scoped)) {
             .text => |x| x,
             .refused => |m| m,
         };
@@ -633,6 +639,28 @@ test "generated: a package whose sources are all generated counts nothing, whate
     const f = try flow(a, &.{rep_gen}, &.{br_used}, &.{"p/g.mojo"}, &srcs);
     try t.expectEqualStrings("p/g.mojo 1/2 50% (not counted)\ntotal 0/0 0%\n", f.lines);
     try t.expect(std.mem.endsWith(u8, f.branches, "branches total 0/0 0%\n"));
+}
+
+test "generated: a library wholly a generator's output (--expect-none) counts no file its reports name; without the option every one is counted" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The reports name the test's own source and a generated file; the package names no source of its own, so there is nothing to read either.
+    const rep_test = "<class name=\"p/tests/test_g.mojo\" filename=\"p/tests/test_g.mojo\">\n<lines>\n<line number=\"3\" hits=\"1\"/>\n</lines>\n</class>\n";
+    const br_gen = "SF:p/g.mojo\nBRDA:2,5:br:0/1,0,1\nBRDA:2,5:br:0/1,1,-\nend_of_record\n";
+    const none = try flowWith(a, &.{ rep_gen, rep_test }, &.{br_gen}, &.{}, &.{}, true);
+    try t.expectEqualStrings("p/g.mojo 1/2 50% (not counted)\np/tests/test_g.mojo 1/1 100% (not counted)\ntotal 0/0 0%\n", none.lines);
+    try t.expectEqualStrings("branches p/g.mojo 1/2 50% (not counted)\nbranches total 0/0 0%\n", none.branches);
+    try t.expect(none.missing == null);
+    // Without it an empty `--expect` limits nothing: the test's lines and the generated ones would be the library's figure.
+    const all = try flowWith(a, &.{ rep_gen, rep_test }, &.{br_gen}, &.{}, &.{}, false);
+    try t.expectEqualStrings("p/g.mojo 1/2 50%\np/tests/test_g.mojo 1/1 100%\ntotal 2/3 66%\n", all.lines);
+}
+
+test "isScoped: the totals are limited by an --expect, or by --expect-none, and by nothing without either" {
+    try t.expect(S.isScoped(1, false));
+    try t.expect(S.isScoped(0, true));
+    try t.expect(!S.isScoped(0, false));
 }
 
 test "countUncompiled: a branch record file that cannot be used is refused with its reason" {

@@ -15,10 +15,12 @@ zig_test(
     visibility = ["//ci:"],
 )
 
+# examples/mojo/generated_root/greeting_proto runs it too: there its output is the whole library.
 zig_exe(
     name = "greeting_gen",
     src = "greeting_gen.zig",
     unit_tests = [":greeting_gen_unit"],
+    visibility = ["//examples/mojo/generated_root/greeting_proto:"],
 )
 
 # The generator runs on Linux x86_64 whatever the target platform: one output serves the library's compile on every platform.

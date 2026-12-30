@@ -12,5 +12,6 @@ test {
     _ = @import("listing_test.zig");
     _ = @import("project_test.zig");
     _ = @import("python_test.zig");
+    _ = @import("rust_test.zig");
     _ = @import("upstream_test.zig");
 }

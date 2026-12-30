@@ -1,0 +1,7 @@
+# A Rust test of a Rust library.
+rust_test(
+    name = "t",
+    srcs = ["test.rs"],
+    crate_root = "test.rs",
+    deps = ["//rust_library:l"],
+)

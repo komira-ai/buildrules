@@ -1,0 +1,45 @@
+load("@buildrules//examples/mojo/generator:gen.bzl", "greeting_dir")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
+load("@buildrules//rules/zig:zig.bzl", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":buildrules.mojo.bzl", "mojo_package")
+
+# The member `example/greeting_proto` of examples/mojo/generated_root: a library that is wholly the output of a generator the build runs, as a protobuf package is.
+# `[targets] lib` and `[generated.greeting_proto]`'s `out` are both `generated/greeting_proto`, nothing below it is committed, and the library's unit has no source of
+# its own. `:greeting` runs examples/mojo/generator's `greeting_gen` from greeting.txt; `generated = {...}` gives its directory to the library's compile, which stages it
+# as the library's root. The test compares the generated greeting with greeting.txt staged as its data.
+greeting_dir(
+    name = "greeting",
+    input = "greeting.txt",
+    tool = "//examples/mojo/generator:greeting_gen",
+    exec_compatible_with = LINUX_X86_64,
+)
+
+mojo_package(
+    path = ".",
+    generated = {"generate:example/greeting_proto/greeting_proto": ":greeting"},
+    test_data = {"*": {"greeting.txt": "greeting.txt"}},
+)
+
+# `:coverage` of the library: every source is generated, so nothing is counted (lines and branches 0/0), and the branch classifier read the generated sources in the
+# generator's output, the library's root (coverage_test.zig).
+zig_test(
+    name = "coverage_counts_nothing",
+    exec_compatible_with = LINUX_X86_64,
+    src = "coverage_test.zig",
+    data = {"coverage.txt": ":coverage"},
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
+mojo_sync(
+    name = "sync",
+    committed = ["buildrules.mojo.lock.bzl", "buildrules.mojo.bzl"],
+    files = ["//examples/mojo/generated_root:mopm-toolchain.toml"],
+    mopm = "0.0.173",
+    visibility = ["//ci:"],
+    workspaces = [":workspace"],
+)
+
+scrub_files()

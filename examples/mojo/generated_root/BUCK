@@ -1,0 +1,20 @@
+load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":buildrules.mojo.bzl", "mojo_package")
+
+# `example/greeting_user` imports the member `example/greeting_proto` (greeting_proto/), a library that is wholly a generator's output. The table holds the member by
+# identity only, its generate unit too: the unit stays (the member's `generated` names it), its inputs and key do not, so an edit of greeting_proto/greeting.txt
+# changes that package's table and not this one. The member's library is built by its own package, which runs the generator.
+mojo_package(path = ".")
+
+# `buildrules mojo sync` as a farm action (rules/mojo/sync.bzl): `buck2 run //examples/mojo/generated_root:sync` writes the table and the glue with mopm 0.0.173.
+mojo_sync(
+    name = "sync",
+    committed = ["buildrules.mojo.lock.bzl", "buildrules.mojo.bzl"],
+    files = [],
+    mopm = "0.0.173",
+    visibility = ["//ci:"],
+    workspaces = [":workspace"],
+)
+
+scrub_files()
