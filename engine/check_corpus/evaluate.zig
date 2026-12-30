@@ -77,7 +77,8 @@ pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
     var failed: std.ArrayList(compare.Failed) = .empty;
     var sets: compare.Sets = .{};
     for (dirs) |cp| try evalPackage(a, o, natives, cp, &targets, &failed, &sets);
-    const json = std.json.Stringify.valueAlloc(a, std.json.Value{ .object = targets }, .{}) catch return error.OutOfMemory;
+    // Indented by two spaces, a space after each key's colon, as engine/query and Buck2 print them.
+    const json = std.json.Stringify.valueAlloc(a, std.json.Value{ .object = targets }, .{ .whitespace = .indent_2 }) catch return error.OutOfMemory;
     return .{ .packages = dirs.len, .json = json, .failed = failed.items, .sets = sets };
 }
 
