@@ -8,7 +8,7 @@ load("//rules/rust:refusal.bzl", "accepts", "recording", "refusal_test", "refuse
 load(":generate.bzl", "a_generate_unit_without_an_entry_is_refused", "a_package_without_generated_sources_needs_no_entry", "a_slice_of_a_test_holds_no_generate_unit", "a_slice_of_the_library_holds_its_generate_unit_and_says_eight", "an_entry_for_no_output_of_the_library_is_refused", "an_out_above_the_library_is_refused", "an_out_beside_the_library_is_refused", "an_out_outside_the_library_is_refused", "an_out_that_is_the_library_root_is_the_classifiers_root", "generated_entries_are_the_outputs_the_library_compiles", "mopm_graph_of_format_eight_is_read", "the_coverage_reads_each_output_at_its_out_below_the_library")
 load(":generated.bzl", "generated_member_below_the_package_is_named_by_its_manifest_directory", "generated_sibling_is_named_by_its_manifest_directory", "longest_manifest_directory_wins", "manifest_directories_are_those_of_the_recorded_manifests", "src_name_is_read_before_the_manifests")
 load(":natives.bzl", "BUILT", "BUILT_UNIT", "PREBUILT", "UNIT", "USER", "built_natives_are_the_targets_of_their_units", "native_includes_are_below_the_package_in_both_bases", "native_includes_default_to_the_header_directories_below_the_package", "native_units_are_told_by_their_id", "own_natives", "reversed_graph_is_reversed", "wiring_is_as_the_graph_says")
-load(":pack.bzl", "member_leaving_the_repository_is_refused", "member_on_a_staged_manifest_is_refused", "neither_programs_nor_members_is_the_manifest_alone", "package_leaving_the_repository_is_refused", "program_source_outside_the_package_is_refused", "program_through_a_dot_dot_or_naming_a_directory_is_refused", "programs_are_the_packages_own_below_it", "two_paths_of_one_program_are_refused", "package_without_programs_stages_what_it_did", "program_is_staged_at_its_path", "program_leaving_the_package_is_refused", "program_on_a_staged_manifest_is_refused")
+load(":pack.bzl", "generated_input_is_staged_at_its_path", "generated_input_leaving_the_package_is_refused", "generated_input_on_a_staged_file_is_staged_once", "generated_input_outside_the_package_is_refused", "generated_input_through_a_dot_dot_or_naming_a_directory_is_refused", "generated_inputs_alone_make_the_workspace", "generated_inputs_are_the_packages_own_generate_srcs", "member_leaving_the_repository_is_refused", "member_on_a_staged_manifest_is_refused", "neither_programs_nor_members_is_the_manifest_alone", "package_leaving_the_repository_is_refused", "program_source_outside_the_package_is_refused", "program_through_a_dot_dot_or_naming_a_directory_is_refused", "programs_are_the_packages_own_below_it", "two_paths_of_one_program_are_refused", "package_without_programs_stages_what_it_did", "program_is_staged_at_its_path", "program_leaving_the_package_is_refused", "program_on_a_staged_manifest_is_refused")
 load(":setting.bzl", "a_coverage_slice_keeps_the_setting_of_the_test", "a_coverage_slice_of_a_unit_without_a_setting_is_as_it_was", "a_graph_older_than_seven_without_the_setting_is_accepted", "a_host_in_a_graph_older_than_seven_is_refused", "a_place_in_a_graph_older_than_seven_is_refused", "a_slice_of_a_graph_of_format_seven_says_seven_and_keeps_the_setting", "keep_setting_takes_only_the_setting", "mopm_graph_of_format_seven_is_read", "the_override_is_given_as_mopms_flags")
 load(":shared_native.bzl", "a_built_or_provided_native_is_accepted", "a_library_no_native_unit_names_keeps_its_name_in_every_subdir", "a_loaded_archive_is_refused", "a_loaded_archive_named_by_its_soname_alone_is_refused", "a_loaded_shared_library_is_accepted", "a_mode_other_than_load_is_refused", "a_native_unit_without_a_soname_is_renamed_nowhere", "a_package_of_archives_alone_keeps_one_value_for_every_subdir", "a_shared_native_built_from_sources_is_refused", "a_shared_native_of_linux_is_its_dylib_on_macos", "packed_names_are_mopms", "provided_shared_native_supplied_by_natives_is_accepted", "provided_shared_native_without_an_entry_is_refused", "shared_sonames_are_every_name_but_an_archive")
 load(":siblings.bzl", "graph_paths_below_the_package", "nested_member_keeps_its_target", "sibling_is_named_by_its_directory", "sibling_with_a_path_up_is_named_by_its_directory", "workspace_is_flat_at_repository_paths")
@@ -722,6 +722,46 @@ refusal_test(
     contains = ["src/app: the graph names other/x.mojo, which is not below the package's directory", "src/app: the graph names src/application/y.mojo, which is not below the package's directory"],
     visibility = ["PUBLIC"],
 )
+
+# What `mojo_conda` stages of a package with generated sources: each input of its `[generated.<id>]` tables, which `mopm pack` puts into the source digest, at its path
+# below the package; refused where a program's path is; and taken from the package's own generate units of the graph.
+_r42, _f42 = recording()
+generated_input_is_staged_at_its_path(_f42)
+refusal_test(name = "conda_stages_a_generated_input_at_its_path", refusals = _r42, none = True, visibility = ["PUBLIC"])
+
+_r43, _f43 = recording()
+generated_inputs_alone_make_the_workspace(_f43)
+refusal_test(name = "conda_generated_inputs_alone_make_the_workspace", refusals = _r43, none = True, visibility = ["PUBLIC"])
+
+_r44, _f44 = recording()
+generated_input_leaving_the_package_is_refused(_f44)
+refusal_test(
+    name = "conda_generated_input_leaving_the_package_is_refused",
+    refusals = _r44,
+    contains = ["the generated input ../../../x.proto of the package at src/p leaves the package directory", "the generated input /etc/x.proto of the package at src/p leaves", "the generated input ../b/x.proto of the package at src/p leaves", "the generated input . of the package at src/p leaves", "the generated input ../x.proto of the package at . leaves the package directory"],
+    visibility = ["PUBLIC"],
+)
+
+_r45, _f45 = recording()
+generated_input_through_a_dot_dot_or_naming_a_directory_is_refused(_f45)
+refusal_test(
+    name = "conda_generated_input_through_a_dot_dot_or_naming_a_directory_is_refused",
+    refusals = _r45,
+    contains = ["the generated input protos/../a.proto of the package at src/p goes through a directory with `..`", "the generated input protos/ of the package at src/p ends in `/`, which names a directory", "the generated input protos/. of the package at src/p ends in `/.`, which names a directory"],
+    visibility = ["PUBLIC"],
+)
+
+_r46, _f46 = recording()
+generated_input_on_a_staged_file_is_staged_once(_f46)
+refusal_test(name = "conda_generated_input_on_a_staged_file_is_staged_once", refusals = _r46, none = True, visibility = ["PUBLIC"])
+
+_r47, _f47 = recording()
+generated_inputs_are_the_packages_own_generate_srcs(_f47)
+refusal_test(name = "conda_generated_inputs_are_the_packages_own_generate_srcs", refusals = _r47, none = True, visibility = ["PUBLIC"])
+
+_r48, _f48 = recording()
+generated_input_outside_the_package_is_refused(_f48)
+refusal_test(name = "conda_generated_input_outside_the_package_is_refused", refusals = _r48, contains = ["src/app: the graph names other/x.proto, which is not below the package's directory", "src/app: the graph names src/application/y.proto, which is not below"], visibility = ["PUBLIC"])
 
 accepts(name = "compile_slice_with_a_provided_native_says_format_four", check = a_slice_with_a_provided_native_unit_says_format_four, args = [])
 

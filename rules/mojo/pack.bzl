@@ -189,6 +189,8 @@ def _holds_impl(ctx):
         cmd.add("--native-from", cmd_args("{}=".format(soname), archive[DefaultInfo].default_outputs[0], delimiter = ""))
     for member, source in sorted(ctx.attrs.holds.items()):
         cmd.add("--holds", cmd_args("{}=".format(member), source, delimiter = ""))
+    for path, source in sorted(ctx.attrs.source_digest.items()):
+        cmd.add("--source-digest", cmd_args("{}=".format(path), source, delimiter = ""))
     if ctx.attrs.sole:
         cmd.add("--sole")
     if ctx.attrs.depends != None:
@@ -210,6 +212,10 @@ _mojo_conda_holds = rule(
         # `{"<member of the package's payload>": <file>}`: the `.conda` must hold that member with exactly the file's bytes (the source of a program of `[targets] bins`,
         # which `mopm pack` ships at `lib/mojo/<import>.bins/<program name>.mojo`, named by the program, not by its path).
         "holds": attrs.dict(attrs.string(), attrs.source(), default = {}),
+        # `{"<path from the package's directory>": <file>}`: the `source_sha256` the package's `.mopm.json` records must be mopm's digest of exactly these files (a
+        # line `<sha256> <path>` per file, sorted by path: the manifest, each file below the library directory, each program and each input of a generated source
+        # outside it, as `mopm pack` found them in the tree `mojo_conda` staged). Empty, the digest is not checked.
+        "source_digest": attrs.dict(attrs.string(), attrs.source(), default = {}),
         # The package's import name (the name after the `/` of a full name): its `.mojoc` is `lib/mojo/<import name>.mojoc` in the `.conda`.
         "package": attrs.string(),
         # `sole`: the `.conda` holds nothing under `lib/mojo/` but the package's own `.mojoc`, `.mopm.json` and programs (`lib/mojo/<import>.bins/`) (a package packed from a workspace holds none of
@@ -225,6 +231,6 @@ _mojo_conda_holds = rule(
 def mojo_conda_holds(**kwargs):
     """The `.conda` of `mojo_conda` holds each native library at `lib/<soname>` with the bytes the build made: unpacked by `prebuilt_unpack`, which refuses a
     member that is missing, empty, a link, or whose sha256 is not that of the file. `holds` does the same for any other member of the payload, such as the
-    source of a program. Building it is the check. With `sole = True` it also refuses a `.conda`
+    source of a program, and `source_digest` holds the package's recorded source digest to the files it names. Building it is the check. With `sole = True` it also refuses a `.conda`
     that holds a file of another package under `lib/mojo/`, and with `depends = [...]` one whose recorded dependencies are not those, exactly."""
     _mojo_conda_holds(exec_compatible_with = LINUX_X86_64, **kwargs)
