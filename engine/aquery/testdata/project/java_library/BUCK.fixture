@@ -1,0 +1,22 @@
+# A Java library of two source files and a resource, with two javac flags in a fixed order, a flag the target platform's OS selects, and a
+# dependency on a second Java library.
+java_library(
+    name = "l",
+    srcs = [
+        "A.java",
+        "B.java",
+    ],
+    extra_arguments = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    resources = ["r.txt"],
+    deps = [":d"],
+    visibility = ["PUBLIC"],
+)
+
+# The library `l` depends on.
+java_library(
+    name = "d",
+    srcs = ["D.java"],
+)

@@ -1,0 +1,6 @@
+# A Java binary over a library, its main class named.
+java_binary(
+    name = "b",
+    main_class = "A",
+    deps = ["//java_library:l"],
+)
