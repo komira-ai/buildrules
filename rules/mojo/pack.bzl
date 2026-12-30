@@ -13,6 +13,11 @@ sha256; the consumer's `mojo_package` takes it out of the `.conda` (rules/mojo/t
 
 A package that lists programs (`[targets] bins = [{ name = "run", path = "bins/run.mojo" }]`) gives `bins = {"bins/run.mojo": "bins/run.mojo"}`: `mopm pack` reads each
 program's source and ships it, so the file is staged below the manifest's directory at the path the manifest writes. `mojo_package` fills it from the unit graph.
+
+A package with generated sources (`[generated.<id>] inputs = ["protos/**/*.proto"]`) gives `generated_inputs = {"protos/a/v1/a.proto": "protos/a/v1/a.proto"}`, each file the
+patterns match by its path from the package's directory: `mopm pack` puts each input that lies outside the library directory into the package's source digest
+(`source_sha256` of its `.mopm.json`) and refuses one that matches no file, so each is staged below the manifest's directory at that path. `mojo_package` fills it
+from the `srcs` of the package's generate units in the unit graph. The generated sources themselves are not staged: they are in the `.mojoc`.
 """
 
 load("//rules/core:platform.bzl", "LINUX_X86_64")
@@ -36,7 +41,26 @@ def _within(path):
             out.append(p)
     return "/".join(out)
 
-def workspace_tree(dir, manifest, members, bins = {}, refuse = fail):
+def _own_file(kind, path, here, refuse):
+    """The repository path of the file `path` of the package at `here` (a program, or an input of a `[generated.<id>]` table): `path` is normalized from the
+    package's directory and may not leave it (a sibling's file is not this package's). None, after `refuse`, when it does or when it is not a path mopm opens
+    as written: `bins/../run.mojo` goes through `bins/`, which only exists when something is staged in it, and `bins/run.mojo/` or `bins/run.mojo/.` names a
+    directory. Each is refused rather than staged where a filesystem would not find it."""
+    at = here or "."
+    rel = None if path.startswith("/") else _within(path)
+    if not rel:
+        refuse("mojo_conda: the {} {} of the package at {} leaves the package directory".format(kind, path, at))
+        return None
+    if ".." in path.split("/"):
+        refuse("mojo_conda: the {} {} of the package at {} goes through a directory with `..`: write the path without `..`".format(kind, path, at))
+        return None
+    last = path.split("/")[-1]
+    if last in ("", "."):
+        refuse("mojo_conda: the {} {} of the package at {} ends in `{}`, which names a directory".format(kind, path, at, "/" + last))
+        return None
+    return (here + "/" if here else "") + rel
+
+def workspace_tree(dir, manifest, members, bins = {}, refuse = fail, generated_inputs = {}):
     """The files `mopm pack` reads, laid out as the repository has them: `{"<repository path>/<file>": <file>}`, and the repository path of the package's mopm.toml.
 
     `dir` is the package's directory from the repository root ("" for the root itself) and `members` maps each path dependency, as the package's mopm.toml
@@ -44,11 +68,15 @@ def workspace_tree(dir, manifest, members, bins = {}, refuse = fail):
     `<dir of --manifest>/<path>/mopm.toml`, so the package and every member are put at their own repository paths and a sibling's `..` stays inside the
     tree. (A copied_dir refuses a key that is not normalized, which `../b/mopm.toml` is: keyed by the path as it is written, a sibling cannot be staged.)
     `bins` maps each program of `[targets] bins`, by the path the package's mopm.toml writes (`bins/run.mojo`), to its source: mopm reads that file at
-    `<dir of --manifest>/<path>` and ships it, so it is staged at `<dir>/<path>`. Nothing else of the package is staged: a program imports the package's library,
-    which is the `.mojoc` given to `mopm pack`.
-    `refuse(message)` is called for a package or member path that leaves the repository, for a program path that leaves the package's directory (absolute, or
-    climbing out with `..`, or naming the directory itself), goes through a directory with `..` or ends in `/` or `/.`, and for two entries that land on one file (the
-    entry is then left out); by default it fails."""
+    `<dir of --manifest>/<path>` and ships it, so it is staged at `<dir>/<path>`.
+    `generated_inputs` maps each file the `inputs` of the package's `[generated.<id>]` tables name, by its path from the package's directory as mopm expands the
+    patterns (`native_files.expand`: `protos/**/*.proto` is each file it matches), to that file: the package's source digest covers each input, and mopm
+    reads it at `<dir of --manifest>/<path>`, so it is staged at `<dir>/<path>`. An input that lands on a file already staged (the manifest, a program) is
+    that same file of the repository and is staged once. Nothing else of the package is staged: a program imports the package's library, which is the
+    `.mojoc` given to `mopm pack`, and the generated sources are in the `.mojoc` too.
+    `refuse(message)` is called for a package or member path that leaves the repository, for a program or input path that leaves the package's directory
+    (absolute, or climbing out with `..`, or naming the directory itself), goes through a directory with `..` or ends in `/` or `/.`, and for two entries
+    other than an input that land on one file (the entry is then left out); by default it fails."""
     tree = {}
     here = _within(dir)
     if here == None:
@@ -67,33 +95,25 @@ def workspace_tree(dir, manifest, members, bins = {}, refuse = fail):
             continue
         tree[file] = member
     for path, source in bins.items():
-        # A program is the package's own file: its path is normalized from the package's directory and may not leave it (a sibling's file is not this package's).
-        rel = None if path.startswith("/") else _within(path)
-        if not rel:
-            refuse("mojo_conda: the program {} of the package at {} leaves the package directory".format(path, here or "."))
+        file = _own_file("program", path, here, refuse)
+        if file == None:
             continue
-        # mopm opens the path as written: `bins/../run.mojo` goes through `bins/`, which only exists when something is staged in it, and `bins/run.mojo/` or
-        # `bins/run.mojo/.` names a directory. Each is refused rather than staged where a filesystem would not find it.
-        if ".." in path.split("/"):
-            refuse("mojo_conda: the program {} of the package at {} goes through a directory with `..`: write the path without `..`".format(path, here or "."))
-            continue
-        last = path.split("/")[-1]
-        if last in ("", "."):
-            refuse("mojo_conda: the program {} of the package at {} ends in `{}`, which names a directory".format(path, here or ".", "/" + last))
-            continue
-        file = (here + "/" if here else "") + rel
         if file in tree:
             refuse("mojo_conda: the program {} of the package at {} is {}, which is already staged".format(path, here or ".", file))
             continue
         tree[file] = source
+    for path, source in generated_inputs.items():
+        file = _own_file("generated input", path, here, refuse)
+        if file != None and file not in tree:
+            tree[file] = source
     return tree, own
 
-def pack_workspace(dir, manifest, members = {}, bins = {}, refuse = fail):
-    """What `mopm pack --manifest` is given: None for a package with neither members nor programs, whose manifest is passed alone with no workspace (as before
-    `bins` existed); otherwise `workspace_tree`'s `(tree, repository path of the package's mopm.toml)`."""
-    if not members and not bins:
+def pack_workspace(dir, manifest, members = {}, bins = {}, refuse = fail, generated_inputs = {}):
+    """What `mopm pack --manifest` is given: None for a package with no members, no programs and no inputs of generated sources, whose manifest is passed
+    alone with no workspace (as before `bins` existed); otherwise `workspace_tree`'s `(tree, repository path of the package's mopm.toml)`."""
+    if not members and not bins and not generated_inputs:
         return None
-    return workspace_tree(dir, manifest, members, bins, refuse)
+    return workspace_tree(dir, manifest, members, bins, refuse, generated_inputs)
 
 def packed_native_name(native_id, subdir, soname = None, file_name = None):
     """The file name `mopm pack --native` is given for the native `native_id` of the subdir `subdir`. An archive is named by the soname its target says (`soname`, from
@@ -115,7 +135,7 @@ def _impl(ctx):
     subdir = ctx.attrs.subdir
     out = ctx.actions.declare_output("channel", dir = True)
     manifest = ctx.attrs.manifest
-    staged = pack_workspace(ctx.attrs.dir, manifest, ctx.attrs.members, ctx.attrs.bins)
+    staged = pack_workspace(ctx.attrs.dir, manifest, ctx.attrs.members, ctx.attrs.bins, generated_inputs = ctx.attrs.generated_inputs)
     if staged != None:
         tree, own = staged
         workspace = ctx.actions.copied_dir("workspace", tree)
@@ -160,6 +180,12 @@ _mojo_conda = rule(
         # the file at that path below the manifest's directory; each is staged there, in the workspace `members` is staged in (a package with a program has one
         # even with no members).
         "bins": attrs.dict(attrs.string(), attrs.source(), default = {}),
+        # The input files of the package's `[generated.<id>]` tables: `{"<path from the package's directory>": "<the file>"}`, each file a pattern of a table's
+        # `inputs` matches, at the path mopm expands it to. `mopm pack` puts each input that lies outside the library directory into the package's source
+        # digest and refuses one that is missing, so each is staged at that path, in the same workspace. It is an attribute because the files are inputs of
+        # the action: `mojo_package` fills it from the `srcs` of the package's own generate units in the unit graph (mopm's expansion of the patterns, the
+        # files the generator is run from), so a package lists nothing twice; a rule that runs `mojo_conda` itself gives them.
+        "generated_inputs": attrs.dict(attrs.string(), attrs.source(), default = {}),
         # `[native.<id>]` of the manifest -> the static archive (a `cxx_library[static-pic]`) packed as `lib<id>.a`, or the provided shared library packed as `lib<id>.so` /
         # `lib<id>.dylib` (mopm pack --native).
         "natives": attrs.dict(attrs.string(), attrs.dep(), default = {}),
