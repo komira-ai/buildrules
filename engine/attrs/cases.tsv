@@ -59,7 +59,7 @@ default_only_of_default_only	repr	attrs.default_only(attrs.default_only(attrs.in
 attr_type_name	repr	type(attrs.int())	-	"Attr"
 attrs_type_name	repr	type(attrs)	-	"namespace"
 attr_module_registered	repr	getattr(attrs, "string") != None	-	True
-attrs_names	repr	dir(attrs)	-	["any", "arg", "bool", "configuration_label", "configured_dep", "default_only", "dep", "dict", "enum", "exec_dep", "int", "label", "list", "named_set", "one_of", "option", "plugin_dep", "query", "regex", "set", "source", "split_transition_dep", "string", "toolchain_dep", "transition_dep", "tuple", "versioned"]
+attrs_names	repr	dir(attrs)	-	["any", "arg", "bool", "configuration_label", "configured_dep", "default_only", "dep", "dict", "enum", "exec_compatible_with", "exec_dep", "int", "label", "list", "named_set", "one_of", "option", "plugin_dep", "query", "regex", "set", "source", "split_transition_dep", "string", "toolchain_dep", "transition_dep", "tuple", "versioned"]
 string_default_int	made	attrs.string(default=1)	-	Error coercing attribute default: Error coercing 1: Expected `str`, but got `int (repr: 1)`
 string_default_none	made	attrs.string(default=None)	-	Error coercing attribute default: Error coercing None: Expected `str`, but got `NoneType (repr: None)`
 bool_default_string	made	attrs.bool(default="x")	-	Error coercing attribute default: Error coercing "x": Expected `bool`, but got `string (repr: "x")`
@@ -236,6 +236,21 @@ dep_pulls_plugins_not_kind	made	attrs.dep(pulls_plugins=[RunInfo])	-	Type of par
 dep_pushes_not_kind	made	attrs.dep(pulls_plugins=[RustProcMacro], pulls_and_pushes_plugins="x")	-	Type of parameter `pulls_and_pushes_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...] | AllPlugins`, actual `string (repr: "x")`
 exec_dep_no_plugins	made	attrs.exec_dep(pulls_plugins=[])	-	attrs.exec_dep: unexpected keyword argument "pulls_plugins"
 toolchain_dep_providers_not_provider	made	attrs.toolchain_dep(providers=("x",))	-	Type of parameter `providers` doesn't match
+exec_dep_group_repr	repr	attrs.exec_dep(exec_group=DefaultExecGroup, default="//tools:t")	-	attrs.dep(default="root//tools:t")
+toolchain_dep_group_none_repr	repr	attrs.toolchain_dep(exec_group=None)	-	attrs.dep()
+arg_group_repr	repr	attrs.arg(exec_group=DefaultExecGroup, default="-x")	-	attrs.arg(default="-x")
+exec_compatible_with_repr	repr	attrs.exec_compatible_with(exec_group=DefaultExecGroup)	-	attrs.list(attrs.label())
+exec_dep_group_not_group	made	attrs.exec_dep(exec_group=1)	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup | None`, actual `int (repr: 1)`
+toolchain_dep_group_not_group	made	attrs.toolchain_dep(exec_group="g")	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup | None`, actual `string (repr: "g")`
+arg_group_not_group	made	attrs.arg(exec_group=[])	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup | None`, actual `list (repr: [])`
+exec_dep_group_unbound	made	attrs.exec_dep(exec_group=exec_group())	-	Execution group has not yet been assigned to a global
+exec_compatible_with_no_group	made	attrs.exec_compatible_with()	-	attrs.exec_compatible_with: missing argument for exec_group
+exec_compatible_with_group_none	made	attrs.exec_compatible_with(exec_group=None)	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup`, actual `NoneType (repr: None)`
+exec_compatible_with_default_not_labels	made	attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[1])	-	Error coercing attribute default: Error coercing [1]: Error coercing 1: Expected `str`, but got `int (repr: 1)`
+exec_compatible_with_nested	made	attrs.list(attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[]))	-	`attrs.exec_compatible_with()` cannot be used in nested attributes
+exec_compatible_with_default_only	made	attrs.default_only(attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[]))	-	`attrs.default_only()` cannot wrap `attrs.exec_compatible_with()`
+exec_compatible_with_ok	ok	attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[])	[":a"]	["root//foo:a"]
+exec_compatible_with_not_label	error	attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[])	[1]	Error coercing [1]: Error coercing 1: Expected `str`, but got `int (repr: 1)`
 transition_dep_cfg_not_transition	made	attrs.transition_dep(cfg=1)	-	cfg parameter is not a transition object: 1
 transition_dep_cfg_relative	made	attrs.transition_dep(cfg=":t")	-	Error parsing target pattern `:t`: Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.
 transition_dep_default_no_context	made	attrs.transition_dep(cfg="//c:t", default=1)	-	Error coercing 1: Expected `str`, but got `int (repr: 1)`

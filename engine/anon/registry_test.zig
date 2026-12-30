@@ -357,3 +357,27 @@ test "assert_short_path, assert_has_content_based_path: an assertion on one prom
         \\write a.txt [] -> [out/anon/a__{#1}/a.txt]: "a"
     );
 }
+
+test "anon_target: exec_group = DefaultExecGroup is no group, a named group is refused by name, a rule with groups is refused" {
+    try kit.expectBody(rule_a,
+        \    ctx.actions.anon_target(a, {}, exec_group = DefaultExecGroup)
+        \    ctx.actions.anon_targets([], exec_group = DefaultExecGroup)
+        \    return [DefaultInfo()]
+    , "ok" ++ a_record);
+    try kit.expectBodyRefused(rule_a ++ "Link = exec_group()\n",
+        \    ctx.actions.anon_target(a, {}, exec_group = Link)
+        \    return [DefaultInfo()]
+    , "ctx.actions.anon_target: named execution groups are not supported by the engine yet");
+    try kit.expectBodyRefused(rule_a ++ "Link = exec_group()\n",
+        \    ctx.actions.anon_targets([], exec_group = Link)
+        \    return [DefaultInfo()]
+    , "ctx.actions.anon_targets: named execution groups are not supported by the engine yet");
+    try kit.expectBodyRefused(rule_a,
+        \    ctx.actions.anon_target(a, {}, exec_group = exec_group())
+        \    return [DefaultInfo()]
+    , "Execution group has not yet been assigned to a global");
+    try kit.expectBodyRefused(rule_a ++ "Link = exec_group()\ng = rule(impl = len, attrs = {}, exec_groups = [Link])\n",
+        \    ctx.actions.anon_target(g, {})
+        \    return [DefaultInfo()]
+    , "Rule `g` declares execution groups, which anon targets do not have. Use a rule without execution groups, and pass `exec_group` to `anon_target()` to run it on the platform of one of the caller's groups");
+}
