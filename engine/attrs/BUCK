@@ -16,6 +16,7 @@ engine_module(
         "macros.zig",
         "namespace.zig",
         "node_value.zig",
+        "reprint.zig",
         "transition.zig",
         "types.zig",
     ],

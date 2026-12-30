@@ -320,3 +320,13 @@ const Parser = struct {
 fn isWordByte(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "*/@._:$#%-", c) != null;
 }
+
+/// Whether `s` reads back as itself with no quotes (Buck2's `is_unquoted_word`): one or more bytes of an unquoted word. Text that does not
+/// is to be quoted when it is printed into a query.
+pub fn isUnquotedWord(s: []const u8) bool {
+    if (s.len == 0) return false;
+    for (s) |c| {
+        if (!isWordByte(c)) return false;
+    }
+    return true;
+}

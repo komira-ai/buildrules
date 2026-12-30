@@ -19,8 +19,8 @@
 //! included:
 //!
 //! - `extractTargetLiterals` (cquery): each text once, in the order first visited, except `%s`, the placeholder of a multi-query.
-//! - `coercionSet` (`attrs.query()`): each text once, sorted by text, with the range of its first visit, as the `BTreeMap` of the
-//!   coercion keeps them. Its coercion of each literal, and so the failure of one, happens at each visit, before the set is made.
+//! - `coercionSet`: each text once, sorted by text, with the range of its first visit, as the `BTreeMap` of the coercion of
+//!   `attrs.query()` keeps them before the query is reprinted (engine/attrs/reprint.zig). Its coercion of each literal, and so the failure of one, happens at each visit, before the set is made.
 //!
 //! A failure of the visitor, or of the visit itself, is placed as Buck2 places the error of an item: the message of the visit reads
 //! `<message>:` and the two lines that point at the expression it is about, a visitor's chain is put after `Error evaluating expression:`
@@ -165,7 +165,7 @@ pub fn extractTargetLiterals(a: Allocator, query: []const u8, failure: *Failure)
     return unique(a, all, true);
 }
 
-/// The literals the coercion of `attrs.query()` keeps of `visited`: each text once, sorted by text, with the range of its first visit.
+/// The literals the coercion of `attrs.query()` keeps of `visited` before the reprint: each text once, sorted by text, with the range of its first visit.
 pub fn coercionSet(a: Allocator, visited: []const Literal) Allocator.Error![]const Literal {
     const out = try unique(a, visited, false);
     std.mem.sort(Literal, out, {}, textLess);

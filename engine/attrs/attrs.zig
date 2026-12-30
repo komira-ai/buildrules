@@ -10,6 +10,7 @@
 //!   `query`, `plugin_dep`): a label parsed by engine/labels where the value is read (`Labels`), a source checked against the package's
 //!   tree (`Package`), each path the check reads read once and through that tree, and a query parsed (engine/query_syntax) with its target
 //!   literals read as labels.
+//! - reprint.zig: the value of `attrs.query()` and of a query macro, the reprint of the parsed query with its literals as spans of it.
 //! - macros.zig: the value of `attrs.arg`, a string read into its literals and macros (`$(location ...)`, `$(exe ...)`, a user's
 //!   placeholder, ...) with Buck2's parser, its texts and its refusals.
 //! - exec_group.zig: `exec_group()`, `DefaultExecGroup` and the values of type `ExecGroup`, which the `exec_group` of `attrs.exec_dep`,
