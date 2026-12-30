@@ -24,9 +24,9 @@
 //! docs/output-paths.md); a target analysed for its execution platform too has `-<hash>` after `H`. An output with a content-based path
 //! has no configuration in Buck2's aquery: `buck-out/v2/art/<cell>/<pkg>/__<name>__/output_artifacts/<path>` as an output of an action,
 //! `buck-out/v2/art/<cell>/<pkg>/__<name>__/aquery_placeholder/<path>` as an input (as that listing prints them). `normalize` writes all
-//! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word, follows a `/` in one, or follows the `@` that begins one
-//! (an argument file, `@<path>`). An output of an anon target with a
-//! content-based path (engine/anon's `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
+//! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word, follows a `/` in one, follows the `@` that begins one
+//! (an argument file, `@<path>`), or follows a one-letter option that begins one (`-o<path>`, rustc's output). An output of an anon
+//! target with a content-based path (engine/anon's `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
 //! `buck-out/v2/art-anon/anon<output_artifacts or aquery_placeholder>/__<name>__/<path>`, the engine's `out/anon/<name>__<key>/<path>`:
 //! both normalize to `$OUT(anon//:<name>)/<path>`. A path relative to an output's
 //! directory (`relative_to`) climbs a different number of directories in each layout: in a written file's contents, each such path (a
@@ -309,7 +309,8 @@ pub fn normalize(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
 }
 
 /// One word, its output path normalized: one that is the word, or follows a `/` in it (a prefix glued to a path, such as command_alias's
-/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`), or follows the `@` of an argument file; the first that is one.
+/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`), or follows the `@` of an argument file, or follows a one-letter option glued to it (rustc's
+/// `-o<path>`); the first that is one.
 fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
     // An argument file, `@<path>` (the prelude's `@<argsfile>`): the path after the `@`.
     if (word.len > 1 and word[0] == '@') {
@@ -323,6 +324,12 @@ fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
             const n = try normalizePath(a, word[at + 1 ..]);
             if (at != 0 and n.ptr != word[at + 1 ..].ptr) return std.mem.concat(a, u8, &.{ "/", n });
         }
+    }
+    // A one-letter option and its path in one word, `-o<path>` (the prelude's rustc output argument): the path after the letter, when
+    // it is an output path.
+    if (word.len > 2 and word[0] == '-' and std.ascii.isAlphabetic(word[1])) {
+        const n = try normalizePath(a, word[2..]);
+        if (n.ptr != word[2..].ptr) return std.mem.concat(a, u8, &.{ word[0..2], n });
     }
     var start: usize = 0;
     while (true) {

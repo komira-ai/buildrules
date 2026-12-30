@@ -804,10 +804,17 @@ mojo_cov_branch_annotate_rule = rule(
 def _classify_impl(ctx):
     # The library's sources at the names its `.mojoc` gives them (`<import>/<file>`), which the classifier reads for the token at each branch.
     # A library's generated sources (graph format 8) at the directory below its root that each generate unit's `out` names: the debug info names them there.
-    staged = {dest: s for dest, s in ctx.attrs.srcs.items()}
-    for dest, d in ctx.attrs.generated.items():
-        staged[dest] = d[DefaultInfo].default_outputs[0]
-    src = ctx.actions.copied_dir("src", staged)
+    # A library that is wholly a generator's output (`"."`, rules/mojo/defs.bzl, generated_cov_dirs) is read in that directory itself: it holds every source.
+    whole = ctx.attrs.generated.get(".")
+    if whole:
+        if len(ctx.attrs.generated) > 1 or ctx.attrs.srcs:
+            fail("{}: the library's root is the output of a generator, which holds all of its sources, and {} more are given: run `buildrules mojo sync`".format(ctx.label, len(ctx.attrs.generated) - 1 + len(ctx.attrs.srcs)))
+        src = whole[DefaultInfo].default_outputs[0]
+    else:
+        staged = {dest: s for dest, s in ctx.attrs.srcs.items()}
+        for dest, d in ctx.attrs.generated.items():
+            staged[dest] = d[DefaultInfo].default_outputs[0]
+        src = ctx.actions.copied_dir("src", staged)
     info = ctx.actions.declare_output(ctx.label.name + ".info")
     cmd = cmd_args(
         ctx.attrs.tool[RunInfo],
@@ -849,7 +856,8 @@ mojo_cov_branch_classify_rule = rule(
         "check": _CHECK_ATTR,
         "exclude_files": attrs.list(attrs.string(), default = []),
         "excludes": attrs.list(attrs.string(), default = []),
-        # The library's generated sources: the directory below its root -> the target whose output the generator wrote (rules/mojo/defs.bzl, generated_cov_dirs).
+        # The library's generated sources: the directory below its root (`"."`, the root itself) -> the target whose output the generator wrote
+        # (rules/mojo/defs.bzl, generated_cov_dirs).
         "generated": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "ir": attrs.dep(),
         "map": attrs.string(),
@@ -867,6 +875,10 @@ def _cov_summary_impl(ctx):
     cmd = cmd_args(ctx.attrs.tool[RunInfo], "--out", out.as_output())
     for e in ctx.attrs.expect:
         cmd.add("--expect", e)
+    # A library with no source of its own (wholly a generator's output, which is not measured): the totals count nothing, where an empty `--expect` would count
+    # every file the reports name, the tests' own sources among them.
+    if ctx.attrs.expect_none:
+        cmd.add("--expect-none")
     # The source behind each expected path, so a source the report omits for having no executable line (a re-export `__init__.mojo`) can be told
     # from one the report missed (mojo_decl.zig, hasNoStatements). The package's tests are given too, under their repository paths: their hit
     # lines are the calls that tell an inlined function from one nobody calls (mojo_calls.zig); they are not in `expect`, so nothing of them is counted.
@@ -928,6 +940,8 @@ mojo_cov_summary_rule = rule(
         "branches": attrs.list(attrs.dep(), default = []),
         "check": _CHECK_ATTR,
         "expect": attrs.list(attrs.string(), default = []),
+        # The library has no source of its own to count (rules/mojo/defs.bzl: a library that is wholly a generator's output). Never with `expect`.
+        "expect_none": attrs.bool(default = False),
         "reports": attrs.list(attrs.dep()),
         "srcs": attrs.dict(attrs.string(), attrs.source(), default = {}),
         "tool": attrs.exec_dep(default = "buildrules//rules/coverage:cov_summary", providers = [RunInfo]),

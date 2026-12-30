@@ -30,6 +30,9 @@ prelude_actions(
         "root//http_file:h",
         "root//prebuilt_cxx_library:p",
         "root//remote_file:r",
+        "root//rust_binary:b",
+        "root//rust_library:l",
+        "root//rust_test:t",
         "root//sh_binary:s",
         "root//sh_test:t",
         "root//test_suite:ts",
@@ -37,6 +40,7 @@ prelude_actions(
         "toolchains//:cxx",
         "toolchains//:go",
         "toolchains//:go_bootstrap",
+        "toolchains//:rust",
     ],
     platforms = [
         "root//platforms:linux-x86_64",
@@ -46,6 +50,7 @@ prelude_actions(
         "root//cxx_missing:",
         "root//go_missing:",
         "root//missing:",
+        "root//rust_missing:",
     ],
     source = "//engine/rules_toml:buck2",
     prelude = "buck2-6507dd157a6f81a810c48583edf1758dd0c337c5/prelude",
@@ -69,10 +74,12 @@ engine_module(
         "listing.zig",
         "project.zig",
     ],
-    # Each case of cxx_test.zig and go_test.zig loads the prelude and analyses the C/C++ or Go fixtures: their cases are spread over actions.
+    # Each case of cxx_test.zig, go_test.zig and rust_test.zig loads the prelude and analyses the C/C++, Go or Rust fixtures: their cases
+    # are spread over actions.
     shards = {
         "cxx_test.zig": 4,
         "go_test.zig": 4,
+        "rust_test.zig": 4,
     },
     test_srcs = [
         "cxx_test.zig",
@@ -80,18 +87,21 @@ engine_module(
         "kit_test.zig",
         "listing_test.zig",
         "project_test.zig",
+        "rust_test.zig",
         "upstream_kit_test.zig",
         "upstream_test.zig",
     ],
     data = {
         # The archive of the commit the external cell `prelude` pins, unpacked (engine/rules_toml/BUCK); the fixture project; the actions
         # Buck2 lists for its targets (`:buck2_actions`, made in this build); and the rules whose listing does not match yet, each with
-        # its reason: the generic rules' (upstream_test.zig), the C/C++ rules' (cxx_test.zig) and the Go rules' (go_test.zig).
+        # its reason: the generic rules' (upstream_test.zig), the C/C++ rules' (cxx_test.zig), the Go rules' (go_test.zig) and the Rust
+        # rules' (rust_test.zig).
         "buck2": "//engine/rules_toml:buck2",
         "buck2_actions.txt": ":buck2_actions",
         "cxx_excluded.txt": "testdata/cxx_excluded.txt",
         "excluded.txt": "testdata/excluded.txt",
         "go_excluded.txt": "testdata/go_excluded.txt",
         "project": "testdata/project",
+        "rust_excluded.txt": "testdata/rust_excluded.txt",
     },
 )

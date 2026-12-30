@@ -202,7 +202,9 @@ pub fn isJson(v: Value) bool {
 /// list[Provider]:`): each is the type of the host values whose kind has that name, but `Provider`, the type of every provider instance,
 /// a builtin's or one of `provider()`. Sorted. engine/anon gives `AnonTarget` and `AnonTargets` itself. A type whose values no module
 /// makes yet (`ActionErrorCtx` and `ActionSubError`, the arguments of an action's error handler) names them all the same, so that an
-/// annotation naming it loads; no value matches it.
+/// annotation naming it loads; no value matches it. `ConfiguredProvidersLabel` is Buck2's other name of the type `Label`
+/// (app/buck2_interpreter/src/types/configured_providers_label.rs, `register_providers_label`): it matches a `Label` and is written
+/// `Label` (`typeName`).
 pub const type_names = [_][]const u8{
     "ActionErrorCtx",
     "ActionSubError",
@@ -250,14 +252,20 @@ const type_builtins = blk: {
 
 const type_values = blk: {
     var out: [type_names.len]Type = undefined;
-    for (&out, type_names, 0..) |*ty, n, i| ty.* = .{ .custom = &.{ .name = n, .id = i, .matches = isNamed } };
+    for (&out, type_names, 0..) |*ty, n, i| ty.* = .{ .custom = &.{ .name = typeName(n), .id = i, .matches = isNamed } };
     break :blk out;
 };
+
+/// The name of the type the global `global` of `type_names` is, and of the host values it matches: `global`, but `Label` for
+/// `ConfiguredProvidersLabel`.
+fn typeName(global: []const u8) []const u8 {
+    return if (std.mem.eql(u8, global, "ConfiguredProvidersLabel")) "Label" else global;
+}
 
 fn isNamed(id: u64, v: Value) bool {
     const n = type_names[id];
     if (std.mem.eql(u8, n, "Provider")) return @import("provider.zig").Instance.fromValue(v) != null;
-    return isHost(v, n);
+    return isHost(v, typeName(n));
 }
 
 fn callType(ev: *eval.interp.Eval, _: ?Value, _: eval.value.Args) eval.interp.Error!Value {
