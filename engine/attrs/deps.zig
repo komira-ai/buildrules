@@ -137,6 +137,7 @@ pub fn parse(ctx: *Ctx, s: []const u8) Error!LabelValue {
         error.InvalidLabel => {
             const root = ctx.fail("{}", &.{.{ .s = lf.message }});
             if (root != error.Coerce) return root;
+            ctx.flavor = lf.class == .flavor;
             return ctx.context("Error parsing target pattern `{}`", &.{.{ .s = input }});
         },
     };
@@ -193,6 +194,7 @@ const LiteralReader = struct {
 /// The refusal of a query: `qf`'s chain, the root first as the coercion keeps its own.
 fn queryRefused(ctx: *Ctx, e: query_syntax.Error, qf: query_syntax.Failure) Error {
     if (e == error.OutOfMemory) return error.OutOfMemory;
+    ctx.flavor = false;
     ctx.failure.messages.clearRetainingCapacity();
     var i = qf.chain.len;
     while (i > 0) : (i -= 1) try ctx.failure.messages.append(ctx.arena, qf.chain[i - 1]);

@@ -2,10 +2,12 @@
 //! commit). A parse gives a written form: the cell alias as written (one leading `@` dropped), the package as written and checked, and
 //! the target, package or recursive kind. cells.zig resolves a written form to the cell names and packages of labels.zig.
 //!
-//! A pattern is read in this order, Buck2's: the configuration suffix (configured labels only), the cell alias (up to the first `//`), a
-//! `?modifier` (refused), the target (after the first `:`; its `[sub]` names, then its name), else a trailing `/...` or `...`, else a
-//! path whose last part names the target (`Mode.relative` only); then the package (a trailing `/`, dropped in `Mode.relative` only),
-//! whether a relative form is accepted where it is read, and last the package path.
+//! A pattern is read in this order, Buck2's: the configuration suffix (configured labels only), a `?modifier` (refused; the text is cut
+//! at the `?`, and more than one `?` in the text is an error), the cell alias (up to the first `//` of what is left), the target (after
+//! the first `:`; its `[sub]` names, then its name), else a trailing `/...` or `...`, else a path whose last part names the target
+//! (`Mode.relative` only); then the package (a trailing `/`, dropped in `Mode.relative` only). A configured label whose target is a
+//! package or recursive pattern is refused next, then its configuration is read; then comes whether a relative form is accepted where
+//! the pattern is read, and last the package path.
 
 const std = @import("std");
 const labels = @import("labels.zig");
@@ -72,8 +74,6 @@ pub const WrittenConfigured = struct {
     target: Written,
     cfg: labels.Configuration,
     exec: ?labels.Configuration = null,
-    /// The text of the target, without the configuration.
-    pattern: []const u8 = "",
 };
 
 /// A load string as written: a file of a cell (`@cell//pkg:file.bzl`, `//pkg:file.bzl`, `@cell//dir/file.bzl`), or a file relative to
@@ -108,7 +108,6 @@ pub const msg = struct {
     pub const many_modifiers = "Expected at most one ? in pattern, question marks in file, target, modifier, or cell names are not supported";
     pub const modifiers = "The ?modifier syntax is unsupported for this command";
     pub const unclosed_providers = "target pattern with `[` must end with `]` to mark end of providers set label";
-    pub const flavor = "`#` flavors are not supported: a sub-target is written `[name]`";
     pub const no_configuration = "a configured label ends with its configuration in parentheses: `cell//package:name (configuration)`";
     pub const not_relative = "expected a relative path but got an absolute path instead";
     pub const backslash = "Relative path contains a backslash";
@@ -122,6 +121,10 @@ const Parser = struct {
     input: []const u8,
     failure: *Failure,
     mode: Mode,
+    /// The pattern text `pattern` was given, which a flavor error quotes.
+    full: []const u8 = "",
+    /// The configuration groups of a configured label, which Buck2 reads before it refuses an ambiguous pattern (`readPattern` does so).
+    groups: ?SplitConfiguration = null,
 
     fn refuse(p: *Parser, class: Class, parts: []const []const u8) Error {
         return labels.fail(p.a, p.failure, class, p.input, parts);
@@ -129,16 +132,25 @@ const Parser = struct {
 
     /// A pattern after its configuration suffix, up to its package path, which `checkPattern` checks.
     fn pattern(p: *Parser, s: []const u8) Error!Written {
+        const w = try p.readPattern(s);
+        try p.requireAbsolute(w);
+        return w;
+    }
+
+    /// `pattern` without its check that a relative form is accepted.
+    fn readPattern(p: *Parser, s: []const u8) Error!Written {
+        p.full = s;
+        if (std.mem.count(u8, s, "?") > 1) return p.refuse(.modifiers, &.{msg.many_modifiers});
+        const modifiers = std.mem.indexOfScalar(u8, s, '?');
+        // The modifiers come off before the cell alias is split at `//`, so a modifier may be qualified with a cell.
+        const text = if (modifiers) |q| s[0..q] else s;
         var cell: ?[]const u8 = null;
-        var rest = s;
-        if (std.mem.indexOf(u8, s, "//")) |i| {
-            const alias = s[0..i];
+        var rest = text;
+        if (std.mem.indexOf(u8, text, "//")) |i| {
+            const alias = text[0..i];
             cell = if (alias.len > 0 and alias[0] == '@') alias[1..] else alias;
-            rest = s[i + 2 ..];
+            rest = text[i + 2 ..];
         }
-        if (std.mem.count(u8, rest, "?") > 1) return p.refuse(.modifiers, &.{msg.many_modifiers});
-        const modifiers = std.mem.indexOfScalar(u8, rest, '?');
-        if (modifiers) |q| rest = rest[0..q];
         var w: Written = if (std.mem.indexOfScalar(u8, rest, ':')) |c| blk: {
             const after = rest[c + 1 ..];
             if (after.len == 0) break :blk .{ .cell = cell, .package = try p.package(rest[0..c]), .kind = .package };
@@ -150,20 +162,54 @@ const Parser = struct {
             .{ .cell = cell, .package = "", .kind = .recursive }
         else if (rest.len == 0)
             return p.refuse(.unexpected_format, &.{msg.unexpected_format})
-        else
-            try p.ambiguous(cell, rest);
+        else blk: {
+            if (p.groups) |g| _ = try p.readConfiguration(g, modifiers != null);
+            break :blk try p.ambiguous(cell, rest);
+        };
 
         w.modifiers = modifiers != null;
+        return w;
+    }
+
+    /// The configuration of a configured label and its execution configuration, read in Buck2's order: a `?modifier` is refused with a
+    /// platform configuration.
+    fn readConfiguration(p: *Parser, g: SplitConfiguration, modifiers: bool) Error!struct { cfg: labels.Configuration, exec: ?labels.Configuration } {
+        const cfg = try configuration(p, g.cfg);
+        const exec = if (g.exec) |e| try configuration(p, e) else null;
+        if (modifiers and !isBuiltin(cfg.name)) return p.refuse(.modifiers, &.{"Modifiers incompatible with explicit configuration"});
+        return .{ .cfg = cfg, .exec = exec };
+    }
+
+    /// A pattern with no cell is relative: whether `mode` accepts that.
+    fn requireAbsolute(p: *Parser, w: Written) Error!void {
         const adjacent = w.package.len == 0 and w.kind == .target;
         const relative = p.mode == .relative or p.mode == .relative_strict;
         if (w.cell == null and ((!relative and !adjacent) or p.mode == .absolute))
             return p.refuse(.absolute_required, &.{msg.absolute_required});
-        return w;
+    }
+
+    /// Buck2's `is_buck1_flavored_target`: `name#flavors` is a target name and a comma-separated list of flavors, each a non-empty run of
+    /// letters, digits and `-_.`. Any other `#` stays in the text, which is later refused as an invalid target name.
+    fn isFlavored(p: *Parser, name: []const u8, flavors: []const u8) Error!bool {
+        var scratch: Failure = .{};
+        checkTargetName(p.a, name, p.input, &scratch) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.InvalidLabel => return false,
+        };
+        var each = std.mem.splitScalar(u8, flavors, ',');
+        while (each.next()) |flavor| {
+            if (flavor.len == 0) return false;
+            for (flavor) |c| {
+                if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "-_.", c) == null) return false;
+            }
+        }
+        return true;
     }
 
     /// A path with no `:`, no trailing `/...` and not `...`: on the command line the last part of the path names the target.
     fn ambiguous(p: *Parser, cell: ?[]const u8, s: []const u8) Error!Written {
-        const split = try p.providers(s);
+        // Buck2 looks for a `#` only with a `[`: without one, a `#` is a character of the (invalid) last part of the path, as in `data#1.json`.
+        const split: Target = if (std.mem.indexOfScalar(u8, s, '[') != null) try p.providers(s) else .{ .name = s };
         if (p.mode != .relative) {
             if (isMacro(split.name)) return p.refuse(.possible_macro_usage, &.{msg.possible_macro_usage});
             return p.refuse(.unexpected_format, &.{msg.unexpected_format});
@@ -190,7 +236,13 @@ const Parser = struct {
 
     /// `name[a][b]` split into the name and the sub-target names, each checked.
     fn providers(p: *Parser, s: []const u8) Error!Target {
-        if (std.mem.indexOfScalar(u8, s, '#') != null) return p.refuse(.flavor, &.{msg.flavor});
+        if (std.mem.indexOfScalar(u8, s, '#')) |h| {
+            const flavors = s[h + 1 ..];
+            if (try p.isFlavored(s[0..h], flavors)) return p.refuse(.flavor, &.{
+                "buck1 flavor `#", flavors, "` on `", p.full,
+                "` is not supported: write a secondary output as a subtarget (`[name]`) and pick the platform with a mode file, `--target-platforms` or `-m`",
+            });
+        }
         const open = std.mem.indexOfScalar(u8, s, '[') orelse return .{ .name = s };
         var sub: std.ArrayList([]const u8) = .empty;
         var rest = s[open + 1 ..];
@@ -263,29 +315,25 @@ pub fn checkPattern(a: Allocator, input: []const u8, w: Written, failure: *Failu
 }
 
 /// Parses a configured label: a target (`mode` says which relative forms it may take), ` (cfg)`, and ` (exec)` for a toolchain dependency.
-/// It is `lexConfigured`, `checkPattern` of its target, then `checkConfigured`.
+/// It is `lexConfigured` and then `checkPattern` of its target.
 pub fn parseConfigured(a: Allocator, input: []const u8, mode: Mode, failure: *Failure) Error!WrittenConfigured {
     const w = try lexConfigured(a, input, mode, failure);
     try checkPattern(a, input, w.target, failure);
-    try checkConfigured(a, input, w, failure);
     return w;
 }
 
-/// The first steps of `parseConfigured`: the configuration groups, then `lexPattern` of the target. A `?modifier` with a platform
-/// configuration is refused here, as Buck2 refuses it.
+/// The first steps of `parseConfigured`: the target (as `lexPattern` reads it), which must be one target, not a package or recursive
+/// pattern; then the configuration groups. A `?modifier` with a platform configuration is refused here, as Buck2 refuses it.
 pub fn lexConfigured(a: Allocator, input: []const u8, mode: Mode, failure: *Failure) Error!WrittenConfigured {
     var p: Parser = .{ .a = a, .input = input, .failure = failure, .mode = mode };
     const split = splitConfiguration(input) orelse return p.refuse(.configuration, &.{msg.no_configuration});
-    const cfg = try configuration(&p, split.cfg);
-    const exec = if (split.exec) |e| try configuration(&p, e) else null;
-    const target = try p.pattern(split.target);
-    if (target.modifiers and !isBuiltin(cfg.name)) return p.refuse(.modifiers, &.{"Modifiers incompatible with explicit configuration"});
-    return .{ .target = target, .cfg = cfg, .exec = exec, .pattern = split.target };
-}
-
-/// The last step of `parseConfigured`, after `checkPattern` of its target: the target is one target, not a package or recursive pattern.
-pub fn checkConfigured(a: Allocator, input: []const u8, w: WrittenConfigured, failure: *Failure) Error!void {
-    if (w.target.kind != .target) return fail(a, failure, .literal_required, input, &.{ "Required a target literal, but got a non-literal pattern `", w.pattern, "`" });
+    p.groups = split;
+    const target = try p.readPattern(split.target);
+    // Buck2 refuses this before it reads the configuration: a package or recursive pattern has nowhere to keep one.
+    if (target.kind != .target) return p.refuse(.literal_required, &.{ "Configuration is not supported on package or recursive pattern `", input, "`" });
+    const read = try p.readConfiguration(split, target.modifiers);
+    try p.requireAbsolute(target);
+    return .{ .target = target, .cfg = read.cfg, .exec = read.exec };
 }
 
 fn isBuiltin(name: []const u8) bool {
@@ -386,7 +434,7 @@ fn targetNameChar(c: u8) bool {
 }
 
 /// Buck2's `TargetName::verify`, in its order: at most 65535 bytes; not empty and only the characters of `targetNameChar`; no `_eqsb_`;
-/// not `...`; no `,` and no `$` (warnings Buck2 makes errors in its open-source build). `input` is the failure's input.
+/// not `...`. `input` is the failure's input.
 pub fn checkTargetName(a: Allocator, name: []const u8, input: []const u8, failure: *Failure) Error!void {
     if (name.len > max_target_name) {
         const len = try std.fmt.allocPrint(a, "{d}", .{name.len});
@@ -404,10 +452,6 @@ pub fn checkTargetName(a: Allocator, name: []const u8, input: []const u8, failur
     if (std.mem.indexOf(u8, name, "_eqsb_") != null)
         return fail(a, failure, .target_name, input, &.{ "Target name `", name, "` should not contain pattern: `_eqsb_`" });
     if (std.mem.eql(u8, name, "...")) return fail(a, failure, .target_name, input, &.{"Target name must not be equal to `...`"});
-    for ([_][]const u8{ ",", "$" }) |c| {
-        if (std.mem.indexOf(u8, name, c) != null)
-            return fail(a, failure, .target_name, input, &.{ "Target name `", name, "` has special character `", c, "`, which is discouraged" });
-    }
 }
 
 /// Buck2's `ProviderName::verify`: not empty, and only letters, digits and `_ \ / . = , + -`.
@@ -456,7 +500,7 @@ fn relativeLoad(a: Allocator, input: []const u8, path: []const u8, relative: Rel
     return .{ .cell = null, .path = path };
 }
 
-/// Buck2's `parse_import_cell_path_parts`: `@cell//path` or `//path`; null for anything else (no `//`, or an alias without `@`).
+/// Buck2's `has_cell_alias_prefix` and `parse_cell_path` (pattern/parse_package.rs): `@cell//path` or `//path`; null for anything else (no `//`, or an alias without `@`).
 fn cellParts(s: []const u8) ?struct { cell: []const u8, path: []const u8 } {
     const i = std.mem.indexOf(u8, s, "//") orelse return null;
     const alias = s[0..i];

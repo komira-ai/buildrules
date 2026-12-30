@@ -4,8 +4,8 @@
 //!   EXPR     ::= SINGLE ( OP SINGLE )*             spaces allowed around it
 //!   SINGLE   ::= '(' EXPR ')' | 'set(' WORD* ')' | 'fileset(' WORD* ')' | NAME '(' EXPR ( ',' EXPR )* ')' | INTEGER | WORD
 //!   OP       ::= '-' | '^' | '+' (spaces optional) | 'except' | 'intersect' | 'union' (spaces required on both sides)
-//!   WORD     ::= '\'' not-' * '\'' | '"' not-" * '"' | [a-zA-Z0-9*/@._:$#%-]+        (unquoted `None` is the value None)
-//!   INTEGER  ::= '0' | [1-9][0-9]*                    (a leading 0 or more than a u64 holds fails the parse)
+//!   WORD     ::= '\'' not-' * '\'' | '"' not-" * '"' | [a-zA-Z0-9*/@._:$#%-]+        (may start with a digit; unquoted `None` is the value None)
+//!   INTEGER  ::= '0' | [1-9][0-9]*                    (not followed by a byte of an unquoted word, else the text is a WORD; a leading 0 or more than a u64 holds fails the parse)
 //!   NAME     ::= [a-zA-Z_][a-zA-Z0-9_]*                (not `None`)
 //!
 //! The words of `set(...)` are separated by spaces, the arguments of a function by `,` and optional spaces; `f( )` with only spaces
@@ -276,6 +276,7 @@ const Parser = struct {
         var j = p.i;
         while (j < p.s.len and std.ascii.isDigit(p.s[j])) j += 1;
         if (j == start) return null;
+        if (j < p.s.len and isWordByte(p.s[j])) return null;
         const digits = p.s[start..j];
         if (digits.len > 1 and digits[0] == '0') {
             p.stop(start, "an integer without a leading 0");

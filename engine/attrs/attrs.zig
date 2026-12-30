@@ -1,6 +1,6 @@
 //! The `attrs` module of the build engine (engine/README.md): the `attrs.*` constructors of the attributes of the value kinds and the
 //! dependency kinds, and the coercion of a literal value to an attribute's type, as Buck2 has them at facebook/buck2 commit
-//! 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_interpreter_for_build/src/attrs and app/buck2_node/src/attrs), with Buck2's texts.
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968 (app/buck2_interpreter_for_build/src/attrs and app/buck2_node/src/attrs), with Buck2's texts.
 //!
 //! - types.zig: the attribute types (`AttrType`) and the attributes (`Attr`), values of the interpreter whose `repr` is Buck2's.
 //! - namespace.zig: the `attrs` namespace a `.bzl` file sees (`predeclared`), and its constructors.

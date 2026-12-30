@@ -215,9 +215,7 @@ fn somepath(e: *Evaluator, c: Call) Error!Value {
 fn depsOfKind(e: *Evaluator, c: Call) Error!Value {
     const name = c.def.name;
     const n = e.filter_node orelse {
-        // Buck2 names `configuration_deps` for `toolchain_deps` here.
-        const shown = if (std.mem.eql(u8, name, "toolchain_deps")) "configuration_deps" else name;
-        return e.fail(.unsupported, &.{ "query function ", shown, " not available in this context" });
+        return e.fail(.unsupported, &.{ "query function ", name, " not available in this context" });
     };
     const by_kind = std.mem.eql(u8, name, "target_deps") or std.mem.eql(u8, name, "exec_deps") or std.mem.eql(u8, name, "toolchain_deps");
     if (by_kind and !n.dep_kinds) {

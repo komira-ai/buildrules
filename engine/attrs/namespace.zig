@@ -45,8 +45,10 @@
 //! `pulls_and_pushes_plugins` and `kind` name what the host says are providers and plugin kinds (a plugin kind the host has not bound to
 //! a name yet is refused with the host's words). A value in `providers` that is not a provider is refused with
 //! ``Type of parameter `providers` doesn't match``. `transition_dep`'s `cfg` is a transition object (transition.zig) or the label of a
-//! target giving `TransitionInfo` (read as a default is); `split_transition_dep`'s is a transition object. A transition object no global
-//! names is refused (Buck2's `transition_id()`), and a `cfg` of another type with ``cfg parameter is not a transition object: <repr>``.
+//! target giving `TransitionInfo` (read as a default is), or `None`, as if not given; `split_transition_dep`'s is a transition object.
+//! A transition object no global names is refused (Buck2's `transition_id()`). A `cfg` of another type is refused, for
+//! `split_transition_dep`, with ``Type of parameter `cfg` doesn't match, expected `Transition`, actual `<type> (repr: <repr>)` ``, and for
+//! `transition_dep` with ``cfg parameter is not a transition object: <repr>`` (Buck2's own text for the union type is not reproduced).
 //! `transition_dep`'s default is read in the file's cell too, but its refusal has no `Error coercing attribute default` context, as in
 //! Buck2. `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds, or the value the host says is `plugins.All` (every kind
 //! pulled and pushed: `pulls_plugins` is then checked and not kept, as in Buck2).
@@ -414,12 +416,17 @@ fn transitionDepLike(ev: *Eval, self: ?Value, args: Args, split: bool) Error!Val
     var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where, .selector = env.selector };
     var cfg: ?labels.Label = null;
     var object: ?*const Transition = null;
+    // `transition_dep`'s `cfg` is optional, so `None` is as if it was not given; `split_transition_dep`'s is a `Transition`.
     if (out[1]) |c| {
-        if (try Transition.named(ev, c)) |tr| {
-            object = tr;
-        } else if (c == .string and !split) {
-            cfg = (deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e)).label;
-        } else return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
+        if (split or c != .none) {
+            if (try Transition.named(ev, c)) |tr| {
+                object = tr;
+            } else if (c == .string and !split) {
+                cfg = (deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e)).label;
+            } else if (split) {
+                return paramType(ev, "cfg", "Transition", c);
+            } else return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
+        }
     }
     const t = try new(ev, .{ .transition_dep = .{ .providers = ids, .cfg = cfg, .transition = object, .split = split } });
     var coerced: ?NodeValue = null;

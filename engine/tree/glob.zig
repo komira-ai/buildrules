@@ -1,6 +1,6 @@
 //! `glob(include, exclude, allow_empty)` over the files of one package of a tree, as Buck2's `glob()` answers it
 //! (app/buck2_interpreter_for_build/src/interpreter/globspec.rs and functions/path.rs, app/buck2_common/src/package_listing, and the
-//! `glob` crate 0.3.4 they use, at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5).
+//! `glob` crate 0.3.4 they use, at facebook/buck2 commit 5b3b13d3eacefe325bf971369197e33c5f4b3968).
 //!
 //! The files of a package are every entry below its directory that is not a directory, read with `Tree.list` (each directory once),
 //! except the files of a subpackage (a directory below it holding an entry named as a build file, which is listed and left), and, when
@@ -21,8 +21,8 @@
 //!   is matched exactly);
 //! - there is no escape character: `[*]` is a literal `*`.
 //!
-//! A path is a match when an include matches it and no exclude does; from 100 files on, Buck2 matches only the files that start, byte for
-//! byte and case-sensitively, with the includes' common literal prefix (`commonPrefix`), and so does glob(). The result is the matching files, as paths relative to the
+//! A path is a match when an include matches it and no exclude does, whatever the number of files of the package (Buck2 narrows a
+//! large package by every ASCII-case variant of the includes' common prefix and answers the same). The result is the matching files, as paths relative to the
 //! package, sorted byte for byte. A pattern is refused with Buck2's message: by the crate (class `pattern`: `***`, a `**` that is not a
 //! whole part, a `[` that no `]` closes), then for `//` (`double_slash`), a leading `/` (`leading_slash`), a trailing `/`
 //! (`trailing_slash`), a `..` part (`dot_dot`) or a `.` part (`dot`); an exact include that is not a forward relative path (absolute,
@@ -56,13 +56,8 @@ pub const Package = struct {
 pub fn glob(a: Allocator, pkg: Package, include: []const []const u8, exclude: []const []const u8, allow_empty: bool, failure: *Failure) Error![]const []const u8 {
     const spec = try Spec.compile(a, include, exclude, failure);
     const files = try listFiles(a, pkg, failure);
-    // Buck2's resolve_glob: from 100 files on, only the files that start with the includes' common prefix, compared byte for byte and
-    // case-sensitively, are matched. A shortcut in Buck2, but it changes answers (`src/**/*` never answers `SRC/foo` there), so it is kept.
-    const prefix = commonPrefix(include);
-    const shortcut = files.len >= 100 and prefix.len != 0;
     var out: std.ArrayList([]const u8) = .empty;
     for (files) |f| {
-        if (shortcut and !std.mem.startsWith(u8, f, prefix)) continue;
         if (spec.matches(f)) try out.append(a, f);
     }
     if (out.items.len == 0 and !allow_empty) {
@@ -148,12 +143,14 @@ fn holdsBuildFile(entries: []const Entry, names: []const []const u8) bool {
 }
 
 /// Buck2's `longest_common_glob_prefix` of the includes: the text before the first of `*[]?` in the first include, cut to what every
-/// include starts with. Kept as Buck2 writes it, which counts the first cut in bytes and the second in characters: when the first
-/// include has fewer characters than that count, the prefix is the whole first include (`é*` gives `é*`).
+/// include starts with, both counted in characters (`é*` gives `é`).
 pub fn commonPrefix(include: []const []const u8) []const u8 {
     if (include.len == 0) return "";
     const first = include[0];
-    var len = std.mem.indexOfAny(u8, first, "*[]?") orelse first.len;
+    const wild = std.mem.indexOfAny(u8, first, "*[]?") orelse first.len;
+    var len: usize = 0;
+    var k: usize = 0;
+    while (k < wild) : (len += 1) k = decode(first, k).next;
     for (include) |p| {
         if (len == 0) break;
         // How many characters, up to `len`, `p` and `first` share from the start.

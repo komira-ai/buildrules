@@ -187,20 +187,21 @@ fn number(a: Allocator, ids: *std.StringArrayHashMapUnmanaged(void), id: []const
     return slot.index + 1;
 }
 
-/// Buck2's `escape_id`: the text bare when it is an identifier or matches Buck2's number regex, else in quotes with each `"` escaped.
+/// Buck2's `escape_id`: the text bare when it is an identifier or matches Buck2's number regex, else in quotes with each `\` escaped as `\\` and then each `"` as `\"`.
 pub fn escape(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
     var bare = s.len > 0 and (std.ascii.isAlphabetic(s[0]) or s[0] == '_');
     for (s) |c| {
         if (!std.ascii.isAlphanumeric(c) and c != '_') bare = false;
     }
     if (bare or try numberLike(a, s)) return s;
-    return std.mem.concat(a, u8, &.{ "\"", try std.mem.replaceOwned(u8, a, s, "\"", "\\\""), "\"" });
+    const slashed = try std.mem.replaceOwned(u8, a, s, "\\", "\\\\");
+    return std.mem.concat(a, u8, &.{ "\"", try std.mem.replaceOwned(u8, a, slashed, "\"", "\\\""), "\"" });
 }
 
-/// Whether `s` matches Buck2's number regex for dot, `^-?(.[0-9]+ | [0-9]+.[0-9]*)$`, spaces and all.
+/// Whether `s` matches Buck2's number regex for dot, `^-?(\.[0-9]+|[0-9]+(\.[0-9]*)?)$`.
 fn numberLike(a: Allocator, s: []const u8) Allocator.Error!bool {
     var why: []const u8 = "";
-    const re = regex.compile(a, "^-?(.[0-9]+ | [0-9]+.[0-9]*)$", &why) catch |err| switch (err) {
+    const re = regex.compile(a, "^-?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)$", &why) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidRegex => unreachable,
     };

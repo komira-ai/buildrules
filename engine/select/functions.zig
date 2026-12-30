@@ -9,11 +9,13 @@
 //! | `select_map` | `d, func, /, *, recurse=False` | `d` with `func` applied to each value it can resolve to |
 //! | `select_test` | `d, func, /` | whether `func` is true of any value `d` can resolve to |
 //!
-//! `select_map`: a value that is not a selector is `func(value)`. A sum is the sum of both sides mapped. A `select(d)` is a new selector
+//! `select_map`: a value that is not a selector is `func(value)`, except a bare `select_fail` or `select_incompatible` value (at the top
+//! level or as a `+` operand), which is kept as it is. A sum is the sum of both sides mapped. A `select(d)` is a new selector
 //! of `d`'s keys, in their order, each value `func(value)` (with `recurse`, the value mapped by `select_map` itself, so the selects
 //! inside it are mapped too); a `select_fail` or a `select_incompatible` value is kept as it is.
 //!
-//! `select_test`: a value that is not a selector is `func(value)`. A sum is the left side's test, or else the right side's. A `select(d)`
+//! `select_test`: a value that is not a selector is `func(value)`, except a bare `select_fail` or `select_incompatible` value (at the top
+//! level or as a `+` operand), which is not tested (false). A sum is the left side's test, or else the right side's. A `select(d)`
 //! is true when `func` is true of one of its values, in the order of `d`, the first true one ending the test; a value that is itself a
 //! selector is given to `func` as it is, and a `select_fail` or a `select_incompatible` value is not tested. `func` must give a bool:
 //! anything else is refused, `Expected testing function to have a boolean return type`.
@@ -90,7 +92,7 @@ fn selectMapFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
 
 /// `select_map(v, func, recurse = recurse)` (the file comment says how).
 fn map(ev: *Eval, v: Value, func: Value, recurse: bool) Error!Value {
-    const s = Selector.fromValue(v) orelse return call(ev, func, v);
+    const s = Selector.fromValue(v) orelse return if (value.isFailOrIncompatible(v)) v else call(ev, func, v);
     switch (s.*) {
         .primary => |d| {
             try enter(ev);
@@ -120,7 +122,7 @@ fn selectTestFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
 
 /// `select_test(v, func)` (the file comment says how).
 fn testValue(ev: *Eval, v: Value, func: Value) Error!bool {
-    const s = Selector.fromValue(v) orelse return testOne(ev, func, v);
+    const s = Selector.fromValue(v) orelse return if (value.isFailOrIncompatible(v)) false else testOne(ev, func, v);
     switch (s.*) {
         .primary => |d| {
             d.iterating += 1;
