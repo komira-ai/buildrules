@@ -226,8 +226,9 @@ fn attrsOf(ev: *Eval, func: []const u8, param: []const u8, v: Value, whole: Valu
     return v.dict;
 }
 
-/// Refuses an `exec_group` other than None, `DefaultExecGroup` (the group of every anon target here) and a group no global names
-/// yet; a value that is not a group is refused as a parameter of another type, a named group by the engine.
+/// Accepts an `exec_group` of None or `DefaultExecGroup` (the group of every anon target here) and refuses any other: a group no global
+/// names yet as not assigned (engine/attrs's `exec_group.ref`), a value that is not a group as a parameter of another type, a named group
+/// by the engine.
 fn noExecGroup(ev: *Eval, func: []const u8, v: ?Value) Error!void {
     const g = v orelse return;
     if (g == .none) return;
