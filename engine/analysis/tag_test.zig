@@ -41,11 +41,17 @@ fn expectGotUnstorable(comptime body: []const u8, comptime want: []const u8) !vo
     try kit.expectOutcomeOf(&fs, "//pkg:t", "storable false: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])", true);
 }
 
-test "tag: a tag and a tagged value are frozen with what the analysis returns, and a store keeps neither" {
-    try expectGotUnstorable(bind ++ "    l = [a]\n    got = [t0, t0.tag_artifacts(l), t1.tag_inputs(cmd_args(l))]\n",
+test "tag: a tag and a tagged value are frozen with what the analysis returns, and a store keeps both (defect: a store keeps neither)" {
+    try expectGot(bind ++ "    l = [a]\n    got = [t0, t0.tag_artifacts(l), t1.tag_inputs(cmd_args(l))]\n",
         \\[ArtifactTag(...), TaggedValue([<source artifact a.c>], tagged ArtifactTag(...)), StarlarkTaggedCommandLine(TaggedValue(cmd_args(<source artifact a.c>), tagged ArtifactTag(...)))]
     );
     try expectFails(bind ++ "    l = [a]\n    got = test_freeze(t0.tag_artifacts(l))\n    l.append(b)\n", "cannot append to frozen list");
+}
+
+test "tag: a value a tag tagged is kept by a store when what it tags is, so a tagged lambda is not" {
+    try expectGotUnstorable(bind ++ "    got = [t0, t0.tag_inputs([lambda: 1])]\n",
+        \\[ArtifactTag(...), TaggedValue([<function lambda>], tagged ArtifactTag(...))]
+    );
 }
 
 fn expectFails(comptime body: []const u8, message: []const u8) !void {

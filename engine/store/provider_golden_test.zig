@@ -1,6 +1,7 @@
-//! The golden files of the provider format (testdata/prv1_*.hex, docs/provider-format.md "Golden files"): bytes written by hand, each
-//! line annotated with what it holds. Each is checked both ways: the writer gives exactly those bytes for the document written here,
-//! and the reader reads them back as that document. A change to the format that changes the bytes of version 1 turns these red.
+//! The golden files of the provider format (testdata/prv1_*.hex and prv2_*.hex, docs/provider-format.md "Golden files"): bytes
+//! written by hand, each line annotated with what it holds. Each is checked both ways: the writer gives exactly those bytes for the
+//! document written here, and the reader reads them back as that document. A change to the format that changes the bytes of version 1
+//! or of version 2 turns these red.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -95,6 +96,29 @@ const with_actions: format.Document = .{
     }},
 };
 
+const source_header: format.Artifact = .{ .base = .{ .source = .{ .cell = "root", .package = "pkg", .path = "a.h" } } };
+const tag_0: format.ArtifactTag = .{ .owner = owner, .index = 0 };
+const tag_1: format.ArtifactTag = .{ .owner = owner, .index = 1 };
+const tags: format.Document = .{ .providers = &.{.{ .module = m, .name = "TagInfo", .fields = &.{
+    .{ .name = "tag", .value = .{ .artifact_tag = tag_0 } },
+    .{ .name = "other", .value = .{ .artifact_tag = tag_1 } },
+    .{ .name = "line", .value = .{ .tagged = &.{ .tag = tag_0, .kind = .command_line, .inputs_only = false, .value = .{ .artifact = &source_header } } } },
+    .{ .name = "inputs", .value = .{ .tagged = &.{ .tag = tag_1, .kind = .value, .inputs_only = true, .value = .{ .dict = &.{.{ .key = .{ .string = "k" }, .value = .{ .int = 1 } }} } } } },
+    .{ .name = "tags", .value = .{ .list = &.{ .{ .artifact_tag = tag_0 }, .{ .artifact_tag = tag_1 }, .{ .artifact_tag = tag_0 } } } },
+    .{ .name = "by_tag", .value = .{ .dict = &.{
+        .{ .key = .{ .artifact_tag = tag_0 }, .value = .{ .tagged = &.{ .tag = tag_0, .kind = .command_line, .inputs_only = false, .value = .{ .string = "x" } } } },
+        .{ .key = .{ .artifact_tag = tag_1 }, .value = .{ .list = &.{.{ .artifact_tag = tag_1 }} } },
+    } } },
+} }} };
+
+/// `tags` with each tagged value in place of the value it tags and no tag: a document of version 1.
+const untagged: format.Document = .{ .providers = &.{.{ .module = m, .name = "TagInfo", .fields = &.{
+    .{ .name = "line", .value = .{ .artifact = &source_header } },
+    .{ .name = "inputs", .value = .{ .dict = &.{.{ .key = .{ .string = "k" }, .value = .{ .int = 1 } }} } },
+    .{ .name = "tags", .value = .{ .list = &.{} } },
+    .{ .name = "by_tag", .value = .{ .dict = &.{.{ .key = .{ .string = "x" }, .value = .{ .string = "x" } }} } },
+} }} };
+
 const goldens = [_]Golden{
     .{ .name = "default_only", .text = @embedFile("testdata/prv1_default_only.hex"), .doc = default_only, .shown = 
     \\provider :DefaultInfo sub_targets={} default_outputs=[] other_outputs=[]
@@ -125,6 +149,14 @@ const goldens = [_]Golden{
     \\action write out.txt
     \\
     },
+    .{ .name = "untagged", .text = @embedFile("testdata/prv1_untagged.hex"), .doc = untagged, .shown = 
+    \\provider root//defs.bzl:TagInfo line=artifact <src root//pkg a.h> inputs={"k": 1} tags=[] by_tag={"x": "x"}
+    \\
+    },
+    .{ .name = "artifact_tags", .text = @embedFile("testdata/prv2_artifact_tags.hex"), .doc = tags, .shown = 
+    \\provider root//defs.bzl:TagInfo tag=tag root//pkg:t (cfg)#0 other=tag root//pkg:t (cfg)#1 line=tagged command_line{value=artifact <src root//pkg a.h>, tag=root//pkg:t (cfg)#0, inputs_only=false} inputs=tagged value{value={"k": 1}, tag=root//pkg:t (cfg)#1, inputs_only=true} tags=[tag root//pkg:t (cfg)#0, tag root//pkg:t (cfg)#1, tag root//pkg:t (cfg)#0] by_tag={tag root//pkg:t (cfg)#0: tagged command_line{value="x", tag=root//pkg:t (cfg)#0, inputs_only=false}, tag root//pkg:t (cfg)#1: [tag root//pkg:t (cfg)#1]}
+    \\
+    },
 };
 
 test "provider format: each golden file is the bytes the writer gives for its document, and reads back as that document" {
@@ -134,7 +166,7 @@ test "provider format: each golden file is the bytes the writer gives for its do
         const a = arena.allocator();
         const bytes = try bytesOf(a, g.text);
         t.expectEqualSlices(u8, bytes, try format.encode(a, g.doc)) catch |e| {
-            std.debug.print("golden file prv1_{s}.hex\n", .{g.name});
+            std.debug.print("golden file {s}\n", .{g.name});
             return e;
         };
         try t.expectEqualStrings(g.shown, try kit.read(a, bytes));
@@ -151,5 +183,15 @@ test "provider format: each golden file cut short anywhere, or with a byte past 
         var diag: format.Diagnostic = .{};
         try t.expectError(error.Truncated, format.decode(a, bytes[0 .. bytes.len - 1], &diag));
         try t.expectError(error.TrailingBytes, format.decode(a, try std.mem.concat(a, u8, &.{ bytes, "\x00" }), &diag));
+    }
+}
+
+test "provider format: each golden file of a document with no artifact tag is version 1, so its bytes are those it had before version 2, and the one with tags is version 2" {
+    for (goldens) |g| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const bytes = try bytesOf(arena.allocator(), g.text);
+        const want: u8 = if (std.mem.eql(u8, g.name, "artifact_tags")) 2 else 1;
+        try t.expectEqual(want, bytes[3]);
     }
 }

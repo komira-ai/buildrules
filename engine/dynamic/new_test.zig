@@ -365,6 +365,58 @@ test "dynamic_output_new: an attribute holding a value a store cannot keep is re
     );
 }
 
+test "dynamic_output_new: an attribute holding a record of an artifact tag and a command line it tagged, as the prelude's C/C++ compile step gives one, is kept and given to the step (defect: refused as a value a store cannot keep)" {
+    const top =
+        \\Infos = record(args = typing.Any, tag = typing.Any)
+        \\
+        \\def _i(actions, infos, out):
+        \\    actions.write(out, infos.args)
+        \\    return []
+        \\
+        \\C = dynamic_actions(impl = _i, attrs = {"infos": dynattrs.value(typing.Any), "out": dynattrs.output()})
+        \\
+    ;
+    try kit.expectBody(top,
+        \\    t = ctx.actions.artifact_tag()
+        \\    o = ctx.actions.declare_output("o.txt")
+        \\    ctx.actions.dynamic_output_new(C(infos = Infos(args = cmd_args(t.tag_artifacts("x"), t.tag_inputs("y")), tag = t), out = o.as_output()))
+    , &.{},
+        \\ok
+        \\dynamic 0 _i of root//defs.bzl reads [] waits [] binds [{t}/o.txt] captures []
+        \\step 0:
+        \\  write o.txt [] -> [{t}/o.txt]: "x\ny"
+    );
+    // What it tags is kept only when a store keeps it.
+    try kit.expectBodyRefused(top,
+        \\    t = ctx.actions.artifact_tag()
+        \\    o = ctx.actions.declare_output("o.txt")
+        \\    ctx.actions.dynamic_output_new(C(infos = Infos(args = t.tag_inputs([lambda: 1]), tag = t), out = o.as_output()))
+    , "dynamic_output_new: the attribute `infos` of `DynamicActionsCallable[C]` holds a value of type `record`, which a store cannot keep");
+}
+
+test "dynamic_output_new: an attribute holding a record of the project root, a cell root and a command line of them, as the prelude's C/C++ compile step gives one, is kept and given to the step (defect: refused as a value a store cannot keep)" {
+    const top =
+        \\Infos = record(args = typing.Any, cell = typing.Any)
+        \\
+        \\def _i(actions, infos, out):
+        \\    actions.write(out, "x")
+        \\    return []
+        \\
+        \\C = dynamic_actions(impl = _i, attrs = {"infos": dynattrs.value(typing.Any), "out": dynattrs.output()})
+        \\
+    ;
+    try kit.expectBody(top,
+        \\    o = ctx.actions.declare_output("o.txt")
+        \\    infos = Infos(args = cmd_args("-fdebug-compilation-dir", cmd_args(ctx.label.project_root)), cell = ctx.label.cell_root)
+        \\    ctx.actions.dynamic_output_new(C(infos = infos, out = o.as_output()))
+    , &.{},
+        \\ok
+        \\dynamic 0 _i of root//defs.bzl reads [] waits [] binds [{t}/o.txt] captures []
+        \\step 0:
+        \\  write o.txt [] -> [{t}/o.txt]: "x"
+    );
+}
+
 test "dynamic_output_new: an implementation capturing a value a store can keep is given it, and one capturing a value a store cannot keep is refused, naming the variable" {
     const top =
         \\def _outer():

@@ -4,7 +4,9 @@
 //! (artifact.zig), a provider instance whose fields are storable, a collection or a dependency whose providers are, a `cmd_args` whose
 //! arguments and options are, the inputs of one, a `WriteJsonCliArgs` whose content is (cmd_args.zig), a `ResolvedStringWithMacros`
 //! (an `attrs.arg` value, macros.zig) whose macros resolved to values that are, a `ValidationSpec` whose result is, a
-//! `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, or a host value of a kind the caller names (`Kind`: the
+//! `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, an artifact tag, a value a tag tagged when the value is
+//! (tag.zig: a `TaggedValue` or a `TaggedCommandLine`), the project root, a cell root (label.zig), or a host value of a kind the caller
+//! names (`Kind`: the
 //! transitive sets of the modules after this one), when that kind's own test says so. A definition is storable too, kept by its module
 //! and name (engine/store/docs/provider-format.md, "function"): a function made by a `def` at the top level of a module that the
 //! module's global of its name holds (`topLevel`), and a rule (a package names every rule it makes). Any other function (a `lambda`,
@@ -26,6 +28,7 @@ const build_info = @import("build_info.zig");
 const test_info = @import("test_info.zig");
 const config_info = @import("config_info.zig");
 const macros = @import("macros.zig");
+const tag = @import("tag.zig");
 const rule = @import("rule");
 const Value = eval.value.Value;
 
@@ -125,6 +128,11 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
         return at(j.artifact, others, depth + 1) and content;
     }
     if (macros.Resolved.fromValue(v)) |r| return resolved(r, others, depth);
+    // A tag is kept by its owner and number, which name it; a tagged value with its tag, its value a level below it.
+    if (tag.Tag.fromValue(v) != null) return true;
+    if (tag.Tagged.fromValue(v)) |x| return at(x.inner, others, depth + 1);
+    // The project root and a cell root are kept by what names them.
+    if (label.isProjectRoot(v) or label.CellRoot.fromValue(v) != null) return true;
     if (h.kind == &build_info.validation_spec_kind) return at(build_info.ValidationSpec.of(v).result, others, depth + 1);
     if (h.kind == &config_info.executor_kind) return every(@as(*const eval.value.Struct, @ptrCast(@alignCast(h.ptr))).values, others, depth);
     // A rule is kept by its file and the global that named it: a package that made a rule no global named is refused

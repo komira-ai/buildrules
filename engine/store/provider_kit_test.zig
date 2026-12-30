@@ -287,7 +287,8 @@ fn betweenRuns() void {
 /// dict, `set(...)`, `struct(a=v)`, `record <type>(a=v)`, `enum <type>[<i>]=<s>`, `range(a, b, s)`, `<module>:<name>(a=v)` a
 /// provider, `collection[...]`, `label/<form> <text>`, `dep <text>`, `cellpath <text>`, `artifact <...>`, `output <...>`,
 /// `cmd_args([...], hidden=[...], options=<...>)`, `tset #<i>`, `projection <kind> #<i>[<index>] <ordering>`, `fn <kind> <module>:<name>`,
-/// `dynamic <owner> #<step>`, `<kind>{a=v}` one of Buck2's values.
+/// `dynamic <owner> #<step>`, `<kind>{a=v}` one of Buck2's values, `tag <owner>#<index>` an artifact tag, and
+/// `tagged <kind>{value=v, tag=<owner>#<index>, inputs_only=<bool>}` a value a tag tagged.
 pub fn describe(a: Allocator, d: format.Document) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
@@ -409,6 +410,12 @@ fn value(w: *std.Io.Writer, v: format.Value) std.Io.Writer.Error!void {
             try w.print("{s}{{", .{@tagName(x.kind)});
             try fields(w, x.fields);
             try w.writeAll("}");
+        },
+        .artifact_tag => |x| try w.print("tag {s}#{d}", .{ x.owner, x.index }),
+        .tagged => |x| {
+            try w.print("tagged {s}{{value=", .{@tagName(x.kind)});
+            try value(w, x.value);
+            try w.print(", tag={s}#{d}, inputs_only={}}}", .{ x.tag.owner, x.tag.index, x.inputs_only });
         },
     }
 }

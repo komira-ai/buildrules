@@ -1,0 +1,2 @@
+# A prebuilt jar without its required `binary_jar`: the package fails to load.
+prebuilt_jar(name = "m")
