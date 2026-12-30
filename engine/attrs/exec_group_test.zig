@@ -212,7 +212,8 @@ fn macroArg(a: std.mem.Allocator, what: attrs.macros.What) !NodeValue {
     return .{ .arg = try attrs.macros.Arg.make(a, parts) };
 }
 
-const target: attrs.node_value.LabelValue = .{ .label = .{ .cell = "root", .package = "foo", .name = "t" }, .text = "root//foo:t" };
+// Only the text of the label is read.
+const target: attrs.node_value.LabelValue = .{ .label = undefined, .text = "root//foo:t" };
 
 test "firstUngroupedTool: the branches of a select and the parts of a concat are read in order, the default last" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
