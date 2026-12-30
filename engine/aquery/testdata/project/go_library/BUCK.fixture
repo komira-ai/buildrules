@@ -1,0 +1,14 @@
+# A Go library of two files with an import path of its own, two compiler flags in a fixed order and one the target platform's OS selects.
+go_library(
+    name = "l",
+    package_name = "example.com/greet",
+    srcs = [
+        "greet.go",
+        "join.go",
+    ],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    visibility = ["PUBLIC"],
+)

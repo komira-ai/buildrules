@@ -4,8 +4,7 @@ What one analysis gives a store to keep: the providers its rule's implementation
 records of its actions, as one string of bytes. `provider_format.zig` writes and reads the bytes; `provider_values.zig` makes them from
 what the analysis returned, and refuses a value a store cannot keep. The golden files `testdata/prv*.hex` are documents of this
 format written by hand, each byte annotated. Version 2 is version 1 with two more tags, an artifact tag and a value a tag tagged,
-and five more kinds of tag 27: the project root, a cell root, an `attrs.arg` value, a macro of one, and what a query macro resolved
-to ("Versions").
+and two more kinds of tag 27: the project root and a cell root ("Versions").
 
 The bytes are canonical: equal documents are equal bytes, and the reader refuses bytes that are not the bytes the writer gives for
 the document they hold (every NaN is written as one, so two NaNs are one value). Two analyses that
@@ -71,19 +70,18 @@ each field's name, a string, and its value). Two providers of one collection hav
 | 24 | projection of a set | its kind (byte: 1 arguments, 2 JSON), a reference, the projection's index (varint), its order (byte: 1 `preorder`, 2 `postorder`, 3 `topological`, 4 `bfs`, 5 `dfs`) |
 | 25 | function | its kind (byte: 1 a `def`, 2 a rule, 3 a transitive set definition), its module (string), its name (string) |
 | 26 | dynamic value | its owner (string), the number of its step (varint) |
-| 27 | one of Buck2's other values | its kind (byte: 1 `ValidationSpec`, 2 `CommandExecutorConfig`, 3 `RequiredTestLocalResource`, 4 a command line's inputs, 5 `WriteJsonCliArgs`; version 2: 6 the project root, 7 a cell root, 8 `ResolvedStringWithMacros`, 9 a macro of one, 10 what a query macro resolved to), fields |
+| 27 | one of Buck2's other values | its kind (byte: 1 `ValidationSpec`, 2 `CommandExecutorConfig`, 3 `RequiredTestLocalResource`, 4 a command line's inputs, 5 `WriteJsonCliArgs`, 6 `ResolvedStringWithMacros`; version 2: 7 the project root, 8 a cell root), fields |
 | 28 | artifact tag (`ctx.actions.artifact_tag()`), version 2 | a tag |
 | 29 | a value a tag tagged (`tag_artifacts`, `tag_inputs`), version 2 | a tag, its kind (byte: 1 `TaggedValue`, 2 `TaggedCommandLine`), whether only its inputs are tagged (bool, `tag_inputs`), the value it tags |
 
 The fields of tag 27: `ValidationSpec` has `name`, `validation_result` and `optional`; `CommandExecutorConfig` its own fields;
 `RequiredTestLocalResource` has `name`, `listing` and `execution`; a command line's inputs (`cmd_args(...).inputs`) have `artifacts`
-and `groups`; `WriteJsonCliArgs` has `artifact` and `content`. Version 2: the project root (`ctx.label.project_root`) has no field; a cell root
-(`ctx.label.cell_root`) has `cell`, the cell's name; a `ResolvedStringWithMacros` (an `attrs.arg` value) has `parts`, a list of
-its parts, a literal as a string and a macro as kind 9, and `anon_target_compatible`; a macro has `write_to_file` and what it resolved
-to, in one field named by its kind: `location` (the `DefaultInfo` of its target), `source` (the source artifact), `arg` (the `RunInfo`
-of an `exe` or the value of a placeholder) or `query` (kind 10); what a query macro resolved to has `expansion` (`query_targets`,
-`query_outputs` or `query_targets_and_outputs`), `separator`, `targets` (the unconfigured label of each result, strings) and `outputs`
-(for each result the list of its default outputs, empty for `query_targets`).
+and `groups`; `WriteJsonCliArgs` has `artifact` and `content`; `ResolvedStringWithMacros` (a value of `attrs.arg()`) has `parts`, a list
+of its parts in order: a literal is a string, and a macro a struct of `write_to_file` (a bool: a `$(@...)` macro) and what the macro
+resolved to, one field of four: `location` (the `DefaultInfo` of the target it names, a provider instance), `source` (the artifact),
+`arg` (the value: a `RunInfo` or a placeholder's value) or `query` (a struct of `expansion`, the macro's word such as
+`"query_outputs"`, `separator`, a string, `targets`, a list of the results' labels, and `outputs`, a list of each result's outputs).
+Version 2: the project root (`ctx.label.project_root`) has no field; a cell root (`ctx.label.cell_root`) has `cell`, the cell's name.
 
 **tag**: its owner (string: the configured target whose analysis made it, followed by `/__dynamic_<n>__` when its dynamic step
 number `n` made it, engine/actions' registry.zig) and its number (varint: the number of tags that analysis made before it). Two tags
@@ -129,7 +127,7 @@ The reader takes nothing it does not know and nothing that is not canonical. Eac
 | `Truncated` | the bytes end inside a field, or a count is larger than the bytes left; the offset is where the bytes end |
 | `TrailingBytes` | bytes after the last action record |
 | `NonMinimalVarint`, `VarintOverflow` | a varint not in its shortest form; past 64 bits, or past its field |
-| `UnknownTag`, `UnknownValue`, `BadFlag` | a tag, a byte of a choice, or a bool that has none of its values; a tag of version 2 (28, 29) in bytes of version 1, or a kind of tag 27 of version 2 (6 to 10) |
+| `UnknownTag`, `UnknownValue`, `BadFlag` | a tag, a byte of a choice, or a bool that has none of its values; a tag of version 2 (28, 29) in bytes of version 1, or a kind of tag 27 of version 2 (7, 8) |
 | `Duplicate` | a dict's key, a set's element, a field's name or a collection's provider twice; a node written twice |
 | `BadReference` | a node referring to itself or a node after it; the providers referring past the last node |
 | `Unreferenced`, `OutOfOrder` | a node nothing refers to; nodes not in the order above |
@@ -150,9 +148,7 @@ the rule `r` of `root//pkg/defs.bzl` returned providers a store cannot keep: `pr
 An artifact tag is kept by its owner and number, and a value a tag tagged with its tag, when a store keeps the value it tags; a
 refusal inside it is named below the tagged value as `.value`: `providers[OutInfo].out[1].value.f`.
 
-The project root and a cell root are kept by what names them; an `attrs.arg` value by its parts, each macro with what it resolved
-to, when a store keeps that. Its parts are two levels below it and the outputs of a query macro six, so one that deep a reader would
-not read them is refused as nested too deep: at the value for its parts, at the macro (`.parts[1]`) for what a macro resolved to.
+The project root and a cell root are kept by what names them.
 
 A function is kept by its module and name: a function made by a `def` at the top level of its module, when the module's global of
 that name holds it; a rule (a package names every rule it makes); a transitive set definition a global named. A lambda, a function defined inside another
@@ -172,12 +168,12 @@ turns them red.
 
 ## Versions
 
-Version 1 was the first. Version 2 adds the tags 28 and 29 and the kinds 6 to 10 of tag 27, and nothing else; every other byte
+Version 1 was the first. Version 2 adds the tags 28 and 29 and the kinds 7 and 8 of tag 27, and nothing else; every other byte
 means what it means in version 1.
 
 The writer writes version 1 for a document that holds none of these, and version 2 for one that holds any, anywhere: a document
 version 1 holds has the bytes it had before version 2, so a record a store kept before reads back as it was, and is written to the
-same bytes again. The reader reads both: in bytes of version 1 the tags 28 and 29 are unknown (`UnknownTag`) and the kinds 6 to 10 of tag 27
+same bytes again. The reader reads both: in bytes of version 1 the tags 28 and 29 are unknown (`UnknownTag`) and the kinds 7 and 8 of tag 27
 (`UnknownValue`), as they are to a reader of version 1 alone, and bytes of version 2 that hold none of them are refused
 (`NonCanonical`), so one document has one encoding. A reader
 of version 1 alone refuses a document of version 2 by its version (`UnknownVersion`) before it reads a value, so it never reads a value

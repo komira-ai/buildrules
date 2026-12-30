@@ -296,6 +296,7 @@ const Conv = struct {
             return .{ .object = .{ .kind = .command_line_inputs, .fields = fields } };
         }
         if (analysis.cmd_args.JsonArgs.fromValue(v)) |j| return c.object(.write_json_cli_args, &.{ "artifact", "content" }, &.{ j.artifact, j.content }, depth);
+        if (analysis.macros.Resolved.fromValue(v)) |r| return c.resolved(r, depth);
         if (h.kind == &analysis.build_info.validation_spec_kind) {
             const s = analysis.build_info.ValidationSpec.of(v);
             return c.object(.validation_spec, &.{ "name", "validation_result", "optional" }, &.{ .{ .string = s.name }, s.result, .{ .bool = s.optional } }, depth);
@@ -327,7 +328,6 @@ const Conv = struct {
         if (dynamic.values.DynamicValue.fromValue(v)) |d| return .{ .dynamic_value = .{ .owner = d.pending.owner.text, .step = d.pending.index } };
         if (analysis.label.isProjectRoot(v)) return c.object(.project_root, &.{}, &.{}, depth);
         if (analysis.label.CellRoot.fromValue(v)) |r| return c.object(.cell_root, &.{"cell"}, &.{.{ .string = r.cell }}, depth);
-        if (analysis.macros.Resolved.fromValue(v)) |r| return c.resolved(r, depth);
         if (analysis.tag.Tag.fromValue(v)) |x| return .{ .artifact_tag = tagOf(x) };
         if (analysis.tag.Tagged.fromValue(v)) |x| {
             const out = try c.a.create(format.Tagged);
@@ -357,66 +357,56 @@ const Conv = struct {
         return .{ .object = .{ .kind = kind, .fields = try c.named(names, xs, depth) } };
     }
 
-    /// An `attrs.arg` value: its parts, a literal as a string and a macro as a `macro` object of whether it is written to a file and
-    /// what it resolved to, in a field named by its kind.
-    /// Its parts are two levels below it, so one a level less deep than a value may be is refused; any macro is refused at its object
-    /// where a query's outputs, four levels below it, would be deeper than a value may be (storable.zig, `resolved`).
+    /// A `ResolvedStringWithMacros` (engine/analysis/macros.zig) as an object of one field, `parts`: a list of its parts, a literal as
+    /// a string and a macro as a struct of `write_to_file` (whether it is a `$(@...)`) and what it resolved to, one of `location` (the
+    /// `DefaultInfo` of its target), `source` (the artifact), `arg` (the value) and `query` (a struct of `expansion`, the macro's word,
+    /// `separator`, `targets`, the labels of its results, and `outputs`, a list of each result's outputs).
+    /// Refused, whatever its parts, when the list of a query's outputs would be deeper than a reader reads, as storable.zig marks it:
+    /// no path segment is then written past `segs`.
     fn resolved(c: *Conv, r: *const analysis.macros.Resolved, depth: usize) ConvError!format.Value {
-        if (depth + 2 > format.max_depth) return c.refuse(.deep, depth);
-        const parts = try c.a.alloc(format.Value, r.parts.len);
+        if (depth + 5 > format.max_depth) return c.refuse(.deep, depth);
         c.segs[depth] = .{ .field = "parts" };
-        for (r.parts, parts, 0..) |p, *o, i| o.* = switch (p) {
-            .literal => |text| .{ .string = text },
-            .macro => |m| part: {
-                c.segs[depth + 1] = .{ .index = i };
-                break :part try c.macro(m, depth + 2);
-            },
-        };
-        const fields = try c.a.alloc(format.Field, 2);
-        fields[0] = .{ .name = "parts", .value = .{ .list = parts } };
-        fields[1] = .{ .name = "anon_target_compatible", .value = .{ .bool = r.anon_target_compatible } };
+        const parts = try c.a.alloc(format.Value, r.parts.len);
+        for (r.parts, parts, 0..) |p, *o, i| {
+            c.segs[depth + 1] = .{ .index = i };
+            o.* = switch (p) {
+                .literal => |s| .{ .string = s },
+                .macro => |m| try c.macro(m, depth + 2),
+            };
+        }
+        const fields = try c.a.dupe(format.Field, &.{.{ .name = "parts", .value = .{ .list = parts } }});
         return .{ .object = .{ .kind = .resolved_string_with_macros, .fields = fields } };
     }
 
-    /// A macro of an `attrs.arg` value, at `segs[0..depth]`.
+    /// One macro of a `ResolvedStringWithMacros`, met at `segs[0..depth]` (`resolved`).
     fn macro(c: *Conv, m: analysis.macros.Resolution, depth: usize) ConvError!format.Value {
-        if (depth + 4 > format.max_depth) return c.refuse(.deep, depth);
-        const name: []const u8, const v: format.Value = switch (m.value) {
-            .location => |i| .{ "location", try c.fieldValue("location", i.toValue(), depth) },
-            .source => |x| .{ "source", try c.fieldValue("source", x, depth) },
-            .arg => |x| .{ "arg", try c.fieldValue("arg", x, depth) },
-            .query => |q| .{ "query", try c.query(q, depth + 1) },
-        };
-        const fields = try c.a.alloc(format.Field, 2);
-        fields[0] = .{ .name = "write_to_file", .value = .{ .bool = m.macro.write_to_file } };
-        fields[1] = .{ .name = name, .value = v };
-        return .{ .object = .{ .kind = .macro, .fields = fields } };
-    }
-
-    /// The value `x` of the field `name` of an object at `segs[0..depth]`.
-    fn fieldValue(c: *Conv, name: []const u8, x: Value, depth: usize) ConvError!format.Value {
+        const name = @tagName(m.value);
         c.segs[depth] = .{ .field = name };
-        return c.value(x, depth + 1);
-    }
-
-    /// What a query macro resolved to, the value of the field `query` at `segs[0..depth]`: its expansion, its separator, the label of
-    /// each result and the outputs of each.
-    fn query(c: *Conv, q: *const analysis.macros.QueryValue, depth: usize) ConvError!format.Value {
-        c.segs[depth - 1] = .{ .field = "query" };
-        const targets = try c.a.alloc(format.Value, q.targets.len);
-        for (q.targets, targets) |x, *o| o.* = .{ .string = x };
-        const outputs = try c.a.alloc(format.Value, q.outputs.len);
-        c.segs[depth] = .{ .field = "outputs" };
-        for (q.outputs, outputs, 0..) |os, *o, i| {
-            c.segs[depth + 1] = .{ .index = i };
-            o.* = .{ .list = try c.values(os, depth + 2) };
-        }
-        const fields = try c.a.alloc(format.Field, 4);
-        fields[0] = .{ .name = "expansion", .value = .{ .string = q.expansion.word() } };
-        fields[1] = .{ .name = "separator", .value = .{ .string = q.separator } };
-        fields[2] = .{ .name = "targets", .value = .{ .list = targets } };
-        fields[3] = .{ .name = "outputs", .value = .{ .list = outputs } };
-        return .{ .object = .{ .kind = .query_result, .fields = fields } };
+        const resolution: format.Value = switch (m.value) {
+            .location => |i| .{ .provider = try c.instance(i, depth + 1) },
+            .source, .arg => |x| try c.value(x, depth + 1),
+            .query => |q| blk: {
+                const targets = try c.a.alloc(format.Value, q.targets.len);
+                for (q.targets, targets) |t, *o| o.* = .{ .string = t };
+                c.segs[depth + 1] = .{ .field = "outputs" };
+                const outputs = try c.a.alloc(format.Value, q.outputs.len);
+                for (q.outputs, outputs, 0..) |os, *o, i| {
+                    c.segs[depth + 2] = .{ .index = i };
+                    o.* = .{ .list = try c.values(os, depth + 3) };
+                }
+                const fields = try c.a.dupe(format.Field, &.{
+                    .{ .name = "expansion", .value = .{ .string = q.expansion.word() } },
+                    .{ .name = "separator", .value = .{ .string = q.separator } },
+                    .{ .name = "targets", .value = .{ .list = targets } },
+                    .{ .name = "outputs", .value = .{ .list = outputs } },
+                });
+                break :blk .{ .structure = fields };
+            },
+        };
+        return .{ .structure = try c.a.dupe(format.Field, &.{
+            .{ .name = "write_to_file", .value = .{ .bool = m.macro.write_to_file } },
+            .{ .name = name, .value = resolution },
+        }) };
     }
 
     fn cmdArgs(c: *Conv, x: *const analysis.CmdArgs, depth: usize) ConvError!*const format.CmdArgs {

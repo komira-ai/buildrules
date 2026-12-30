@@ -1,5 +1,6 @@
 load("@buildrules//examples/mojo/generator:gen.bzl", "greeting_dir")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/mojo:pack.bzl", "mojo_conda_holds")
 load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
 load("@buildrules//rules/zig:zig.bzl", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
@@ -18,8 +19,23 @@ greeting_dir(
 
 mojo_package(
     path = ".",
+    conda = True,
     generated = {"generate:example/greeting_proto/greeting_proto": ":greeting"},
     test_data = {"*": {"greeting.txt": "greeting.txt"}},
+)
+
+# `:conda` is `mopm pack` of the package. Its library directory is all generated output, so the source digest `mopm pack` writes into the `.mopm.json` covers
+# the manifest and the generator's input greeting.txt, which lies outside the library directory: `mojo_conda` stages the input (from the generate unit's
+# `srcs`), and `mopm pack` refuses a package whose input matches no file. `:conda_holds` requires the recorded digest to be exactly that of these two files.
+# examples/mojo/generated_root/edited_input packs the same package with other bytes for the input, and its digest is held to those bytes.
+mojo_conda_holds(
+    name = "conda_holds",
+    conda = ":conda",
+    package = "greeting_proto",
+    sole = True,
+    depends = [],
+    source_digest = {"greeting.txt": "greeting.txt", "mopm.toml": "mopm.toml"},
+    visibility = ["//ci:"],
 )
 
 # `:coverage` of the library: every source is generated, so nothing is counted (lines and branches 0/0), and the branch classifier read the generated sources in the

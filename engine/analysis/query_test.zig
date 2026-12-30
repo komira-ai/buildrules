@@ -128,7 +128,7 @@ test "query: a query macro is rendered inside a format string as one argument; t
     try expectOut("a = \"$(query_outputs ':one')\", b = \"$(query_outputs ':one')\"", "a == b", "True", &.{.{ .text = ":one", .results = &.{"//pkg:one"} }});
 }
 
-test "query: each expansion is written whole, and a writer that fills up fails at any length; the value is frozen with its outputs, and storable, kept with them (defect: not storable)" {
+test "query: each expansion is written whole, and a writer that fills up fails at any length; the value is frozen with its outputs, and storable" {
     try expectOut("a = \"$(query_targets '" ++ text ++ "')\"", "check_written(a)", "\"\\\"$(query_targets ...)\\\"\"", &.{result});
     try expectOut("a = \"$(query_outputs '" ++ text ++ "')\"", "check_written(a)", "\"\\\"$(query_outputs ...)\\\"\"", &.{result});
     try expectOut("a = \"$(query_targets_and_outputs '" ++ text ++ "')\"", "check_written(a)", "\"\\\"$(query_targets_and_outputs ...)\\\"\"", &.{result});

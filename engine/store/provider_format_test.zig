@@ -110,9 +110,9 @@ const plain_fields = [_]format.Field{
         .{ .object = .{ .kind = .required_test_local_resource, .fields = &.{.{ .name = "name", .value = .{ .string = "r" } }} } },
         .{ .object = .{ .kind = .command_line_inputs, .fields = &.{.{ .name = "artifacts", .value = .{ .list = &.{} } }} } },
         .{ .object = .{ .kind = .write_json_cli_args, .fields = &.{.{ .name = "content", .value = .none }} } },
+        .{ .object = .{ .kind = .resolved_string_with_macros, .fields = &.{.{ .name = "parts", .value = .{ .list = &.{ .{ .string = "-I" }, .{ .structure = &.{ .{ .name = "write_to_file", .value = .{ .bool = false } }, .{ .name = "source", .value = .{ .artifact = &source } } } } } } }} } },
         .{ .object = .{ .kind = .project_root, .fields = &.{} } },
         .{ .object = .{ .kind = .cell_root, .fields = &.{.{ .name = "cell", .value = .{ .string = "root" } }} } },
-        .{ .object = .{ .kind = .resolved_string_with_macros, .fields = &.{ .{ .name = "parts", .value = .{ .list = &.{.{ .string = "-O2" }} } }, .{ .name = "anon_target_compatible", .value = .{ .bool = false } } } } },
     } } },
     .{ .name = "tags", .value = .{ .list = &.{
         .{ .artifact_tag = tag_a },
@@ -322,8 +322,8 @@ test "provider format: a tag no tag has is refused, and so is each byte holding 
     try expectRefused(oneBytes("\x11\x00\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x11\x05\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x18\x03"), error.UnknownValue, at_value + 1);
-    try expectRefused(oneBytes("\x1b\x06\x00"), error.UnknownValue, at_value + 1);
-    try expectRefused(oneBytes2("\x1b\x0b\x00"), error.UnknownValue, at_value + 1);
+    try expectRefused(oneBytes("\x1b\x07\x00"), error.UnknownValue, at_value + 1);
+    try expectRefused(oneBytes2("\x1b\x09\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x19\x04\x00\x00"), error.UnknownValue, at_value + 1);
     // An artifact's base, an output's type and binding.
     try expectRefused(oneBytes("\x14\x03"), error.UnknownValue, at_value + 1);
@@ -550,13 +550,13 @@ test "provider format: a tagged value's kind past the two, its byte of inputs on
     try expectRefused(oneBytes2("\x1d\x01o\x00\x01\x00\x1e"), error.UnknownTag, at_value + 6);
 }
 
-test "provider format: an object of the project root, a cell root, an attrs.arg value, a macro of one or a query's result is written as version 2 and read back equal; in bytes of version 1 its kind is refused, as one no kind has" {
+test "provider format: an object of the project root or a cell root is written as version 2 and read back equal; in bytes of version 1 its kind is refused, as one no kind has" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var diag: format.Diagnostic = .{};
     // Each kind of version 2 alone makes the document version 2; one of version 1 alone leaves it version 1.
-    const kinds = [_]format.ObjectKind{ .project_root, .cell_root, .resolved_string_with_macros, .macro, .query_result };
+    const kinds = [_]format.ObjectKind{ .project_root, .cell_root };
     for (kinds) |k| {
         const bytes = try format.encode(a, try one(a, .{ .object = .{ .kind = k, .fields = &.{} } }));
         try t.expectEqual(2, bytes[3]);
@@ -565,17 +565,14 @@ test "provider format: an object of the project root, a cell root, an attrs.arg 
         try t.expectEqual(k, back.providers[0].fields[0].value.object.kind);
         try t.expectEqualSlices(u8, bytes, try format.encode(a, back));
     }
-    try t.expectEqual(1, (try format.encode(a, try one(a, .{ .object = .{ .kind = .write_json_cli_args, .fields = &.{} } })))[3]);
-    // A cell root's name and an attrs.arg value's parts are read back as written.
-    const flags: format.Value = .{ .object = .{ .kind = .resolved_string_with_macros, .fields = &.{
-        .{ .name = "parts", .value = .{ .list = &.{ .{ .string = "-D" }, .{ .string = "X=1" } } } },
-        .{ .name = "anon_target_compatible", .value = .{ .bool = true } },
-    } } };
+    try t.expectEqual(1, (try format.encode(a, try one(a, .{ .object = .{ .kind = .resolved_string_with_macros, .fields = &.{} } })))[3]);
+    // A cell root's name is read back as written.
+    const root: format.Value = .{ .object = .{ .kind = .project_root, .fields = &.{} } };
     const cell: format.Value = .{ .object = .{ .kind = .cell_root, .fields = &.{.{ .name = "cell", .value = .{ .string = "toolchains" } }} } };
-    const back = try format.decode(a, try format.encode(a, try one(a, .{ .list = &.{ flags, cell } })), &diag);
-    try t.expectEqualStrings("provider :P f=[resolved_string_with_macros{parts=[\"-D\", \"X=1\"], anon_target_compatible=True}, cell_root{cell=\"toolchains\"}]\n", try kit.describe(a, back));
+    const back = try format.decode(a, try format.encode(a, try one(a, .{ .list = &.{ root, cell } })), &diag);
+    try t.expectEqualStrings("provider :P f=[project_root{}, cell_root{cell=\"toolchains\"}]\n", try kit.describe(a, back));
     // In bytes of version 1, each kind of version 2 is refused at its byte; in bytes of version 2 it is read.
-    inline for (.{ "\x06", "\x07", "\x08", "\x09", "\x0a" }) |k| {
+    inline for (.{ "\x07", "\x08" }) |k| {
         try expectRefused(oneBytes("\x1b" ++ k ++ "\x00"), error.UnknownValue, at_value + 1);
         _ = try format.decode(a, oneBytes2("\x1b" ++ k ++ "\x00"), &diag);
     }

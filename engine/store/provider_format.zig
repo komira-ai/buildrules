@@ -8,7 +8,7 @@
 //! (`decode`), which refuses whatever is not the canonical form, so one document has one encoding, and names where it stopped
 //! (`Diagnostic`, `explain`). Nothing is skipped: an unknown version, tag or choice byte is refused, as are bytes after the end.
 //! A document is written as version 1 unless it holds what version 2 adds (an artifact tag, a tagged value, or an object of the
-//! project root, a cell root, a resolved `attrs.arg`, a macro of one or a query's result), so a document of version 1 has the bytes it always had.
+//! project root or a cell root), so a document of version 1 has the bytes it always had.
 //!
 //! The nodes are written once each, every node after each node it refers to, in the order a depth-first walk from the providers
 //! finishes them (`place`): the walk goes into the references of each node in the order its bytes hold them. A reference to a node is
@@ -20,8 +20,8 @@ const Allocator = std.mem.Allocator;
 const record = @import("actions").record;
 
 pub const magic = "PRV";
-/// The newest version: version 1, the tags `artifact_tag` and `tagged`, and the object kinds `project_root`, `cell_root`,
-/// `resolved_string_with_macros`, `macro` and `query_result`. The reader reads it and version 1.
+/// The newest version: version 1, the tags `artifact_tag` and `tagged`, and the object kinds `project_root` and `cell_root`. The reader
+/// reads it and version 1.
 pub const version: u8 = 2;
 
 /// The deepest a value nests, as the evaluator's `max_nesting`: a reader refuses a deeper one, so reading a value never recurses past
@@ -243,7 +243,8 @@ pub const DynamicValue = struct { owner: []const u8, step: u32 };
 
 /// A value of one of Buck2's other types a provider may hold, as its fields: `ValidationSpec` (`name`, `validation_result`,
 /// `optional`), `CommandExecutorConfig` (its fields), `RequiredTestLocalResource` (`name`, `listing`, `execution`),
-/// `CommandLineInputs` (`artifacts`, `groups`) and `WriteJsonCliArgs` (`artifact`, `content`).
+/// `CommandLineInputs` (`artifacts`, `groups`), `WriteJsonCliArgs` (`artifact`, `content`), `ResolvedStringWithMacros` (`parts`:
+/// provider_values.zig, `resolved`) and, in version 2, the project root (no fields) and a cell root (`cell`).
 pub const Object = struct { kind: ObjectKind, fields: []const Field };
 pub const ObjectKind = enum(u8) {
     validation_spec = 1,
@@ -251,21 +252,14 @@ pub const ObjectKind = enum(u8) {
     required_test_local_resource = 3,
     command_line_inputs = 4,
     write_json_cli_args = 5,
+    resolved_string_with_macros = 6,
     /// Version 2: `ctx.label.project_root`, no fields.
-    project_root = 6,
+    project_root = 7,
     /// Version 2: a cell's root (`ctx.label.cell_root`): `cell`, the cell's name.
-    cell_root = 7,
-    /// Version 2: an `attrs.arg` value: `parts`, each a string (a literal) or a `macro`, and `anon_target_compatible`, a bool.
-    resolved_string_with_macros = 8,
-    /// Version 2: a macro of an `attrs.arg` value: `write_to_file`, a bool, and what it resolved to, in a field named by its kind:
-    /// `location` (a `DefaultInfo`), `source` (an artifact), `arg` (a `RunInfo` or a placeholder's value) or `query` (a `query_result`).
-    macro = 9,
-    /// Version 2: what a query macro resolved to: `expansion` (`query_targets`, `query_outputs` or `query_targets_and_outputs`),
-    /// `separator`, `targets` (each result's label, a string) and `outputs` (a list of each result's default outputs).
-    query_result = 10,
+    cell_root = 8,
 
     /// The last kind of version 1.
-    const last_of_version_1: ObjectKind = .write_json_cli_args;
+    const last_of_version_1: ObjectKind = .resolved_string_with_macros;
 
     fn newer(k: ObjectKind) bool {
         return @intFromEnum(k) > @intFromEnum(last_of_version_1);

@@ -1,0 +1,5 @@
+# A library given as a wheel, which an action extracts.
+prebuilt_python_library(
+    name = "p",
+    binary_src = "p-1.0-py3-none-any.whl",
+)

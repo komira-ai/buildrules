@@ -2,11 +2,11 @@
 //! format reads. A value is storable when it is plain data (None, a bool, a number, a string, a range, an enum value, and a list,
 //! tuple, dict, set, struct or record of storable values), a label, an artifact, an output artifact or a resolved promise artifact
 //! (artifact.zig), a provider instance whose fields are storable, a collection or a dependency whose providers are, a `cmd_args` whose
-//! arguments and options are, the inputs of one, a `WriteJsonCliArgs` whose content is (cmd_args.zig), a `ValidationSpec` whose result
-//! is, a `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, an artifact tag, a value a tag tagged when the value
-//! is (tag.zig: a `TaggedValue` or a `TaggedCommandLine`), the project root, a cell root (label.zig), an `attrs.arg` value whose macros
-//! resolved to storable values (macros.zig: a location's `DefaultInfo`, a source's artifact, a `RunInfo` or a placeholder's value, a
-//! query's outputs), or a host value of a kind the caller names (`Kind`: the
+//! arguments and options are, the inputs of one, a `WriteJsonCliArgs` whose content is (cmd_args.zig), a `ResolvedStringWithMacros`
+//! (an `attrs.arg` value, macros.zig) whose macros resolved to values that are, a `ValidationSpec` whose result is, a
+//! `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, an artifact tag, a value a tag tagged when the value is
+//! (tag.zig: a `TaggedValue` or a `TaggedCommandLine`), the project root, a cell root (label.zig), or a host value of a kind the caller
+//! names (`Kind`: the
 //! transitive sets of the modules after this one), when that kind's own test says so. A definition is storable too, kept by its module
 //! and name (engine/store/docs/provider-format.md, "function"): a function made by a `def` at the top level of a module that the
 //! module's global of its name holds (`topLevel`), and a rule (a package names every rule it makes). Any other function (a `lambda`,
@@ -27,8 +27,8 @@ const cmd_args = @import("cmd_args.zig");
 const build_info = @import("build_info.zig");
 const test_info = @import("test_info.zig");
 const config_info = @import("config_info.zig");
-const tag = @import("tag.zig");
 const macros = @import("macros.zig");
+const tag = @import("tag.zig");
 const rule = @import("rule");
 const Value = eval.value.Value;
 
@@ -52,7 +52,7 @@ pub fn storable(v: Value, others: []const Kind) bool {
 }
 
 fn at(v: Value, others: []const Kind, depth: usize) bool {
-    if (depth >= eval.value.max_nesting) return false;
+    if (depth == eval.value.max_nesting) return false;
     return switch (v) {
         .none, .bool, .int, .float, .string, .range, .enum_value => true,
         .tuple => |t| every(t, others, depth),
@@ -127,14 +127,14 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
         const content = at(j.content, others, depth + 1);
         return at(j.artifact, others, depth + 1) and content;
     }
-    if (h.kind == &build_info.validation_spec_kind) return at(build_info.ValidationSpec.of(v).result, others, depth + 1);
-    if (h.kind == &config_info.executor_kind) return every(@as(*const eval.value.Struct, @ptrCast(@alignCast(h.ptr))).values, others, depth);
+    if (macros.Resolved.fromValue(v)) |r| return resolved(r, others, depth);
     // A tag is kept by its owner and number, which name it; a tagged value with its tag, its value a level below it.
     if (tag.Tag.fromValue(v) != null) return true;
     if (tag.Tagged.fromValue(v)) |x| return at(x.inner, others, depth + 1);
-    // The project root and a cell root are kept by what names them; an `attrs.arg` value by its parts, each macro with what it resolved to.
+    // The project root and a cell root are kept by what names them.
     if (label.isProjectRoot(v) or label.CellRoot.fromValue(v) != null) return true;
-    if (macros.Resolved.fromValue(v)) |r| return resolved(r, others, depth);
+    if (h.kind == &build_info.validation_spec_kind) return at(build_info.ValidationSpec.of(v).result, others, depth + 1);
+    if (h.kind == &config_info.executor_kind) return every(@as(*const eval.value.Struct, @ptrCast(@alignCast(h.ptr))).values, others, depth);
     // A rule is kept by its file and the global that named it: a package that made a rule no global named is refused
     // (engine/rule's package.zig), so every rule a value holds is named.
     if (h.kind == &rule.spec.kind) return true;
@@ -142,6 +142,30 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
         if (h.kind == k.kind) return if (k.storable) |f| f(v) else true;
     }
     return false;
+}
+
+/// Whether the `ResolvedStringWithMacros` `r`, at `depth`, is storable: what each of its macros resolved to is. A store keeps it as a
+/// list of its parts, each macro a struct of what it resolved to (engine/store/docs/provider-format.md, tag 27): a location's
+/// `DefaultInfo`, a source's artifact and an argument's value three levels below `r`, each output of a query six.
+/// Refused when the list of a query's outputs, five levels below `r`, would be as deep as a store reads, whatever the parts are: the
+/// store refuses it at the same depth (provider_values.zig), and no level below `r` is skipped by the checks of `at`.
+fn resolved(r: *const macros.Resolved, others: []const Kind, depth: usize) bool {
+    if (depth + 5 >= eval.value.max_nesting) return false;
+    var all = true;
+    for (r.parts) |p| switch (p) {
+        .literal => {},
+        .macro => |m| all = switch (m.value) {
+            .location => |i| every(i.values, others, depth + 3),
+            .source, .arg => |x| at(x, others, depth + 3),
+            // Every output is visited (each an artifact: storable unless its associated artifacts nest too deep).
+            .query => |q| blk: {
+                var refused: usize = 0;
+                for (q.outputs) |os| refused += @intFromBool(!every(os, others, depth + 5));
+                break :blk refused == 0;
+            },
+        } and all,
+    };
+    return all;
 }
 
 fn instance(i: *provider.Instance, others: []const Kind, depth: usize) bool {
@@ -168,28 +192,5 @@ pub fn within(x: *const artifact.Artifact, depth: usize) bool {
     if (depth == eval.value.max_nesting) return false;
     var all = true;
     for (x.associated) |y| all = within(y, depth + 1) and all;
-    return all;
-}
-
-/// Whether the `attrs.arg` value `r`, at `depth`, is kept: its macros resolved to what a store keeps, and it is not so deep that a reader
-/// refuses a level below it. It is kept as an object of a list of its parts, so a literal is two levels below it and what a macro
-/// resolved to three, as a field of the part's object; the outputs of a query, in lists in a field of an object in that field, are six.
-/// An `attrs.arg` value is refused at any of those depths that a reader does not read (engine/store/provider_values.zig refuses it
-/// alike).
-fn resolved(r: *const macros.Resolved, others: []const Kind, depth: usize) bool {
-    if (depth + 2 >= eval.value.max_nesting) return false;
-    var all = true;
-    for (r.parts) |p| switch (p) {
-        .literal => {},
-        .macro => |m| all = switch (m.value) {
-            .location => |i| at(i.toValue(), others, depth + 3),
-            .source, .arg => |x| at(x, others, depth + 3),
-            .query => |q| query: {
-                var outputs = true;
-                for (q.outputs) |os| outputs = every(os, others, depth + 5) and outputs;
-                break :query outputs;
-            },
-        } and depth + 6 < eval.value.max_nesting and all,
-    };
     return all;
 }
