@@ -77,6 +77,10 @@ fn expectFails(comptime given: []const u8, comptime out: []const u8, comptime me
     try kit.expectRefusedOf(&fs, "//pkg:t", message, true);
 }
 
+test "macros: an attrs.arg value of a location and of a source is storable, kept with what each macro resolved to (defect: not storable)" {
+    try expectOut("a = \"-o $(location :two) -c\", b = \"$(source a.c)\"", "[a, ctx.attrs.b]", "[\"-o $(location <build artifact a.o bound to root//pkg:two ({L})>) -c\", \"$(source root//pkg/a.c)\"]");
+}
+
 test "macros: location of a target with several outputs gives each default output, in order, joined by a space in one argument" {
     // Buck2 at the commit analysis.zig names joins them (`add_outputs_to_arg`); it does not refuse them.
     try expectOut("a = \"-o $(location :two) -c\"", "[get_args(a), get_args(cmd_args(a, \"z\")), repr(a)]",

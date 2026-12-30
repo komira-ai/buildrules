@@ -64,18 +64,19 @@ fn engineActions(a: Allocator, u: *Upstream, target: []const u8, platform: []con
     };
 }
 
-test "aquery: cxx_toolchain analysed for linux x86_64 and for macos arm64 takes the C compiler flag each platform selects, as Buck2's does" {
+test "aquery: cxx_toolchain and cxx_library analysed for linux x86_64 and for macos arm64 take the C compiler flag each platform selects, as Buck2's do" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var u: Upstream = undefined;
     try u.init(a);
     defer u.deinit();
-    // The C compiler flag of the toolchain, selected by the target platform's OS. (cxx_library's own selected flag is compared with the
-    // rule, once it is no longer excluded.)
+    // The C compiler flag of the toolchain, selected by the target platform's OS, and cxx_library's own selected flag.
     const cases = [_][4][]const u8{
         .{ cxx_toolchain[1], linux, "--toolchain-linux", "--toolchain-macos" },
         .{ cxx_toolchain[1], macos, "--toolchain-macos", "--toolchain-linux" },
+        .{ cxx_library[1], linux, "--linux-only", "--macos-only" },
+        .{ cxx_library[1], macos, "--macos-only", "--linux-only" },
     };
     for (cases) |c| {
         const got = try engineActions(a, &u, c[0], c[1]);

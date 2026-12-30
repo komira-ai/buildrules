@@ -123,6 +123,13 @@ test "storable: a def at the top level of a module, held by its global, and a ru
     });
 }
 
+test "storable: an artifact tag, and a value a tag tagged when what it tags is, are storable at any depth; a tag tagging a function a store cannot keep is not" {
+    try expectFlags(.{
+        .values = "[test_tag(0), test_tag(0).tag_artifacts([1, \"s\"]), test_tag(1).tag_inputs(\"a\"), [test_tag(0)], {test_tag(0): test_tag(1).tag_inputs(named)}, test_tag(0).tag_artifacts(lambda: 1), test_tag(0).tag_inputs([closure]), test_tag(0).tag_artifacts(test_tag(1).tag_artifacts(closure)), {test_tag(1): test_tag(0).tag_inputs(len)}]",
+        .want = &.{ true, true, true, true, true, false, false, false, false },
+    });
+}
+
 test "storable: a top-level def no global holds any more has no reference and is not storable" {
     try expectFlags(.{ .values = "[first_redefined, shadowed_fn]", .want = &.{ false, false } });
 }
@@ -204,6 +211,51 @@ test "storable: an artifact is storable while its associated artifacts, each a l
     // As a value: kept on its own, not one level down.
     try t.expect(analysis.storable.storable(x.toValue(), &.{}));
     try t.expect(!analysis.storable.storable(.{ .tuple = &.{x.toValue()} }, &.{}));
+}
+
+/// The `attrs.arg` value of `parts`, inside `n` tuples.
+fn argIn(a: Allocator, parts: []const analysis.macros.Part, n: usize) !eval.value.Value {
+    const r = try a.create(analysis.macros.Resolved);
+    r.* = .{ .parts = parts };
+    var v = r.toValue();
+    for (0..n) |_| {
+        // Copied out first: `v` is the result location of the tuple, so its tag would be written before it is read.
+        const inner = try a.dupe(eval.value.Value, &.{v});
+        v = .{ .tuple = inner };
+    }
+    return v;
+}
+
+test "storable: an attrs.arg value is storable when what its macros resolved to is, while a reader reads its parts, two levels below it, and what its macros resolved to, a query's outputs six levels below it (defect: refused as a value a store cannot keep)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = try analysis.artifact.source(a, .{ .package = .{ .cell = "root", .path = "" }, .path = "x" });
+    // A source artifact whose associated artifacts nest 999 deep: refused three levels below an attrs.arg value.
+    const leaf = analysis.Artifact.fromValue(x).?;
+    var chain = leaf;
+    for (0..999) |_| chain = try analysis.artifact.withAssociated(a, leaf, try a.dupe(*const analysis.Artifact, &.{chain}));
+    // The storable flag reads what each macro resolved to, not the macro: each here is `$(cc)`.
+    const outputs = [_]eval.value.Value{x};
+    const results = [_][]const eval.value.Value{&outputs};
+    const q: analysis.macros.QueryValue = .{ .expansion = .outputs, .separator = " ", .targets = &.{"root//pkg:t"}, .outputs = &results };
+    const literal = [_]analysis.macros.Part{.{ .literal = "-O2" }};
+    const arg = [_]analysis.macros.Part{ .{ .literal = "-I" }, .{ .macro = .{ .macro = .{ .what = .{ .unkeyed = "cc" } }, .value = .{ .arg = .{ .string = "clang" } } } } };
+    const source = [_]analysis.macros.Part{.{ .macro = .{ .macro = .{ .what = .{ .unkeyed = "cc" } }, .value = .{ .source = x } } }};
+    const deep_source = [_]analysis.macros.Part{.{ .macro = .{ .macro = .{ .what = .{ .unkeyed = "cc" } }, .value = .{ .source = chain.toValue() } } }};
+    const query = [_]analysis.macros.Part{.{ .macro = .{ .macro = .{ .what = .{ .unkeyed = "cc" } }, .value = .{ .query = &q } } }};
+    for ([_]struct { []const analysis.macros.Part, usize, bool }{
+        .{ &literal, 0, true },
+        .{ &literal, 997, true },
+        .{ &literal, 998, false },
+        .{ &arg, 993, true },
+        .{ &arg, 994, false },
+        .{ &source, 0, true },
+        .{ &deep_source, 0, false },
+        .{ &query, 0, true },
+        .{ &query, 993, true },
+        .{ &query, 994, false },
+    }) |c| try t.expectEqual(c[2], analysis.storable.storable(try argIn(a, c[0], c[1]), &.{}));
 }
 
 test "storable: an artifact is told a promise by its base, not its kind (defect: an artifact that is no promise, its kind at the address of `promise_kind` as an optimised build that merges the two alike kinds gives it, read as a promise)" {
