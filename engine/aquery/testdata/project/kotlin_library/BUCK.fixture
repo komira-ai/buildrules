@@ -1,0 +1,15 @@
+# A Kotlin library of a Kotlin and a Java source file, with two kotlinc flags in a fixed order, a flag the target platform's OS selects,
+# and a dependency on a Java library.
+kotlin_library(
+    name = "l",
+    srcs = [
+        "K.kt",
+        "J.java",
+    ],
+    extra_kotlinc_arguments = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    deps = ["//java_library:l"],
+    visibility = ["PUBLIC"],
+)

@@ -50,6 +50,8 @@ engine_module(
         "testdata/prv1_plain_data.hex",
         "testdata/prv1_references.hex",
         "testdata/prv1_tset_diamond.hex",
+        "testdata/prv1_untagged.hex",
+        "testdata/prv2_artifact_tags.hex",
         "testdata/trr1_directory.hex",
         "testdata/trr1_file.hex",
         "testdata/trr1_validity.hex",
