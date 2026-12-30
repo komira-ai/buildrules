@@ -177,7 +177,7 @@ _mojo_conda = rule(
         # The manifests of the path dependencies (workspace members) the manifest names: `{"<path as the manifest writes it>": "<their mopm.toml>"}`.
         "members": attrs.dict(attrs.string(), attrs.source(), default = {}),
         # The programs of `[targets] bins`: `{"<path as the manifest writes it>": "<the source file>"}`. `mopm pack` ships each program's source, so it reads
-        # the file at that path below the manifest's directory; each is staged there, in the workspace `members` is staged in (a package with a program has one
+        # the file at that path below the manifest's directory; each is staged there, in the workspace `members` is staged in (a package with a program, or with an input of a generated source, has one
         # even with no members).
         "bins": attrs.dict(attrs.string(), attrs.source(), default = {}),
         # The input files of the package's `[generated.<id>]` tables: `{"<path from the package's directory>": "<the file>"}`, each file a pattern of a table's
