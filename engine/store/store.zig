@@ -1,7 +1,7 @@
 //! The `store` module of the build engine; engine/README.md says what it owns. So far it holds the input tree of a job: the folder records of
 //! a tree (`tstr`, the `TSTR` format), the version 2 tree list (`tstree`, the `TSTREE` format) and the input tree made of them
 //! (`input_tree`), read through graphstore's object store interface; and what an analysis gives a store to keep: its providers, the
-//! transitive set nodes they hold and its action records, in the provider format (`provider_format`, `PRV` version 1,
+//! transitive set nodes they hold and its action records, in the provider format (`provider_format`, `PRV` versions 1 and 2,
 //! docs/provider-format.md), made from what the analysis returned by `provider_values`, which refuses a value a store cannot keep; the
 //! action cache record (`ac_record`, `ACR` version 1, engine/key/docs/action-cache.md), what one run of an action gave, stored as
 //! `ac/<key>`; the target result record (`tr_record`, `TRR` version 1, docs/store-layout.md), what building one target gave, stored as

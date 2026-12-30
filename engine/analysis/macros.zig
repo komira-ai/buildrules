@@ -33,8 +33,8 @@
 //! macro, which writes neither the query nor its result), any other macro the repr of its value (a string in quotes). It is equal to another of equal parts (a location or another macro of the same value, a source
 //! of the same file), and to a string when it is that one literal (Buck2's `downcast_str`): `"-O2" in flags` holds for an arg `"-O2"`
 //! (the evaluator asks the element of a list, starlark-rust's `is_in`). Its one method, `startswith(prefix)`, is true when its first
-//! part is a literal that starts with `prefix`. It is not hashable and not written to JSON, as in Buck2; a store cannot keep it yet
-//! (storable.zig).
+//! part is a literal that starts with `prefix`. It is not hashable and not written to JSON, as in Buck2; a store keeps one whose macros
+//! resolved to values it keeps (storable.zig).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
