@@ -8,6 +8,8 @@ settings([
 ])
 
 constraints([
+    ("hot_reload", ["disabled", "enabled"]),
     ("include_build_info_file", ["disabled", "enabled"]),
+    ("swift_dynamic_replacement", ["disabled", "enabled"]),
     ("swift_enable_testing", ["enabled"]),
 ])
