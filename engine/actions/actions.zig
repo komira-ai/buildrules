@@ -30,6 +30,7 @@ pub const digest_config = @import("digest_config.zig");
 
 pub const Actions = registry.Actions;
 pub const Options = registry.Options;
+pub const Groups = registry.Groups;
 pub const Record = record.Record;
 
 /// The module's name, as engine/modules.bzl and engine/README.md list it.

@@ -46,4 +46,4 @@ Every argument run.zig takes has a row, and every row is an argument it takes (e
 | `meta_internal_extra_params` | recorded only | See `remote_execution_dependencies`; recorded as JSON. |
 | `outputs_for_error_handler` | executed | The outputs the job gives `error_handler`; each must be an output of the action. |
 | `expect_eligible_for_dedupe` | recorded only | An assertion about Buck2's cache of actions across configurations; its check of the outputs is made, that of the inputs is not. |
-| `exec_group` | accepted only | An `ExecGroup`: `None` and `DefaultExecGroup` are the default execution group, whose platform is the target's; a named group is refused, the engine having no platform for it. |
+| `exec_group` | recorded only | An `ExecGroup`: `None` and `DefaultExecGroup` are the default execution group. Refused, in Buck2's words, when the rule does not declare the group or no platform holds for it; recorded as `Record.exec_group` when the rule declares a named group (engine/analysis/docs/execution-groups.md). The job runs every action of its target on its one executor, so the group's platform does not choose where the action runs. |

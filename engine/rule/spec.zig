@@ -172,6 +172,8 @@ pub const Rule = struct {
     ungrouped_args: []const usize = &.{},
     /// The name of the rule's `attrs.exec_compatible_with` attribute of `DefaultExecGroup`, if it has one.
     default_exec_compatible_with: ?[]const u8 = null,
+    /// Whether it declares the default execution group: it lists `DefaultExecGroup` in `exec_groups`, or lists no group.
+    default_exec_group: bool = true,
 
     /// The cell of the file the rule is in.
     pub fn cell(r: *const Rule) []const u8 {
@@ -288,6 +290,7 @@ pub fn ruleFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
         .exec_groups = groups.named,
         .ungrouped_args = ungrouped,
         .default_exec_compatible_with = groups.default_exec_compatible_with,
+        .default_exec_group = groups.has_default,
     };
     try host.made.append(host.a, r);
     return r.toValue();
@@ -396,6 +399,7 @@ const Groups = struct {
     /// The names of the attributes whose `attrs.arg` has no `exec_group`, in the order `attrs` gave them.
     ungrouped_args: []const []const u8,
     default_exec_compatible_with: ?[]const u8,
+    has_default: bool,
 };
 
 const toolchain_groups = "Toolchain rules cannot use execution groups; their exec deps belong to the execution group of the rule depending on the toolchain";
@@ -494,7 +498,7 @@ fn checkGroups(ev: *Eval, resolver: *const labels.Resolver, listed: []const attr
         if (default_constraint) |attr| return ev.fail("Attribute `{}` constrains the default execution group, which the rule does not declare. Add `DefaultExecGroup` to `exec_groups`, or constrain a named execution group", &.{.{ .s = attr }});
         if (uses_plugins) return ev.fail("The rule uses plugins, which are dependencies in the default execution group, but does not declare it. Add `DefaultExecGroup` to `exec_groups`", &.{});
     }
-    return .{ .named = declared.items, .ungrouped_args = ungrouped.items, .default_exec_compatible_with = default_constraint };
+    return .{ .named = declared.items, .ungrouped_args = ungrouped.items, .default_exec_compatible_with = default_constraint, .has_default = has_default };
 }
 
 /// The first attribute (by name) with an exec dep or a toolchain dep in no named group, else the first (as written) with an
