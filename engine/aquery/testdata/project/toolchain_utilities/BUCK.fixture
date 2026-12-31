@@ -11,7 +11,7 @@ toolchain_utilities(
     dependency_finalizer = "dep_finalizer.erl",
     dependency_merger = "dep_merger.erl",
     escript_builder = "escript_builder.erl",
-    escript_trampoline = "trampoline.sh",
+    escript_trampoline = "trampoline",
     release_variables_builder = "release_vars.erl",
     utility_modules = ["util.erl"],
 )

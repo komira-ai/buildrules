@@ -1,11 +1,11 @@
 # An executable file of three lines, written with the newline of the target platform's OS; other targets run it as the emulator broker.
 write_file(
     name = "w",
-    out = "w.sh",
+    out = "w",
     content = [
-        "#!/bin/sh",
-        "echo broker",
-        "exit 0",
+        "fake-broker",
+        "--first-line",
+        "--second-line",
     ],
     is_executable = True,
     visibility = ["PUBLIC"],

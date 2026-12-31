@@ -3,6 +3,6 @@ load("@prelude//:export_exe.bzl", "export_exe")
 
 export_exe(
     name = "e",
-    src = "e.sh",
+    src = "e.exe",
     resources = ["r.txt"],
 )

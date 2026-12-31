@@ -7,7 +7,7 @@ load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains/conan:defs.bzl", "conan_init", "conan_profile", "system_conan_toolchain")
 load("@prelude//toolchains/go:go_bootstrap_toolchain.bzl", "go_bootstrap_distr", "go_bootstrap_toolchain")
 load("@prelude//toolchains/go:go_toolchain.bzl", "go_distr", "go_toolchain")
-load("@prelude//toolchains:android.bzl", "android_sdk_tools", "system_android_toolchain_rule")
+load("@prelude//toolchains:android.bzl", "android_sdk_tools", "system_android_aidl_toolchain", "system_android_toolchain_rule")
 load("@prelude//toolchains:dex.bzl", "system_noop_dex_toolchain")
 load("@prelude//toolchains:erlang.bzl", "system_erlang_binary")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
@@ -189,6 +189,13 @@ android_sdk_tools(
     compile_sdk_version = "android-35",
 )
 
+# The AIDL toolchain of the prelude's Android rules: the prelude's own system_android_aidl_toolchain over the SDK's aidl and framework.aidl.
+system_android_aidl_toolchain(
+    name = "android_aidl",
+    android_sdk_tools_target = ":android_sdk",
+    visibility = ["PUBLIC"],
+)
+
 # The Android toolchain of the prelude's Android rules: the prelude's own system_android_toolchain_rule over the SDK's android.jar, the
 # fake aapt2 and a fake tool for each other tool (the prelude's system_android_toolchain names the prelude's Android tools, which a fixture
 # does not build).
@@ -198,7 +205,6 @@ system_android_toolchain_rule(
     aapt2_filter_resources = ":fake_android_tool",
     aar_builder = ":fake_android_tool",
     adb = ":fake_android_tool",
-    aidl = ":fake_android_tool",
     android_jar = ":android_sdk[android.jar]",
     android_optional_jars = [],
     apk_builder = ":fake_android_tool",
@@ -215,7 +221,6 @@ system_android_toolchain_rule(
     filter_dex_class_names = ":fake_android_tool",
     filter_prebuilt_native_library_dir = ":fake_android_tool",
     filter_resources = ":fake_android_tool",
-    framework_aidl_file = ":android_sdk[framework.aidl]",
     generate_build_config = ":fake_android_tool",
     generate_manifest = ":fake_android_tool",
     installer = ":fake_android_tool",
@@ -241,8 +246,6 @@ system_android_toolchain_rule(
     replace_application_id_placeholders = ":fake_android_tool",
     secondary_dex_compression_command = ":fake_android_tool",
     secondary_dex_weight_limit = 1024,
-    set_application_id_to_specified_package = True,
-    should_run_sanity_check_for_placeholders = True,
     sort_pre_dexed_files = ":fake_android_tool",
     unpack_aar = ":fake_android_tool",
     zipalign = ":fake_android_tool",

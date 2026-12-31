@@ -1,9 +1,9 @@
-# An operating system lookup for Linux on x86-64 with shell scripts.
+# An operating system lookup for Linux on x86-64 with batch file scripts (a value of the rule's script language, no script is run).
 load("@prelude//os_lookup:defs.bzl", "os_lookup")
 
 os_lookup(
     name = "o",
     cpu = "x86_64",
     os = "linux",
-    script = "sh",
+    script = "bat",
 )

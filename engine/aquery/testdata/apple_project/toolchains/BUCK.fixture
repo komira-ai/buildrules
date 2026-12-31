@@ -131,7 +131,7 @@ fake_apple_tools(
         name = n,
         visibility = ["PUBLIC"],
     )
-    for n in ["apple-xctoolchain", "apple-xctoolchain-bundle-id"]
+    for n in ["apple-xctoolchain", "apple-xctoolchain-bundle-id", "apple-xctoolchain-full"]
 ]
 
 system_genrule_toolchain(
@@ -180,7 +180,6 @@ system_android_toolchain_rule(
     aapt2_filter_resources = ":fake_android_tool",
     aar_builder = ":fake_android_tool",
     adb = ":fake_android_tool",
-    aidl = ":fake_android_tool",
     android_jar = ":android_sdk[android.jar]",
     android_optional_jars = [],
     apk_builder = ":fake_android_tool",
@@ -197,7 +196,6 @@ system_android_toolchain_rule(
     filter_dex_class_names = ":fake_android_tool",
     filter_prebuilt_native_library_dir = ":fake_android_tool",
     filter_resources = ":fake_android_tool",
-    framework_aidl_file = ":android_sdk[framework.aidl]",
     generate_build_config = ":fake_android_tool",
     generate_manifest = ":fake_android_tool",
     installer = ":fake_android_tool",
@@ -223,8 +221,6 @@ system_android_toolchain_rule(
     replace_application_id_placeholders = ":fake_android_tool",
     secondary_dex_compression_command = ":fake_android_tool",
     secondary_dex_weight_limit = 1024,
-    set_application_id_to_specified_package = True,
-    should_run_sanity_check_for_placeholders = True,
     sort_pre_dexed_files = ":fake_android_tool",
     unpack_aar = ":fake_android_tool",
     zipalign = ":fake_android_tool",

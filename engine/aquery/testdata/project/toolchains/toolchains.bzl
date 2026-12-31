@@ -185,6 +185,7 @@ def _fake_android_java_toolchain_impl(ctx):
             class_abi_generator = ctx.attrs.tool,
             class_loader_bootstrapper = ctx.attrs.class_loader_bootstrapper,
             compile_and_package = ctx.attrs.tool,
+            compiler_class_to_source_map = ctx.attrs.tool,
             cp_snapshot_generator = None,
             dep_files = None,
             fat_jar = ctx.attrs.tool,
