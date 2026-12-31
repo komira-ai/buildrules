@@ -1,7 +1,8 @@
-# The Apple feature settings of the defaults of the prelude's Apple attributes.
+# The Apple feature settings of the defaults of the prelude's Apple and JS attributes.
 load("//:defs.bzl", "settings")
 
 settings([
+    ("content_based_path_hashing", ["content_based_path_hashing_enabled"]),
     ("entitlements_verification_check", ["entitlements_verification_check_disabled", "entitlements_verification_check_enabled"]),
     ("fast_adhoc_signing", ["fast_adhoc_signing_disabled", "fast_adhoc_signing_enabled"]),
     ("fb_xplat_suffixing_check", ["fb_xplat_suffixing_check_disabled", "fb_xplat_suffixing_check_enabled"]),

@@ -1,0 +1,7 @@
+# Targets for the packages of a Conan lock file that another target made: one action.
+load("@prelude//toolchains/conan:defs.bzl", "lock_generate")
+
+lock_generate(
+    name = "g",
+    lockfile = "//conan_lock:l",
+)

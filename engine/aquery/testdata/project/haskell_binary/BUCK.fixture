@@ -1,0 +1,7 @@
+# A Haskell executable of one module, with a linker flag, depending on a Haskell library.
+haskell_binary(
+    name = "b",
+    srcs = ["Main.hs"],
+    linker_flags = ["--haskell-link-flag"],
+    deps = ["//haskell_library:l"],
+)

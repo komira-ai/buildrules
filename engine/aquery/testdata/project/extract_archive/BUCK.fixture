@@ -1,0 +1,6 @@
+# An archive of the project unpacked into a directory, its first path component stripped.
+extract_archive(
+    name = "e",
+    src = "a.tar.gz",
+    strip_prefix = "a-1",
+)

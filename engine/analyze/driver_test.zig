@@ -523,6 +523,40 @@ test "analyze: a dynamic step's record names a source it reads as cell//path and
     try kit.expectOutcome(&files, "//:t", .{}, try kit.outcome(a, &files, "//:t", .{}));
 }
 
+/// A rule `r` whose implementation makes a transitive set with an args projection, and registers a dynamic step whose function captures
+/// a command line holding the set's projection, as the prelude's OCaml rules capture their C compiler's script (ocaml.bzl, `_mk_cc`).
+const dyn_tset = kit.pkg(
+    \\def _args(v):
+    \\    return v
+    \\S = transitive_set(args_projections = {"args": _args})
+    \\def _r(ctx):
+    \\    s = ctx.actions.tset(S, value = "-DX", children = [ctx.actions.tset(S, value = "-DY")])
+    \\    c = cmd_args("cc", hidden = [s.project_as_args("args")])
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[out], c)
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
+    \\    return [DefaultInfo(default_outputs = [out])]
+    \\r = rule(impl = _r, attrs = {})
+    \\
+,
+    \\r(name = "t")
+    \\
+);
+
+test "analyze: a dynamic step's function may capture a command line holding a projection of a transitive set the same analysis made (defect: the set, not yet frozen, taken for one a store cannot keep)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &dyn_tset, .{});
+    defer f.deinit();
+    const r = try f.analyse("//:t");
+    try t.expectEqual(@as(usize, 1), r.pending.len);
+    const shown = try f.shown(r);
+    try t.expect(std.mem.indexOf(u8, shown, "\ndynamic 0 root//defs.bzl f reads waits binds {t}/out.txt captures out c\n") != null);
+}
+
 /// An anon rule `a` that writes `a.txt` and promises it as `out`; a rule `r` whose implementation asks for one anon target of `a`, twice,
 /// and writes `c.txt` holding the path of the promised artifact.
 const with_anon = kit.pkg(

@@ -1,0 +1,4 @@
+# The description of clang tools found on the PATH: a provider, no action.
+load("@prelude//toolchains/cxx/clang:tools.bzl", "path_clang_tools")
+
+path_clang_tools(name = "t")

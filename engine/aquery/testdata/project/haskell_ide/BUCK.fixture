@@ -1,0 +1,7 @@
+# An IDE project set of one module over a Haskell library, which registers no action.
+haskell_ide(
+    name = "i",
+    srcs = ["Docs.hs"],
+    link_style = "static",
+    deps = ["//haskell_library:l"],
+)

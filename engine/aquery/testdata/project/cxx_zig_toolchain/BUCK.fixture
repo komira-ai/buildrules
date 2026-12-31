@@ -1,0 +1,8 @@
+# A C/C++ toolchain of a Zig distribution: a script for each of its compiler, linker, archiver and ranlib is written.
+load("@prelude//toolchains/cxx/zig:defs.bzl", "cxx_zig_toolchain")
+
+cxx_zig_toolchain(
+    name = "t",
+    distribution = "//zig_distribution:d",
+    target = "x86_64-linux-gnu",
+)

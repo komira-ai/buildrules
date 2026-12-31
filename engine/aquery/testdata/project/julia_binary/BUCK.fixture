@@ -1,0 +1,9 @@
+# A Julia binary of one main file, a Julia library as dependency, and an interpreter flag.
+julia_binary(
+    name = "b",
+    srcs = ["main.jl"],
+    main = "main.jl",
+    deps = ["//julia_library:l"],
+    julia_flags = ["--first-flag", "--second-flag"],
+    visibility = ["PUBLIC"],
+)

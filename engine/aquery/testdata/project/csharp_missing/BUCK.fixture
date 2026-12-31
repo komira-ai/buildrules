@@ -1,0 +1,2 @@
+# A C# library without its required `framework_ver`: the package fails to load.
+csharp_library(name = "m")

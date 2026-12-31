@@ -1,0 +1,8 @@
+# An executable exported from a source file, with a resource: its unix environment manifest is a write.
+load("@prelude//:export_exe.bzl", "export_exe")
+
+export_exe(
+    name = "e",
+    src = "e.sh",
+    resources = ["r.txt"],
+)

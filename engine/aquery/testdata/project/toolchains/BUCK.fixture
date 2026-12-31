@@ -1,16 +1,23 @@
-# The toolchains cell of the project: the toolchains the prelude's generic, Android, C/C++, Go, JVM, Python and Rust rules read, each
-# over a fake tool (toolchains.bzl) that no action of these fixtures runs.
+# The toolchains cell of the project: the toolchains the prelude's generic, Android, C/C++, Go, JVM, Python and Rust rules read, and those
+# of its other rules (C#, Conan, Erlang, Haskell, Julia, MATLAB, OCaml, the worker tool), each over a fake tool (toolchains.bzl) that no
+# action of these fixtures runs.
+load("@prelude//erlang:erlang_erts.bzl", "erlang_erts")
+load("@prelude//erlang:erlang_toolchain.bzl", "erlang_toolchain")
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains/conan:defs.bzl", "conan_init", "conan_profile", "system_conan_toolchain")
 load("@prelude//toolchains/go:go_bootstrap_toolchain.bzl", "go_bootstrap_distr", "go_bootstrap_toolchain")
 load("@prelude//toolchains/go:go_toolchain.bzl", "go_distr", "go_toolchain")
 load("@prelude//toolchains:android.bzl", "android_sdk_tools", "system_android_toolchain_rule")
 load("@prelude//toolchains:dex.bzl", "system_noop_dex_toolchain")
+load("@prelude//toolchains:erlang.bzl", "system_erlang_binary")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:haskell.bzl", "system_haskell_toolchain")
 load("@prelude//toolchains:java.bzl", "system_java_bootstrap_toolchain", "system_prebuilt_jar_bootstrap_toolchain")
+load("@prelude//toolchains:ocaml.bzl", "system_ocaml_toolchain")
 load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
 load("@prelude//toolchains:rust.bzl", "system_rust_toolchain")
-load(":toolchains.bzl", "fake_android_java_toolchain", "fake_java_test_toolchain", "fake_kotlin_toolchain", "fake_tool", "fake_zip_file_toolchain")
+load(":toolchains.bzl", "fake_android_java_toolchain", "fake_conan_toolchain", "fake_csharp_toolchain", "fake_haskell_toolchain", "fake_java_test_toolchain", "fake_julia_toolchain", "fake_kotlin_toolchain", "fake_matlab_toolchain", "fake_tool", "fake_zip_file_toolchain")
 
 # aapt2 with two flags in a fixed order (android_test.zig swaps them in the engine's actions) and one the target platform's OS selects.
 fake_tool(
@@ -42,9 +49,24 @@ fake_tool(
     tool = "fake-cc",
 )
 
+# The Conan tool with two flags in a fixed order (every Conan action of the fixtures runs it) and one the target platform's OS selects.
+fake_tool(
+    name = "fake_conan",
+    args = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--conan-linux"],
+        "config//os:macos": ["--conan-macos"],
+    }),
+    tool = "fake-conan",
+)
+
 fake_tool(
     name = "fake_create_zip",
     tool = "fake-create-zip",
+)
+
+fake_tool(
+    name = "fake_csc",
+    tool = "fake-csc",
 )
 
 fake_tool(
@@ -73,6 +95,16 @@ fake_tool(
 )
 
 fake_tool(
+    name = "fake_julia",
+    tool = "fake-julia",
+)
+
+fake_tool(
+    name = "fake_julia_cmd_processor",
+    tool = "fake-julia-cmd-processor",
+)
+
+fake_tool(
     name = "fake_kapt_base64_encoder",
     tool = "fake-kapt-base64-encoder",
 )
@@ -85,6 +117,11 @@ fake_tool(
 fake_tool(
     name = "fake_ld",
     tool = "fake-ld",
+)
+
+fake_tool(
+    name = "fake_matlab",
+    tool = "fake-matlab",
 )
 
 fake_tool(
@@ -105,6 +142,18 @@ fake_tool(
 fake_tool(
     name = "fake_strip",
     tool = "fake-strip",
+)
+
+# The worker tool's executable: a fake tool with two flags in a fixed order and one the target platform's OS selects, which the command line of
+# a genrule running the worker tool holds.
+fake_tool(
+    name = "fake_worker",
+    args = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--worker-linux"],
+        "config//os:macos": ["--worker-macos"],
+    }),
+    tool = "fake-worker",
+    visibility = ["PUBLIC"],
 )
 
 # The C/C++ toolchain of the prelude's cxx rules: the prelude's own cxx_toolchain rule over the fake tools, a GNU linker and archiver, and a
@@ -221,6 +270,48 @@ fake_android_java_toolchain(
     zip_scrubber = "zip-scrubber.jar",
 )
 
+# The Conan toolchain of the prelude's Conan rules: the fixture's own rule (toolchains.bzl) over the fake Conan tool; the prelude's
+# system_conan_toolchain names its tool by one path string, which holds no flags.
+fake_conan_toolchain(
+    name = "conan",
+    conan = ":fake_conan",
+    visibility = ["PUBLIC"],
+)
+
+conan_init(
+    name = "conan-init",
+    profile = ":conan_profile",
+    visibility = ["PUBLIC"],
+)
+
+# The Conan profile and user home of the prelude's Conan rules (their `_conan_init` default names `toolchains//:conan-init`): the prelude's
+# own rules over the C/C++ toolchain `:cxx`.
+conan_profile(
+    name = "conan_profile",
+    arch = "x86_64",
+    build_type = "Release",
+    compiler = "clang",
+    compiler_libcxx = "libc++",
+    compiler_version = "15",
+    os = "Linux",
+    visibility = ["PUBLIC"],
+)
+
+# The prelude's own Conan toolchain over a globally installed `conan` (the word, no action runs it).
+system_conan_toolchain(
+    name = "conan_system",
+    conan_path = "conan",
+    visibility = ["PUBLIC"],
+)
+
+# The C# toolchain of the prelude's C# rules: the fixture's own rule (toolchains.bzl), since the prelude's system_csharp_toolchain fails off
+# Windows, over the fake compiler and the framework directories as words.
+fake_csharp_toolchain(
+    name = "csharp",
+    csc = ":fake_csc",
+    visibility = ["PUBLIC"],
+)
+
 # The dex toolchain of the prelude's java and kotlin rules: the prelude's own, with no dexer.
 system_noop_dex_toolchain(
     name = "dex",
@@ -234,15 +325,102 @@ system_noop_dex_toolchain(
     visibility = ["PUBLIC"],
 )
 
+# The Erlang toolchain of the prelude's Erlang rules: the prelude's own erlang_toolchain over its own utility scripts, with two emulator
+# flags in a fixed order and one the target platform's OS selects (the flags the escript and boot script builders run with).
+erlang_toolchain(
+    name = "erlang-default",
+    emu_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--erlang-linux"],
+        "config//os:macos": ["--erlang-macos"],
+    }),
+    erts_toolchain_info = ":erlang-default-erts",
+    otp_binaries = ":erlang-default-binaries",
+    parse_transforms = [],
+    parse_transforms_filters = {},
+    visibility = ["PUBLIC"],
+)
+
+# The OTP executables of the Erlang toolchain: the prelude's own system_erlang_binary, whose executables are the words `erl`, `erlc` and
+# `escript` (no fixture action runs them).
+system_erlang_binary(
+    name = "erlang-default-binaries",
+    visibility = ["PUBLIC"],
+)
+
+# The OTP's ERTS of the Erlang toolchain: the prelude's own erlang_erts, given an execution platform of any kind (its default one is the
+# target platform's OS and CPU, which the project's one Linux x86_64 execution platform does not match for a macOS target).
+erlang_erts(
+    name = "erlang-default-erts",
+    exec_compatible_with = [],
+    otp_binaries = ":erlang-default-binaries",
+    visibility = ["PUBLIC"],
+)
+
 system_genrule_toolchain(
     name = "genrule",
     visibility = ["PUBLIC"],
+)
+
+# The Haskell toolchain of the prelude's Haskell rules (toolchains.bzl): the fields of the prelude's system_haskell_toolchain plus the GHCi
+# fields haskell_ghci reads, over the templates and files below and a fake template processor.
+fake_haskell_toolchain(
+    name = "haskell",
+    ghci_ghc_path = ":ghci_ghc",
+    ghci_iserv_path = ":ghci_iserv",
+    ghci_iserv_template = "ghci-iserv-template",
+    ghci_lib_path = ":ghci_lib",
+    ghci_packager = ":ghci_packager",
+    ghci_script_template = "ghci-script-template",
+    script_template_processor = ":fake_template_processor",
+    visibility = ["PUBLIC"],
+)
+
+# The prelude's own system_haskell_toolchain, whose tools are the words `ghc`, `ghc-pkg` and `haddock`; it leaves the GHCi fields unset.
+system_haskell_toolchain(
+    name = "haskell_system",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "ghci_ghc",
+    src = "ghci-ghc",
+)
+
+export_file(
+    name = "ghci_iserv",
+    src = "ghci-iserv",
+)
+
+export_file(
+    name = "ghci_lib",
+    src = "ghci-lib",
+)
+
+export_file(
+    name = "ghci_packager",
+    src = "ghci-packager",
+)
+
+fake_tool(
+    name = "fake_template_processor",
+    tool = "fake-template-processor",
 )
 
 # The Java toolchain of the prelude's java and kotlin rules: the prelude's own system_java_bootstrap_toolchain over the fake tools; its own
 # tools (prelude//java/tools) are bootstrap Python binaries over the fake interpreter.
 system_java_bootstrap_toolchain(
     name = "java",
+    java = ":fake_java",
+    javac = ":fake_javac",
+    jlink = ":fake_jlink",
+    jmod = ":fake_jmod",
+    jrt_fs_jar = "jrt-fs.jar",
+    visibility = ["PUBLIC"],
+)
+
+# The bootstrap Java toolchain of the prelude's Java workers (`toolchains//:java_bootstrap`): the same over the fake tools as `:java`.
+system_java_bootstrap_toolchain(
+    name = "java_bootstrap",
     java = ":fake_java",
     javac = ":fake_javac",
     jlink = ":fake_jlink",
@@ -258,6 +436,14 @@ fake_java_test_toolchain(
     junit_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.JUnitMain"],
     test_runner_library_jar = "testrunner.jar",
     testng_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.TestNGMain"],
+    visibility = ["PUBLIC"],
+)
+
+# The Julia toolchain of the prelude's Julia rules: the fixture's own rule (toolchains.bzl), the prelude has none.
+fake_julia_toolchain(
+    name = "julia",
+    cmd_processor = ":fake_julia_cmd_processor",
+    julia = ":fake_julia",
     visibility = ["PUBLIC"],
 )
 
@@ -292,6 +478,20 @@ prebuilt_jar(
 prebuilt_jar(
     name = "kotlin_stdlib",
     binary_jar = "kotlin-stdlib.jar",
+)
+
+# The MATLAB toolchain of the prelude's matlab_program: the fixture's own rule (toolchains.bzl), the prelude has none.
+fake_matlab_toolchain(
+    name = "matlab",
+    matlab_exe = ":fake_matlab",
+    visibility = ["PUBLIC"],
+)
+
+# The OCaml toolchain of the prelude's OCaml rules: the prelude's own system_ocaml_toolchain, whose tools are the words `ocamlopt.opt`,
+# `ocamlc.opt`, `ocamldep.opt`, `ocamllex.opt` and `menhir` (no fixture action runs them).
+system_ocaml_toolchain(
+    name = "ocaml",
+    visibility = ["PUBLIC"],
 )
 
 # The prebuilt jar toolchain of the prelude's prebuilt_jar: the prelude's own, over the fake java.

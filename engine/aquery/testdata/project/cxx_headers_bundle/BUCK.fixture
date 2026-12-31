@@ -1,0 +1,18 @@
+# A C library with an exported header, two flags in a fixed order and a flag the target platform's OS selects: the headers the bundle
+# below gathers.
+cxx_library(
+    name = "lib",
+    srcs = ["a.c"],
+    exported_headers = ["h.h"],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--user-linux"],
+        "config//os:macos": ["--user-macos"],
+    }),
+)
+
+# The exported headers of the library, linked into one directory.
+cxx_headers_bundle(
+    name = "b",
+    deps = [":lib"],
+    limit = 10,
+)

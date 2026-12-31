@@ -1,0 +1,10 @@
+# A conditional modifier: the arm64 CPU on macOS, the x86-64 CPU otherwise.
+load("@prelude//cfg/modifier:conditional_modifier.bzl", "conditional_modifier")
+
+conditional_modifier(
+    name = "m",
+    modifier = {
+        "DEFAULT": "prelude//cpu/constraints:cpu[x86_64]",
+        "prelude//os:macos": "prelude//cpu/constraints:cpu[arm64]",
+    },
+)

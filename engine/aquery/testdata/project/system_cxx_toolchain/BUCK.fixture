@@ -1,0 +1,4 @@
+# The C/C++ toolchain of the tools on the PATH (clang), with the defaults of the prelude: a provider, no action.
+load("@prelude//toolchains:cxx.bzl", "system_cxx_toolchain")
+
+system_cxx_toolchain(name = "t")

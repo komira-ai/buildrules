@@ -1,0 +1,6 @@
+# A Lua binary over a Lua library: the prelude's rule registers no action.
+lua_binary(
+    name = "b",
+    main_module = "foo.util",
+    deps = ["//lua_library:l"],
+)

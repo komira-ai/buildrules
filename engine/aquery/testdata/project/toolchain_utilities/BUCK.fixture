@@ -1,0 +1,17 @@
+# The utility scripts of an Erlang toolchain: one tiny module for each, over a parse transform.
+load("@prelude//erlang:erlang_toolchain.bzl", "toolchain_utilities")
+
+toolchain_utilities(
+    name = "u",
+    app_src_script = "app_src.erl",
+    appup_src_script = "appup_src.erl",
+    boot_script_builder = "boot_script.erl",
+    core_parse_transforms = ["//erlang_parse_transform:t"],
+    dependency_analyzer = "dep_analyzer.erl",
+    dependency_finalizer = "dep_finalizer.erl",
+    dependency_merger = "dep_merger.erl",
+    escript_builder = "escript_builder.erl",
+    escript_trampoline = "trampoline.sh",
+    release_variables_builder = "release_vars.erl",
+    utility_modules = ["util.erl"],
+)

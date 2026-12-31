@@ -430,6 +430,31 @@ test "listing: a path a script writes relative to another output of its target m
     try sweep(comparesPathsRelativeToAnotherOutput);
 }
 
+fn comparesPathsRelativeToAnOutputsDirectory(a: Allocator) !void {
+    // zig_distribution: a link from the directory of its output `zig` (`relative_to = (zig, 1)`) to an output of the target `d` beside it.
+    const buck2_ln = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[ln, -sf, ../__d__/dist/zig, " ++ buck2_dir ++ "/zig]" } };
+    const engine_ln = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[ln, -sf, ../d__0123456789abcdef/dist/zig, " ++ engine_dir ++ "/zig]" } };
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&buck2_ln, &.{"zig"})}, buck2_dir, &.{act(&engine_ln, &.{"zig"})}, engine_dir)).len);
+    // Another target's output is a difference that names both, each as the output of the target beside it.
+    const other_ln = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[ln, -sf, ../e__0123456789abcdef/dist/zig, " ++ engine_dir ++ "/zig]" } };
+    const lines = try listing.compare(a, &.{act(&buck2_ln, &.{"zig"})}, buck2_dir, &.{act(&other_ln, &.{"zig"})}, engine_dir);
+    try t.expectEqual(@as(usize, 1), lines.len);
+    try t.expectEqualStrings("action \"zig\" cmd: Buck2 \"[ln, -sf, $OUT(root//pkg:d)/dist/zig, $OUT(root//pkg:t)/zig]\", the engine \"[ln, -sf, $OUT(root//pkg:e)/dist/zig, $OUT(root//pkg:t)/zig]\"", lines[0]);
+    // From the output taken as a directory, the path to the target beside it lands inside the target's own directory: that base is
+    // passed over for the directory of the output, in each layout.
+    try t.expectEqualStrings("[buck-out/v2/art/root/0123456789abcdef/pkg/__s__/x]", try listing.resolveRelative(a, "[../__s__/x]", &.{ buck2_dir ++ "/o", buck2_dir }));
+    try t.expectEqualStrings("[out/root/pkg/s__0123456789abcdef/x]", try listing.resolveRelative(a, "[../s__0123456789abcdef/x]", &.{ engine_dir ++ "/o", engine_dir }));
+    try t.expectEqualStrings("[out/root/pkg/s__0123456789abcdef-0123456789abcdef/x]", try listing.resolveRelative(a, "[../s__0123456789abcdef-0123456789abcdef/x]", &.{ engine_dir ++ "/o", engine_dir }));
+    // A directory of the target named as a target's is taken when no base gives a plain output path, from the first that gives it.
+    try t.expectEqualStrings("[" ++ buck2_dir ++ "/__pycache__/m.pyc]", try listing.resolveRelative(a, "[../__pycache__/m.pyc]", &.{ "p", buck2_dir ++ "/o", buck2_dir ++ "/q" }));
+    // The target's own directory, with nothing below it, is an output path.
+    try t.expectEqualStrings("[" ++ buck2_dir ++ "]", try listing.resolveRelative(a, "[../__t__]", &.{ "p", buck2_dir }));
+}
+
+test "listing: a command line's path relative to an output's directory, to an output of the target beside it, matches in both layouts" {
+    try sweep(comparesPathsRelativeToAnOutputsDirectory);
+}
+
 fn normalizesAbsolutePathsBelowBuck2sProject(a: Allocator) !void {
     const cases = [_][2][]const u8{
         // Below a project staged in another buck-out: from the last `/buck-out/v2/`, after a `/`, as the engine's.

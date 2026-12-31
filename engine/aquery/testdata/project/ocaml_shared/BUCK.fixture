@@ -1,0 +1,6 @@
+# An OCaml plugin: one module linked into a shared `.cmxs` file.
+ocaml_shared(
+    name = "s",
+    srcs = ["plugin.ml"],
+    compiler_flags = ["-opaque"],
+)

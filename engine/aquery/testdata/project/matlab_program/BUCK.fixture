@@ -1,0 +1,5 @@
+# A MATLAB program of one script, which runs through the toolchain's executable (no action).
+matlab_program(
+    name = "m",
+    main = "main.m",
+)
