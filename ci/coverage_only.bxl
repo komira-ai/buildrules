@@ -1,0 +1,18 @@
+# The coverage programs (COVERAGE_ONLY of ci/all.bzl) are built only as the coverage of their package (ci/coverage_only.bzl). The check runs
+# in `buck2 bxl //ci:completeness.bxl:check`; alone:
+#
+#   buck2 bxl //ci:coverage_only.bxl:check
+
+load("@buildrules//ci:all.bzl", "COVERAGE_ONLY")
+load("@buildrules//ci:coverage_only.bzl", "coverage_only_check")
+
+def _check(ctx):
+    problems = coverage_only_check(ctx)
+    if problems:
+        fail("ci/coverage_only: {} problem(s):\n  ".format(len(problems)) + "\n  ".join(problems))
+    ctx.output.print("ok: only a zig_coverage depends on each of the {} coverage programs of COVERAGE_ONLY (ci/all.bzl)".format(len(COVERAGE_ONLY)))
+
+check = bxl_main(
+    impl = _check,
+    cli_args = {},
+)

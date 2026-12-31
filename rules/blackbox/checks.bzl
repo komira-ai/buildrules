@@ -69,16 +69,16 @@ DEVICES = {
     "fuse": {"fuse-device": "true"},
 }
 
-def _check_names(who, arg, what, one, names, table, refuse):
-    """`names`: a list of the keys of `table`, each at most once. In a message, `arg` is the argument's name, `what` the kind of its names and `one` what
-    one name is (with its article)."""
+def _check_names(who, arg, what, one, names, table, refuse, asker = "a blackbox test"):
+    """`names`: a list of the keys of `table`, each at most once. In a message, `arg` is the argument's name, `what` the kind of its names, `one` what
+    one name is (with its article) and `asker` what takes the argument (with its article)."""
     if type(names) != "list":
         refuse("{}: `{}` must be a list of {} names (one of: {}), got {}".format(who, arg, what, ", ".join(sorted(table.keys())), repr(names)))
         return
     seen = []
     for name in names:
         if type(name) != "string" or name not in table:
-            refuse("{}: `{}`: {} is not {} a blackbox test can ask for (one of: {})".format(who, arg, repr(name), one, ", ".join(sorted(table.keys()))))
+            refuse("{}: `{}`: {} is not {} {} can ask for (one of: {})".format(who, arg, repr(name), one, asker, ", ".join(sorted(table.keys()))))
         elif name in seen:
             refuse("{}: `{}` names {} twice".format(who, arg, repr(name)))
         else:
@@ -106,9 +106,12 @@ _ACCESS_GIVES = {
     "mount": "a mount below the job's directory",
 }
 
-def check_access(who, access, refuse = fail):
-    """`access`: a list of the names of `ACCESS`, each at most once. An unknown name is refused, as an unknown device is (`check_devices`)."""
-    _check_names(who, "access", "access", "an access", access, ACCESS, refuse)
+def check_access(who, access, refuse = fail, names = None, asker = "a blackbox test"):
+    """`access`: a list of the names of `ACCESS`, each at most once. An unknown name is refused, as an unknown device is (`check_devices`). `names`, when
+    given, are the names of `ACCESS` the caller takes (a Mojo package takes `loopback` alone, rules/mojo/access.bzl), and `asker` says in a refusal what
+    asks (with its article)."""
+    table = ACCESS if names == None else {n: ACCESS[n] for n in names}
+    _check_names(who, "access", "access", "an access", access, table, refuse, asker = asker)
 
 def access_properties(who, access, read, refuse = fail):
     """The platform properties `access` (names of `ACCESS`, already checked) adds to a Mac test's executor: for each name, the `key=value` pairs, comma

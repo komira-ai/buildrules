@@ -8,7 +8,9 @@ empty when all is as the state holds it; ci/tool_exec.bxl runs it. The states:
 
   local_linux       `mode = local` on the machine running this (linux x86_64): the tool tier is linux x86_64, and the pins are the linux ones.
   farm              property sets set (ci/exec_select.buckconfig): the same tool tier, and a macOS compile names the identities configured, never the sentinel.
-  local_mac         local mode on a Mac, no identity named: every target of a macOS package is placed on the Mac, the pins are the Mac's, the host is `local`.
+  local_mac         local mode on a Mac, no identity named: every target of a macOS package is placed on the Mac, the pins are the Mac's, the host is `local`; the
+                    Mac's twin that gives Unix sockets (`macos_aarch64_loopback`) is registered after it, and examples/mojo/loopback, which asks for them
+                    (`mojo_package(access = ["loopback"])`), has its test run and `:lib` placed on the twin and every other target on the Mac.
   local_mac_named   as local_mac with identities named: those identities, unchanged, and not the sentinel.
   local_mac_mixed   the sentinel named beside an identity: a macOS compile is refused.
   local_mac_sentinel  the sentinel named alone as if it were an identity: a macOS compile is refused.
@@ -21,6 +23,12 @@ load("//rules/core:platform.bzl", "LINUX_X86_64", "MACOS_AARCH64", "machine_of",
 STATES = ["local_linux", "farm", "local_mac", "local_mac_named", "local_mac_mixed", "local_mac_sentinel", "sentinel_on_farm"]
 
 PACKAGE = "//examples/mojo/subdirs"
+
+# examples/mojo/subdirs with `access = ["loopback"]`: on a Mac its test runs and its gated library go to the twin that gives Unix sockets.
+LOOPBACK_PACKAGE = "//examples/mojo/loopback"
+LOOPBACK = "buildrules//platforms:macos_aarch64_loopback"
+_ON_LOOPBACK = ["lib", "test_tripled"]
+
 MAC = "buildrules//platforms:macos_aarch64"
 LINUX = "buildrules//platforms:linux_x86_64"
 IDENTITY = "27.0-0123456789abcdef"
@@ -99,11 +107,12 @@ def _tier_problems(ctx, platform, exec, local_mac):
 # The targets of a package that build a library and the checks it waits for; coverage is linux x86_64 only and is not among them.
 _BUILT = ["check", "conda", "lib", "lib_ungated", "table", "test_tripled", "test_tripled__bin", "workspace"]
 
-def _mac_package_problems(ctx, exec):
-    """Every target of the package that builds the library, configured for the Mac, analyses and is placed on `exec`."""
+def _mac_package_problems(ctx, exec, package = PACKAGE, on_loopback = []):
+    """Every target of `package` that builds the library, configured for the Mac, analyses and is placed on `exec`, those of `on_loopback` on `LOOPBACK`."""
     problems = []
     for name in _BUILT:
-        t = struct(label = PACKAGE + ":" + name)
+        want = LOOPBACK if name in on_loopback else exec
+        t = struct(label = package + ":" + name)
         node = ctx.configured_targets(t.label, target_platform = MAC)
         if node == None:
             problems.append("{} is incompatible with {}".format(t.label, MAC))
@@ -111,9 +120,22 @@ def _mac_package_problems(ctx, exec):
         r = ctx.lazy.analysis(node).catch().resolve()
         if not r.is_ok():
             problems.append("{} does not analyse on {}: {}".format(t.label, MAC, str(r.unwrap_err())))
-        elif _exec(node) != exec:
-            problems.append("{} is placed on {}, not on {}".format(t.label, _exec(node), exec))
+        elif _exec(node) != want:
+            problems.append("{} is placed on {}, not on {}".format(t.label, _exec(node), want))
     return problems
+
+def _registered(ctx):
+    """The execution platforms this configuration registers (`//platforms/exec:exec`), as labels."""
+    node = ctx.configured_targets("//platforms/exec:exec", target_platform = MAC)
+    return [str(p.label) for p in ctx.analysis(node).providers()[ExecutionPlatformRegistrationInfo].platforms]
+
+def _loopback_problems(ctx):
+    """A local Mac registers its twin that gives Unix sockets after its own platform, and the package that asks for them is placed on it for its test run and
+    `:lib` alone."""
+    registered = _registered(ctx)
+    if registered != [MAC, LOOPBACK]:
+        return ["a local Mac registers {}, not {}: the twin that gives Unix sockets comes after the Mac's own platform".format(registered, [MAC, LOOPBACK])]
+    return _mac_package_problems(ctx, MAC, LOOPBACK_PACKAGE, _ON_LOOPBACK)
 
 def _refused_problem(ctx, text):
     r = ctx.lazy.analysis(_unit(ctx, MAC)).catch().resolve()
@@ -138,6 +160,7 @@ def tool_exec_problems(ctx, state):
     if state == "local_mac":
         problems += _tier_problems(ctx, MAC, MAC, True)
         problems += _mac_package_problems(ctx, MAC)
+        problems += _loopback_problems(ctx)
         attrs = _unit(ctx, MAC).resolved_attrs_eager(ctx)
         if list(attrs.macos_hosts) != [DARWIN_LOCAL_HOST] or not attrs.local_execution:
             problems.append("a local Mac's compile names {} (local_execution {}), not the sentinel".format(list(attrs.macos_hosts), attrs.local_execution))

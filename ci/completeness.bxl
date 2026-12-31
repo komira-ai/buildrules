@@ -12,6 +12,7 @@
 # when //ci:all builds a target that is excluded (the exclusion would be a lie). It also holds the known defect of ci/negative red (ci/negative.bzl).
 # It also runs the selector's cases over the real graph of its fixture, and over the docs_site fixtures, building the sets they select (ci/affected.bzl),
 # and the cases of the targets a pull request builds over the real graph of the tree, and of the shards a run builds them in (ci/pr_targets_cases.bzl).
+# It also fails when anything but a `zig_coverage` depends on a coverage program of COVERAGE_ONLY (ci/all.bzl), with its table cases (ci/coverage_only.bzl).
 # It also holds that every library rule has a `[graph]` sub-target made by one `graph_index` action that names its inputs by flags, and builds the comparison of
 # the BXL fallback's outputs with the sub-target's for a few libraries (ci/graph.bzl).
 # It also fails for a package that neither the scrub nor the no-shell lint (//ci:no_shell) is given, unless NO_SHELL_EXCLUDED (ci/no_shell.bzl) lists it with a reason.
@@ -25,6 +26,7 @@
 
 load("@buildrules//ci:affected.bzl", "affected_problems")
 load("@buildrules//ci:cli_rows.bzl", "CLI", "PARTS", "part_cases_problems")
+load("@buildrules//ci:coverage_only.bzl", "coverage_only_check")
 load("@buildrules//ci:all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE")
 load("@buildrules//ci:graph.bzl", "fallback_same", "graph_problems")
 load("@buildrules//ci:negative.bzl", "negative_problems")
@@ -126,6 +128,9 @@ def _impl(ctx):
     # The targets a run of the public CI builds: a pull request's change, and every other run (ci/pr_targets_cases.bzl).
     pr = pr_targets_problems(ctx)
 
+    # The coverage programs are built only as the coverage of their package (ci/coverage_only.bzl).
+    coverage_only = coverage_only_check(ctx)
+
     # The `[graph]` sub-target of every library rule (ci/graph.bzl).
     graph = graph_problems(ctx)
     fallback, same = fallback_same(ctx)
@@ -140,6 +145,8 @@ def _impl(ctx):
             report.append("ci/negative: {} problem(s) with the known defect (ci/negative.bzl):\n  ".format(len(negative)) + "\n  ".join(negative))
     if affected:
         report.append("ci/affected: {} problem(s) with the selector's cases over its fixture (ci/affected.bzl):\n  ".format(len(affected)) + "\n  ".join(affected))
+    if coverage_only:
+        report.append("ci/coverage_only: {} problem(s) with the coverage programs (ci/coverage_only.bzl):\n  ".format(len(coverage_only)) + "\n  ".join(coverage_only))
     if pr:
         report.append("ci/pr_targets: {} problem(s) with the targets a run of the public CI builds (ci/pr_targets_cases.bzl):\n  ".format(len(pr)) + "\n  ".join(pr))
     if graph:
@@ -150,7 +157,7 @@ def _impl(ctx):
     # Built after the checks above hold: a byte that differs fails the command, and `check same` names the file and the byte.
     for out in same:
         ctx.output.ensure(out)
-    ctx.output.print("ok: every target of the tree is built by //ci:all or //ci:mojo, or excluded with a reason ({} exclusions); the known defects of ci/negative are red and the Mojo gate holds; the selector's cases over its fixture hold; a pull request builds the targets its change can affect, and every other run //ci:all; every library rule has its [graph] and the fallback agrees with it on {} libraries{}{}".format(len(EXCLUDED), len(same) // 2, farm_only_note(), "" if part == "all" else "; the rows of FAULTY that build {} are the part cli".format(CLI)))
+    ctx.output.print("ok: every target of the tree is built by //ci:all or //ci:mojo, or excluded with a reason ({} exclusions); the known defects of ci/negative are red and the Mojo gate holds; the selector's cases over its fixture hold; a pull request builds the targets its change can affect, and every other run //ci:all; only the coverage of its package builds a coverage program; every library rule has its [graph] and the fallback agrees with it on {} libraries{}{}".format(len(EXCLUDED), len(same) // 2, farm_only_note(), "" if part == "all" else "; the rows of FAULTY that build {} are the part cli".format(CLI)))
 
 check = bxl_main(
     impl = _impl,

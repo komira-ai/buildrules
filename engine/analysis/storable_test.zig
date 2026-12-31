@@ -123,6 +123,13 @@ test "storable: a def at the top level of a module, held by its global, and a ru
     });
 }
 
+test "storable: an artifact tag, and a value a tag tagged when what it tags is, are storable at any depth; a tag tagging a function a store cannot keep is not" {
+    try expectFlags(.{
+        .values = "[test_tag(0), test_tag(0).tag_artifacts([1, \"s\"]), test_tag(1).tag_inputs(\"a\"), [test_tag(0)], {test_tag(0): test_tag(1).tag_inputs(named)}, test_tag(0).tag_artifacts(lambda: 1), test_tag(0).tag_inputs([closure]), test_tag(0).tag_artifacts(test_tag(1).tag_artifacts(closure)), {test_tag(1): test_tag(0).tag_inputs(len)}]",
+        .want = &.{ true, true, true, true, true, false, false, false, false },
+    });
+}
+
 test "storable: a top-level def no global holds any more has no reference and is not storable" {
     try expectFlags(.{ .values = "[first_redefined, shadowed_fn]", .want = &.{ false, false } });
 }

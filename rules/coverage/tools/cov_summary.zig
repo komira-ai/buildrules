@@ -1,7 +1,10 @@
 //! cov_summary: the line coverage of a package, from the normalized Cobertura reports of its tests (cov_normalize's output).
 //!
-//!   cov_summary --out <file> [--expect <repository path>]... [--src <repository path>=<file>]... [--blocks <blocks file>]...
+//!   cov_summary --out <file> [--expect <repository path>]... [--expect-none] [--src <repository path>=<file>]... [--blocks <blocks file>]...
 //!               [--unmeasured <package directory>=<coverage_unmeasured.txt>] [--branch-lcov <branch records>]... [--missed-branches <file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>...
+//!
+//! `--expect-none` (never with `--expect`) says the package has no source of its own: its library is wholly a generator's output, which is not measured, so
+//! every row is `(not counted)` and the totals are 0/0; without either option every file the reports name is counted (`isScoped`).
 //!
 //! `--src` gives the file behind an `--expect` path (Mojo only); a `--src` path that is no `--expect` path is another source of the package (a
 //! test), read for the calls that reach the code no test compiled and never counted. The Mojo report omits a source with no executable line, so an expected source that
@@ -262,6 +265,13 @@ pub fn renderScoped(a: std.mem.Allocator, rows: []const FileCov, expect: []const
     }
     try o.print(a, "{s}total {d}/{d} {d}%\n", .{ prefix, hit, total, pct(hit, total) });
     return o.toOwnedSlice(a);
+}
+
+/// Whether the package's own sources limit the totals: when `--expect` names any (`expect_count`), and with `--expect-none` (`none`), for a package whose
+/// library has no source of its own (it is wholly a generator's output, which is not measured), so every row is `(not counted)` and the totals are 0/0.
+/// Without either, the tool counts every file the reports name.
+pub fn isScoped(expect_count: usize, none: bool) bool {
+    return expect_count != 0 or none;
 }
 
 fn pct(hit: usize, total: usize) usize {
@@ -591,6 +601,7 @@ pub fn main() !void {
     var unc_branches_out: ?[]const u8 = null;
     var unc_report_out: ?[]const u8 = null;
     var missed_out: ?[]const u8 = null;
+    var expect_none = false;
     var i: usize = 1;
     while (i < argv.len) : (i += 1) {
         if (std.mem.eql(u8, argv[i], "--out") and i + 1 < argv.len) {
@@ -599,6 +610,8 @@ pub fn main() !void {
         } else if (std.mem.eql(u8, argv[i], "--expect") and i + 1 < argv.len) {
             i += 1;
             try expect.append(a, argv[i]);
+        } else if (std.mem.eql(u8, argv[i], "--expect-none")) {
+            expect_none = true;
         } else if (std.mem.eql(u8, argv[i], "--src") and i + 1 < argv.len) {
             i += 1;
             const eq = std.mem.indexOfScalar(u8, argv[i], '=') orelse die(2, "--src wants <expected path>=<file>, got {s}", .{argv[i]});
@@ -631,8 +644,9 @@ pub fn main() !void {
             try reports.append(a, argv[i]);
         }
     }
-    if (out_path == null or reports.items.len == 0) die(2, "usage: cov_summary --out <file> [--expect <path>]... [--blocks <file>]... [--branch-lcov <file>]... [--missed-branches <file>] [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>...", .{});
+    if (out_path == null or reports.items.len == 0) die(2, "usage: cov_summary --out <file> [--expect <path>]... [--expect-none] [--blocks <file>]... [--branch-lcov <file>]... [--missed-branches <file>] [--src <path>=<file>]... [--unmeasured <dir>=<file>] [--uncompiled-lines <file>] [--uncompiled-branches <file>] [--uncompiled-report <file>] <report.xml>...", .{});
     if (block_reports.items.len != 0 and branch_files.items.len != 0) die(2, "--blocks (Zig) and --branch-lcov (Mojo) are two kinds of branch figure: a package has one", .{});
+    if (expect_none and expect.items.len != 0) die(2, "--expect-none says the package has no source of its own, and --expect names {s}", .{expect.items[0]});
     if (missed_out != null and branch_files.items.len == 0) die(2, "--missed-branches names the arms of --branch-lcov records, and there is no --branch-lcov", .{});
     var files: std.StringArrayHashMapUnmanaged(Lines) = .empty;
     for (reports.items) |p| {
@@ -664,7 +678,8 @@ pub fn main() !void {
     if (unc_report_out) |p| std.fs.cwd().writeFile(.{ .sub_path = p, .data = unc.listing }) catch |e| die(1, "cannot write {s}: {s}", .{ p, @errorName(e) });
     const rows = try withEmptySources(a, try summarize(a, &files), counted, srcs.items, readSource);
     if (missing(rows, counted)) |m| die(1, "{s} is in no report: no test compiled it, or kcov could not open it", .{m});
-    var text = try renderScoped(a, rows, counted, "", expect.items.len != 0);
+    const scoped = isScoped(expect.items.len, expect_none);
+    var text = try renderScoped(a, rows, counted, "", scoped);
     if (block_reports.items.len != 0) {
         var blocks: std.StringArrayHashMapUnmanaged(BlockPositions) = .empty;
         for (block_reports.items) |p| {
@@ -673,17 +688,17 @@ pub fn main() !void {
         }
         const brows = try summarizeBlocks(a, &blocks);
         if (missing(brows, counted)) |m| die(1, "{s} is in no block report: no test compiled it with block counters", .{m});
-        text = try std.mem.concat(a, u8, &.{ text, try renderScoped(a, brows, counted, "branches ", expect.items.len != 0) });
+        text = try std.mem.concat(a, u8, &.{ text, try renderScoped(a, brows, counted, "branches ", scoped) });
     }
     if (branch_files.items.len != 0) {
         // The arms of the decisions no test compiled are one more record file; they join the rest before any count.
         const origins = try std.mem.concat(a, []const u8, &.{ branch_files.items, &.{"uncompiled"} });
         const texts = try std.mem.concat(a, []const u8, &.{ branch_texts, &.{unc.branches} });
-        switch (try branchListingScoped(a, origins, texts, rows, counted, expect.items.len != 0)) {
+        switch (try branchListingScoped(a, origins, texts, rows, counted, scoped)) {
             .refused => |m| die(1, "{s}", .{m}),
             .text => |t| text = try std.mem.concat(a, u8, &.{ text, t }),
         }
-        if (missed_out) |p| switch (try missedArms(a, origins, texts, counted, expect.items.len != 0)) {
+        if (missed_out) |p| switch (try missedArms(a, origins, texts, counted, scoped)) {
             .refused => |m| die(1, "{s}", .{m}),
             .text => |t| std.fs.cwd().writeFile(.{ .sub_path = p, .data = t }) catch |e| die(1, "cannot write {s}: {s}", .{ p, @errorName(e) }),
         };

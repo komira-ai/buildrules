@@ -1,0 +1,8 @@
+# The installer of Meta's repository that the prelude's apple_toolchain names (`installer`, which a target cannot set): a fake tool.
+load("@toolchains//:toolchains.bzl", "fake_tool")
+
+fake_tool(
+    name = "apple_installer",
+    tool = "fake-apple-installer",
+    visibility = ["PUBLIC"],
+)

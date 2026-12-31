@@ -374,7 +374,7 @@ fn labelAttr(_: *Eval, ptr: *const anyopaque, name: []const u8) EvalError!?Value
 }
 
 /// The label `v` is, or null.
-fn labelOf(v: Value) ?*const LabelValue {
+pub fn labelOf(v: Value) ?*const LabelValue {
     if (v != .host or v.host.kind != &label_kind) return null;
     return @ptrCast(@alignCast(v.host.ptr));
 }

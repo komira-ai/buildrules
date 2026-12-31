@@ -15,6 +15,8 @@ buildrules_execution_platforms(
     host_platforms = {
         "linux-aarch64": "//platforms:linux_aarch64",
         "macos-aarch64": "//platforms:macos_aarch64",
+        # Remote mode with `[buildrules_re] macos_loopback_properties` set too: the macOS platform whose jobs may bind Unix sockets (rules/platforms.bzl).
+        "macos-aarch64-loopback": "//platforms:macos_aarch64_loopback",
     },
     isa_platforms = {ISA_LEVELS[l]["property"]: "//platforms:exec_" + ISA_LEVELS[l]["id"] for l in exec_levels()},
     visibility = ["PUBLIC"],

@@ -24,13 +24,21 @@
 //! docs/output-paths.md); a target analysed for its execution platform too has `-<hash>` after `H`. An output with a content-based path
 //! has no configuration in Buck2's aquery: `buck-out/v2/art/<cell>/<pkg>/__<name>__/output_artifacts/<path>` as an output of an action,
 //! `buck-out/v2/art/<cell>/<pkg>/__<name>__/aquery_placeholder/<path>` as an input (as that listing prints them). `normalize` writes all
-//! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word or follows a `/` in one. A path relative to an output's
+//! of them as `$OUT(<cell>//<pkg>:<name>)/<path>`, where the path is a word, follows a `/` in one, follows the `@` that begins one
+//! (an argument file, `@<path>`), or follows a one-letter option that begins one (`-o<path>`, rustc's output). An output of an anon
+//! target with a content-based path (engine/anon's `anon//:<rule name>`, the prelude's compiler type argsfile) is, in that listing,
+//! `buck-out/v2/art-anon/anon<output_artifacts or aquery_placeholder>/__<name>__/<path>`, the engine's `out/anon/<name>__<key>/<path>`:
+//! both normalize to `$OUT(anon//:<name>)/<path>`. A path relative to an output's
 //! directory (`relative_to`) climbs a different number of directories in each layout: in a written file's contents, each such path (a
 //! part of a word beginning `../` at the start of the word or after a `/`) is first made a path below the project's root, then
 //! normalized. The directory it is relative to is not always that of the output the file is written to (http_archive's unpack script
 //! writes the archive's path relative to the directory it unpacks into, another output of the target): the bases tried are the
 //! directory of the file's first output, then each output of each action of the target taken as a directory; the first under which the
-//! path is an output path is taken, else the first.
+//! path is an output path is taken, else the first. In Buck2's layout each output is also tried where its aquery prints it with a
+//! content-based path (go_bootstrap_binary's `-o ../../output_artifacts/<name>`, from the directory of its sources). A command line's
+//! relative paths are resolved so too, with no directory of its own first: a path no output's directory makes an output path stays as
+//! it is. An absolute path below Buck2's project root (go_test's `test_env.json`, whose project is staged below another `buck-out/`) is
+//! normalized from its last `/buck-out/v2/`, after a `/`, as the engine's absolute paths below its empty project root are.
 //!
 //! **Which actions.** Buck2's `all_actions` of a target gives each action once: first those that produced the `default_outputs` of its
 //! `DefaultInfo` (whichever target declared them: an alias's are its actual's), then the target's own. project.zig lists the engine's so.
@@ -301,8 +309,29 @@ pub fn normalize(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
 }
 
 /// One word, its output path normalized: one that is the word, or follows a `/` in it (a prefix glued to a path, such as command_alias's
-/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`); the first that is one.
+/// `BUCK_COMMAND_ALIAS_ABSOLUTE_PREFIX/`), or follows the `@` of an argument file, or follows the last `/buck-out/v2/` of an absolute path
+/// below Buck2's project root (go_test's `test_env.json`), or follows a one-letter option glued to it (rustc's `-o<path>`); the first
+/// that is one.
 fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
+    // An argument file, `@<path>` (the prelude's `@<argsfile>`): the path after the `@`.
+    if (word.len > 1 and word[0] == '@') {
+        const n = try normalizeWord(a, word[1..]);
+        return if (n.ptr == word[1..].ptr) word else std.mem.concat(a, u8, &.{ "@", n });
+    }
+    // An absolute path below Buck2's project root, which is itself below another `buck-out/`: the output path after its last
+    // `/buck-out/v2/`, after a `/` as the engine's are (the file comment).
+    if (word.len > 0 and word[0] == '/') {
+        if (std.mem.lastIndexOf(u8, word, "/buck-out/v2/")) |at| {
+            const n = try normalizePath(a, word[at + 1 ..]);
+            if (at != 0 and n.ptr != word[at + 1 ..].ptr) return std.mem.concat(a, u8, &.{ "/", n });
+        }
+    }
+    // A one-letter option and its path in one word, `-o<path>` (the prelude's rustc output argument): the path after the letter, when
+    // it is an output path.
+    if (word.len > 2 and word[0] == '-' and std.ascii.isAlphabetic(word[1])) {
+        const n = try normalizePath(a, word[2..]);
+        if (n.ptr != word[2..].ptr) return std.mem.concat(a, u8, &.{ word[0..2], n });
+    }
     var start: usize = 0;
     while (true) {
         const rest = word[start..];
@@ -314,6 +343,24 @@ fn normalizeWord(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
 
 /// One word: an output path of either layout normalized, or the word as it is.
 fn normalizePath(a: Allocator, word: []const u8) Allocator.Error![]const u8 {
+    const anon = "buck-out/v2/art-anon/";
+    if (std.mem.startsWith(u8, word, anon)) {
+        // An output of an anon target with a content-based path, as Buck2's aquery prints it: the cell and the directory of the
+        // content-based paths are one part, then `__<name>__` (the rule's name) and the path.
+        var parts: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.splitScalar(u8, word[anon.len..], '/');
+        while (it.next()) |p| try parts.append(a, p);
+        if (parts.items.len >= 3) {
+            const first = parts.items[0];
+            const n = parts.items[1];
+            for ([_][]const u8{ "output_artifacts", "aquery_placeholder" }) |dir| {
+                if (first.len > dir.len and std.mem.endsWith(u8, first, dir) and n.len > 4 and std.mem.startsWith(u8, n, "__") and std.mem.endsWith(u8, n, "__")) {
+                    return outPath(a, first[0 .. first.len - dir.len], &.{}, n[2 .. n.len - 2], parts.items[2..]);
+                }
+            }
+        }
+        return word;
+    }
     const buck2 = "buck-out/v2/art/";
     if (std.mem.startsWith(u8, word, buck2)) {
         // <cell>/<hash>/<pkg...>/__<name>__/<path>
@@ -426,8 +473,9 @@ pub fn targetDir(a: Allocator, label: []const u8, layout: Layout) Allocator.Erro
     };
 }
 
-/// The actions of one side made comparable: each compared attribute normalized, a written file's relative paths resolved from the
-/// directory of its output (`dir` and the output's short path give it).
+/// The actions of one side made comparable: each compared attribute normalized, after a written file's relative paths are resolved from
+/// the directory of its output (`dir` and the output's short path give it) and a command line's from no directory of its own, each
+/// then from the target's outputs (`directories`).
 fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error![]Action {
     const out = try a.alloc(Action, xs.len);
     for (xs, out) |x, *y| {
@@ -437,6 +485,10 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
             if (std.mem.eql(u8, name, "contents") and x.outputs.len != 0) {
                 const full = try std.mem.concat(a, u8, &.{ dir, "/", x.outputs[0] });
                 value = try resolveRelative(a, value, try directories(a, xs, full[0 .. std.mem.lastIndexOfScalar(u8, full, '/').?], dir));
+            } else if (std.mem.eql(u8, name, "cmd")) {
+                // A command line's relative path is taken from no directory of its own: one no output's directory makes an output path
+                // is left as it is (taken from the empty directory).
+                value = try resolveRelative(a, value, try directories(a, xs, "", dir));
             }
             try attrs.append(a, .{ .name = name, .value = try normalize(a, value) });
         }
@@ -445,19 +497,29 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
     return out;
 }
 
-/// The directories a written file's relative paths are taken from: `own` (the directory of the file), then each output of each action
-/// of the target (`xs`, its outputs below `dir`) as a directory.
+/// The directories a value's relative paths are taken from: `own` (the directory of a written file), then each output of each action
+/// of the target (`xs`, its outputs below `dir`) as a directory, then, in Buck2's layout, each output again where its aquery prints a
+/// content-based one (`contentDir`): as an input (`aquery_placeholder`), then as an output (`output_artifacts`).
 fn directories(a: Allocator, xs: []const Action, own: []const u8, dir: []const u8) Allocator.Error![]const []const u8 {
-    var n: usize = 1;
-    for (xs) |x| n += x.outputs.len;
-    const out = try a.alloc([]const u8, n);
-    out[0] = own;
-    var k: usize = 1;
-    for (xs) |x| for (x.outputs) |o| {
-        out[k] = try std.mem.concat(a, u8, &.{ dir, "/", o });
-        k += 1;
-    };
-    return out;
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(a, own);
+    for (xs) |x| for (x.outputs) |o| try out.append(a, try std.mem.concat(a, u8, &.{ dir, "/", o }));
+    if (try contentDir(a, dir)) |content| {
+        for ([_][]const u8{ "aquery_placeholder", "output_artifacts" }) |sub| {
+            for (xs) |x| for (x.outputs) |o| try out.append(a, try std.mem.concat(a, u8, &.{ content, "/", sub, "/", o }));
+        }
+    }
+    return out.items;
+}
+
+/// The directory of a target's content-based outputs in Buck2's layout, `buck-out/v2/art/<cell>/<pkg>/__<name>__`, from its directory
+/// `buck-out/v2/art/<cell>/<hash>/<pkg>/__<name>__` (`targetDir`): the directory without its hash. Null for the engine's layout.
+fn contentDir(a: Allocator, dir: []const u8) Allocator.Error!?[]const u8 {
+    const prefix = "buck-out/v2/art/";
+    if (!std.mem.startsWith(u8, dir, prefix)) return null;
+    const cell_end = std.mem.indexOfScalarPos(u8, dir, prefix.len, '/') orelse return null;
+    const hash_end = std.mem.indexOfScalarPos(u8, dir, cell_end + 1, '/') orelse return null;
+    return try std.mem.concat(a, u8, &.{ dir[0..cell_end], dir[hash_end..] });
 }
 
 /// The key an action is matched by: its first output's short path, or empty when it has no output.

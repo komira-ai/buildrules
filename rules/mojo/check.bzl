@@ -11,6 +11,8 @@ toolchains/mojo_pins.bzl. A change to any of them without a sync leaves a table 
                   table's graph to be that output, byte for byte (the order of units, natives and dependencies, every sha256 of the package's own
                   sources), so a table that was edited, or left behind by a change, is red. A path dependency is held by identity only (id, version,
                   root, dependencies, outputs): its sources and keys are proved by its own `:table`, so editing one does not turn this one red
+    generated     at analysis: `mojo_package(generated = {...})` gives a target for each generate unit the package's library compiles (graph format 8) and for no
+                  other unit (rules/mojo/defs.bzl, `check_generated`)
     the pins      at analysis: the toolchain the package builds with (`toolchains//:mojo_<v>` of the target platform's Mojo version, declared from mojo_pins.bzl) must hold exactly
                   the toolchain section of the table's graph (version, cc_target, the zig, every component) and the graph's closure hash among its
                   `closures` (packages of two releases of mopm that pin the same compiler may hash their solve differently, and share the row)
@@ -35,6 +37,8 @@ def _impl(ctx):
         fail(ctx.attrs.unsupported)
     if ctx.attrs.unsupported_mojo:
         fail(ctx.attrs.unsupported_mojo)
+    if ctx.attrs.generated_refused:
+        fail("\n".join(ctx.attrs.generated_refused))
     tc = ctx.attrs.toolchain[MojoToolchainInfo]
     who = str(ctx.label.raw_target())
     if tc.version != ctx.attrs.mojo:
@@ -65,6 +69,8 @@ mojo_check_rule = rule(
         # Empty when the execution platform of the target platform's host is registered; else the refusal that names the key of the farm's workers (rules/mojo/exec.bzl).
         "exec_missing": attrs.string(default = ""),
         "files": attrs.list(attrs.dep()),
+        # What is wrong with `mojo_package(generated = {...})` against the graph (rules/mojo/defs.bzl, `check_generated`): empty, or the refusals this target fails with.
+        "generated_refused": attrs.list(attrs.string(), default = []),
         "hashes": attrs.list(attrs.string()),
         "mojo": attrs.string(),
         "names": attrs.list(attrs.string()),

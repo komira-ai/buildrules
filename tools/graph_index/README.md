@@ -153,7 +153,7 @@ Variables of C and C++ are not found, and neither is anything inside a class, a 
 ## Tests
 
 One test target per scenario (each file's header says what its tests prove), and `all_unit`, which holds every file in one program: the coverage is
-measured on it. The cases use `std.testing.tmpDir` and no process, no network and no fixed path, except `spawn_test.zig`, which starts the toolbox
+measured on it, and only the coverage builds it (the executables wait for the scenario tests; `COVERAGE_ONLY` in `ci/all.bzl`). The cases use `std.testing.tmpDir` and no process, no network and no fixed path, except `spawn_test.zig`, which starts the toolbox
 (`rules/toolbox`) the target passes as `TOOLBOX`. The cases that replay a run with the allocator failing at its first allocation, its second and so
 on are the `*_oom_test.zig` files and the last case of most others. The floors are in `coverage_floor.txt`.
 

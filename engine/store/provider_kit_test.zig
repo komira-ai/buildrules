@@ -1,7 +1,7 @@
 //! What the tests of the provider format share: a repository in memory whose targets are analysed as a job analyses them (`Fixture`):
 //! with engine/actions's `ctx.actions`, transitive sets (engine/tset) and dynamic steps (engine/dynamic), and the storable kinds of
-//! both; `write` of what one target gave; a document as text (`describe`); and each write again with its allocations refused, one at a
-//! time (`everyAllocationFails`).
+//! both, each query of a query macro giving the target's dependencies named `tool`; `write` of what one target gave; a document as
+//! text (`describe`); and each write again with its allocations refused, one at a time (`everyAllocationFails`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -9,6 +9,7 @@ const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const config = @import("config");
+const attrs = @import("attrs");
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");
 const actions = @import("actions");
@@ -147,6 +148,7 @@ pub const Fixture = struct {
             .finish = r.finishHook(),
             .context = &r.context,
             .storable_kinds = &storable_kinds,
+            .queries = .{ .ctx = f, .resolve = query },
         }, &f.failure) catch |e| {
             std.debug.print("analysis of {s}: {s}\n{s}\n", .{ n.label.label.name, f.failure.message, f.failure.rendered });
             return e;
@@ -154,6 +156,13 @@ pub const Fixture = struct {
         const d: Done = .{ .node = n, .collection = c, .records = x.records };
         try f.done.append(f.a, d);
         return d;
+    }
+
+    /// Every query (of a query macro) gives the target's dependencies named `tool`.
+    fn query(_: *anyopaque, a: Allocator, n: *const config.configured.Node, _: *const attrs.node_value.Query, _: *[]const u8) error{ OutOfMemory, Refused }![]const labels.ConfiguredLabel {
+        var out: std.ArrayList(labels.ConfiguredLabel) = .empty;
+        for (n.deps) |d| if (std.mem.eql(u8, d.label.label.name, "tool")) try out.append(a, d.label);
+        return out.items;
     }
 
     fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const analysis.Collection {
@@ -278,7 +287,8 @@ fn betweenRuns() void {
 /// dict, `set(...)`, `struct(a=v)`, `record <type>(a=v)`, `enum <type>[<i>]=<s>`, `range(a, b, s)`, `<module>:<name>(a=v)` a
 /// provider, `collection[...]`, `label/<form> <text>`, `dep <text>`, `cellpath <text>`, `artifact <...>`, `output <...>`,
 /// `cmd_args([...], hidden=[...], options=<...>)`, `tset #<i>`, `projection <kind> #<i>[<index>] <ordering>`, `fn <kind> <module>:<name>`,
-/// `dynamic <owner> #<step>`, `<kind>{a=v}` one of Buck2's values.
+/// `dynamic <owner> #<step>`, `<kind>{a=v}` one of Buck2's values, `tag <owner>#<index>` an artifact tag, and
+/// `tagged <kind>{value=v, tag=<owner>#<index>, inputs_only=<bool>}` a value a tag tagged.
 pub fn describe(a: Allocator, d: format.Document) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
@@ -400,6 +410,12 @@ fn value(w: *std.Io.Writer, v: format.Value) std.Io.Writer.Error!void {
             try w.print("{s}{{", .{@tagName(x.kind)});
             try fields(w, x.fields);
             try w.writeAll("}");
+        },
+        .artifact_tag => |x| try w.print("tag {s}#{d}", .{ x.owner, x.index }),
+        .tagged => |x| {
+            try w.print("tagged {s}{{value=", .{@tagName(x.kind)});
+            try value(w, x.value);
+            try w.print(", tag={s}#{d}, inputs_only={}}}", .{ x.tag.owner, x.tag.index, x.inputs_only });
         },
     }
 }

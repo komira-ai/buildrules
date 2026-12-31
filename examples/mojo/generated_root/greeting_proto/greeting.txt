@@ -1,0 +1,1 @@
+hello from a library that is all generated

@@ -44,6 +44,7 @@ test {
     _ = @import("mojo_cmd_test.zig");
     _ = @import("mojo_format6_test.zig");
     _ = @import("mojo_format7_test.zig");
+    _ = @import("mojo_format8_test.zig");
     _ = @import("mojo_generated_test.zig");
     _ = @import("mojo_lock_oom_test.zig");
     _ = @import("mojo_lock_test.zig");

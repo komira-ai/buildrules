@@ -1,0 +1,12 @@
+[package]
+name = "example/greeting_user"
+version = "0.1.0"
+mojo = ["1.0.0"]
+
+# A library that is wholly a generator's output, imported by path: its table holds it by identity only, the inputs of its generator included.
+[dependencies]
+"example/greeting_proto" = { path = "greeting_proto" }
+
+[targets]
+lib = { path = "src/greeting_user" }
+tests = ["tests"]

@@ -1,0 +1,7 @@
+# A genrule that is given the C/C++ toolchain, writing its output from its source.
+cxx_genrule(
+    name = "g",
+    srcs = ["in.c"],
+    out = "out.c",
+    cmd = "cp $SRCS $OUT",
+)

@@ -1,10 +1,46 @@
-# The toolchains cell of the project: the toolchains the prelude's generic rules read, each over a fake tool (toolchains.bzl) that no
-# action of these fixtures runs.
+# The toolchains cell of the project: the toolchains the prelude's generic, Android, C/C++, Go, JVM, Python and Rust rules read, each
+# over a fake tool (toolchains.bzl) that no action of these fixtures runs.
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains/go:go_bootstrap_toolchain.bzl", "go_bootstrap_distr", "go_bootstrap_toolchain")
+load("@prelude//toolchains/go:go_toolchain.bzl", "go_distr", "go_toolchain")
+load("@prelude//toolchains:android.bzl", "android_sdk_tools", "system_android_toolchain_rule")
+load("@prelude//toolchains:dex.bzl", "system_noop_dex_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
-load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain")
+load("@prelude//toolchains:java.bzl", "system_java_bootstrap_toolchain", "system_prebuilt_jar_bootstrap_toolchain")
+load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
-load(":toolchains.bzl", "fake_tool", "fake_zip_file_toolchain")
+load("@prelude//toolchains:rust.bzl", "system_rust_toolchain")
+load(":toolchains.bzl", "fake_android_java_toolchain", "fake_java_test_toolchain", "fake_kotlin_toolchain", "fake_tool", "fake_zip_file_toolchain")
+
+# aapt2 with two flags in a fixed order (android_test.zig swaps them in the engine's actions) and one the target platform's OS selects.
+fake_tool(
+    name = "fake_aapt2",
+    args = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--aapt2-linux"],
+        "config//os:macos": ["--aapt2-macos"],
+    }),
+    tool = "fake-aapt2",
+)
+
+fake_tool(
+    name = "fake_android_tool",
+    tool = "fake-android-tool",
+)
+
+fake_tool(
+    name = "fake_ar",
+    tool = "fake-ar",
+)
+
+fake_tool(
+    name = "fake_as",
+    tool = "fake-as",
+)
+
+fake_tool(
+    name = "fake_cc",
+    tool = "fake-cc",
+)
 
 fake_tool(
     name = "fake_create_zip",
@@ -12,12 +48,263 @@ fake_tool(
 )
 
 fake_tool(
+    name = "fake_cxx",
+    tool = "fake-cxx",
+)
+
+fake_tool(
+    name = "fake_java",
+    tool = "fake-java",
+)
+
+fake_tool(
+    name = "fake_javac",
+    tool = "fake-javac",
+)
+
+fake_tool(
+    name = "fake_jlink",
+    tool = "fake-jlink",
+)
+
+fake_tool(
+    name = "fake_jmod",
+    tool = "fake-jmod",
+)
+
+fake_tool(
+    name = "fake_kapt_base64_encoder",
+    tool = "fake-kapt-base64-encoder",
+)
+
+fake_tool(
+    name = "fake_kotlinc",
+    tool = "fake-kotlinc",
+)
+
+fake_tool(
+    name = "fake_ld",
+    tool = "fake-ld",
+)
+
+fake_tool(
+    name = "fake_nm",
+    tool = "fake-nm",
+)
+
+fake_tool(
+    name = "fake_objcopy",
+    tool = "fake-objcopy",
+)
+
+fake_tool(
     name = "fake_python",
     tool = "fake-python",
 )
 
+fake_tool(
+    name = "fake_strip",
+    tool = "fake-strip",
+)
+
+# The C/C++ toolchain of the prelude's cxx rules: the prelude's own cxx_toolchain rule over the fake tools, a GNU linker and archiver, and a
+# compiler flag the target platform's OS selects. `generate_linker_maps` is given: its default selects on constraints of a cell other than the prelude.
+cxx_toolchain(
+    name = "cxx",
+    archiver = ":fake_ar",
+    archiver_type = "gnu",
+    assembler = ":fake_as",
+    c_compiler = ":fake_cc",
+    # Two flags in a fixed order (cxx_test.zig swaps them in the engine's actions), then one the target platform's OS selects.
+    c_compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--toolchain-linux"],
+        "config//os:macos": ["--toolchain-macos"],
+    }),
+    compiler_type = "clang",
+    cxx_compiler = ":fake_cxx",
+    generate_linker_maps = False,
+    linker = ":fake_ld",
+    linker_type = "gnu",
+    nm = ":fake_nm",
+    objcopy_for_shared_library_interface = ":fake_objcopy",
+    strip = ":fake_strip",
+    visibility = ["PUBLIC"],
+)
+
+# The Android SDK: the prelude's own android_sdk_tools, its directory a path no action reads (its links to the SDK's files are actions no
+# fixture builds).
+android_sdk_tools(
+    name = "android_sdk",
+    android_sdk_path = "fake-android-sdk",
+    build_tools_version = "35.0.0",
+    compile_sdk_version = "android-35",
+)
+
+# The Android toolchain of the prelude's Android rules: the prelude's own system_android_toolchain_rule over the SDK's android.jar, the
+# fake aapt2 and a fake tool for each other tool (the prelude's system_android_toolchain names the prelude's Android tools, which a fixture
+# does not build).
+system_android_toolchain_rule(
+    name = "android",
+    aapt2 = ":fake_aapt2",
+    aapt2_filter_resources = ":fake_android_tool",
+    aar_builder = ":fake_android_tool",
+    adb = ":fake_android_tool",
+    aidl = ":fake_android_tool",
+    android_jar = ":android_sdk[android.jar]",
+    android_optional_jars = [],
+    apk_builder = ":fake_android_tool",
+    apk_module_graph = ":fake_android_tool",
+    app_without_resources_stub = "AppWithoutResourcesStub.java",
+    bundle_apks_builder = ":fake_android_tool",
+    bundle_builder = ":fake_android_tool",
+    collect_perfetto = False,
+    combine_native_library_dirs = ":fake_android_tool",
+    copy_string_resources = ":fake_android_tool",
+    cross_module_native_deps_check = True,
+    d8_command = ":fake_android_tool",
+    exo_resources_rewriter = ":fake_android_tool",
+    filter_dex_class_names = ":fake_android_tool",
+    filter_prebuilt_native_library_dir = ":fake_android_tool",
+    filter_resources = ":fake_android_tool",
+    framework_aidl_file = ":android_sdk[framework.aidl]",
+    generate_build_config = ":fake_android_tool",
+    generate_manifest = ":fake_android_tool",
+    installer = ":fake_android_tool",
+    instrumentation_test_can_run_locally = True,
+    instrumentation_test_runner_classpath = [],
+    instrumentation_test_runner_main_class = "com.facebook.buck.testrunner.InstrumentationMain",
+    jar_splitter_command = ":fake_android_tool",
+    jdk_system_image = "jdk-system-image.zip",
+    manifest_utils = ":fake_android_tool",
+    merge_android_resource_sources = ":fake_android_tool",
+    merge_android_resources = ":fake_android_tool",
+    merge_assets = ":fake_android_tool",
+    mergemap_tool = ":fake_android_tool",
+    mini_aapt = ":fake_android_tool",
+    multi_dex_command = ":fake_android_tool",
+    native_libs_as_assets_metadata = ":fake_android_tool",
+    optimized_proguard_config = ":android_sdk[optimized_proguard_config]",
+    package_meta_inf_version_files = False,
+    package_strings_as_assets = ":fake_android_tool",
+    proguard_config = ":android_sdk[proguard_config]",
+    proguard_jar = ":android_sdk[proguard.jar]",
+    r_dot_java_weight_factor = 8,
+    replace_application_id_placeholders = ":fake_android_tool",
+    secondary_dex_compression_command = ":fake_android_tool",
+    secondary_dex_weight_limit = 1024,
+    set_application_id_to_specified_package = True,
+    should_run_sanity_check_for_placeholders = True,
+    sort_pre_dexed_files = ":fake_android_tool",
+    unpack_aar = ":fake_android_tool",
+    zipalign = ":fake_android_tool",
+    visibility = ["PUBLIC"],
+)
+
+# The C/C++ toolchain android_binary names for each CPU of the APK (`_cxx_toolchain`); it reads one only for native libraries, which the
+# fixture has none of.
+fake_tool(
+    name = "android-hack",
+    tool = "fake-android-hack",
+    visibility = ["PUBLIC"],
+)
+
+# The Java toolchain of the prelude's Android rules: the fixture's own rule (toolchains.bzl), the compiler daemon's protocol over the fake
+# java and jars of this cell.
+fake_android_java_toolchain(
+    name = "java_for_android",
+    class_loader_bootstrapper = "bootstrapper.jar",
+    jar_builder = "jar-builder.jar",
+    java = ":fake_java",
+    javacd = "javacd.jar",
+    tool = ":fake_android_tool",
+    visibility = ["PUBLIC"],
+    zip_scrubber = "zip-scrubber.jar",
+)
+
+# The dex toolchain of the prelude's java and kotlin rules: the prelude's own, with no dexer.
+system_noop_dex_toolchain(
+    name = "dex",
+    visibility = ["PUBLIC"],
+)
+
+# The dex toolchain that two prebuilt jars of the prelude name: the Java toolchain's jar builder and zip scrubber
+# (prelude//toolchains/android/src/com/facebook/buck/util/zip).
+system_noop_dex_toolchain(
+    name = "empty_dex",
+    visibility = ["PUBLIC"],
+)
+
 system_genrule_toolchain(
     name = "genrule",
+    visibility = ["PUBLIC"],
+)
+
+# The Java toolchain of the prelude's java and kotlin rules: the prelude's own system_java_bootstrap_toolchain over the fake tools; its own
+# tools (prelude//java/tools) are bootstrap Python binaries over the fake interpreter.
+system_java_bootstrap_toolchain(
+    name = "java",
+    java = ":fake_java",
+    javac = ":fake_javac",
+    jlink = ":fake_jlink",
+    jmod = ":fake_jmod",
+    jrt_fs_jar = "jrt-fs.jar",
+    visibility = ["PUBLIC"],
+)
+
+# The Java test toolchain: the fixture's own rule (toolchains.bzl), with the main classes the prelude's java_test_toolchain gives.
+fake_java_test_toolchain(
+    name = "java_test",
+    junit5_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.JupiterMain"],
+    junit_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.JUnitMain"],
+    test_runner_library_jar = "testrunner.jar",
+    testng_test_runner_main_class_args = ["com.facebook.buck.jvm.java.runner.FileClassPathRunner", "com.facebook.buck.testrunner.TestNGMain"],
+    visibility = ["PUBLIC"],
+)
+
+# The Kotlin toolchain: the fixture's own rule (toolchains.bzl), its compiler and encoder fake tools, its standard library and annotation
+# processor prebuilt jars of this cell.
+fake_kotlin_toolchain(
+    name = "kotlin",
+    annotation_processing_jar = ":kotlin_annotation_processing",
+    kapt_base64_encoder = ":fake_kapt_base64_encoder",
+    kotlin_stdlib = ":kotlin_stdlib",
+    kotlin_version = "2.0.0",
+    kotlinc = ":fake_kotlinc",
+    visibility = ["PUBLIC"],
+)
+
+# The Kotlin toolchain of the prelude's Android rules: the same as `:kotlin`.
+fake_kotlin_toolchain(
+    name = "kotlin_for_android",
+    annotation_processing_jar = ":kotlin_annotation_processing",
+    kapt_base64_encoder = ":fake_kapt_base64_encoder",
+    kotlin_stdlib = ":kotlin_stdlib",
+    kotlin_version = "2.0.0",
+    kotlinc = ":fake_kotlinc",
+    visibility = ["PUBLIC"],
+)
+
+prebuilt_jar(
+    name = "kotlin_annotation_processing",
+    binary_jar = "kotlin-annotation-processing.jar",
+)
+
+prebuilt_jar(
+    name = "kotlin_stdlib",
+    binary_jar = "kotlin-stdlib.jar",
+)
+
+# The prebuilt jar toolchain of the prelude's prebuilt_jar: the prelude's own, over the fake java.
+system_prebuilt_jar_bootstrap_toolchain(
+    name = "prebuilt_jar",
+    java = ":fake_java",
+    visibility = ["PUBLIC"],
+)
+
+# The prebuilt jar toolchain that the same two prebuilt jars of the prelude name.
+system_prebuilt_jar_bootstrap_toolchain(
+    name = "prebuilt_jar_bootstrap_no_snapshot",
+    java = ":fake_java",
     visibility = ["PUBLIC"],
 )
 
@@ -27,8 +314,29 @@ python_bootstrap_toolchain(
     visibility = ["PUBLIC"],
 )
 
+# The Python toolchain of the prelude's python rules: the prelude's own system_python_toolchain, its interpreters named by fake commands.
+system_python_toolchain(
+    name = "python",
+    host_interpreter = "fake-python-host",
+    interpreter = "fake-python",
+    visibility = ["PUBLIC"],
+)
+
 remote_test_execution_toolchain(
     name = "remote_test_execution",
+    visibility = ["PUBLIC"],
+)
+
+# The Rust toolchain of the prelude's rust rules: the prelude's own system_rust_toolchain, whose tools are the words `rustc`, `rustdoc` and
+# `clippy-driver` (no fixture action runs them), with a default edition, a flag, and a flag the target platform's OS selects. Its target
+# triple is its default, which the platform's OS and CPU select.
+system_rust_toolchain(
+    name = "rust",
+    default_edition = "2021",
+    rustc_flags = ["--toolchain-flag"] + select({
+        "config//os:linux": ["--toolchain-linux"],
+        "config//os:macos": ["--toolchain-macos"],
+    }),
     visibility = ["PUBLIC"],
 )
 
@@ -40,5 +348,60 @@ noop_test_toolchain(
 fake_zip_file_toolchain(
     name = "zip_file",
     create_zip = ":fake_create_zip",
+    visibility = ["PUBLIC"],
+)
+
+# The Go toolchains of the prelude's Go rules: the prelude's own go_distr, go_toolchain, go_bootstrap_distr and go_bootstrap_toolchain
+# rules over the directory goroot/, which stands for a Go distribution (no action of these fixtures runs a tool projected from it). The
+# GOOS and GOARCH of the toolchain, and a compiler flag, are those the target platform selects; the distribution's tools are those of the
+# execution platform, linux x86_64.
+go_distr(
+    name = "go_distr",
+    go_os_arch = ("linux", "amd64"),
+    go_root = "goroot",
+    version = "1.23",
+)
+
+go_toolchain(
+    name = "go",
+    # Two build tags in a fixed order (go_test.zig swaps them in the engine's actions), then one the target platform's OS selects: `go
+    # list` takes them as one argument.
+    build_tags = ["first_tag", "second_tag"] + select({
+        "config//os:linux": ["linux_tag"],
+        "config//os:macos": ["macos_tag"],
+    }),
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--go-linux"],
+        "config//os:macos": ["--go-macos"],
+    }),
+    env_go_arch = select({
+        "config//cpu:arm64": "arm64",
+        "config//cpu:x86_64": "amd64",
+    }),
+    env_go_os = select({
+        "config//os:linux": "linux",
+        "config//os:macos": "darwin",
+    }),
+    go_distr = ":go_distr",
+    visibility = ["PUBLIC"],
+)
+
+go_bootstrap_distr(
+    name = "go_bootstrap_distr",
+    go_os_arch = ("linux", "amd64"),
+    go_root = "goroot",
+)
+
+go_bootstrap_toolchain(
+    name = "go_bootstrap",
+    env_go_arch = select({
+        "config//cpu:arm64": "arm64",
+        "config//cpu:x86_64": "amd64",
+    }),
+    env_go_os = select({
+        "config//os:linux": "linux",
+        "config//os:macos": "darwin",
+    }),
+    go_bootstrap_distr = ":go_bootstrap_distr",
     visibility = ["PUBLIC"],
 )

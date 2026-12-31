@@ -1,0 +1,2 @@
+# A precompiled header without its required `src`: the package fails to load.
+cxx_precompiled_header(name = "m")

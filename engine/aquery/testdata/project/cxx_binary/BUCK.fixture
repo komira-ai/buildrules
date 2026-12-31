@@ -1,0 +1,7 @@
+# A C binary linked with a library, with a linker flag.
+cxx_binary(
+    name = "b",
+    srcs = ["main.c"],
+    linker_flags = ["--link-flag"],
+    deps = ["//cxx_library:l"],
+)

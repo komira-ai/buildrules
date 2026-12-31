@@ -5,7 +5,8 @@
 //! `--roots`) with the files of the directory `--project` copied into it (build files, `.bzl` files and sources; a `RULES.toml` there is
 //! the engine's and Buck2 does not read it; a file `X.fixture` is copied as `X`, so that the build files `BUCK.fixture` of the directory do not make
 //! packages of the repository), a `.buckconfig` that names the execution platforms `root//platforms:execs` and the digest
-//! algorithm SHA256, and the file `aquery.bxl` (`bxl`) at its root. For each `--platform`
+//! algorithm SHA256 after the cells of buck2_run.zig (or after the text of the file `--buckconfig`, when it is given: a project whose
+//! cells or settings are not those), and the file `aquery.bxl` (`bxl`) at its root. For each `--platform`
 //! (a target platform label) it runs `buck2 --no-buckd bxl root//aquery.bxl:main --target-platforms <platform> -- --platform <platform>
 //! --target <label> ...` for the `--target` labels, and puts what the script prints in `--out`, after two comment lines naming where it
 //! comes from (the second holds `buck2 --version`): for each target
@@ -29,9 +30,10 @@ const Writer = std.Io.Writer;
 const run_buck2 = @import("buck2_run.zig");
 
 /// The arguments: the paths each relative to the working directory or absolute, `--target`, `--platform` and `--fails` repeated.
-/// Every argument but `--fails` is required.
+/// Every argument but `--fails` and `--buckconfig` is required.
 pub const Args = struct {
     buck2: []const u8 = "",
+    buckconfig: []const u8 = "",
     prelude: []const u8 = "",
     project: []const u8 = "",
     roots: []const u8 = "",
@@ -42,14 +44,17 @@ pub const Args = struct {
     fails: std.ArrayList([]const u8) = .empty,
 };
 
-/// The `.buckconfig` of the staged project: that of buck2_run.zig, the execution platforms of the project and the digest algorithm.
-pub const buckconfig = run_buck2.buckconfig ++
+/// What the `.buckconfig` of the staged project holds after its cells: the execution platforms of the project and the digest algorithm.
+pub const build_config =
     \\[build]
     \\  execution_platforms = root//platforms:execs
     \\[buck2]
     \\  digest_algorithms = SHA256
     \\
 ;
+
+/// The `.buckconfig` of the staged project without `--buckconfig`: the cells of buck2_run.zig, then `build_config`.
+pub const buckconfig = run_buck2.buckconfig ++ build_config;
 
 /// The script `aquery.bxl` at the root of the project.
 pub const bxl =
@@ -112,7 +117,7 @@ fn parse(a: Allocator, argv: []const []const u8, f: *Failure) error{ Refused, Ou
         return f.refuse(a, "unknown argument `{s}`", .{argv[i]});
     }
     inline for (std.meta.fields(Args)) |field| {
-        if (comptime !std.mem.eql(u8, field.name, "fails")) {
+        if (comptime !std.mem.eql(u8, field.name, "fails") and !std.mem.eql(u8, field.name, "buckconfig")) {
             const missing = if (field.type == []const u8) @field(args, field.name).len == 0 else @field(args, field.name).items.len == 0;
             if (missing) return f.refuse(a, "`--" ++ field.name ++ "` is required", .{});
         }
@@ -164,8 +169,17 @@ fn json(a: Allocator, text: []const u8) error{OutOfMemory}![]u8 {
 
 fn run(a: Allocator, argv: []const []const u8, f: *Failure) error{ Refused, OutOfMemory }!void {
     const args = try parse(a, argv, f);
+    const config = if (args.buckconfig.len == 0) buckconfig else config: {
+        const text = std.fs.cwd().readFileAlloc(a, args.buckconfig, 1 << 20) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return f.refuse(a, "cannot read the buckconfig {s}: {s}", .{ args.buckconfig, @errorName(e) }),
+        };
+        // A last line without its newline still ends before `[build]`.
+        const end: []const u8 = if (text.len == 0 or text[text.len - 1] == '\n') "" else "\n";
+        break :config try std.mem.concat(a, u8, &.{ text, end, build_config });
+    };
     try copyProject(a, f, args.project, args.work);
-    var s = try run_buck2.stage(a, f, .{ .buck2 = args.buck2, .prelude = args.prelude, .roots = args.roots, .work = args.work }, buckconfig, &.{.{ .sub_path = "aquery.bxl", .data = bxl }});
+    var s = try run_buck2.stage(a, f, .{ .buck2 = args.buck2, .prelude = args.prelude, .roots = args.roots, .work = args.work }, config, &.{.{ .sub_path = "aquery.bxl", .data = bxl }});
 
     var parts: std.ArrayList([]const u8) = .empty;
     try parts.append(a, try std.fmt.allocPrint(a,

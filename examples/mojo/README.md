@@ -10,6 +10,9 @@
     nsreg/                 imports `example/nsshim` from the registry stand-in (the `.conda` of namespaced/nsshim:conda): a prebuilt unit of format 6, `:prebuilt_nsshim`
     sys_app/               imports probe_sys from the registry stand-in: both static archives come out of the `.conda` files, with no `natives` in its BUCK file; its test takes both arms of a decision in the library, so the package has branch records of its own through the native link and a `coverage_floor.txt` of `lines 100.00` and `branches 100.00`
     generated/             user -> lib: `lib` is a package whose library is committed generator output at `generated/gen_lib` (`[targets] lib = { path = "generated/gen_lib" }`), not at `src/gen_lib`; `user` imports it as a sibling (`{ path = "../lib" }`). The target of its library is named from the directory of its own `mopm.toml`, which `user`'s table records; `:conda` of each is `mopm pack` of that layout. `user` carries `:sync_check` for both tables
+    generated_root/        `example/greeting_user` over the member `greeting_proto/`, a library that is wholly a generator's output (`[targets] lib` and `[generated.greeting_proto]`'s `out` both `generated/greeting_proto`, nothing committed below it, as a protobuf package is): its library has no source of its own, `:greeting` runs `generator/`'s `greeting_gen` into the directory its compile stages as the library's root, its test compares the compiled greeting with `greeting.txt`, and its `:coverage` counts nothing (`:coverage_counts_nothing`). The user's table holds the member's generate unit by identity only, without its input and key. `greeting_proto:conda` is `mopm pack` with the input `greeting.txt` staged (`generated_inputs`, rules/mojo/pack.bzl), and `:conda_holds` requires its source digest to be that of the manifest and `greeting.txt`
+      edited_input/        `greeting_proto` packed with other bytes for `greeting.txt`: its `:conda_holds` requires the digest of those bytes, so the recorded digest follows the input
+    generator/             a package whose library has a submodule a generator writes in the build and nothing commits (`[generated.greeting]`; docs/contract.md, section 12.15): its unit graph is format 8 with a generate unit whose input is `greeting.txt`; `:greeting` runs `greeting_gen` (Zig, `gen.bzl`) into the directory `mojo_package(generated = {...})` gives the library's compile as `--generated`, and the test compares the compiled greeting with `greeting.txt` staged as its data
     sibfake/chain/         a -> b -> c: every dependency is a sibling directory (`{ path = "../b" }`), not a directory below its user. `a` names only `b`; its `mopm.lock` records `c` too, and its table holds `b` and `c` by identity
     sibfake/diamond/       top -> (left, right) -> bottom: `bottom` is one unit of `top`'s graph with two dependents, and names two `[native-dependencies]` with `mode = "load"` (lz4, zlib): its `.conda` records them as `libzlib` and `lz4-c >=1.9.3` (`:conda_holds`, mopm 0.0.43 and later)
                            Every package of both has a `:conda` (`mojo_package(conda = True)`: `mopm pack` with the sibling manifests staged at their repository paths) and a `:conda_holds`, which requires the `.conda` to hold the package alone and to record each sibling as a versioned dependency (`{ path = "../b", version = "0.1" }` in the manifest)
@@ -18,6 +21,7 @@
     sibfake/stale/         RED BY DESIGN: `chain_stale` synced when `chain/c` was 0.2.0; its library is built from 0.1.0, so analysis of `:lib_ungated` must stay red (ci/negative.bzl, CASES)
     load_native/           a package whose two tests open shared libraries by their bare names (`mode = "load"`: SQLite, Brotli): its unit graph is written by hand in format 3 (`system_libs`: the conda-forge files for linux-64 and osx-arm64, each with the libraries it needs; `loads` on each test), so the runs are given the pinned libraries on their library path and pass on a worker that has none (docs/contract.md, section 12.11). Its `:table` is not held (ci/all.bzl: the pinned mopm prints no format 3 yet); `ci/mojo_syslibs` proves the same wiring without a Mojo compiler
     copy_of_base/          base's sources at another path; `:same_bytes` fails unless the two `.mojoc` files are equal
+    loopback/              `subdirs` (the same manifest and sources) with `mojo_package(access = ["loopback"])`: built for macOS its test runs and `:lib` go to the Mac platform whose jobs may bind Unix sockets, the rest as `subdirs` (docs/contract.md, section 12.16; held by ci/tool_exec.bzl and ci/exec_select.bzl). Not in a macOS leg
     member_native/         cshim_user -> cshim: two members; cshim has a C shim of its own (`[native.shim]`), built by `mojo_package` (`:native_shim`), linked into both members' tests and packed into `cshim:conda`
     member_native_macos/   `member_native` at mopm 0.0.73, whose lock has a graph per conda subdir: built for macOS arm64 the shim is compiled for `aarch64-macos` by the pinned zig and linked into the tests of both members on the macOS worker (ci/native_macos.bzl holds the compile's target and CPU for macOS arm64 and linux x86_64); `mojo_sync` writes its tables
     rooted/native/         a package below the repository root with a C library of its own (`[native.shim]`) and a rooted graph: the unit's sources and headers are named `examples/mojo/rooted/native/native/rshim.c`, and `:native_shim` is built from the files below the package
@@ -89,3 +93,25 @@ The URL in the lock is a placeholder channel; a machine that has the file points
 
 `mopm.toml` lists `bins = [{ name = "hello", path = "bins/hello.mojo" }, { name = "greet", path = "bins/tools/say.mojo" }]`. `buck2 build //examples/mojo/registry/conda_bins:conda_holds`
 packs the package and requires `lib/mojo/conda_bins.bins/hello.mojo` and `lib/mojo/conda_bins.bins/greet.mojo` in the `.conda`, each the bytes of its source.
+
+`generator` is a library one of whose submodules is written in the build. `[generated.greeting]` in its `mopm.toml` names the generator, its input `greeting.txt`
+and its `out`, `src/generator/greeting`; nothing below `out` is committed. The BUCK file runs the generator and gives its directory to the library's compile:
+
+    # gen.bzl: greeting_gen writes __init__.mojo and text.mojo; it runs on Linux x86_64, whatever the target platform.
+    greeting_dir(name = "greeting", input = "greeting.txt", tool = ":greeting_gen", exec_compatible_with = LINUX_X86_64)
+    mojo_package(
+        path = ".",
+        generated = {"generate:example/generator/greeting": ":greeting"},
+        test_data = {"*": {"greeting.txt": "greeting.txt"}},
+    )
+
+A user imports the generated function and the hand-written one alike:
+
+    from generator import exclaimed, greeting
+
+    def main():
+        print(greeting())    # "hello from greeting.txt", the line of greeting.txt
+        print(exclaimed())   # "hello from greeting.txt!", from src/generator/__init__.mojo
+
+Edit `greeting.txt` and the next build runs `greeting_gen` again and compiles the library from its new output. `buck2 run //examples/mojo/generator:sync` writes only the
+new digest of `greeting.txt` into the table: the sync runs no generator.

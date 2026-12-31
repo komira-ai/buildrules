@@ -29,8 +29,9 @@
 //!   (`prelude//prelude.bzl`), and the build files of every cell, an external cell's own included, see it. Each member of its exported
 //!   `native` struct is also a global of the build file (Buck2's `native_globals_for_buck_files`, as the prelude's `native = _native` gives
 //!   its rules), winning over a symbol of the same name; `native` exported as anything but a struct is refused;
-//! - a `.bzl` file outside the cell of the `globals` file, loaded once that file has run: also each symbol it exports (Buck2's prelude
-//!   import of every `.bzl` file outside the prelude's cell), so its `native` is the prelude's struct; not the members of `native`;
+//! - a `.bzl` file outside the directory of the `globals` file (in another cell, or not below it), loaded once that file is evaluated:
+//!   also each symbol it exports, `native` among them, as Buck2's prelude import gives a load file not under the prelude's directory (a
+//!   `.bzl` a package file loads first, before the `globals` file is evaluated, keeps every file's globals);
 //! - every file: `__internal__`, the namespace of `sub_packages()`, which only a build file may call.
 //!
 //! The natives, with Buck2's parameters and texts. A native that needs the build file's context fails elsewhere with
@@ -49,7 +50,7 @@
 //! | `oncall(name)` | names the package's team: once, before any target is declared, `rule_exists` is asked or `read_oncall` is called (Buck2's three refusals); build file only; `Package.oncall` |
 //! | `read_oncall()` | the team `oncall` gave, or None; after it `oncall` is refused; build file only |
 //! | `__internal__.sub_packages()` | the packages below the package (each directory below it that holds a build file, not those below another one), as paths relative to it, sorted; build file only |
-//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none), but read by a file of an external cell (Buck2's prelude) it is `default`, as Buck2 gives the default of a key nothing sets. Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules. With `Options.buck2_config`, Buck2's answer instead: the value set for the section and key, or `default` (buck2_config.zig) |
+//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none), but read by a file of an external cell (Buck2's prelude) it is `default`, as Buck2 gives the default of a key nothing sets. Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules |
 //! | `read_root_config(section, key, default=None)` | `read_config`: Buck2 reads the root cell's configuration, and RULES.toml is the one configuration |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds, and names the value as an assignment of a global does (a rule takes its key as its name) |
 //! | `npm_lock(path)` | the entries of the package-lock.json at `path` in the package, read through the recording (npm.zig); build file only |
@@ -83,7 +84,6 @@ const spec = @import("spec.zig");
 const package_file = @import("package_file.zig");
 const vis = @import("visibility.zig");
 const plugins = @import("plugins.zig");
-const buck2_config = @import("buck2_config.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -174,8 +174,6 @@ pub const Options = struct {
     package_files_only: bool = false,
     /// Whether a source of a target that the repository holds nothing at is taken as a file (engine/attrs's `Package.missing_sources`).
     missing_sources: bool = false,
-    /// Buck2's configuration, which `read_config` then reads in place of RULES.toml's `[config]` (buck2_config.zig); null: RULES.toml's.
-    buck2_config: ?[]const buck2_config.Setting = null,
 };
 
 /// What a host gives the evaluation besides the natives of this module: the globals of the modules after it (engine/select's `select`,
@@ -222,8 +220,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         const m = h.session.run(.{ .path = try cp.text(a), .text = file.text, .file_type = .bzl, .at = at }) catch |e| return h.failed(failure, e);
         h.globals = m;
         predeclared = try overlay(a, h.base, m);
-        h.bzl_predeclared = predeclared;
-        h.globals_cell = cp.cell;
+        h.loaded_bzl = .{ .predeclared = predeclared, .cell = cp.cell, .dir = cp.path[0 .. std.mem.lastIndexOfScalar(u8, cp.path, '/') orelse 0] };
         predeclared = try nativeMembers(a, predeclared, m, failure);
     }
     h.file = .build;
@@ -302,7 +299,6 @@ pub fn begin(a: Allocator, o: Options, failure: *Failure) EvalError!*Host {
         .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = plugins.kindOf, .all_plugins = plugins.isAll, .selector = o.natives.selector },
         .natives = o.natives,
         .machine = o.machine,
-        .buck2_config = o.buck2_config,
     };
     h.base = try h.predeclared();
     session.init(o.gpa, .{
@@ -369,7 +365,6 @@ pub const Host = struct {
     env: attrs.Env,
     natives: Natives,
     machine: @import("load_natives.zig").Machine,
-    buck2_config: ?[]const buck2_config.Setting, // `Options.buck2_config`
     /// What every file sees (`predeclared`), made once by `begin`.
     base: eval.resolve.Predeclared = .{ .names = &.{}, .values = &.{} },
     nodes: std.ArrayList(Node) = .empty,
@@ -380,11 +375,10 @@ pub const Host = struct {
     loaded: std.ArrayList([]const u8) = .empty,
     /// The module of RULES.toml's `globals` file, once evaluated.
     globals: ?*eval.module.Module = null,
-    /// What a `.bzl` file outside the cell of the `globals` file sees once that file has run: every file's names with each symbol it exports
-    /// over them (Buck2 imports the prelude's public symbols into every `.bzl` file outside the prelude's cell, its `native` struct included).
-    bzl_predeclared: ?eval.resolve.Predeclared = null,
-    /// The cell of the `globals` file: its own `.bzl` files see only every file's names (Buck2's `is_prelude_path`).
-    globals_cell: []const u8 = "",
+    /// Once that module is evaluated: what a `.bzl` file outside its directory sees, every file's globals with the module's exported
+    /// symbols over them (Buck2's prelude import, `InterpreterForDir::create_env`, which a load file not under the directory of the
+    /// prelude import gets: `native` among them); and that directory.
+    loaded_bzl: ?struct { predeclared: eval.resolve.Predeclared, cell: []const u8, dir: []const u8 } = null,
     /// The file the session runs at the top of its stack: the build file, a package file, or neither (RULES.toml's `globals` file).
     file: enum { none, package, build } = .none,
     /// The package file being evaluated, while one is.
@@ -472,9 +466,8 @@ pub const Host = struct {
         for (h.loaded.items) |f| {
             if (std.mem.eql(u8, f, file)) break;
         } else try h.loaded.append(h.a, file);
-        // A file of the globals file's cell, or one loaded before that file ran, is evaluated with every file's names.
-        const over = if (std.mem.eql(u8, got.file.cell, h.globals_cell)) null else h.bzl_predeclared;
-        return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path }, .predeclared = over };
+        const outside = if (h.loaded_bzl) |l| !std.mem.eql(u8, got.file.cell, l.cell) or !under(got.file.path, l.dir) else false;
+        return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path }, .predeclared = if (outside) h.loaded_bzl.?.predeclared else null };
     }
 
     /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `host_info`, `native`, `rule`, `transition` and the natives, sorted.
@@ -631,6 +624,12 @@ fn overlay(a: Allocator, base: eval.resolve.Predeclared, m: *const eval.module.M
         else => {},
     };
     return layer(a, base, over.items);
+}
+
+/// Whether `path` is in the directory `dir` of its cell, or below it (`""` is the cell's root).
+fn under(path: []const u8, dir: []const u8) bool {
+    if (dir.len == 0) return true;
+    return std.mem.startsWith(u8, path, dir) and path.len > dir.len and path[dir.len] == '/';
 }
 
 fn universeValue(name: []const u8) Value {
@@ -827,7 +826,6 @@ fn readConfigAs(ev: *Eval, self: ?Value, args: Args, func: []const u8) Error!Val
     if (out[0].? != .string) return spec.paramType(ev, "section", "str", out[0].?);
     const key = out[1].?;
     if (key != .string) return spec.paramType(ev, "key", "str", key);
-    if (h.buck2_config) |settings| return buck2_config.read(settings, out[0].?.string, key.string, out[2]);
     var refusal: rules_toml.Refusal = .{};
     // A file of an external cell (Buck2's prelude) reading a key RULES.toml does not declare gets its default, as Buck2 gives the default
     // of a key the configuration does not set: the cell is not the repository's to change. No key is read, so none is kept.

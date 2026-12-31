@@ -231,3 +231,23 @@ test "transition annotations: a provider of this module that is no PlatformInfo,
     try expectTransitionRefused("def _tr(platform, refs):\n    return DefaultInfo()\n", "transition function not marked as `split` must return a `PlatformInfo`");
     try expectTransitionRefused("def _tr(platform, refs):\n    return refs.p\n", "transition function not marked as `split` must return a `PlatformInfo`");
 }
+
+test "transition annotations: this module's ConfigurationInfo, ConstraintValueInfo and ExecutionPlatformInfo take the labels and providers of the platform and refs a transition is given, and get, insert and pop find their settings (defect: a crash)" {
+    // The platform `//cfg:linux` and the ref `//cfg:exec` hold engine/config's labels and providers, which the prelude's transitions
+    // (android's cpu_split_transition) put in this module's ConfigurationInfo.
+    try expectTransitioned(
+        \\def _tr(platform: PlatformInfo, refs: struct) -> PlatformInfo:
+        \\    c = platform.configuration
+        \\    v = c.constraints.values()[0]
+        \\    e = refs.p[PlatformInfo].configuration.constraints.values()[0]
+        \\    made = ConfigurationInfo(constraints = {k: x for k, x in c.constraints.items()}, values = {})
+        \\    if made.get(v.setting) != v or made.insert(e) != v or made.pop(e.setting) != e or made.get(e.setting) != None:
+        \\        fail("get, insert and pop")
+        \\    made.insert(v)
+        \\    if str(ConstraintValueInfo(setting = e.setting, label = e.setting.label).label) != "root//cfg:os":
+        \\        fail("the label of a value")
+        \\    ExecutionPlatformInfo(label = v.setting.label, configuration = c, executor_config = CommandExecutorConfig(local_enabled = True, remote_enabled = False))
+        \\    return PlatformInfo(label = platform.label if platform.label.endswith("+c") else platform.label + "+c", configuration = made)
+        \\
+    , "root//cfg:linux+c", true);
+}

@@ -14,7 +14,12 @@ fn configured(a: std.mem.Allocator, attr: []const u8, expr: []const u8, platform
 
 /// `configured` for the platform target `platform` (a label), also with allocations refused when `swept`.
 fn configuredFor(a: std.mem.Allocator, attr: []const u8, expr: []const u8, platform: []const u8, more: []const u8, swept: bool) ![]const u8 {
-    const load = if (std.mem.indexOf(u8, more, "constraint(") != null) kit.constraint_load else "";
+    const load = if (std.mem.indexOf(u8, more, "constraint(") != null)
+        kit.constraint_load
+    else if (std.mem.indexOf(u8, more, "none_rule(") != null)
+        "load(\":c.bzl\", \"none_rule\")\n"
+    else
+        "";
     const build = try std.fmt.allocPrint(a, "{s}{s}stub(name = \"t\", {s} = {s})\n", .{ load, more, attr, expr });
     const files = [_][2][]const u8{ .{ "pkg/RULES", build }, .{ "pkg/c.bzl", kit.constraint_bzl } };
     const plat = try std.fmt.allocPrint(a, "--target-platforms={s}", .{platform});
@@ -33,6 +38,16 @@ fn expectValue(want: []const u8, attr: []const u8, expr: []const u8, platform: [
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expectEqualStrings(want, try configured(arena.allocator(), attr, expr, platform, ""));
+}
+
+test "resolve: a none_rule key matches no platform, so the default is taken (the prelude's `config//:none`)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const expr = "select({\":none\": \"never\", \"DEFAULT\": \"default\"})";
+    for ([_][]const u8{ "linux_x86_64", "macos_arm64" }) |p| {
+        try t.expectEqualStrings("\"default\"", try configured(a, "out", expr, p, "none_rule(name = \"none\")\n"));
+    }
 }
 
 test "resolve: refinement beats a shorter key, wherever it is in the dict" {

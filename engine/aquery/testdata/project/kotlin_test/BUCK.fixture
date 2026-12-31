@@ -1,0 +1,6 @@
+# A Kotlin test of one source file over a Kotlin library.
+kotlin_test(
+    name = "t",
+    srcs = ["KTest.kt"],
+    deps = ["//kotlin_library:l"],
+)

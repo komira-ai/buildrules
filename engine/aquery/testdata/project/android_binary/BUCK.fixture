@@ -1,0 +1,19 @@
+# An APK of the library for one CPU, signed with a keystore, its aapt2 link given two flags in a fixed order and one the target
+# platform's OS selects.
+keystore(
+    name = "ks",
+    properties = "debug.keystore.properties",
+    store = "debug.keystore",
+)
+
+android_binary(
+    name = "app",
+    additional_aapt_params = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    cpu_filters = ["arm64"],
+    deps = ["//android_library:l"],
+    keystore = ":ks",
+    manifest = "AndroidManifest.xml",
+)
