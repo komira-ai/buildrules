@@ -18,7 +18,7 @@
 //!
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
-//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `plugins` (plugins.zig), `transition`
+//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs`, `exec_group` and `DefaultExecGroup` (engine/attrs), `plugins` (plugins.zig), `transition`
 //!   (transition.zig), the natives below and those of package_file.zig and load_natives.zig, the stubs of the natives the engine does not
 //!   implement yet (stubs.zig), `__buck2_builtins__` (the namespace of every global that is not one of starlark-rust's standard ones, nor `native` or `__internal__`), and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
@@ -485,6 +485,7 @@ pub const Host = struct {
         ns.* = .{ .names = ns_set.names, .values = ns_set.values, .kind = .namespace };
         const attrs_ns = try attrs.namespace.predeclared(a, &h.env);
         const anon_rule_v = try bound(a, self, &b_anon_rule);
+        const exec_group_v: Value = .{ .builtin = &b_exec_group };
         const rule_v = try bound(a, self, &b_rule);
         const transition_v = try bound(a, self, &b_transition);
         const host_info_v = try bound(a, self, &@import("load_natives.zig").b_host_info);
@@ -492,15 +493,20 @@ pub const Host = struct {
         const internal_values = try a.dupe(Value, &.{try bound(a, self, &b_sub_packages)});
         const internal = try a.create(eval.value.Struct);
         internal.* = .{ .names = internal_names, .values = internal_values, .kind = .namespace };
-        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 8 + members.items.len - 1);
-        named.appendAssumeCapacity(.{ .name = "__internal__", .value = .{ .structure = internal } });
-        named.appendAssumeCapacity(.{ .name = "anon_rule", .value = anon_rule_v });
-        named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
-        named.appendAssumeCapacity(.{ .name = "host_info", .value = host_info_v });
-        named.appendAssumeCapacity(.{ .name = "native", .value = .{ .structure = ns } });
-        named.appendAssumeCapacity(.{ .name = "plugins", .value = plugins.namespace });
-        named.appendAssumeCapacity(.{ .name = "rule", .value = rule_v });
-        named.appendAssumeCapacity(.{ .name = "transition", .value = transition_v });
+        const fixed = [_]eval.value.Named{
+            .{ .name = "DefaultExecGroup", .value = attrs.exec_group.default },
+            .{ .name = "__internal__", .value = .{ .structure = internal } },
+            .{ .name = "anon_rule", .value = anon_rule_v },
+            .{ .name = "attrs", .value = attrs_ns.values[0] },
+            .{ .name = "exec_group", .value = exec_group_v },
+            .{ .name = "host_info", .value = host_info_v },
+            .{ .name = "native", .value = .{ .structure = ns } },
+            .{ .name = "plugins", .value = plugins.namespace },
+            .{ .name = "rule", .value = rule_v },
+            .{ .name = "transition", .value = transition_v },
+        };
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, fixed.len + members.items.len - 1);
+        named.appendSliceAssumeCapacity(&fixed);
         named.appendSliceAssumeCapacity(members.items[1..]);
         // The stubs first, so that a module that implements one replaces it.
         return globalsOf(a, eval.builtins.universe, &.{ &@import("stubs.zig").globals, named.items, &@import("load_natives.zig").globals, h.natives.globals });
@@ -643,6 +649,7 @@ fn bound(a: Allocator, self: Value, b: *const eval.value.Builtin) Allocator.Erro
 }
 
 const b_anon_rule: eval.value.Builtin = .{ .name = "anon_rule", .call = spec.anonRuleFn };
+const b_exec_group: eval.value.Builtin = .{ .name = "exec_group", .call = attrs.exec_group.execGroupFn };
 const b_rule: eval.value.Builtin = .{ .name = "rule", .call = spec.ruleFn };
 const b_transition: eval.value.Builtin = .{ .name = "transition", .call = @import("transition.zig").transitionFn };
 const b_sub_packages: eval.value.Builtin = .{ .name = "sub_packages", .call = subPackagesFn };
@@ -938,6 +945,12 @@ pub fn call(ev: *Eval, r: *const Rule, args: Args) Error!Value {
     };
     const label: labels.Label = .{ .cell = h.package.cell, .package = h.package.path, .name = target };
     const node: Node = .{ .label = label, .text = try label.text(h.a), .rule = r, .given = given, .visibility = specs[0], .within_view = specs[1] };
+    // In a rule that declares a named execution group, an `attrs.arg` with no `exec_group` may not hold a tool.
+    for (r.ungrouped_args) |i| {
+        const value = given[i] orelse continue;
+        const tool = (try attrs.exec_group.firstUngroupedTool(ev.arena, r.spec[i].attr.ty, value)) orelse continue;
+        return ev.fail("Target `{}`: attribute `{}` contains `$({})`, a tool, in an `attrs.arg()` without `exec_group`. The rule declares named execution groups, so an `attrs.arg()` that refers to tools must name its execution group; this is fixed in the rule, by giving that `attrs.arg()` an `exec_group`, not in the BUCK file", &.{ .{ .s = node.text }, .{ .s = r.spec[i].name }, .{ .s = tool } });
+    }
     if (vis.outsideView(&node, node.within_view)) |o| {
         const message = vis.outsideText(ev.arena, &node, o, node.within_view) catch return ev.oom();
         return ev.fail("{}", &.{.{ .s = message }});

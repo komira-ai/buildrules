@@ -314,3 +314,21 @@ test "run: an output met more than once, as itself, as a projection, in the envi
         \\    )
     , "ok\na - [] -> [{t}/d directory, {t}/o file_or_directory fixed]: [\"{t}/d/p\", \"{t}/o\"] env {OUT={t}/o} outputs_for_error_handler #1 #0");
 }
+
+test "run: exec_group = DefaultExecGroup is no group, a named group is refused by name, and one no global names is refused" {
+    const body = "    o = ctx.actions.declare_output(\"o\")\n    ctx.actions.run([\"touch\", o.as_output()], category = \"touch\", exec_group = ";
+    const files = kit.pkg(
+        "Link = exec_group()\n\ndef _impl(ctx):\n" ++ body ++ "DefaultExecGroup)\n    return [DefaultInfo()]\n\nr = rule(impl = _impl, attrs = {})\n",
+        "r(name = \"t\")\n",
+    );
+    const none = comptime kit.one(body ++ "None)\n");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings(try kit.outcome(arena.allocator(), &none, "//:t"), try kit.outcome(arena.allocator(), &files, "//:t"));
+    const named = kit.pkg(
+        "Link = exec_group()\n\ndef _impl(ctx):\n" ++ body ++ "Link)\n    return [DefaultInfo()]\n\nr = rule(impl = _impl, attrs = {})\n",
+        "r(name = \"t\")\n",
+    );
+    try kit.expectRefused(&named, "//:t", "ctx.actions.run: named execution groups are not supported by the engine yet");
+    try kit.expectBodyRefused(body ++ "exec_group())\n", "Execution group has not yet been assigned to a global");
+}

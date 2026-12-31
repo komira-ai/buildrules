@@ -25,7 +25,7 @@ pub const rules_src =
     \\
     \\[external_cells.prelude]
     \\git = "https://github.com/facebook/buck2.git"
-    \\commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
+    \\commit = "5b3b13d3eacefe325bf971369197e33c5f4b3968"
     \\sha256 = "8aac53efda42e21a6c4c1c4dfb01b617673afd585bbc74677d330b8529b0bb0d"
     \\subdir = "prelude"
     \\
@@ -41,7 +41,7 @@ pub const rules_src =
 
 /// The refusal of the edited fixture, as rules_toml words it.
 pub const edited_refusal = "RULES.toml:8: external_cells.prelude.sha256: the tree of the external cell `prelude` (https://github.com/facebook/buck2.git at " ++
-    "6507dd157a6f81a810c48583edf1758dd0c337c5, directory `prelude`) has the SHA-256 " ++ edited_digest ++ ", not the pinned " ++ fixture_digest ++
+    "5b3b13d3eacefe325bf971369197e33c5f4b3968, directory `prelude`) has the SHA-256 " ++ edited_digest ++ ", not the pinned " ++ fixture_digest ++
     ": a tree that is not the pinned one is refused";
 
 pub fn loadRules(a: Allocator) !rules_toml.Rules {

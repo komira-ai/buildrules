@@ -214,3 +214,29 @@ test "modules: each allocation of the interpreter refused in turn stops the file
         if (!failing.has_induced_failure) break;
     }
 }
+
+test "modules: ruleNames stops with out of memory at each allocation it makes, and lists the same names once none is refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = [_][2][]const u8{.{ "defs/rules.bzl", rules_bzl }};
+    var w: World = undefined;
+    try w.init(a, &files, &.{});
+    var failure: rule.package.Failure = .{};
+    var m = try w.load(t.allocator, &.{"root//defs/rules.bzl"}, null, null, &failure);
+    defer m.deinit();
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var backing = std.heap.ArenaAllocator.init(t.allocator);
+        defer backing.deinit();
+        var failing = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = i });
+        const names = m.ruleNames(failing.allocator()) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expect(!failing.has_induced_failure);
+        try t.expectEqualStrings("again by_symbol zeta", try std.mem.join(a, " ", names));
+        break;
+    }
+    try t.expect(i > 0);
+}

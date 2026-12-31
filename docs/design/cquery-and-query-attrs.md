@@ -58,7 +58,7 @@ before the evaluator (query), and the evaluator needs the configured graph (conf
 | module | change |
 |---|---|
 | `query_syntax` (new, after `labels`) | the grammar (moved from engine/query's syntax.zig with `Span`, `Class` and `Failure`); the signature of each function (its arguments' names and types), which engine/query's function table reads; `literals`, Buck2's `visit_query_function_literals`: the target literals of a parsed query with their byte ranges |
-| `attrs` | `attrs.query()` and the query macros coerced: the query parsed, its literals read as labels and kept with their ranges (`NodeValue.query` and `macros.Query` gain `literals`); equality, hash and both texts still read the query text alone, so the canonical text is unchanged |
+| `attrs` | `attrs.query()` and the query macros coerced: the query parsed, its literals read as labels and kept with their ranges (`NodeValue.query` and `macros.Query` gain `literals`); the value is the reprint of the parsed query (`reprint.zig`), as Buck2 at commit 5b3b13d3 shows and evaluates it, so both texts, the query an analysis evaluates, and the literals' ranges are those of the reprint; equality and hash read the reprint and the literals |
 | `config` | the literals of a query value and of a query macro configured as `dep`s (configured.zig's `rewrite` and `collect`); `configured.Node.dep_kinds`, the kind each dependency was first met as, beside `deps` |
 | `analysis` | `Inputs.queries`, the interface an analysis evaluates its queries through (`Queries.resolve`: the configured labels of a query's result, or the refusal); `ctx.attrs` of a query attribute; the query macros resolved and rendered (`Resolution` gains a query value) |
 | `query` | a node's identity is `graph.Id` (a label, and the configuration and execution configuration of a configured node), which `GraphView`, the dependency lists, the sets and the output read; `Options.environment` (`uquery`, `cquery`, `analysis`) for the functions whose answer differs; `Options.context` for the package a relative literal is read in |
@@ -69,7 +69,7 @@ before the evaluator (query), and the evaluator needs the configured graph (conf
 
 - Buck2's order of a configured node's dependencies, not the engine's first-met order, is what `deps()` follows: its outputs are then
   Buck2's.
-- The literals of a query are read once, at coercion, and kept with their byte ranges as Buck2 keeps them; the analysis looks each
+- The literals of a query are read once, at coercion, and kept with their byte ranges in the reprint, each occurrence, as Buck2 keeps them; the analysis looks each
   literal up by its text among the target's configured dependencies, as Buck2 does (``Literal `<x>` not found in `deps` ``).
 - `testsof()` in an analysis query is refused by the limit rather than configuring the tests: their records are not the job's to read.
 - The two cquery paths stay apart: a plain pattern list keeps engine/config's command (its `-a` output is engine/select's JSON), and an

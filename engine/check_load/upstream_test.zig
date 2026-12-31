@@ -17,7 +17,7 @@ const t = std.testing;
 const farm_machine: rule.load_natives.Machine = .{ .system = .linux, .arch = .x86_64 };
 
 /// How many `.bzl` files the prelude has at the pinned commit (`find prelude -name '*.bzl' | wc -l` in the archive).
-const files_at_pin = 586;
+const files_at_pin = 622;
 
 fn work(a: Allocator, sub: []const u8) ![]u8 {
     const w = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");

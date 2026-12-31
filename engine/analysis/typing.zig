@@ -221,6 +221,7 @@ pub const type_names = [_][]const u8{
     "Dependency",
     "DigestConfig",
     "DynamicValue",
+    "ExecGroup",
     "Label",
     "OutputArtifact",
     "ProjectRoot",

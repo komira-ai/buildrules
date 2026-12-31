@@ -179,16 +179,29 @@ test "every two different node values are unequal and have different canonical t
     }
 }
 
-test "a query's equality and hash read its text alone, and so does a query macro's: the literals are kept beside the text" {
-    const x: NodeValue = .{ .query = &.{ .text = ":a", .literals = &.{.{ .start = 0, .end = 2, .target = lv_a }} } };
-    const y: NodeValue = .{ .query = &.{ .text = ":a" } };
-    const z: NodeValue = .{ .query = &.{ .text = ":b" } };
-    try t.expect(x.eql(y));
-    try t.expectEqual(x.hash(), y.hash());
-    try t.expect(!x.eql(z));
-    const m: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = ":a", .literals = &.{.{ .start = 0, .end = 2, .target = lv_a }} } } } };
-    const n: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = ":a" } } } };
-    try t.expect(m.eql(n));
+test "a query's equality and hash read its text and its literals, and so does a query macro's" {
+    const lit_a: node_value.QueryLiteral = .{ .start = 0, .end = 11, .target = lv_a };
+    const x: NodeValue = .{ .query = &.{ .text = "root//foo:a", .literals = &.{lit_a} } };
+    const same_as_x: NodeValue = .{ .query = &.{ .text = "root//foo:a", .literals = &.{lit_a} } };
+    try t.expect(x.eql(same_as_x));
+    try t.expectEqual(x.hash(), same_as_x.hash());
+    const unlisted: NodeValue = .{ .query = &.{ .text = "root//foo:a" } };
+    const other_text: NodeValue = .{ .query = &.{ .text = "root//foo:b", .literals = &.{lit_a} } };
+    const other_start: NodeValue = .{ .query = &.{ .text = "root//foo:a", .literals = &.{.{ .start = 1, .end = 11, .target = lv_a }} } };
+    const other_end: NodeValue = .{ .query = &.{ .text = "root//foo:a", .literals = &.{.{ .start = 0, .end = 10, .target = lv_a }} } };
+    const other_target: NodeValue = .{ .query = &.{ .text = "root//foo:a", .literals = &.{.{ .start = 0, .end = 11, .target = lv_b }} } };
+    const twice: NodeValue = .{ .query = &.{ .text = "root//foo:a", .literals = &.{ lit_a, lit_a } } };
+    for ([_]NodeValue{ unlisted, other_text, other_start, other_end, other_target, twice }) |y| {
+        try t.expect(!x.eql(y));
+        try t.expect(!y.eql(x));
+    }
+    const m: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "root//foo:a", .literals = &.{lit_a} } } } };
+    const same_as_m: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "root//foo:a", .literals = &.{lit_a} } } } };
+    const n: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "root//foo:a" } } } };
+    const o: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "root//foo:a", .literals = &.{.{ .start = 0, .end = 11, .target = lv_b }} } } } };
+    try t.expect(m.eql(same_as_m));
+    try t.expect(!m.eql(n));
+    try t.expect(!m.eql(o));
 }
 
 test "values made apart from the same parts are equal and hash alike" {

@@ -5,7 +5,7 @@ facebook/buck2 at one commit, an external cell of `RULES.toml`. The build fetche
 the tests that check it; no command of the engine fetches it yet.
 
 The prelude and the buck2 program move together. The commit of the prelude is the commit of the buck2 release that `tools/buck2` pins:
-`buck2 --version` prints it after the date (`buck2 2026-09-14-6507dd157a6f81a810c48583edf1758dd0c337c5` for the release of 2026-09-15).
+`buck2 --version` prints it after the date (`buck2 2026-11-14-5b3b13d3eacefe325bf971369197e33c5f4b3968` for the release of 2026-11-15).
 A pull request that moves one moves the other.
 
 ## What holds the pin
@@ -16,6 +16,7 @@ A pull request that moves one moves the other.
 | `RULES.toml` | `[external_cells.prelude]`: `git`, `commit`, `subdir = "prelude"`, and `sha256`, the digest of the tree of `prelude/` |
 | `engine/rules_toml/BUCK` | GitHub's archive of the commit: its URL (`https://github.com/facebook/buck2/archive/<commit>.tar.gz`), `_SHA256` and `_SIZE` |
 | `engine/rules_toml/archive.bzl` | `_MAX_OUTPUT`, the most bytes the archive may decompress to |
+| `tools/buck2_cases/BUCK` | `buck2_release.zst`: the linux-x86_64 file of the release of `tools/buck2`, which runs over the prelude to give the rules and actions the engine is compared with |
 
 The URL of the archive goes through `buildrules.url_map` like every pinned download, so a machine with a mirror fetches it there; the sha256
 and size are still checked. The engine checks the tree of the cell against `sha256` before it reads a file of the cell, and refuses every read
@@ -25,7 +26,8 @@ when they differ (docs/rules-toml.md, "external_cells").
 
 Do these steps in a scratch directory, not in the repository. The archive and its files are data: do not run anything from them.
 
-1. Move `tools/buck2` to the new release. Run `buck2 --version` of the new binary and copy the commit after the date.
+1. Move `tools/buck2` to the new release, and `buck2_release.zst` of `tools/buck2_cases/BUCK` with it. Run `buck2 --version` of the new
+   binary and copy the commit after the date.
 2. Download `https://github.com/facebook/buck2/archive/<commit>.tar.gz`. Take its sha256 (`sha256sum`) and its size in bytes
    (`stat -c %s`). Put the URL and both values in `engine/rules_toml/BUCK`.
 3. Take the size of the decompressed archive (`gunzip -c <archive> | wc -c`). If `_MAX_OUTPUT` in `engine/rules_toml/archive.bzl` does not
@@ -41,8 +43,11 @@ Do these steps in a scratch directory, not in the repository. The archive and it
 
 ## What to run again
 
-The pull request check builds and runs all of these. A pin that does not match fails the first two.
+The pull request check builds and runs all of these. A pin that does not match fails the first three.
 
+- `//tools/buck2_cases:pin_unit`: the release `tools/buck2_cases` runs is the one `tools/buck2` pins (its linux-x86_64 url, sha256 and
+  size), and the commit that release's `buck2 --version` prints is the `commit` of `[external_cells.prelude]`. A move of `tools/buck2`
+  without the prelude, or of the prelude without `tools/buck2`, fails it.
 - `//engine/rules_toml:tests`: the archive is of the pinned commit, and the digest of its `prelude/`, computed by the test with the
   standard library's directory walk, is `sha256`.
 - `//engine/tree:tests`: the archive's `prelude/` read as a directory of this machine (`DirTree`), checked by `ExternalTree`, and

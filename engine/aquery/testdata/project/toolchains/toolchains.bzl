@@ -74,7 +74,6 @@ def _fake_kotlin_toolchain_impl(ctx):
             kotlin_version = ctx.attrs.kotlin_version,
             kotlin_home_libraries = [],
             enable_incremental_compilation = False,
-            ksp2_enable_incremental_processing = False,
             kotlinc_protocol = "classic",
             kotlincd_jvm_args = [],
             kotlincd_jvm_args_target = [],

@@ -17,7 +17,7 @@
 //!
 //! The kinds of the dependency attributes (deps.zig makes them) display as Buck2 does: a label in double quotes (`"root//foo:bar[sub]"`),
 //! a source file as its package and path (`"root//foo/a.c"`, and `"root///a.c"` in the root package, as Buck2 writes it), an arg as
-//! Buck2's text of it in double quotes (its macros with their labels in full: macros.zig), a query as its text in double quotes (its literals are kept beside the text, and read by neither), and a
+//! Buck2's text of it in double quotes (its macros with their labels in full: macros.zig), a query as its reprint in double quotes (reprint.zig: the text of the parsed expression, which holds its literals), and a
 //! transition dependency as its label with no quotes. The canonical text names the kind, so a dependency is never equal to a label of the
 //! same text: `dep("root//foo:bar")`, `exec_dep(...)` and `toolchain_dep(...)` with `providers = [...]` when it requires any,
 //! `transition_dep(<label>, <transition label or None>, providers = [...])`, `label(...)`, `source_label(...)`, `source(<package>,
@@ -63,7 +63,7 @@ pub const NodeValue = union(enum) {
     source_file: *const SourceFile,
     /// A value of `attrs.arg`: its literals and macros (macros.zig).
     arg: *const macros.Arg,
-    /// A value of `attrs.query`: the query as written, and its target literals.
+    /// A value of `attrs.query`: the reprint of the query, and its target literals.
     query: *const Query,
     /// A value of `attrs.plugin_dep`: the label of a target, with no sub-target.
     plugin_dep: *const LabelValue,
@@ -106,7 +106,7 @@ pub const NodeValue = union(enum) {
             .plugin_dep => |x| x.eql(b.plugin_dep.*),
             .source_file => |x| x.eql(b.source_file.*),
             .arg => |x| x.eql(b.arg),
-            .query => |x| std.mem.eql(u8, x.text, b.query.text),
+            .query => |x| x.eql(b.query.*),
         };
     }
 
@@ -124,7 +124,7 @@ pub const NodeValue = union(enum) {
             .bool => |x| h.update(&.{@intFromBool(x)}),
             .int => |x| h.update(std.mem.asBytes(&x)),
             .string, .enum_variant, .select_fail, .select_incompatible => |s| feedBytes(h, s),
-            .query => |q| feedBytes(h, q.text),
+            .query => |q| q.feed(h),
             // Equal args have one text.
             .arg => |x| feedBytes(h, x.text),
             .dep => |d| {
@@ -305,16 +305,38 @@ pub const LabelValue = struct {
     }
 };
 
-/// A query as written, and the target literals it holds: what `attrs.query` and a query macro (macros.zig) keep. Equality, the hash and
-/// both texts of a value read the text alone.
+/// A query as Buck2 keeps it, the reprint of its parsed expression (reprint.zig), and the target literals in it: what `attrs.query` and a
+/// query macro (macros.zig) keep. Equality and the hash read the reprint and its literals, as Buck2's do; both texts of a value are the
+/// reprint.
 pub const Query = struct {
     text: []const u8,
-    /// Each text once, sorted by text, as Buck2's `ResolvedQueryLiterals` keeps them.
+    /// Each occurrence of a target literal in `text`, in the order they stand, as Buck2's `ResolvedQueryLiterals` keeps them.
     literals: []const QueryLiteral = &.{},
+
+    pub fn eql(a: Query, b: Query) bool {
+        return std.mem.eql(u8, a.text, b.text) and literalsEql(a.literals, b.literals);
+    }
+
+    fn feed(q: Query, h: *std.hash.Wyhash) void {
+        feedBytes(h, q.text);
+        for (q.literals) |l| {
+            h.update(std.mem.asBytes(&l.start));
+            h.update(std.mem.asBytes(&l.end));
+            feedBytes(h, l.target.text);
+        }
+    }
 };
 
-/// A target literal of a query: its byte range in the query's text (`end` excluded), and the label it reads as, relative to the package
-/// the query was written in. Once configured, the label's text is the configured label's.
+/// Whether the literals `a` and `b` stand at the same ranges and read as the same labels.
+pub fn literalsEql(a: []const QueryLiteral, b: []const QueryLiteral) bool {
+    if (a.len != b.len) return false;
+    return for (a, b) |x, y| {
+        if (x.start != y.start or x.end != y.end or !x.target.eql(y.target)) break false;
+    } else true;
+}
+
+/// A target literal of a query: its byte range in the query's text (`end` excluded, the quotes of a quoted label left out), and the label it
+/// reads as, in full. Once configured, the label's text is the configured label's.
 pub const QueryLiteral = struct {
     start: usize,
     end: usize,

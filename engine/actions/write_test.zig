@@ -194,3 +194,27 @@ test "actions: ctx.actions is written <ctx.actions> and lists its methods" {
         \\["<ctx.actions>", ["artifact_tag", "cas_artifact", "copied_dir", "copy_dir", "copy_file", "declare_output", "digest_config", "download_file", "npm_scripts", "npm_tree", "npm_unpack", "run", "symlink_file", "symlinked_dir", "write", "write_json"], False]
     );
 }
+
+/// The files of one target `//:t` whose implementation's body is `body`, in a module that names the execution group `Link`.
+fn withGroup(comptime body: []const u8) [2][2][]const u8 {
+    return kit.pkg(
+        "Link = exec_group()\n\ndef _impl(ctx):\n" ++ body ++ "\n    return [DefaultInfo()]\n\nr = rule(impl = _impl, attrs = {})\n",
+        "r(name = \"t\")\n",
+    );
+}
+
+test "write: exec_group = DefaultExecGroup writes what no group writes, a named group or one no global names is refused, for write and write_json" {
+    const wrote = "ok\nwrite w [] -> [{t}/w file]: \"x\"";
+    const plain = comptime withGroup("    ctx.actions.write(\"w\", \"x\", exec_group = DefaultExecGroup)\n");
+    try kit.expectOutcome(&plain, "//:t", wrote);
+    const json = comptime withGroup("    ctx.actions.write_json(\"w\", [], exec_group = DefaultExecGroup)\n");
+    const json_none = comptime withGroup("    ctx.actions.write_json(\"w\", [], exec_group = None)\n");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings(try kit.outcome(arena.allocator(), &json_none, "//:t"), try kit.outcome(arena.allocator(), &json, "//:t"));
+    const named = comptime withGroup("    ctx.actions.write(\"w\", \"x\", exec_group = Link)\n");
+    try kit.expectRefused(&named, "//:t", "ctx.actions.write: named execution groups are not supported by the engine yet");
+    const named_json = comptime withGroup("    ctx.actions.write_json(\"w\", [], exec_group = Link)\n");
+    try kit.expectRefused(&named_json, "//:t", "ctx.actions.write_json: named execution groups are not supported by the engine yet");
+    try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = exec_group())\n", "Execution group has not yet been assigned to a global");
+}

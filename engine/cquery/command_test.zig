@@ -26,6 +26,18 @@ test "cquery: a recursive pattern names the targets of the packages below the di
     try kit.expectEvery(&fs, &.{ "set(//pkg/readme.txt/...)", "--target-platforms", "macos" }, "exit 1\nout:\nerr:\nError parsing target pattern `//pkg/readme.txt/...`: Path `root//pkg/readme.txt` is `file`, not a directory\n");
 }
 
+test "cquery: a `!` entry of RULES.toml's ignore brings back a directory an earlier entry leaves out, and the others stay out" {
+    const fs = [_][2][]const u8{
+        .{ "pkg/RULES", "node(name = \"a\")\n" },
+        .{ "pkg/sub/RULES", "node(name = \"s\")\n" },
+        .{ "pkg/skipped/RULES", "node(name = \"x\")\n" },
+    };
+    const negated = "ignore = [\"pkg/*\", \"!pkg/sub\"]\n" ++ kit.rules_src;
+    try kit.expectSweptWith(negated, &fs, &.{ "set(//pkg/...)", on_linux }, "exit 0\nout:\nroot//pkg:a ({L})\nroot//pkg/sub:s ({L})\nerr:\n");
+    // Without the `!` entry, both directories are left out.
+    try kit.expectSweptWith("ignore = [\"pkg/*\"]\n" ++ kit.rules_src, &fs, &.{ "set(//pkg/...)", on_linux }, "exit 0\nout:\nroot//pkg:a ({L})\nerr:\n");
+}
+
 test "cquery: --json is a JSON array of the configured labels" {
     const fs = files(select_build);
     try kit.expectSwept(&fs, &.{ "deps(//pkg:t)", on_linux, "--json" }, "exit 0\nout:\n[\n  \"root//pkg:a ({L})\",\n  \"root//pkg:t ({L})\"\n]\nerr:\n");

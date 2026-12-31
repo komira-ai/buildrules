@@ -235,9 +235,25 @@ pub const Targets = struct {
         // Each caller has read the node already (`requested` was given it, `Found.collect` and `rewrite` read each dependency's):
         // its package is held and has the target.
         const n = ts.g.node(bare) catch unreachable;
+        try ts.noGroups(n);
         const o = if (n.rule.cfg) |tr| try ts.incoming(n, tr, cfg) else try ts.compute(n, cfg, exec);
         try ts.done.put(a, key, o);
         return o;
+    }
+
+    /// Refuses the target `n` when its rule declares a named execution group, or has an `attrs.exec_compatible_with` of the default one:
+    /// the engine resolves one execution platform for a target, and neither would be answered as Buck2 answers it.
+    fn noGroups(ts: *Targets, n: *const rule.Node) Error!void {
+        const r = n.rule;
+        if (r.exec_groups.len != 0) {
+            const a = ts.g.a;
+            const names = try a.alloc([]const u8, r.exec_groups.len);
+            for (r.exec_groups, names) |x, *o| o.* = x.name;
+            return ts.g.refuse("{s}: its rule declares the named execution groups `{s}`, and named execution groups are not supported by the engine yet", &.{ n.text, try std.mem.join(a, "`, `", names) });
+        }
+        if (r.default_exec_compatible_with) |attr| {
+            return ts.g.refuse("{s}: its attribute `{s}` is an `attrs.exec_compatible_with()` of the default execution group, which is not supported by the engine yet", &.{ n.text, attr });
+        }
     }
 
     fn cycle(ts: *Targets, from: usize) Error {
