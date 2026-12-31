@@ -9,7 +9,7 @@
 //!  - a job or a step that can be switched off or made to pass: no `if:` anywhere but `if: always()` on the step that stops buck2, no `continue-on-error`, no `|| true`-style
 //!    tail, no `exit`, `set +e` or `trap`, and the verify command is the whole command line (a `;`, `&&`, `||` or pipe after it is a different command);
 //!  - a token with more than it needs: the top level grants `contents: read` alone, nothing writes, no `id-token`, no secret, no environment;
-//!  - another cosign or another signer: the cosign installer is release.yml's step byte for byte (the same action commit and `cosign-release: 'v3.0.6'`), installed once before
+//!  - another cosign or another signer: the cosign installer is release.yml's step byte for byte (the same action commit and `cosign-release`), installed once before
 //!    the verify, and the workflow names no identity or issuer of its own (they are the program's, which ci/mopm_pin.zig tests);
 //!  - a pin copied into the workflow: the version, url and sha256 of a mopm release in pins.bzl appear nowhere in the file, so the program's reading of pins.bzl is the only source;
 //!  - the program not the one built here: the job builds `//ci:mopm_pin` in local mode with its unit tests, once, before it runs `mopm-pin verify --pins rules/mopm/pins.bzl`;
@@ -32,7 +32,7 @@ const file = "mopm-pin.yml";
 const mopm_repo = "kom" ++ "ira-ai/mo" ++ "pm";
 
 /// The install of cosign as release.yml spells it: the pinned action and the version it is told. The workflow's step must be this text, and so must release.yml's.
-const cosign_step = "      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: 'v3.0.6'\n";
+const cosign_step = rc.cosign_step;
 const build_cmd = "./buck2 build --console simple -c buildrules_re.mode=local --out mopm-pin //ci:mopm_pin";
 const verify_cmd = "./mopm-pin verify --pins rules/mopm/pins.bzl --work \"$RUNNER_TEMP/mopm-pin\" --cosign cosign";
 const stop_step = "      - name: Stop buck2\n        if: always()\n        run: ./buck2 kill\n";
@@ -184,7 +184,7 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, release_raw: []const u8, dot
 
     // cosign: release.yml's install, once, before the verify.
     if (!has(release_raw, cosign_step)) try add(a, &f, "release.yml no longer spells the cosign install as this check expects (update both)", .{});
-    if (count(wf, cosign_step) != 1 or count(wf, "sigstore/cosign-installer@") != 1) try add(a, &f, "{s}: the cosign install is not release.yml's step (the same action commit and `cosign-release: 'v3.0.6'`), once", .{file});
+    if (count(wf, cosign_step) != 1 or count(wf, "sigstore/cosign-installer@") != 1) try add(a, &f, "{s}: the cosign install is not release.yml's step (the same action commit and `cosign-release: '" ++ rc.cosign_release ++ "'`), once", .{file});
     const cosign_at = std.mem.indexOf(u8, wf, cosign_step);
     const build_at = std.mem.indexOf(u8, wf, build_cmd);
     const verify_at = std.mem.indexOf(u8, wf, verify_cmd);
@@ -337,14 +337,14 @@ test "a cosign other than release.yml's, or none, or one after the verify is fou
     defer ar.deinit();
     const a = ar.allocator();
     const r = try real(a);
-    try expectEdit(a, r, "cosign-release: 'v3.0.6'", "cosign-release: 'v3.0.5'", "not release.yml's step");
+    try expectEdit(a, r, "cosign-release: '" ++ rc.cosign_release ++ "'", "cosign-release: 'v3.0.6'", "not release.yml's step");
     try expectEdit(a, r, "cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2", "cosign-installer@v4", "not pinned to a full commit");
-    try expectEdit(a, r, "          cosign-release: 'v3.0.6'\n", "", "not release.yml's step");
+    try expectEdit(a, r, "          cosign-release: '" ++ rc.cosign_release ++ "'\n", "", "not release.yml's step");
     // moved after the verify
     const moved = try mutate(a, try mutate(a, r.wf, cosign_step, ""), stop_step, cosign_step ++ stop_step);
     try expectFinding(a, r, moved, "does not come after the build of the program and the install of cosign");
     // release.yml drifted from the spelling this check holds both to
-    const drifted = try std.mem.replaceOwned(u8, a, r.release, "cosign-release: 'v3.0.6'", "cosign-release: 'v3.1.0'");
+    const drifted = try std.mem.replaceOwned(u8, a, r.release, "cosign-release: '" ++ rc.cosign_release ++ "'", "cosign-release: 'v3.1.0'");
     const f = try check(a, r.wf, drifted, r.dotslash, r.pins, r.ci_buck);
     var seen = false;
     for (f.items) |m| {
