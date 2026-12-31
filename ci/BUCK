@@ -1978,7 +1978,8 @@ group(name = "all", deps = [
     "toolchains//:mopm_0_0_173",
 ])
 
-# The VM black-box test, built (its check of the guest image's reference) and never run: no step gives it to `buck2 test`. Named where it is compatible
+# The VM black-box test, built (its check of the guest image's reference); no step of CI or the schedule gives it to `buck2 test` (a run on a farm
+# that books VMs is by hand, rules/blackbox/README.md). Named where it is compatible
 # (rules/blackbox/defs.bzl, `vm_booking_configured`): in local mode, as the PR check builds, and on a farm that sets `[buildrules_re] vm_properties`; on a
 # farm that books no VM yet it is incompatible, this group is empty, and the rest of //ci:all builds.
 group(name = "blackbox_vm_tests", deps = ["//rules/blackbox/tests:toy_vm"] if vm_booking_configured() else [])
