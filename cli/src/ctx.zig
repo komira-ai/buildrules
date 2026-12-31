@@ -23,7 +23,8 @@ pub const Exec = struct {
     capture: bool = false,
 };
 
-pub const ExecResult = struct { code: u8, stdout: []const u8 = "" };
+/// What a child printed when it was captured, and its exit code.
+pub const ExecResult = struct { code: u8, stdout: []const u8 = "", stderr: []const u8 = "" };
 
 pub const Execer = *const fn (ctx: *Ctx, spec: Exec) anyerror!ExecResult;
 
