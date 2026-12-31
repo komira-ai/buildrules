@@ -7,20 +7,65 @@ replaced by its members, as it names them (a sub-target stays one), until none i
 group builds its members' default outputs and nothing of its own, so the shards together build what the set builds.
 
 The rows follow the longest actions of the whole set, as the logs of its runs show them: the evaluator's tests and their coverage
-(starlark/), the engine's tests, the farm runner's library over them and the runs of Buck2's test data on the engine (engine/, farmrunner/,
-tools/buck2_cases), the graph store's tests and
-coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
+(starlark/), the engine's tests and coverage in six parts (below), the graph store's tests and coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
 tools' tests and coverage (the directories of tools/ that do not run the command line). The command line is built on the graph store and the
 engine, and each module's importers wait for its tests, so a row that builds the command line (the last row: the crates syncs and the docs run
 it) runs the engine's tests one after another, and its other work delays the start of that chain: the tools have a row of their own so that
 the last row starts it early, and the tools' row holds nothing that runs the command line, so it does not run that chain at all. ci/workflow_check.zig
 holds the matrix of the `shard` job to these names, in this order; the cases in ci/pr_targets_cases.bzl hold that every label of the set
 is in exactly one shard.
+
+The engine's parts. A module's tests run after the tests of every module it imports, and its coverage runs its tests again under kcov
+after the same ones (engine/defs.bzl), so a part that holds a module runs the tests, not the coverage, of everything that module imports,
+again: a part is as long as the tests below its modules plus their own tests and coverage, on the four cores of a hosted runner. The
+modules are split in three runs of the order of engine/modules.bzl (`engine_base`, `engine_analyze`, `engine_job`); aquery, whose tests and
+coverage are the longest of a module that nothing imports, is a part alone (`engine_aquery`); `client` imports nearly every module, so it is
+a part alone with the farm runner, the one package outside engine/ that imports it (`engine_client`); and the row `engine` holds the rest of
+engine/ (its root package, testdata, and graph_use, which imports nothing) and the runs of Buck2's test data, none of which waits for the
+tests of `client`. A label is in the first row that names its directory or one above it, so the modules' rows come before `engine`
+(`shards_problems` refuses a row below an earlier row's directory); a module added to engine/ is in `engine` until a row above names it.
 """
 
 SHARDS = [
     ("starlark", ["starlark"]),
-    ("engine", ["engine", "farmrunner", "tools/buck2_cases"]),
+    # The engine's parts (see the file comment): the modules' rows, then the rest of engine/ and the runs of Buck2's test data.
+    ("engine_analyze", [
+        "engine/analyze",
+        "engine/anon",
+        "engine/check_load",
+    ]),
+    ("engine_aquery", ["engine/aquery"]),
+    ("engine_base", [
+        "engine/actions",
+        "engine/analysis",
+        "engine/attrs",
+        "engine/config",
+        "engine/dynamic",
+        "engine/labels",
+        "engine/npm_lock",
+        "engine/query_syntax",
+        "engine/regex",
+        "engine/rule",
+        "engine/rules_toml",
+        "engine/select",
+        "engine/toml",
+        "engine/tree",
+        "engine/tset",
+    ]),
+    ("engine_client", ["engine/client", "farmrunner"]),
+    ("engine_job", [
+        "engine/cquery",
+        "engine/events",
+        "engine/fetch",
+        "engine/job",
+        "engine/key",
+        "engine/query",
+        "engine/runner",
+        "engine/sandbox",
+        "engine/store",
+        "engine/test",
+    ]),
+    ("engine", ["engine", "tools/buck2_cases"]),
     ("graphstore", ["graphstore"]),
     ("cli", ["cli"]),
     ("rules", ["rules"]),
@@ -63,10 +108,12 @@ def shard_names(shards = SHARDS):
 
 def shards_problems(shards = SHARDS):
     """One line per defect of the rows `shards`; none for rows a run can split a set with: every name non-empty and its own, one row that
-    names no directory and is the last (it holds every label no other row names), and every directory a plain path named by one row."""
+    names no directory and is the last (it holds every label no other row names), every directory a plain path named by one row, and none
+    below a directory of an earlier row (a label is in the first row that names its directory or one above it, so that row would hold none)."""
     problems = []
     seen = {}
     dirs = {}
+    order = []
     for i, (name, ds) in enumerate(shards):
         if not name:
             problems.append("row {}: a shard has a name".format(i))
@@ -80,7 +127,13 @@ def shards_problems(shards = SHARDS):
                 problems.append("row {}: the directory {!r} of the shard `{}` is not a plain path of the root cell".format(i, d, name))
             elif d in dirs:
                 problems.append("row {}: the directory `{}` is in the shards `{}` and `{}`".format(i, d, dirs[d], name))
+            else:
+                for above in order:
+                    if d.startswith(above + "/"):
+                        problems.append("row {}: the directory `{}` of the shard `{}` is below `{}` of the earlier shard `{}`: its labels are that shard's".format(i, d, name, above, dirs[above]))
+                        break
             dirs[d] = name
+        order += [d for d in ds if d not in order]
     if not shards or shards[-1][1]:
         problems.append("the last row names no directory: it holds every label no other row names")
     return problems
