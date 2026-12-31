@@ -239,3 +239,21 @@ const Swept = struct {
 test "check_corpus evaluate: with each allocation refused in turn, the evaluation runs out of memory or gives the packages" {
     try kit.sweep({}, Swept.run);
 }
+
+const SweptUnlisted = struct {
+    fn run(_: void, a: Allocator, refused: bool) !void {
+        var f: kit.Fixture = undefined;
+        try f.init(a, &kit.files);
+        var broken: kit.ListFails = .{ .inner = f.repo.tree() };
+        var why: []const u8 = "";
+        if (evaluate.evaluate(a, .{ .gpa = a, .rules = f.rules, .resolver = f.resolver, .repository = broken.asTree(), .external = &f.mounts }, &why)) |_| {
+            return error.TestUnexpectedResult;
+        } else |e| if (e != error.Refused) return e;
+        if (refused) return;
+        try t.expectEqualStrings("cannot list ``: the directory cannot be listed", why);
+    }
+};
+
+test "check_corpus evaluate: with each allocation refused in turn, a checkout that cannot be listed runs out of memory or is refused" {
+    try kit.sweep({}, SweptUnlisted.run);
+}

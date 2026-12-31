@@ -145,7 +145,8 @@ pub fn run(io: Io) u8 {
     };
 }
 
-fn runIn(a: Allocator, io: Io) Allocator.Error!u8 {
+/// `run` with every allocation of the command's own made from `a`: `run` gives it an arena, and a test gives it an allocator that refuses.
+pub fn runIn(a: Allocator, io: Io) Allocator.Error!u8 {
     var tf: tree.Failure = .{};
     const text = io.repo.read(a, "RULES.toml", &tf) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,

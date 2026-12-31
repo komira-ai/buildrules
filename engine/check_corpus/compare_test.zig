@@ -134,7 +134,8 @@ test "check_corpus compare: a set's select branches and concatenation parts are 
         \\  "untyped": {"entries": ["a", "b"]},
         \\  "flip": {"__type": "selector", "entries": {"DEFAULT": ["a"]}},
         \\  "short": {"__type": "concat", "items": [["a"]]},
-        \\  "plain": ["x", "y"]
+        \\  "plain": ["x", "y"],
+        \\  "diff": {"__type": "selector", "entries": {"DEFAULT": ["a"]}}
         \\}}
     ;
     const engine =
@@ -151,10 +152,11 @@ test "check_corpus compare: a set's select branches and concatenation parts are 
         \\  "untyped": {"entries": ["b", "a"]},
         \\  "flip": {"__type": "selector", "entries": ["a"]},
         \\  "short": {"__type": "concat", "items": [["a"], ["b"]]},
-        \\  "plain": {"__type": "selector", "entries": {"DEFAULT": ["x", "y"]}}
+        \\  "plain": {"__type": "selector", "entries": {"DEFAULT": ["x", "y"]}},
+        \\  "diff": {"__type": "selector", "entries": {"DEFAULT": ["b"]}}
         \\}}
     ;
-    const names = [_][]const u8{ "sel", "cat", "keys", "count", "parts", "shape", "kind", "other", "typed", "untyped", "flip", "short", "plain" };
+    const names = [_][]const u8{ "sel", "cat", "keys", "count", "parts", "shape", "kind", "other", "typed", "untyped", "flip", "short", "plain", "diff" };
     var sets: [names.len][2][]const u8 = undefined;
     for (names, &sets) |n, *s| s.* = .{ "r//:a", n };
     try t.expectEqualStrings(
@@ -168,6 +170,7 @@ test "check_corpus compare: a set's select branches and concatenation parts are 
         \\attribute r//:a flip {"__type":"selector","entries":{"DEFAULT":["a"]}} {"__type":"selector","entries":["a"]}
         \\attribute r//:a short {"__type":"concat","items":[["a"]]} {"__type":"concat","items":[["a"],["b"]]}
         \\attribute r//:a plain ["x","y"] {"__type":"selector","entries":{"DEFAULT":["x","y"]}}
+        \\attribute r//:a diff {"__type":"selector","entries":{"DEFAULT":["a"]}} {"__type":"selector","entries":{"DEFAULT":["b"]}}
         \\nodes 1
         \\
     , try differences(a, buck2, engine, &.{}, &sets));
@@ -273,6 +276,9 @@ const Swept = struct {
             \\nodes 3
             \\
         , got);
+        // Each the first difference of its comparison, so the list grows for it.
+        try t.expectEqualStrings("missing node r//:m  present absent\nnodes 1\n", try differences(a, "{\"r//:m\": {}}", "{}", &.{}, &.{}));
+        try t.expectEqualStrings("attribute r//:a new absent 2\nnodes 1\n", try differences(a, "{\"r//:a\": {}}", "{\"r//:a\": {\"new\": 2}}", &.{}, &.{}));
     }
 };
 

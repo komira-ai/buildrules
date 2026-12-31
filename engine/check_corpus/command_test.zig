@@ -143,6 +143,11 @@ test "check_corpus command: a report that cannot be written keeps the comparison
     var err: std.Io.Writer.Allocating = .init(a);
     try t.expectEqual(command.exit_ok, command.run(.{ .gpa = t.allocator, .out = &out, .err = &err.writer, .repo = f.repo.tree(), .against = against, .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }} }));
     try t.expectEqualStrings("", err.written());
+    // A report that fits the writer's buffer fails only when the buffer is flushed.
+    var big: [4096]u8 = undefined;
+    var out_big = kit.failingWriter(&big);
+    try t.expectEqual(command.exit_ok, command.run(.{ .gpa = t.allocator, .out = &out_big, .err = &err.writer, .repo = f.repo.tree(), .against = against, .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }} }));
+    try t.expectEqualStrings("", err.written());
     var out_unlisted = kit.failingWriter(&buf);
     try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &out_unlisted, .err = &err.writer, .repo = f.repo.tree(), .against = "{\"root//:gone\": {}}", .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }} }));
 
@@ -238,6 +243,37 @@ const Swept = struct {
 
 test "check_corpus command: with each allocation refused in turn, the command runs out of memory, says so and exits 1, or gives its report" {
     try kit.sweep({}, Swept.run);
+}
+
+const SweptIn = struct {
+    fn run(_: void, a: Allocator, refused: bool) !void {
+        var f: kit.Fixture = undefined;
+        try f.init(a, &kit.files);
+        const ours = try printed(a, &f);
+        const changed = try std.mem.replaceOwned(u8, a, ours, "\"out\": \"x\"", "\"out\": \"y\"");
+        const row = "| attribute | `root//:a` | `out` | `\"y\"` | `\"x\"` |";
+        const stale = "| extra node | `root//:q` |  | `absent` | `present` |";
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        const code = try command.runIn(a, .{
+            .gpa = a,
+            .out = &out.writer,
+            .err = &err.writer,
+            .repo = f.repo.tree(),
+            .against = changed,
+            .listed = head ++ row ++ " Is it? |\n" ++ stale ++ " Gone? |\n",
+            .listed_name = "p.md",
+            .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }},
+        });
+        // A report the writer could not grow for is cut short; the exit code still says what happened.
+        try t.expectEqual(command.exit_fail, code);
+        if (refused) return;
+        try t.expectEqualStrings("listed: " ++ row ++ "\nstale: " ++ stale ++ " Gone? |\npackages 2, nodes 2, differences 1 (listed 1, unlisted 0, stale 1)\n", out.written());
+    }
+};
+
+test "check_corpus command: with each of the command's own allocations refused in turn, it runs out of memory or gives its report" {
+    try kit.sweep({}, SweptIn.run);
 }
 
 const SweptParse = struct {

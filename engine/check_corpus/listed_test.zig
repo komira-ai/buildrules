@@ -79,6 +79,9 @@ test "check_corpus listed: a cell of backquotes alone, or a code span not closed
     var why: []const u8 = "";
     const rows = try listed.parse(a, "p.md", "|---|\n| attribute | `r//:a | ` | `` | `x` | q |\n", &why);
     try t.expect(rows[0].difference.eql(.{ .kind = .attribute, .node = "`r//:a", .attribute = "`", .buck2 = "``", .engine = "x" }));
+    // A space on one side only is the span's text: only a space on both sides is dropped.
+    const one_side = try listed.parse(a, "p.md", "|---|\n| attribute | `r//:a` | ` a` | `x ` | ` y ` | q |\n", &why);
+    try t.expect(one_side[0].difference.eql(.{ .kind = .attribute, .node = "r//:a", .attribute = " a", .buck2 = "x ", .engine = "y" }));
 }
 
 /// What `parse` refuses `text` with.
@@ -112,6 +115,8 @@ const Swept = struct {
         try t.expectEqualStrings("| attribute | `r//:a` | `srcs` | `[\"x\",\"y\"]` | `[\"y\",\"x\"]` |", try listed.row(a, rows[0].difference));
         // Out of memory passes through; with memory, the row is refused.
         if (listed.parse(a, "p.md", "|---|\n| x |\n", &why)) |_| return error.TestUnexpectedResult else |e| if (e != error.Refused) return e;
+        if (listed.parse(a, "p.md", "|---|\n| node | `r//:a` | | `x` | `y` | q |\n", &why)) |_| return error.TestUnexpectedResult else |e| if (e != error.Refused) return e;
+        try t.expectEqualStrings("p.md:2: `node` is not a kind: package, missing node, extra node or attribute", why);
     }
 };
 
