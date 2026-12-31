@@ -47,6 +47,10 @@ test "AnonTarget: a rule() has no artifacts, and a name that is no mapping, or n
     try kit.expectBody(plain,
         \\    return [DefaultInfo(), OutInfo(out = ctx.actions.anon_target(plain, {}).artifacts())]
     , "{}");
+    try kit.expectBodyRefused(plain,
+        \\    ctx.actions.anon_target(plain, {}).artifact("out")
+        \\    return [DefaultInfo()]
+    , "artifact with name `out` was not found");
     try kit.expectBodyRefused(rule_a,
         \\    ctx.actions.anon_target(a, {}).artifact("nope")
         \\    return [DefaultInfo()]
