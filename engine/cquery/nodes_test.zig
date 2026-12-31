@@ -220,3 +220,64 @@ test "nodes: a tests attribute holds the labels in it, and a value that is no la
     const none = try cquery.nodes.convert(a, &changed);
     try t.expectEqual(@as(usize, 0), none.tests.len);
 }
+
+/// A rule of `pkg/g.bzl` that declares the default group and the named groups `Link` and `Pack`, with an exec dep in the default group
+/// and a constraint attribute for `Link`, and three targets of it: `mac_tool` runs on macOS alone.
+const groups_files = [_][2][]const u8{
+    .{ "pkg/g.bzl",
+    \\def _impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\Link = exec_group()
+    \\Pack = exec_group()
+    \\
+    \\grouped = rule(impl = _impl, attrs = {
+    \\    "tool": attrs.option(attrs.exec_dep(exec_group = DefaultExecGroup), default = None),
+    \\    "link_with": attrs.exec_compatible_with(exec_group = Link, default = []),
+    \\}, exec_groups = [DefaultExecGroup, Link, Pack])
+    \\
+    },
+    .{ "pkg/RULES",
+    \\load(":g.bzl", "grouped")
+    \\node(name = "t")
+    \\node(name = "mac_tool", target_compatible_with = ["//cfg:is_macos"])
+    \\grouped(name = "default_on_mac", tool = ":mac_tool")
+    \\grouped(name = "link_on_mac", tool = ":t", link_with = ["//cfg:macos_os"])
+    \\grouped(name = "link_nowhere", tool = ":t", link_with = ["//cfg:linux_os"])
+    \\
+    },
+};
+
+/// The kit's RULES.toml with the execution platforms `exec`, then `macos`.
+const exec_then_macos = "execution_platforms = [\"exec\", \"macos\"]\n" ++ kit.rules_src["execution_platforms = [\"exec\"]\n".len..];
+
+fn expectGroupPlatforms(target: []const u8, default: []const u8, link: []const u8, pack: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const want = try std.fmt.allocPrint(a,
+        \\exit 0
+        \\out:
+        \\{{
+        \\  "root//pkg:{s} ({{L}})": {{
+        \\    "buck.execution_platform": "{s}",
+        \\    "buck.exec_group_platforms": {{
+        \\      "Link": "{s}",
+        \\      "Pack": "{s}"
+        \\    }}
+        \\  }}
+        \\}}
+        \\err:
+        \\
+    , .{ target, default, link, pack });
+    try kit.expectRunWith(exec_then_macos, &groups_files, &.{ try std.mem.concat(a, u8, &.{ "//pkg:", target }), kit.on_linux, "-a", "buck.execution_platform", "-a", "buck.exec_group_platforms" }, want);
+}
+
+test "nodes: each named group's platform is buck.exec_group_platforms: a group takes none of the default group's, and one with none is <NONE>" {
+    // The default group's tool runs on macOS alone; `Link` and `Pack`, with no dependency, take the first platform all the same.
+    try expectGroupPlatforms("default_on_mac", "root//cfg:macos", "root//cfg:exec", "root//cfg:exec");
+    // `Link`'s own constraint moves it alone.
+    try expectGroupPlatforms("link_on_mac", "root//cfg:exec", "root//cfg:macos", "root//cfg:exec");
+    // No platform has Linux's OS: `Link`, which has no dependency, has no platform, and the target is configured.
+    try expectGroupPlatforms("link_nowhere", "root//cfg:exec", "<NONE>", "root//cfg:exec");
+}

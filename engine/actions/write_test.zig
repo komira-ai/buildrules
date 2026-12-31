@@ -203,7 +203,7 @@ fn withGroup(comptime body: []const u8) [2][2][]const u8 {
     );
 }
 
-test "write: exec_group = DefaultExecGroup writes what no group writes, a named group or one no global names is refused, for write and write_json" {
+test "write: exec_group = DefaultExecGroup writes what no group writes, and one no global names is refused, for write and write_json" {
     const wrote = "ok\nwrite w [] -> [{t}/w file]: \"x\"";
     const plain = comptime withGroup("    ctx.actions.write(\"w\", \"x\", exec_group = DefaultExecGroup)\n");
     try kit.expectOutcome(&plain, "//:t", wrote);
@@ -212,9 +212,45 @@ test "write: exec_group = DefaultExecGroup writes what no group writes, a named 
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expectEqualStrings(try kit.outcome(arena.allocator(), &json_none, "//:t"), try kit.outcome(arena.allocator(), &json, "//:t"));
-    const named = comptime withGroup("    ctx.actions.write(\"w\", \"x\", exec_group = Link)\n");
-    try kit.expectRefused(&named, "//:t", "ctx.actions.write: named execution groups are not supported by the engine yet");
-    const named_json = comptime withGroup("    ctx.actions.write_json(\"w\", [], exec_group = Link)\n");
-    try kit.expectRefused(&named_json, "//:t", "ctx.actions.write_json: named execution groups are not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = exec_group())\n", "Execution group has not yet been assigned to a global");
+}
+
+/// The files of a package whose rules run `body`: `r` declares the default group and `Link`, with a constraint attribute for `Link`;
+/// `named` declares `Link` alone. `//:t` is an `r`, `//:nowhere` an `r` whose `Link` no platform runs, `//:n` a `named`.
+fn grouped(comptime body: []const u8) [2][2][]const u8 {
+    return .{
+        .{ "defs.bzl", "Link = exec_group()\n\ndef _impl(ctx):\n" ++ body ++ "\n    return [DefaultInfo()]\n\n" ++
+            "r = rule(impl = _impl, attrs = {\"link_with\": attrs.exec_compatible_with(exec_group = Link, default = [])}, exec_groups = [DefaultExecGroup, Link])\n" ++
+            "named = rule(impl = _impl, attrs = {}, exec_groups = [Link])\n" },
+        .{ "RULES", "load(\":defs.bzl\", \"named\", \"r\")\nr(name = \"t\")\nr(name = \"nowhere\", link_with = [\"//cfg:linux_os\"])\nnamed(name = \"n\")\n" },
+    };
+}
+
+test "write: write and write_json in a group are recorded in it, a write's macro files with it; the others of the rule in DefaultExecGroup" {
+    const files = comptime grouped(
+        \    ctx.actions.write("w", "x", exec_group = Link)
+        \    ctx.actions.write_json("j", [], exec_group = Link)
+        \    ctx.actions.write("d", "y")
+        \    test_write_macros(ctx.actions, "m", "z", 1, exec_group = Link)
+    );
+    try kit.expectOutcome(&files, "//:t", "ok\n" ++
+        "write w [] -> [{t}/w file]: \"x\" in Link\n" ++
+        "write_json j [] -> [{t}/j file]: \"[]\" in Link\n" ++
+        "write d [] -> [{t}/d file]: \"y\" in DefaultExecGroup\n" ++
+        "write_macros_to_file m [] -> [{t}/__macros/66d6bd7f4d3fec2ca1c0bf10c42f4b5b4a50c1c9/0.macro file]: [\"\"] in Link\n" ++
+        "write m [] -> [{t}/m file]: \"z\" in Link");
+}
+
+test "write: the default group of a rule that does not declare it is refused before the output is read, a group with no platform once it is" {
+    const default = "The action runs in the default execution group, which the rule does not declare. Pass `exec_group`, or add `DefaultExecGroup` to `exec_groups`";
+    // The output, a source file, would be refused too: the group is refused first, as Buck2 checks it first.
+    const write = comptime grouped("    ctx.actions.write(test_artifact(\"a\"), \"x\")\n");
+    try kit.expectRefused(&write, "//:n", default);
+    const json = comptime grouped("    ctx.actions.write_json(test_artifact(\"a\"), [])\n");
+    try kit.expectRefused(&json, "//:n", default);
+    const none = "runs in execution group `Link`, which has no compatible execution platform. Run `buck2 audit execution-platform-resolution` on the target to see why each platform was skipped";
+    const linked = comptime grouped("    ctx.actions.write(\"w\", \"x\", exec_group = Link)\n");
+    try kit.expectRefused(&linked, "//:nowhere", "Action with category `write` and identifier `w` " ++ none);
+    const linked_json = comptime grouped("    ctx.actions.write_json(\"j\", [], exec_group = Link)\n");
+    try kit.expectRefused(&linked_json, "//:nowhere", "Action with category `write_json` and identifier `j` " ++ none);
 }

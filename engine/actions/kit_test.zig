@@ -131,7 +131,7 @@ pub const Fixture = struct {
         for (n.deps) |d| _ = try f.analyseNode(d);
         const o = try f.a.create(analysis.Outputs);
         o.* = try analysis.Outputs.init(f.a, n.label);
-        const x = try actions.Actions.make(f.a, o, .{ .resolver = resolver, .project_root = project_root });
+        const x = try actions.Actions.make(f.a, o, .{ .resolver = resolver, .project_root = project_root, .groups = actions.Groups.of(n) });
         const c = try analysis.run(f.a, .{ .node = n, .deps = .{ .ctx = f, .get = get }, .actions = x.value(), .outputs = o, .finish = x.finishHook() }, &f.failure);
         const d: Done = .{ .node = n, .collection = c, .actions = x };
         try f.done.append(f.a, d);
@@ -158,8 +158,8 @@ pub const Fixture = struct {
 
 /// The natives of analysis and: `test_artifact(path)`, the source artifact of the file `path` of the root package;
 /// `test_associated(artifact)`, the list of the artifacts it carries (artifact.zig, `associated`);
-/// `test_write_macros(actions, output, content, macros, allow_args = False)`, `ctx.actions.write` of a content that holds `macros`
-/// macros that write to a file (the engine resolves none yet: write.zig, `writeOf`); and `test_extend(actions)`, which adds to
+/// `test_write_macros(actions, output, content, macros, allow_args = False, exec_group = None)`, `ctx.actions.write` of a content that
+/// holds `macros` macros that write to a file (the engine resolves none yet: write.zig, `writeOf`); and `test_extend(actions)`, which adds to
 /// `actions` the methods of a later module (`Actions.extension`): `bind_dynamic(output, n)`, the output bound to the dynamic step `n`
 /// (artifact.zig, `bindDynamic`), and `step_output(n, name)`, an output `name` the dynamic step `n` declares, bound to its action 0;
 /// `test_in_step(actions, n)`, `actions` made those of the dynamic step `n`; and `test_tag_id(tag)`, the text that keys a tag.
@@ -277,21 +277,24 @@ fn associated(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args
 }
 
 fn writeMacros(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
-    var given: [5]?eval.value.Value = undefined;
+    var given: [6]?eval.value.Value = undefined;
     try eval.args.bind(ev, "test_write_macros", args, &.{
         .{ .name = "actions", .required = true },
         .{ .name = "output", .required = true },
         .{ .name = "content", .required = true },
         .{ .name = "macros", .required = true },
         .{ .name = "allow_args", .named_only = true },
+        .{ .name = "exec_group", .named_only = true },
     }, &given);
     const x = actions.registry.self(given[0]);
+    const group = try actions.registry.execGroup(ev, "write", given[5]);
     const out = try actions.registry.output(ev, x, given[1].?, .file, null);
     const macros: u32 = @intCast(given[3].?.int.small);
-    return actions.write.writeOf(ev, x, out, given[2].?, .{ .allow_args = actions.registry.flag(given[4]) }, macros);
+    return actions.write.writeOf(ev, x, out, given[2].?, .{ .allow_args = actions.registry.flag(given[4]), .group = group }, macros);
 }
 
-/// The record `r` as text, one line: `<category> <identifier | -> [<input>, ...] -> [<output> <type>, ...]: <payload>`, an input
+/// The record `r` as text, one line: `<category> <identifier | -> [<input>, ...] -> [<output> <type>, ...]: <payload>`, then
+/// ` in <group>` for a record with an execution group; an input
 /// written `src <cell>//<path>`, `out <path> #<action>`, or `out <path> dynamic <step>` (` #<action>` once the step ran) (with ` tree <path>` for the edge to a directory output), the bytes of a
 /// write as a Zig string.
 pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
@@ -361,6 +364,7 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
         },
         .npm_scripts => |x| try w.print("{s} {s}@{s}", .{ x.path, x.name, x.version }),
     }
+    if (r.exec_group) |g| try w.print(" in {s}", .{g});
     return out.written();
 }
 

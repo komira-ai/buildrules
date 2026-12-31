@@ -315,7 +315,7 @@ test "run: an output met more than once, as itself, as a projection, in the envi
     , "ok\na - [] -> [{t}/d directory, {t}/o file_or_directory fixed]: [\"{t}/d/p\", \"{t}/o\"] env {OUT={t}/o} outputs_for_error_handler #1 #0");
 }
 
-test "run: exec_group = DefaultExecGroup is no group, a named group is refused by name, and one no global names is refused" {
+test "run: exec_group = DefaultExecGroup is no group, and one no global names is refused" {
     const body = "    o = ctx.actions.declare_output(\"o\")\n    ctx.actions.run([\"touch\", o.as_output()], category = \"touch\", exec_group = ";
     const files = kit.pkg(
         "Link = exec_group()\n\ndef _impl(ctx):\n" ++ body ++ "DefaultExecGroup)\n    return [DefaultInfo()]\n\nr = rule(impl = _impl, attrs = {})\n",
@@ -325,10 +325,59 @@ test "run: exec_group = DefaultExecGroup is no group, a named group is refused b
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expectEqualStrings(try kit.outcome(arena.allocator(), &none, "//:t"), try kit.outcome(arena.allocator(), &files, "//:t"));
-    const named = kit.pkg(
-        "Link = exec_group()\n\ndef _impl(ctx):\n" ++ body ++ "Link)\n    return [DefaultInfo()]\n\nr = rule(impl = _impl, attrs = {})\n",
-        "r(name = \"t\")\n",
-    );
-    try kit.expectRefused(&named, "//:t", "ctx.actions.run: named execution groups are not supported by the engine yet");
     try kit.expectBodyRefused(body ++ "exec_group())\n", "Execution group has not yet been assigned to a global");
+}
+
+/// The files of a package whose rules run `body`: `r` declares the default group, `Link` and `Pack`, with a constraint attribute for
+/// `Link`; `named` declares `Link` alone; `plain` declares none. `OtherLink` is a group named `Link` of another file. `//:t` is an `r`,
+/// `//:nowhere` an `r` whose `Link` no platform runs (the one execution platform is `//cfg:exec`), `//:n` a `named` and `//:p` a `plain`.
+fn grouped(comptime body: []const u8) [3][2][]const u8 {
+    return .{
+        .{ "other.bzl", "Link = exec_group()\n" },
+        .{ "defs.bzl", "load(\":other.bzl\", OtherLink = \"Link\")\n\nLink = exec_group()\nPack = exec_group()\n\ndef _impl(ctx):\n" ++ body ++
+            "\n    return [DefaultInfo()]\n\n" ++
+            "r = rule(impl = _impl, attrs = {\"link_with\": attrs.exec_compatible_with(exec_group = Link, default = [])}, exec_groups = [DefaultExecGroup, Link, Pack])\n" ++
+            "named = rule(impl = _impl, attrs = {}, exec_groups = [Link])\nplain = rule(impl = _impl, attrs = {})\n" },
+        .{ "RULES", "load(\":defs.bzl\", \"named\", \"plain\", \"r\")\n" ++
+            "r(name = \"t\")\nr(name = \"nowhere\", link_with = [\"//cfg:linux_os\"])\nnamed(name = \"n\")\nplain(name = \"p\")\n" },
+    };
+}
+
+const touch = "    o = ctx.actions.declare_output(\"o\")\n    ctx.actions.run([\"touch\", o.as_output()], category = \"c\"";
+
+test "run: an action in a group the rule declares is recorded in it; every other action of the rule, a copy too, in DefaultExecGroup" {
+    const files = comptime grouped(touch ++ ", exec_group = Link)\n    d = ctx.actions.declare_output(\"d\")\n    ctx.actions.run([\"touch\", d.as_output()], category = \"d\")\n" ++
+        "    ctx.actions.copy_file(\"e\", o)\n");
+    try kit.expectOutcome(&files, "//:t", "ok\n" ++
+        "c - [] -> [{t}/o file_or_directory]: [\"touch\", \"{t}/o\"] in Link\n" ++
+        "d - [] -> [{t}/d file_or_directory]: [\"touch\", \"{t}/d\"] in DefaultExecGroup\n" ++
+        "copy e [out {t}/o #0] -> [{t}/e file_or_directory]: copy in DefaultExecGroup");
+    // A rule that declares no group records none.
+    try kit.expectOutcome(&files, "//:p", "error: Execution group `Link` is not declared by this rule. Declared groups: []");
+    const plain = comptime grouped(touch ++ ")\n");
+    try kit.expectOutcome(&plain, "//:p", "ok\nc - [] -> [{p}/o file_or_directory]: [\"touch\", \"{p}/o\"]");
+    // A copy is in the default group of a rule that does not declare it, as Buck2 registers it.
+    const copy = comptime grouped(touch ++ ", exec_group = Link)\n    ctx.actions.copy_file(\"e\", o)\n");
+    try kit.expectOutcome(&copy, "//:n", "ok\n" ++
+        "c - [] -> [{n}/o file_or_directory]: [\"touch\", \"{n}/o\"] in Link\n" ++
+        "copy e [out {n}/o #0] -> [{n}/e file_or_directory]: copy in DefaultExecGroup");
+}
+
+test "run: a group the rule does not declare, the default group of a rule that does not declare it, and a group with no platform are refused with Buck2's texts" {
+    const other = comptime grouped(touch ++ ", exec_group = OtherLink)\n");
+    try kit.expectRefused(&other, "//:t", "Execution group `Link` is not declared by this rule. Declared groups: [`Link`, `Pack`]. The declared `Link` is a different group with the same name: each `exec_group()` call creates its own group");
+    const pack = comptime grouped(touch ++ ", exec_group = Pack)\n");
+    try kit.expectRefused(&pack, "//:n", "Execution group `Pack` is not declared by this rule. Declared groups: [`Link`]");
+    const default = comptime grouped(touch ++ ")\n");
+    try kit.expectRefused(&default, "//:n", "The action runs in the default execution group, which the rule does not declare. Pass `exec_group`, or add `DefaultExecGroup` to `exec_groups`");
+    const link = comptime grouped(touch ++ ", identifier = \"i\", exec_group = Link)\n");
+    try kit.expectRefused(&link, "//:nowhere", "Action with category `c` and identifier `i` runs in execution group `Link`, which has no compatible execution platform. Run `buck2 audit execution-platform-resolution` on the target to see why each platform was skipped");
+    const unnamed = comptime grouped(touch ++ ", exec_group = Link)\n");
+    try kit.expectRefused(&unnamed, "//:nowhere", "Action with category `c` runs in execution group `Link`, which has no compatible execution platform. Run `buck2 audit execution-platform-resolution` on the target to see why each platform was skipped");
+    // `Pack`, which has no constraint, has the platform.
+    const pack_t = comptime grouped(touch ++ ", exec_group = Pack)\n");
+    try kit.expectOutcome(&pack_t, "//:nowhere", "ok\nc - [] -> [{nowhere}/o file_or_directory]: [\"touch\", \"{nowhere}/o\"] in Pack");
+    // The run's own checks come first, as in Buck2: a run with no output in the undeclared default group is refused for its output.
+    const no_output = comptime grouped("    ctx.actions.run([\"true\"], category = \"c\")\n");
+    try kit.expectRefused(&no_output, "//:n", "expected at least one output artifact, did not get any");
 }
