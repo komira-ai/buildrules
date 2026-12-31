@@ -18,8 +18,9 @@
 //!    read as `./buck2 <subcommand> <args>` is a command whose mode it cannot check), or names a remote-execution endpoint;
 //!  - a buck2 install that drifted from the release pinned in tools/buck2 (url or sha256).
 //!  - a run that leaves a shard out (the matrix of the `shard` job is not the rows of ci/shards.bzl, in their order, or a shard job does not
-//!    select its own labels), a part of the completeness check or a step of the side-by-side check outside its job (`without_cli` in the
-//!    `completeness` job, `cli` and the side-by-side steps that pass files to each other in `cli_checks`, ci/cli_rows.bzl), or a check that does
+//!    select its own labels), a shard cancelled by another's failure (the matrix of the `shard` job does not set `fail-fast: false`), a part
+//!    of the completeness check or a step of the side-by-side check outside its job (`without_cli` in the `completeness` job, `cli` and the
+//!    side-by-side steps that pass files to each other in `cli_checks`, ci/cli_rows.bzl), or a check that does
 //!    not wait for every job (the `build` job, the one a pull request and release.yml wait for, needs the `completeness` job, the `cli_checks`
 //!    job and every shard, runs whatever they ended with, and is green only when each is).
 //!  - a run that does not build the command line and the sync patch from a repository that has buildrules as a git external cell at the commit
@@ -698,10 +699,12 @@ pub fn shardNames(a: std.mem.Allocator, shards_bzl: []const u8) ![]const []const
 }
 
 /// The jobs of the run: the matrix of the `shard` job is the shards of ci/shards.bzl in their order, and each shard is passed to the selection
-/// (`SHARD`, which the selection command reads); the `shard` job selects, then builds; the `completeness` job runs the part `without_cli` of the
-/// completeness check and the `cli_checks` job its part `cli`, and each side-by-side step and black-box candidate step runs in its job; and
-/// the `build` job, the check a pull request and release.yml wait for, needs all three, runs whatever they ended with (`if: always()`: a job whose
-/// needs failed is otherwise skipped, and a skipped check passes) and is green only when the result of each is `success`.
+/// (`SHARD`, which the selection command reads), and one failed shard does not cancel the others (`fail-fast: false`: GitHub's default cancels
+/// every shard still running, and their results are not known); the `shard` job selects, then builds; the `completeness` job runs the part
+/// `without_cli` of the completeness check and the `cli_checks` job its part `cli`, and each side-by-side step and black-box candidate step
+/// runs in its job; and the `build` job, the check a pull request and release.yml wait for, needs all three, runs whatever they ended with
+/// (`if: always()`: a job whose needs failed is otherwise skipped, and a skipped check passes) and is green only when the result of each is
+/// `success`.
 pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shards_bzl: []const u8) !void {
     const names = try shardNames(a, shards_bzl);
     if (names.len == 0) try add(a, f, "ci/shards.bzl declares no shard (no row under `SHARDS = [`, or this parser is blind)", .{});
@@ -714,6 +717,7 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
             const matrix = try std.fmt.allocPrint(a, "        shard: [{s}]", .{try std.mem.join(a, ", ", names)});
             if (!hasLine(job, matrix)) try add(a, f, "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order: want `{s}`", .{std.mem.trim(u8, matrix, " ")});
         }
+        if (!hasLine(job, "      fail-fast: false")) try add(a, f, "the matrix of the `shard` job does not set `fail-fast: false`: one failed shard would cancel the others, and their results would not be known", .{});
         if (!hasLine(job, "      SHARD: ${{ matrix.shard }}")) try add(a, f, "the `shard` job does not pass its shard to the selection (`SHARD: ${{{{ matrix.shard }}}}` under the job's `env:`)", .{});
         // `include` and `exclude` add or drop a combination of the matrix: a shard dropped is green with nothing built
         var lines = std.mem.splitScalar(u8, job, '\n');
@@ -1037,6 +1041,7 @@ const fixture_wf =
     \\    strategy:
     \\      matrix:
     \\        shard: [one, two, rest]
+    \\      fail-fast: false
     \\    env:
     \\      SHARD: ${{ matrix.shard }}
     \\    steps:
@@ -1483,6 +1488,10 @@ test "every shard of ci/shards.bzl is a job that selects its own labels, and the
     try t.expectEqualDeep(@as([]const []const u8, &.{ "one", "two", "rest" }), try shardNames(a, r.sb));
     const matrix = "        shard: [one, two, rest]\n";
     const not_rows = "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order";
+    // the matrix without `fail-fast: false`, or with GitHub's default written out: one failed shard would cancel the others
+    const no_ff = "does not set `fail-fast: false`";
+    try expectFinding(a, r, try mutate(a, r.wf, "      fail-fast: false\n    env:\n", "    env:\n"), no_ff);
+    try expectFinding(a, r, try mutate(a, r.wf, "      fail-fast: false\n    env:\n", "      fail-fast: true\n    env:\n"), no_ff);
     // a shard left out of the matrix (its targets would go unbuilt), one the rows do not have, the rows in another order, and no matrix at all
     try expectFinding(a, r, try mutate(a, r.wf, matrix, "        shard: [one, rest]\n"), not_rows);
     try expectFinding(a, r, try mutate(a, r.wf, matrix, "        shard: [one, two, three, rest]\n"), not_rows);
