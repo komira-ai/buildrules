@@ -8,4 +8,8 @@ settings([
     ("versioned_macos_bundle", ["versioned_macos_bundle_false", "versioned_macos_bundle_true"]),
 ])
 
-constraints([("include_build_info_file", ["disabled", "enabled"])])
+constraints([
+    ("hot_reload", ["disabled", "enabled"]),
+    ("include_build_info_file", ["disabled", "enabled"]),
+    ("swift_dynamic_replacement", ["disabled", "enabled"]),
+])
