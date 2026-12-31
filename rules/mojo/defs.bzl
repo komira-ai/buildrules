@@ -103,7 +103,7 @@ load(":system_libs.bzl", _check_graph_format = "check_graph_format", _compile_fo
 load(":link.bzl", _is_loaded = "is_loaded", _is_provided = "is_provided", _slice_has_provided = "slice_has_provided", _unit_link = "unit_link")
 load(":names.bzl", _import_name = "import_name")
 load(":setting.bzl", "host_of_platform", "keep_setting", "runs_on_of_platform")
-load(":subdirs.bzl", "BASE_SUBDIR", "by_subdir", "subdir_suffix", "unsupported_platform")
+load(":subdirs.bzl", "BASE_SUBDIR", "by_subdir", "subdir_suffix", "table_unavailable", "unsupported_platform")
 load(":versions.bzl", "by_mojo", "check_mojos", "check_toolchain_file_present", "check_toolchain_file_recorded", "ids_by_slot", "unit_slot", "unsupported_mojo")
 load("//rules/coverage:zig_cover.bzl", "zig_coverage_floor_rule")
 load("//rules/mopm:pins.bzl", "vname")
@@ -627,7 +627,7 @@ def mojo_package(path = ".", table = None, natives = {}, generated = {}, test_da
         mojo = by_version(lambda v: v),
         names = check_names,
         toolchain = toolchain,
-        unsupported = unsupported_platform(graphs, here + ":check"),
+        unsupported = unsupported_platform(graphs, here + ":check", table_unavailable(table, graphs), root),
         unsupported_mojo = unsupported_mojo(mojos, mojo, here + ":check"),
         exec_missing = by_os_cpu(placement.check),
         exec_compatible_with = TOOL_EXEC,

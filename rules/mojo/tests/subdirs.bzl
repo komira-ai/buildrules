@@ -1,6 +1,6 @@
 """Checks of the graphs per subdir (rules/mojo/subdirs.bzl, rules/mojo/toolchain.bzl) that need no action. Each takes `refuse`, as the checks of siblings.bzl do."""
 
-load("//rules/mojo:subdirs.bzl", "SUBDIR_SETTINGS", "by_subdir", "check_same_units", "table_graphs", "unsupported_branches")
+load("//rules/mojo:subdirs.bzl", "SUBDIR_SETTINGS", "by_subdir", "check_same_units", "table_graphs", "table_unavailable", "unsupported_branches")
 load("//rules/mojo:toolchain.bzl", "split_toolchain_table")
 
 def _graph(subdir, extra_unit = None):
@@ -66,6 +66,51 @@ def a_table_with_graphs_per_subdir_refuses_the_platforms_it_has_none_for(refuse 
     for key in _settings("linux-aarch64"):
         if key in got:
             refuse("linux aarch64 has a branch ({}) but the table has no graph for it".format(key))
+
+# mopm's reason for a subdir it cannot plan, as `buildrules mojo sync` records it in UNAVAILABLE.
+NOT_IN_LOCK = "example/crypto is not in mopm.lock for linux-aarch64"
+
+# What `:check` says on a platform of linux-aarch64 when the table holds graphs for linux-64 and osx-arm64 and records linux-aarch64 as unavailable.
+UNAVAILABLE_REFUSAL = ("//p:check: example/p cannot be built for linux-aarch64: mopm cannot plan this subdir from the package's mopm.lock, and `buildrules mojo sync` " +
+                       "recorded its reason in buildrules.mojo.lock.bzl: example/crypto is not in mopm.lock for linux-aarch64. Builds for linux-64, osx-arm64 are not " +
+                       "affected. Once the missing package is published for linux-aarch64, run `mopm lock`, then `buildrules mojo sync`.")
+
+def a_subdir_recorded_as_unavailable_is_refused_with_mopms_reason_and_the_package(refuse = fail):
+    """A platform of a subdir the table records as unavailable, in every vocabulary, gets the refusal that names the package and gives mopm's reason; the platforms
+    of the subdirs with a graph are built, and a platform of no subdir is refused as before."""
+    graphs = {"linux-64": LINUX_64, "osx-arm64": OSX_ARM64}
+    got = unsupported_branches(graphs, "//p:check", {"linux-aarch64": NOT_IN_LOCK}, "example/p")
+    for key in _settings("linux-aarch64"):
+        if got.get(key) != UNAVAILABLE_REFUSAL:
+            refuse("the refusal for {} is not the one naming the package and mopm's reason: {}".format(key, got.get(key)))
+    for key in _settings("linux-64", "osx-arm64"):
+        if got.get(key) != "":
+            refuse("a platform with a graph is refused ({}): {}".format(key, got.get(key)))
+    if got["DEFAULT"] != unsupported_branches(graphs, "//p:check")["DEFAULT"]:
+        refuse("a platform of no subdir is not refused as it is without UNAVAILABLE: {}".format(got["DEFAULT"]))
+
+def unavailable_subdirs_of_a_table_with_the_linux_64_graph_alone_give_mopms_reason(refuse = fail):
+    """A table whose other subdirs mopm could not plan has GRAPH alone: linux x86_64 is built as it was, the unavailable subdir is refused with mopm's reason, and
+    an Arm subdir the lock does not record is refused as a table of linux-64 alone refuses it."""
+    got = unsupported_branches({"linux-64": LINUX_64}, "//p:check", {"linux-aarch64": NOT_IN_LOCK}, "example/p")
+    if got.get("DEFAULT") != "":
+        refuse("linux x86_64 is refused: {}".format(got.get("DEFAULT")))
+    for key in _settings("linux-aarch64"):
+        msg = got.get(key, "")
+        for want in ["//p:check: example/p cannot be built for linux-aarch64", NOT_IN_LOCK, "Builds for linux-64 are not affected"]:
+            if want not in msg:
+                refuse("the refusal for {} does not say `{}`: {}".format(key, want, msg))
+    for key in _settings("osx-arm64"):
+        if "linux-64 only" not in got.get(key, ""):
+            refuse("osx-arm64 ({}) is not refused as a table of linux-64 alone refuses it: {}".format(key, got.get(key)))
+
+def a_table_without_unavailable_records_none(refuse = fail):
+    """A table without UNAVAILABLE, and one that records a subdir without a graph, are read as they are."""
+    if table_unavailable({"GRAPH": LINUX_64}, {"linux-64": LINUX_64}, refuse) != {}:
+        refuse("a table without UNAVAILABLE records a subdir as unavailable")
+    got = table_unavailable({"UNAVAILABLE": {"linux-aarch64": NOT_IN_LOCK}}, {"linux-64": LINUX_64, "osx-arm64": OSX_ARM64}, refuse)
+    if got != {"linux-aarch64": NOT_IN_LOCK}:
+        refuse("UNAVAILABLE is not read as it is: {}".format(got))
 
 def every_vocabulary_of_a_subdir_chooses_its_value(refuse = fail):
     """The graph of a subdir is chosen by a platform that states the OS and the CPU in this package's values, in the prelude's, or in both: each subdir has the three
