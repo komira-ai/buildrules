@@ -8,7 +8,7 @@
 //! - dict: a dict, each key then its value coerced, in the dict's order; with `sorted`, in the order of the keys (Starlark's `<`, keys
 //!   that do not compare kept in their order) first.
 //! - option: `None`, or a value of the inner type; enum: a `str`, lowercased, that is a variant; one_of: the first alternative that takes
-//!   the value; any: `None`, a bool, an int, a dict, a tuple, a list or a string, at any depth.
+//!   the value; any: `None`, a bool, an int, a dict, a tuple, a list or a string, at any depth, and any other value as its `str` text.
 //!
 //! A failure is a chain of messages (`Failure`): the root, then each context around it, as Buck2's error has them. Each value reached
 //! through `coerce` (the value itself, and each element of a list, a tuple or a dict) adds `Error coercing <repr>`; the inner value of an
@@ -67,9 +67,12 @@ pub const Ctx = struct {
     /// declares is; some of the attributes every target has (`name`, `visibility`) are not. Read by the `selector`.
     configurable: bool = true,
     failure: Failure = .{},
+    /// Whether the failure is a label refused for its `#flavor` (Buck2's `Buck1Flavor` tag): a `one_of` stops at one.
+    flavor: bool = false,
 
     /// Starts the failure with its root message (`fmt` with `args`, as `Eval.fail` takes them).
     pub fn fail(ctx: *Ctx, fmt: []const u8, args: []const eval.interp.Arg) Error {
+        ctx.flavor = false;
         ctx.failure.messages.clearRetainingCapacity();
         try ctx.failure.messages.append(ctx.arena, try message(ctx.arena, fmt, args));
         return error.Coerce;
@@ -215,14 +218,15 @@ fn oneOf(ctx: *Ctx, alternatives: []const *const AttrType, v: Value) Error!NodeV
 }
 
 /// The first alternative that takes `v`, with its index. None: `Used one_of with an empty list.`; one: that alternative's refusal as it
-/// is; more: one message holding each alternative's refusal, in its alternate text, one to a line.
+/// is; more: one message holding each alternative's refusal, in its alternate text, one to a line. An alternative that refuses a label for
+/// its `#flavor` ends it with that refusal as it is: the label is not a value of a later alternative (a `str` would take it as text).
 fn firstOf(ctx: *Ctx, alternatives: []const *const AttrType, v: Value) Error!NodeValue {
     if (alternatives.len == 0) return ctx.fail("Used one_of with an empty list.", &.{});
     var refusals: Writer.Allocating = .init(ctx.arena);
     for (alternatives, 0..) |alternative, i| {
         const got = coerceItem(ctx, alternative, v) catch |e| {
             if (e != error.Coerce) return e;
-            if (alternatives.len == 1) return e;
+            if (alternatives.len == 1 or ctx.flavor) return e;
             refusals.writer.print("\n{s}", .{try ctx.text()}) catch return error.OutOfMemory;
             continue;
         };
@@ -233,7 +237,8 @@ fn firstOf(ctx: *Ctx, alternatives: []const *const AttrType, v: Value) Error!Nod
     return ctx.fail("one_of fails, the errors against each alternative in turn were:{}", &.{.{ .s = refusals.written() }});
 }
 
-/// `attrs.any`: `v` as the literal it is (Buck2's `to_literal`), with no context around the values inside it.
+/// `attrs.any`: `v` as the literal it is (Buck2's `to_literal`), with no context around the values inside it. A value of another type is
+/// its `str` text (Buck2 reports `Cannot coerce value of type ... to any` as a deprecation only, and takes the text).
 fn toLiteral(ctx: *Ctx, v: Value) Error!NodeValue {
     switch (v) {
         .none => return .none,
@@ -247,7 +252,7 @@ fn toLiteral(ctx: *Ctx, v: Value) Error!NodeValue {
         .tuple => |t| return .{ .tuple = try literals(ctx, t) },
         .list => |l| return .{ .list = try literals(ctx, l.items.items) },
         .string => |s| return .{ .string = try ctx.arena.dupe(u8, s) },
-        else => return ctx.fail("Cannot coerce value of type `{}` to any: `{}`", &.{ .{ .t = v }, .{ .v = v } }),
+        else => return .{ .string = try ctx.arena.dupe(u8, try eval.value.toStr(ctx.ev, v)) },
     }
 }
 

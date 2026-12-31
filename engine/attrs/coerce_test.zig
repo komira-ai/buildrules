@@ -75,7 +75,7 @@ test "each allocation of a coercion refused stops it with out of memory, in ever
         \\assert_eq(each_refused(attrs.string(), None), "Parameter `x` had no value provided, but it is mandatory")
         \\assert_eq(each_refused(attrs.default_only(attrs.int(default = 1)), 2), "default_only is not allowed to be specified, but got `2`")
         \\assert_eq(each_refused(attrs.int(), 1 << 63), "Error coercing attribute `x` of type `attrs.int()`: Error coercing 9223372036854775808: Integer value is too big to fit in i64: 9223372036854775808")
-        \\assert_eq(each_refused(attrs.any(), [1.5]), "Error coercing attribute `x` of type `attrs.any()`: Error coercing [1.5]: Cannot coerce value of type `float` to any: `1.5`")
+        \\assert_eq(each_refused(attrs.any(), [1.5]), '["1.5"]')
     );
 }
 
@@ -94,8 +94,32 @@ test "the context's selector is asked first about every value coerce meets, and 
     );
 }
 
-test "a value inside an attrs.any is not the selector's: it is refused as any value of a type any does not take" {
-    try kit.expectError("coerced(attrs.any(), [fake])", "Error coercing [fake]: Cannot coerce value of type `Fake` to any: `fake`");
+test "a value inside an attrs.any is not the selector's: it is taken as any other value any has no literal for, as its str text" {
+    try kit.expectRuns(
+        \\assert_eq(coerced(attrs.any(), [fake]), '["fake"]')
+    );
+}
+
+test "a value attrs.any has no literal for is its str text, at any depth, and an int past 64 bits is still refused" {
+    try kit.expectRuns(
+        \\assert_eq(coerced(attrs.any(), 1.5), '"1.5"')
+        \\assert_eq(coerced(attrs.any(), {"k": [len, (2.5,)]}), '{"k": ["<built-in function len>", ("2.5")]}')
+    );
+    try kit.expectError("coerced(attrs.any(), [1 << 63])", "Error coercing [9223372036854775808]: Integer value is too big to fit in i64: 9223372036854775808");
+}
+
+test "one_of stops at a refused buck1 flavor label: it is that alternative's refusal, not a string the next alternative takes" {
+    try kit.expectRuns(
+        \\flavored = "//lib:lib#shared"
+        \\alone = each_refused(attrs.dep(), flavored)
+        \\both = each_refused(attrs.one_of(attrs.dep(), attrs.string()), flavored)
+        \\marker = "`: Error coercing "
+        \\assert_eq(both.split(marker, 1)[1], alone.split(marker, 1)[1])
+        \\assert_eq("one_of fails" in both, False)
+        \\assert_eq(each_refused(attrs.one_of(attrs.dep(), attrs.string()), "echo a:b # comment: x y"), '"echo a:b # comment: x y"')
+        \\assert_eq(each_refused(attrs.one_of(attrs.int(), attrs.one_of(attrs.dep(), attrs.string())), flavored).split(marker, 1)[1], alone.split(marker, 1)[1])
+        \\assert_eq(each_refused(attrs.one_of(attrs.dep(), attrs.string()), "plain text"), '"plain text"')
+    );
 }
 
 test "attrs.option takes a default that may be None: None, or what the selector made of a value, when it may be None" {
@@ -103,4 +127,37 @@ test "attrs.option takes a default that may be None: None, or what the selector 
         \\assert_eq(repr(attrs.option(attrs.int(), default = None)), "attrs.option(attrs.int(), default=None)")
     );
     try kit.expectError("attrs.option(attrs.int(), default = fake)", "`attrs.option` `default` parameter must be `None` or absent, got `\"no default\"`.\n`None` as an attribute value always picks the default. For `attrs.option`, if the default isn't `None`, there is no way to express `None`.");
+}
+
+test "an error of the interpreter from the selector ends the coercion as it is, at the top, inside a list and under a one_of" {
+    try kit.expectError("coerced(attrs.int(), boom)", "boom");
+    try kit.expectError("target(attrs.int(), boom)", "boom");
+    try kit.expectError("coerced(attrs.list(attrs.int()), [1, boom])", "boom");
+    try kit.expectError("coerced(attrs.one_of(attrs.int(), attrs.string()), boom)", "boom");
+}
+
+test "each allocation refused in a package that keeps its missing sources stops a one_of with out of memory, and a refusal is still its alternatives' text" {
+    try kit.expectRuns(
+        \\assert_eq(each_refused(attrs.one_of(attrs.int(), attrs.string()), "x", True), '"x"')
+        \\assert_eq(each_refused(attrs.one_of(attrs.int(), attrs.bool(), attrs.string()), "y", True), '"y"')
+        \\assert_eq(each_refused(attrs.one_of(attrs.int(), attrs.bool()), "a", True), 'Error coercing attribute `x` of type `attrs.one_of(attrs.int(), attrs.bool())`: Error coercing "a": one_of fails, the errors against each alternative in turn were:\nExpected `int`, but got `string (repr: "a")`\nExpected `bool`, but got `string (repr: "a")`')
+    );
+}
+
+test "a refusal nested ten lists deep is the chain of ten contexts, and each allocation refused while the chain grows stops it with out of memory" {
+    try kit.expectRuns(
+        \\def nested(depth):
+        \\    ty = attrs.int()
+        \\    value = "s"
+        \\    shown = '"s"'
+        \\    chain = 'Error coercing "s": Expected `int`, but got `string (repr: "s")`'
+        \\    for _ in range(depth):
+        \\        ty = attrs.list(ty)
+        \\        value = [value]
+        \\        shown = "[" + shown + "]"
+        \\        chain = "Error coercing " + shown + ": " + chain
+        \\    return (ty, value, "Error coercing attribute `x` of type `" + repr(ty) + "`: " + chain)
+        \\ty, value, want = nested(10)
+        \\assert_eq(each_refused(ty, value), want)
+    );
 }

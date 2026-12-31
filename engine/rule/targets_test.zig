@@ -277,6 +277,11 @@ test "targets: each allocation of the command refused in turn is a failure, and 
         .{ .argv = &.{ "--json", "//pkg/...", "//:top", "//pkg:a", "pkg:b", "other//:o" }, .code = targets.exit_ok },
         .{ .argv = &.{ "--json", "//pkg:a", "//pkg:b", "//pkg:a" }, .code = targets.exit_ok },
         .{ .argv = &.{ "--json", "//pkg:a", "//pkg:zz" }, .code = targets.exit_fail },
+        // Nine names of one package, more than the list of names holds before it grows; `c` to `i` are not targets.
+        .{ .argv = &.{ "--json", "//pkg:a", "//pkg:b", "//pkg:c", "//pkg:d", "//pkg:e", "//pkg:f", "//pkg:g", "//pkg:h", "//pkg:i" }, .code = targets.exit_fail },
+        // A recursive pattern whose directory is missing, and one that is a file.
+        .{ .argv = &.{ "--json", "//pkg/none/..." }, .code = targets.exit_fail },
+        .{ .argv = &.{ "--json", "//pkg/file.txt/..." }, .code = targets.exit_fail },
         .{ .argv = &.{ "--json", "//pkg:", "//bad:" }, .code = targets.exit_fail },
         .{ .argv = &.{ "--json", "//pkg:a", "//dicts:" }, .code = targets.exit_fail },
         .{ .argv = &.{ "--json", "nope//x:y" }, .code = targets.exit_fail },

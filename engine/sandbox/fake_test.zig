@@ -5,7 +5,10 @@
 //! `clones` (a process id, or 0 to go on as the new process in the test process), reads give the scripted chunks of each pipe, a poll
 //! the scripted readiness, the clock the scripted times, a wait for any child the scripted answers. `forward` passes each call to the kernel, for the tests of outputs.zig that read real directories in
 //! the test's scratch directory. In both modes one call can be made to fail, or be given another answer: the call with a given index
-//! (`fail_at`, `answer_at`), or the n-th call of a given number (`fail_nr` and `fail_nth`, `answer_nr` and `answer_nth`).
+//! (`fail_at`, `answer_at`), or the n-th call of a given number (`fail_nr` and `fail_nth`, `answer_nr` and `answer_nth`). A failure can
+//! also be keyed to what the call is about, with `fail_path`: the n-th call of the number whose path is that one, whatever calls of
+//! the number came before it. In `forward` mode a directory's listing can be given in reverse order (`reverse_dirents`), so a test of a
+//! walk runs over both orders whatever order the file system lists the entries in.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -23,6 +26,11 @@ pub const Fake = struct {
     /// The `fail_nth` call (0-based) of number `fail_nr` fails with `fail_errno`.
     fail_nr: ?linux.SYS = null,
     fail_nth: usize = 0,
+    /// With `fail_nr`: only the calls whose path is this one count, and the `fail_nth` of them fails. The path of an openat, statx or
+    /// readlinkat is its path argument; that of a getdents64 (in `forward` mode) is the path the descriptor it reads was opened at.
+    fail_path: ?[]const u8 = null,
+    /// The calls of `fail_nr` whose path was `fail_path` so far.
+    path_calls: usize = 0,
     fail_errno: linux.E = .IO,
     /// A raw result given in place of the answer of the call with this index (`answer_rc`).
     answer_at: ?usize = null,
@@ -58,6 +66,10 @@ pub const Fake = struct {
     statfs_flags: i64 = 0,
     /// What openat2 answers.
     openat2_rc: usize = sys.errRc(.NOENT),
+    /// In `forward` mode: each getdents64 gives the entries the kernel listed, in reverse order.
+    reverse_dirents: bool = false,
+    /// In `forward` mode: each descriptor an openat made and that is not closed, with the path it was opened at.
+    dirs: std.ArrayList(struct { fd: usize, path: []u8 }) = .empty,
 
     next_fd: i32 = 1000,
     /// The descriptors made and not closed.
@@ -92,6 +104,8 @@ pub const Fake = struct {
         f.written.deinit(f.gpa);
         f.paths.deinit(f.gpa);
         f.signals.deinit(f.gpa);
+        for (f.dirs.items) |d| f.gpa.free(d.path);
+        f.dirs.deinit(f.gpa);
     }
 
     /// How many calls of number `nr` were made.
@@ -107,11 +121,78 @@ pub const Fake = struct {
         const nth = f.count(nr);
         f.calls.append(f.gpa, nr) catch @panic("out of memory");
         if (f.fail_at == index) return sys.errRc(f.fail_errno);
-        if (f.fail_nr == nr and f.fail_nth == nth) return sys.errRc(f.fail_errno);
+        if (f.fail_nr == nr and f.failsHere(nr, a, nth)) return sys.errRc(f.fail_errno);
         if (f.answer_at == index) return f.answer_rc;
         if (f.answer_nr == nr and f.answer_nth == nth) return f.answer_rc;
-        if (f.forward) return linux.syscall6(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+        if (f.forward) return f.pass(nr, a) catch @panic("out of memory");
         return f.simulate(nr, a) catch @panic("out of memory");
+    }
+
+    /// Whether this call of `fail_nr`, the `nth` of its number, is the one that fails.
+    fn failsHere(f: *Fake, nr: linux.SYS, a: [6]usize, nth: usize) bool {
+        const want = f.fail_path orelse return f.fail_nth == nth;
+        const got = f.pathOf(nr, a) orelse return false;
+        if (!std.mem.eql(u8, want, got)) return false;
+        f.path_calls += 1;
+        return f.path_calls - 1 == f.fail_nth;
+    }
+
+    /// The path a call is about (`fail_path`), if it has one.
+    fn pathOf(f: *const Fake, nr: linux.SYS, a: [6]usize) ?[]const u8 {
+        switch (nr) {
+            .openat, .statx, .readlinkat => return std.mem.span(@as([*:0]const u8, @ptrFromInt(a[1]))),
+            .getdents64 => {
+                for (f.dirs.items) |d| {
+                    if (d.fd == a[0]) return d.path;
+                }
+                return null;
+            },
+            else => return null,
+        }
+    }
+
+    /// `forward` mode: the call made in the kernel, the descriptors of openat kept with their paths, a listing reversed if asked.
+    fn pass(f: *Fake, nr: linux.SYS, a: [6]usize) Allocator.Error!usize {
+        const rc = linux.syscall6(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+        if (sys.failed(rc)) return rc;
+        switch (nr) {
+            .openat => {
+                const p = try f.gpa.dupe(u8, std.mem.span(@as([*:0]const u8, @ptrFromInt(a[1]))));
+                errdefer f.gpa.free(p);
+                try f.dirs.append(f.gpa, .{ .fd = rc, .path = p });
+            },
+            .close => {
+                for (f.dirs.items, 0..) |d, i| {
+                    if (d.fd == a[0]) {
+                        f.gpa.free(d.path);
+                        _ = f.dirs.swapRemove(i);
+                        break;
+                    }
+                }
+            },
+            .getdents64 => if (f.reverse_dirents) try f.reverse(@as([*]u8, @ptrFromInt(a[1]))[0..rc]),
+            else => {},
+        }
+        return rc;
+    }
+
+    /// The `linux_dirent64` records of one listing, put in reverse order.
+    fn reverse(f: *Fake, list: []u8) Allocator.Error!void {
+        const copy = try f.gpa.dupe(u8, list);
+        defer f.gpa.free(copy);
+        var starts: std.ArrayList(usize) = .empty;
+        defer starts.deinit(f.gpa);
+        var off: usize = 0;
+        while (off < copy.len) : (off += std.mem.readInt(u16, copy[off + 16 ..][0..2], .little)) try starts.append(f.gpa, off);
+        var at: usize = 0;
+        var i = starts.items.len;
+        while (i > 0) {
+            i -= 1;
+            const s = starts.items[i];
+            const len = std.mem.readInt(u16, copy[s + 16 ..][0..2], .little);
+            @memcpy(list[at..][0..len], copy[s..][0..len]);
+            at += len;
+        }
     }
 
     fn newFd(f: *Fake) Allocator.Error!i32 {
@@ -276,4 +357,74 @@ test "fake: a call fails at its index, at its n-th of a number, or is answered, 
     try std.testing.expectEqual(@as(usize, 7), sys.getgid(o));
     try std.testing.expectEqual(@as(usize, 3), f.count(.getuid));
     try std.testing.expectEqual(sys.errRc(.BADF), sys.close(o, 5));
+}
+
+/// The names of the entries of the directory open at `fd`, listed through `f`, `.` and `..` left out, in the order given.
+fn listed(a: Allocator, f: *Fake, fd: i32) ![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var buf: [2048]u8 align(8) = undefined;
+    while (true) {
+        const got = sys.getdents64(f.os(), fd, &buf);
+        try std.testing.expect(!sys.failed(got));
+        if (got == 0) return names.items;
+        var off: usize = 0;
+        while (off < got) : (off += std.mem.readInt(u16, buf[off + 16 ..][0..2], .little)) {
+            const n = std.mem.span(@as([*:0]const u8, @ptrCast(&buf[off + 19])));
+            if (!std.mem.eql(u8, n, ".") and !std.mem.eql(u8, n, "..")) try names.append(a, try a.dupe(u8, n));
+        }
+    }
+}
+
+test "fake: forward mode lists a directory in reverse when asked, and fails the call about a path, a listing by its descriptor's path" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
+    const dir = try std.fs.path.join(a, &.{ work, "fake", "listing" });
+    try std.fs.cwd().makePath(dir);
+    defer std.fs.cwd().deleteTree(dir) catch {};
+    for ([_][]const u8{ "a", "b", "c" }) |n| try std.fs.cwd().makePath(try std.fs.path.join(a, &.{ dir, n }));
+    const dir_z = try a.dupeZ(u8, dir);
+    const flags: linux.O = .{ .DIRECTORY = true, .CLOEXEC = true };
+
+    var f = Fake{ .gpa = std.testing.allocator, .forward = true };
+    defer f.deinit();
+    const fd: i32 = @intCast(sys.openat(f.os(), sys.AT_FDCWD, dir_z, flags, 0));
+    const kernel = try listed(a, &f, fd);
+    try std.testing.expectEqual(@as(usize, 3), kernel.len);
+    try std.testing.expectEqual(@as(usize, 1), f.dirs.items.len);
+    try std.testing.expectEqualStrings(dir, f.dirs.items[0].path);
+    try std.testing.expectEqual(@as(usize, 0), sys.close(f.os(), fd));
+    try std.testing.expectEqual(@as(usize, 0), f.dirs.items.len);
+
+    var g = Fake{ .gpa = std.testing.allocator, .forward = true, .reverse_dirents = true };
+    defer g.deinit();
+    const gd: i32 = @intCast(sys.openat(g.os(), sys.AT_FDCWD, dir_z, flags, 0));
+    const reversed = try listed(a, &g, gd);
+    try std.testing.expectEqual(kernel.len, reversed.len);
+    for (kernel, 0..) |n, i| try std.testing.expectEqualStrings(n, reversed[reversed.len - 1 - i]);
+    _ = sys.close(g.os(), gd);
+
+    // The second listing of `dir` fails; a listing of another descriptor and a call with no path are not counted.
+    var h = Fake{ .gpa = std.testing.allocator, .forward = true, .fail_nr = .getdents64, .fail_path = dir, .fail_nth = 1 };
+    defer h.deinit();
+    const sub_z = try a.dupeZ(u8, try std.fs.path.join(a, &.{ dir, "a" }));
+    const other: i32 = @intCast(sys.openat(h.os(), sys.AT_FDCWD, sub_z, flags, 0));
+    var buf: [2048]u8 align(8) = undefined;
+    try std.testing.expect(!sys.failed(sys.getdents64(h.os(), other, &buf)));
+    try std.testing.expectEqual(@as(usize, 0), sys.close(h.os(), other));
+    const hd: i32 = @intCast(sys.openat(h.os(), sys.AT_FDCWD, dir_z, flags, 0));
+    try std.testing.expect(!sys.failed(sys.getdents64(h.os(), hd, &buf)));
+    try std.testing.expectEqual(sys.errRc(.IO), sys.getdents64(h.os(), hd, &buf));
+    try std.testing.expectEqual(@as(usize, 2), h.path_calls);
+    _ = sys.close(h.os(), hd);
+    // A failed openat keeps no descriptor; a getdents64 of a descriptor no openat made has no path, and is not counted.
+    var k = Fake{ .gpa = std.testing.allocator, .forward = true, .fail_nr = .openat, .fail_path = dir };
+    defer k.deinit();
+    try std.testing.expectEqual(sys.errRc(.IO), sys.openat(k.os(), sys.AT_FDCWD, dir_z, flags, 0));
+    try std.testing.expectEqual(@as(usize, 0), k.dirs.items.len);
+    var m = Fake{ .gpa = std.testing.allocator, .forward = true, .fail_nr = .getdents64, .fail_path = dir };
+    defer m.deinit();
+    try std.testing.expectEqual(sys.errRc(.BADF), sys.getdents64(m.os(), -1, &buf));
+    try std.testing.expectEqual(@as(usize, 0), m.path_calls);
 }

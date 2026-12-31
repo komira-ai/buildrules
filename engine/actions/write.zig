@@ -25,8 +25,10 @@
 //! (engine/analysis's docs/output-paths.md): a write with it writes what one without it writes, as Buck2's does for a content whose
 //! paths are not made from content.
 //!
-//! The parameters Buck2 has and the engine does not implement yet (`dep_files_fingerprint_using_canonical_paths`, `exec_group`) are
-//! accepted at their defaults and refused otherwise, by name.
+//! The parameters Buck2 has and the engine does not implement yet (`dep_files_fingerprint_using_canonical_paths`) are accepted at their
+//! defaults and refused otherwise, by name. `exec_group` is the execution group the write runs in, the default one for None (registry.zig,
+//! `execGroup`): the default group of a rule that does not declare it is refused before the output is read, and a named group as
+//! registry.zig refuses it; a write's `write_macros_to_file` action runs in the write's group.
 //!
 //! **Category and identifier.** `write` and `write_json` register an action of the category `write` and `write_json`, identified by
 //! the path the output was declared with. A `write_macros_to_file` action, identified by the short path of the write's output, has one
@@ -35,6 +37,7 @@
 const std = @import("std");
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");
+const attrs = @import("attrs");
 const registry = @import("registry.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
@@ -71,13 +74,15 @@ pub fn write(ev: *Eval, this: ?Value, args: Args) Error!Value {
     if (given[7]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
     if (given[8]) |v| try checkParam(ev, "use_dep_files_placeholder_for_content_based_paths", &typing.bool, v);
     try registry.unsupported(ev, "write", "dep_files_fingerprint_using_canonical_paths", given[5]);
-    try registry.unsupported(ev, "write", "exec_group", given[9]);
+    const group = try registry.execGroup(ev, "write", given[9]);
+    try registry.defaultDeclared(ev, x, group);
     const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[7]));
     return writeOf(ev, x, out, given[1].?, .{
         .is_executable = registry.flag(given[2]),
         .allow_args = registry.flag(given[3]),
         .with_inputs = registry.flag(given[4]),
         .absolute = registry.flag(given[6]),
+        .group = group,
     }, 0);
 }
 
@@ -87,6 +92,8 @@ pub const Flags = struct {
     allow_args: bool = false,
     with_inputs: bool = false,
     absolute: bool = false,
+    /// The execution group the write runs in.
+    group: attrs.types.GroupRef = .default,
 };
 
 /// Registers the write of `content` (checked: a command-line argument or a list of them) to the output `out`, after a
@@ -113,7 +120,7 @@ pub fn writeOf(ev: *Eval, x: *registry.Actions, out: *const Artifact, content: V
             // What each macro writes is rendered with the macro, which the engine does not resolve yet: empty.
             c.* = "";
         }
-        try registry.register(ev, x, .{ .category = "write_macros_to_file", .identifier = out.short, .outputs = produced, .work = .{ .write_macros_to_file = contents } });
+        try registry.register(ev, x, .{ .category = "write_macros_to_file", .identifier = out.short, .outputs = produced, .work = .{ .write_macros_to_file = contents }, .group = flags.group });
     }
     try registry.register(ev, x, .{
         .category = "write",
@@ -125,6 +132,7 @@ pub fn writeOf(ev: *Eval, x: *registry.Actions, out: *const Artifact, content: V
             .absolute = flags.absolute,
             .macro_files = if (flags.allow_args) files else null,
         } },
+        .group = flags.group,
     });
     var associated: std.ArrayList(*const Artifact) = .empty;
     if (flags.with_inputs) try associated.appendSlice(a, read);
@@ -174,7 +182,8 @@ pub fn writeJson(ev: *Eval, this: ?Value, args: Args) Error!Value {
     if (given[6]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
     if (given[7]) |v| try checkParam(ev, "use_dep_files_placeholder_for_content_based_paths", &typing.bool, v);
     try registry.unsupported(ev, "write_json", "dep_files_fingerprint_using_canonical_paths", given[3]);
-    try registry.unsupported(ev, "write_json", "exec_group", given[8]);
+    const group = try registry.execGroup(ev, "write_json", given[8]);
+    try registry.defaultDeclared(ev, x, group);
     const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[6]));
     // What the content reads is checked now (Buck2's `CommandLineInputVisitor::new(false)`); nothing is collected.
     var c: analysis.cmd_args.Collected = .{ .lenient = true };
@@ -185,6 +194,7 @@ pub fn writeJson(ev: *Eval, this: ?Value, args: Args) Error!Value {
         .identifier = o.path,
         .outputs = try ev.arena.dupe(registry.Produced, &.{.{ .artifact = out, .type = registry.typeOf(o) }}),
         .work = .{ .write_json = .{ .content = content, .pretty = registry.flag(given[4]), .absolute = registry.flag(given[5]) } },
+        .group = group,
     });
     if (!registry.flag(given[2])) return out.toValue();
     return analysis.cmd_args.jsonArgs(ev.arena, out.toValue(), content);

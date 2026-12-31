@@ -61,6 +61,33 @@ test "AnonTarget: a rule() has no artifacts, and a name that is no mapping, or n
     , "artifacts: got 1 arguments, want at most 0");
 }
 
+/// A `rule()` `plain`, which has no artifact promise mappings, analysed with no action.
+const rule_plain =
+    \\def _p_impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\plain = rule(impl = _p_impl, attrs = {})
+    \\
+;
+
+test "AnonTarget: artifact() of a rule(), which has no mappings, refuses every name (defect: a missing mapping list taken as an error of its own)" {
+    try kit.expectBodyRefused(rule_plain,
+        \\    ctx.actions.anon_target(plain, {}).artifact("out")
+        \\    return [DefaultInfo()]
+    , "artifact with name `out` was not found");
+}
+
+test "AnonTarget, AnonTargets: each type matches its own values, in isinstance and an annotation, and no other value (defect: any host value matched)" {
+    try kit.expectBody(rule_plain,
+        \\    x = ctx.actions.anon_target(plain, {})
+        \\    xs = ctx.actions.anon_targets([(plain, {})])
+        \\    def typed(t: AnonTarget) -> AnonTarget:
+        \\        return t
+        \\    out = [isinstance(typed(x), AnonTarget), isinstance(xs, AnonTargets), isinstance(x, AnonTargets), isinstance(xs, AnonTarget), isinstance("s", AnonTarget)]
+        \\    return [DefaultInfo(), OutInfo(out = out)]
+    , "[True, True, False, False, False]");
+}
+
 test "AnonTargets: each pair is an anon target, and the promise the list of their providers (defect: one pair dropped)" {
     try kit.expectBodyAt(rule_a,
         \\    xs = ctx.actions.anon_targets([(a, {"v": "one"}), (a, {"v": "two"})])
@@ -356,4 +383,28 @@ test "assert_short_path, assert_has_content_based_path: an assertion on one prom
         \\write c.txt [] -> [out/anon/c__{#0}/c.txt]: "c"
         \\write a.txt [] -> [out/anon/a__{#1}/a.txt]: "a"
     );
+}
+
+test "anon_target: exec_group = DefaultExecGroup is no group, a named group is refused by name, a rule with groups is refused" {
+    try kit.expectBody(rule_a,
+        \\    ctx.actions.anon_target(a, {}, exec_group = DefaultExecGroup)
+        \\    ctx.actions.anon_targets([], exec_group = DefaultExecGroup)
+        \\    return [DefaultInfo()]
+    , "ok" ++ a_record);
+    try kit.expectBodyRefused(rule_a ++ "Link = exec_group()\n",
+        \\    ctx.actions.anon_target(a, {}, exec_group = Link)
+        \\    return [DefaultInfo()]
+    , "ctx.actions.anon_target: named execution groups are not supported by the engine yet");
+    try kit.expectBodyRefused(rule_a ++ "Link = exec_group()\n",
+        \\    ctx.actions.anon_targets([], exec_group = Link)
+        \\    return [DefaultInfo()]
+    , "ctx.actions.anon_targets: named execution groups are not supported by the engine yet");
+    try kit.expectBodyRefused(rule_a,
+        \\    ctx.actions.anon_target(a, {}, exec_group = exec_group())
+        \\    return [DefaultInfo()]
+    , "Execution group has not yet been assigned to a global");
+    try kit.expectBodyRefused(rule_a ++ "Link = exec_group()\ng = rule(impl = len, attrs = {}, exec_groups = [Link])\n",
+        \\    ctx.actions.anon_target(g, {})
+        \\    return [DefaultInfo()]
+    , "Rule `g` declares execution groups, which anon targets do not have. Use a rule without execution groups, and pass `exec_group` to `anon_target()` to run it on the platform of one of the caller's groups");
 }

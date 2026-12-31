@@ -15,7 +15,7 @@ The producer reads the output of one query, run in the root of the checkout:
 buck2 uquery --output-all-attributes --json '//...'
 ```
 
-with the buck2 release `tools/buck2` pins (2026-09-15; `buck2 --version` prints `buck2 2026-09-14-6507dd157a6f81a810c48583edf1758dd0c337c5`).
+with the buck2 release `tools/buck2` pins (2026-11-15; `buck2 --version` prints `buck2 2026-11-14-5b3b13d3eacefe325bf971369197e33c5f4b3968`).
 `//...` is every target of the root cell; `--output-all-attributes` gives every attribute of each, after the configuration-free resolution
 of `uquery` (a `select` keeps all its branches), and `--json` makes it one JSON object: label -> attributes. Buck2 adds its own attributes,
 named `buck.*`; the producer reads these of them:

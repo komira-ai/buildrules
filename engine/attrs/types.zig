@@ -49,6 +49,53 @@ pub const PluginKind = struct {
     }
 };
 
+/// A named execution group, as the host names it: the global `exec_group()` was assigned to, and the file that made it (`cell`,
+/// `path`). Two groups are the same group when all three are equal (Buck2 interns the pair of a name and a file).
+pub const ExecGroupId = struct {
+    name: []const u8,
+    cell: []const u8,
+    path: []const u8,
+
+    pub fn eql(a: ExecGroupId, b: ExecGroupId) bool {
+        return std.mem.eql(u8, a.name, b.name) and std.mem.eql(u8, a.cell, b.cell) and std.mem.eql(u8, a.path, b.path);
+    }
+};
+
+/// An execution group a value names: the group every rule has (`DefaultExecGroup`), or a named one.
+pub const GroupRef = union(enum) {
+    default,
+    named: ExecGroupId,
+
+    pub fn eql(a: GroupRef, b: GroupRef) bool {
+        return switch (a) {
+            .default => b == .default,
+            .named => |x| b == .named and x.eql(b.named),
+        };
+    }
+
+    /// The text of the group in a message: `DefaultExecGroup`, or the name.
+    pub fn text(g: GroupRef) []const u8 {
+        return switch (g) {
+            .default => "DefaultExecGroup",
+            .named => |n| n.name,
+        };
+    }
+};
+
+/// How the `attrs.exec_dep`, `attrs.toolchain_dep` and `attrs.arg` within an attribute name their execution group (Buck2's
+/// `ToolMarks`), as bits. An attribute's type cannot say them: `exec_group = DefaultExecGroup` makes the type that no `exec_group` makes.
+/// A rule that declares named execution groups holds its attributes to them (spec.zig).
+pub const Marks = struct {
+    /// An `attrs.exec_dep` with no `exec_group`.
+    pub const exec_dep: u8 = 1;
+    /// An `attrs.toolchain_dep` with no `exec_group`.
+    pub const toolchain_dep: u8 = 2;
+    /// An `attrs.arg` with no `exec_group`.
+    pub const arg: u8 = 4;
+    /// An `attrs.arg` with `exec_group = DefaultExecGroup`.
+    pub const default_group_arg: u8 = 8;
+};
+
 /// Which configuration a dependency is built in: the target's own (`attrs.dep`), the execution platform's (`attrs.exec_dep`), or the
 /// toolchain's (`attrs.toolchain_dep`). Buck2's `DepAttrTransition`.
 pub const DepKind = enum {
@@ -105,6 +152,9 @@ pub const AttrType = union(enum) {
         /// `pulls_and_pushes_plugins = plugins.All`: the plugins of every kind pulled and pushed, `pulls_plugins` not read (Buck2's
         /// `PluginKindSet::ALL`).
         pushes_all: bool = false,
+        /// The named execution group an `attrs.exec_dep` or `attrs.toolchain_dep` was made with (`exec_group =`); null for none, and for
+        /// `DefaultExecGroup`, which is the group every dependency without one is in.
+        group: ?ExecGroupId = null,
 
         /// Whether the dependency's plugins of the kind `want` are pulled: null when they are not, false when they are pulled only, true when they
         /// are pulled and pushed (Buck2's `PluginKindSet::get`; a kind named by both parameters is pushed).
@@ -135,7 +185,43 @@ pub const AttrType = union(enum) {
 
     /// `anon_target_compatible`: whether an anon target (engine/anon) may be given a value of it. Not shown in the type's text, as in
     /// Buck2.
-    pub const Arg = struct { anon_target_compatible: bool = false };
+    pub const Arg = struct {
+        anon_target_compatible: bool = false,
+        /// The named execution group the arg's tools are in (`exec_group =`); null for none, and for `DefaultExecGroup`.
+        group: ?ExecGroupId = null,
+        /// Whether the arg names no execution group (`DefaultExecGroup` is one it names, though `group` is null for it as for none).
+        ungrouped: bool = true,
+    };
+
+    /// Appends to `out` each named execution group a dependency or an arg within the type is in, in the order the type is read (Buck2's
+    /// `for_each_named_execution_group`).
+    pub fn namedGroups(t: AttrType, a: std.mem.Allocator, out: *std.ArrayList(ExecGroupId)) std.mem.Allocator.Error!void {
+        switch (t) {
+            .dep => |d| if (d.group) |g| try out.append(a, g),
+            .arg => |x| if (x.group) |g| try out.append(a, g),
+            .list, .option => |inner| try inner.namedGroups(a, out),
+            .dict => |d| {
+                try d.key.namedGroups(a, out);
+                try d.value.namedGroups(a, out);
+            },
+            .tuple, .one_of => |xs| for (xs) |x| try x.namedGroups(a, out),
+            else => {},
+        }
+    }
+
+    /// Whether an `attrs.exec_dep` or `attrs.toolchain_dep` within the type is in no named execution group (Buck2's
+    /// `uses_default_execution_group`).
+    pub fn usesDefaultGroup(t: AttrType) bool {
+        return switch (t) {
+            .dep => |d| d.kind != .dep and d.group == null,
+            .list, .option => |inner| inner.usesDefaultGroup(),
+            .dict => |d| d.key.usesDefaultGroup() or d.value.usesDefaultGroup(),
+            .tuple, .one_of => |xs| for (xs) |x| {
+                if (x.usesDefaultGroup()) break true;
+            } else false,
+            else => false,
+        };
+    }
 
     /// The type's text with no default (Buck2's `Display for AttrType`).
     pub fn format(t: AttrType, w: *Writer) Writer.Error!void {
@@ -198,6 +284,10 @@ pub const Attr = struct {
     doc: []const u8,
     /// Made by `attrs.default_only`: the target may not set it, and it always has a default.
     default_only: bool = false,
+    /// How the dependencies and args within it name their execution group (`Marks`).
+    marks: u8 = 0,
+    /// Made by `attrs.exec_compatible_with`: the group whose execution platform its constraints apply to.
+    exec_compatible_with: ?GroupRef = null,
 
     /// Buck2's display of the attribute (`Display for Attribute`): its type with its default.
     pub fn format(a: *const Attr, w: *Writer) Writer.Error!void {

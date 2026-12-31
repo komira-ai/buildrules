@@ -1,6 +1,6 @@
 //! The `attrs` module of the build engine (engine/README.md): the `attrs.*` constructors of the attributes of the value kinds and the
 //! dependency kinds, and the coercion of a literal value to an attribute's type, as Buck2 has them at facebook/buck2 commit
-//! 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_interpreter_for_build/src/attrs and app/buck2_node/src/attrs), with Buck2's texts.
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968 (app/buck2_interpreter_for_build/src/attrs and app/buck2_node/src/attrs), with Buck2's texts.
 //!
 //! - types.zig: the attribute types (`AttrType`) and the attributes (`Attr`), values of the interpreter whose `repr` is Buck2's.
 //! - namespace.zig: the `attrs` namespace a `.bzl` file sees (`predeclared`), and its constructors.
@@ -10,8 +10,11 @@
 //!   `query`, `plugin_dep`): a label parsed by engine/labels where the value is read (`Labels`), a source checked against the package's
 //!   tree (`Package`), each path the check reads read once and through that tree, and a query parsed (engine/query_syntax) with its target
 //!   literals read as labels.
+//! - reprint.zig: the value of `attrs.query()` and of a query macro, the reprint of the parsed query with its literals as spans of it.
 //! - macros.zig: the value of `attrs.arg`, a string read into its literals and macros (`$(location ...)`, `$(exe ...)`, a user's
 //!   placeholder, ...) with Buck2's parser, its texts and its refusals.
+//! - exec_group.zig: `exec_group()`, `DefaultExecGroup` and the values of type `ExecGroup`, which the `exec_group` of `attrs.exec_dep`,
+//!   `attrs.toolchain_dep` and `attrs.arg`, and `attrs.exec_compatible_with`, take.
 //! - transition.zig: the transition object `transition()` makes, which `attrs.transition_dep`, `attrs.split_transition_dep` and a
 //!   rule's `cfg` take.
 //! - node_value.zig: the node value (`NodeValue`): a coerced value that never changes, its equality and hash, Buck2's text of it and its
@@ -24,6 +27,7 @@ pub const node_value = @import("node_value.zig");
 pub const deps = @import("deps.zig");
 pub const macros = @import("macros.zig");
 pub const transition = @import("transition.zig");
+pub const exec_group = @import("exec_group.zig");
 
 pub const AttrType = types.AttrType;
 pub const Attr = types.Attr;

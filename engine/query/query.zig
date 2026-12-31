@@ -18,9 +18,9 @@
 //! - output.zig: the formats `lines`, `json`, `dot` and `dot_compact`, with attributes.
 //!
 //! Upstream: the grammar, the functions, the orders and every message quoted as Buck2's are those of facebook/buck2 at commit
-//! 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_query_parser, app/buck2_query, app/buck2_cmd_query_server). What this does not
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968 (app/buck2_query_parser, app/buck2_query, app/buck2_cmd_query_server). What this does not
 //! do as Buck2 does, it refuses by name: the module comment of each file says what. What is particular to the configured graph and to the
-//! environments (`Options.environment`) is Buck2's at commit 5b3b13d3eacefe325bf971369197e33c5f4b3968 (app/buck2_node/src/nodes/configured.rs,
+//! environments (`Options.environment`) is Buck2's at the same commit (app/buck2_node/src/nodes/configured.rs,
 //! app/buck2_query_impls/src/cquery and analysis).
 //!
 //! Everything a query allocates is allocated from the allocator it is handed, meant to be an arena freed as a whole.

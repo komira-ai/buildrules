@@ -40,8 +40,8 @@ test "anon attr: any takes None, bools, ints, strings, and lists, tuples and dic
     try expectGiven("attrs.any()", "[True, 1, \"s\", (False, -2), {\"k\": [None]}]", "[True, 1, \"s\", (False, -2), {\"k\": [None]}]");
 }
 
-test "anon attr: any refuses a value its digest cannot name (defect: a struct taken)" {
-    try expectRefused("attrs.any()", "[struct(a = 1)]", "Cannot coerce value of type `struct` to any: `struct(a=1)`");
+test "anon attr: any takes a value it has no literal for as its str text, as Buck2 does (defect: the value refused)" {
+    try expectGiven("attrs.any()", "[struct(a = 1)]", "[\"struct(a=1)\"]");
 }
 
 test "anon attr: bool, int and string take their values and refuse others in Buck2's words (defect: a string taken as an int)" {
@@ -92,6 +92,7 @@ test "anon attr: an option takes None or what its type takes (defect: None refus
 test "anon attr: a label takes a TargetLabel or a ProvidersLabel, and gives a ProvidersLabel (defect: a configured Label taken)" {
     try expectGiven("attrs.label()", "ctx.label.raw_target()", "root//:t");
     try expectRefused("attrs.label()", "ctx.label", "Expected value of type `providers_label or target_label`, got value with type `Label` (value was `root//:t ({L})`)");
+    try expectRefused("attrs.label()", "1", "Expected value of type `providers_label or target_label`, got value with type `int` (value was `1`)");
 }
 
 test "anon attr: an arg takes a string (defect: refused)" {
@@ -349,8 +350,8 @@ test "anon attr: a source given an artifact that carries associated artifacts ge
     try kit.sweepRuns(&fs, Run.run);
 }
 
-test "anon attr: a dict key any cannot hold is refused, the attribute named (defect: the key taken)" {
-    try expectRefused("attrs.any()", "{_impl: 1}", "Cannot coerce value of type `function` to any: `<function _impl>`");
+test "anon attr: a dict key any has no literal for is its str text (defect: the key refused)" {
+    try expectGiven("attrs.any()", "{_impl: 1}", "{\"<function _impl>\": 1}");
 }
 
 test "anon attr: a dict default whose key type an anon target cannot default is refused, naming that type (defect: the default taken)" {
@@ -406,6 +407,5 @@ test "anon attr: a request given to a type that takes no dependency, or to a too
     ;
     const site = "ctx.actions.anon_target(plain, {})";
     try kit.expectBodyAt(comptime echo("attrs.string()") ++ plain, body, "error: Error coercing attribute `v`\n\nCaused by:\n    Expected value of type `string`, got value with type `AnonTarget` (value was `<anon target declared at @>`)", &.{site});
-    try kit.expectBodyAt(comptime echo("attrs.any()") ++ plain, body, "error: Error coercing attribute `v`\n\nCaused by:\n    Cannot coerce value of type `AnonTarget` to any: `<anon target declared at @>`", &.{site});
     try kit.expectBodyRefused(comptime echo("attrs.toolchain_dep()") ++ plain, body, "Error coercing attribute `v`\n\nCaused by:\n    `transition_dep`, and `toolchain_dep` are not supported. By design, anon targets do not support configurations/transitions.");
 }

@@ -20,8 +20,8 @@ ovr_config = "prelude"
 
 [external_cells.prelude]
 git = "https://github.com/facebook/buck2.git"
-commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
-sha256 = "43f050d388ea0dd33ab162c974bba72a94d49f1e19fa0b4ec3cc4f455f99d0f7"
+commit = "5b3b13d3eacefe325bf971369197e33c5f4b3968"
+sha256 = "96131a16b3225163db59426940cb78dbc4fb70342dadb41d086725dfb34c922c"
 subdir = "prelude"
 
 [platforms]

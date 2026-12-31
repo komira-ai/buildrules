@@ -190,10 +190,10 @@ test "macros: each macro is read into its kind, its target a dependency of the k
         \\assert_eq(canonical(a, "$(exe_target :a)"), 'arg(exe(dep, "root//foo:a"))')
         \\assert_eq(canonical(a, "$(source a.c)"), 'arg(source("root", "foo", "a.c"))')
         \\assert_eq(canonical(a, "$(source dir)"), 'arg(source("root", "foo", "dir"))')
-        \\assert_eq(canonical(a, "$(query_targets deps(:a))"), 'arg(query(query_targets, None, "deps(:a)"))')
-        \\assert_eq(canonical(a, "$(query_outputs , 'deps(:a)')"), 'arg(query(query_outputs, None, "deps(:a)"))')
-        \\assert_eq(canonical(a, "$(query_targets_and_outputs ',' deps(:a))"), 'arg(query(query_targets_and_outputs, ",", "deps(:a)"))')
-        \\assert_eq(canonical(a, "$(query_targets_and_outputs deps(:a))"), 'arg(query(query_targets_and_outputs, None, "deps(:a)"))')
+        \\assert_eq(canonical(a, "$(query_targets deps(:a))"), 'arg(query(query_targets, None, "deps(root//foo:a)"))')
+        \\assert_eq(canonical(a, "$(query_outputs , 'deps(:a)')"), 'arg(query(query_outputs, None, "deps(root//foo:a)"))')
+        \\assert_eq(canonical(a, "$(query_targets_and_outputs ',' deps(:a))"), 'arg(query(query_targets_and_outputs, ",", "deps(root//foo:a)"))')
+        \\assert_eq(canonical(a, "$(query_targets_and_outputs deps(:a))"), 'arg(query(query_targets_and_outputs, None, "deps(root//foo:a)"))')
         \\assert_eq(canonical(a, "$(cxx)"), 'arg(unkeyed("cxx"))')
         \\assert_eq(canonical(a, "$(cc) $(cflags) $(ldflags) $(exe_dep)"), 'arg(unkeyed("cc"), " ", unkeyed("cflags"), " ", unkeyed("ldflags"), " ", unkeyed("exe_dep"))')
         \\assert_eq(canonical(a, "$(exe_dep :a)"), 'arg(keyed("exe_dep", "root//foo:a", None))')
@@ -215,8 +215,8 @@ test "macros: Buck2's text of a value: each label in full, `src` and the path fo
         \\assert_eq(coerced(a, "$(exe //some:target)"), '"$(exe root//some:target)"')
         \\assert_eq(coerced(a, "$(exe_target //some:target)"), '"$(exe_target root//some:target)"')
         \\assert_eq(coerced(a, "$(source dir/x.c)"), '"$(src dir/x.c)"')
-        \\assert_eq(coerced(a, "$(query_targets_and_outputs ';' deps(:a))"), "\"$(query_targets_and_outputs ';' deps(:a))\"")
-        \\assert_eq(coerced(a, "$(query_outputs 'x' deps(:a))"), '"$(query_outputs deps(:a))"')
+        \\assert_eq(coerced(a, "$(query_targets_and_outputs ';' deps(:a))"), "\"$(query_targets_and_outputs ';' deps(root//foo:a))\"")
+        \\assert_eq(coerced(a, "$(query_outputs 'x' deps(:a))"), '"$(query_outputs deps(root//foo:a))"')
         \\assert_eq(coerced(a, "$(CXX)"), '"$(CXX)"')
         \\assert_eq(coerced(a, "$(cxxppflags //:foo)"), '"$(cxxppflags root//:foo)"')
         \\assert_eq(coerced(a, "$(cxxppflags //:foo shared)"), '"$(cxxppflags root//:foo shared)"')
@@ -269,7 +269,7 @@ test "macros: a value of every kind of macro, escaped sections and quoted and es
         \\value = ("x \\$(echo (y)) $(location :a) $(location_exec :a)$(location_toolchain :a)$(exe :a)$(exe_target :a)$(@source a.c)" +
         \\    "$(query_targets 'deps(:a)')$(query_targets_and_outputs \"\\,\" deps(:a,\\ 1))$(cc)$(f :a)$(f :a x)")
         \\assert_eq(each_refused(a, value), ('"x $(echo (y)) $(location root//foo:a) $(location_exec root//foo:a)$(location_toolchain root//foo:a)' +
-        \\    "$(exe root//foo:a)$(exe_target root//foo:a)$(@src a.c)$(query_targets deps(:a))$(query_targets_and_outputs ',' deps(:a, 1))" +
+        \\    "$(exe root//foo:a)$(exe_target root//foo:a)$(@src a.c)$(query_targets deps(root//foo:a))$(query_targets_and_outputs ',' deps(root//foo:a, 1))" +
         \\    '$(cc)$(f root//foo:a)$(f root//foo:a x)"'))
     );
 }

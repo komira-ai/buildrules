@@ -148,7 +148,6 @@ pub const Resolver = struct {
     pub fn configured(self: *const Resolver, a: Allocator, input: []const u8, mode: grammar.Mode, ctx: Context, failure: *Failure) Error!labels.ConfiguredLabel {
         const w = try grammar.lexConfigured(a, input, mode, failure);
         const p = try self.resolve(a, w.target, ctx, input, failure);
-        try grammar.checkConfigured(a, input, w, failure);
         return .{ .label = p.target, .cfg = w.cfg, .exec = w.exec };
     }
 

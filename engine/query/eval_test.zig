@@ -303,6 +303,8 @@ test "the traversal expression: its functions refused outside one, and its error
     var q: []const u8 = "first_order_deps()";
     try expectFailure(q, .unsupported, &.{try std.mem.concat(a, u8, &.{ "query function first_order_deps not available in this context:", try point(a, q, q) })});
     q = "toolchain_deps()";
+    try expectFailure(q, .unsupported, &.{try std.mem.concat(a, u8, &.{ "query function toolchain_deps not available in this context:", try point(a, q, q) })});
+    q = "configuration_deps()";
     try expectFailure(q, .unsupported, &.{try std.mem.concat(a, u8, &.{ "query function configuration_deps not available in this context:", try point(a, q, q) })});
     q = "deps(//app:bin, 1, kind('(', first_order_deps()))";
     try expectFailure(q, .regex, &.{ try evaluating(a, q, q), "Error traversing children of `root//app:bin`", "regex parse error in `(`: unclosed group" });

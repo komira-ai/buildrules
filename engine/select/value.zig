@@ -145,7 +145,7 @@ pub fn messageOf(v: Value, kind: *const eval.value.HostKind) ?[]const u8 {
     return m.text;
 }
 
-/// Whether `v` is a `select_fail(...)` or a `select_incompatible(...)`, which `select_map` and `select_test` pass over.
+/// Whether `v` is a `select_fail(...)` or a `select_incompatible(...)`, which `select_map` and `select_test` pass over, bare or as a value of a `select(d)`.
 pub fn isFailOrIncompatible(v: Value) bool {
     return messageOf(v, &fail_kind) != null or messageOf(v, &incompatible_kind) != null;
 }
