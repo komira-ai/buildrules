@@ -190,7 +190,8 @@ pub fn value(a: Allocator, v: NodeValue) Allocator.Error!graph.Value {
         .dep => |d| return .{ .text = d.target.text },
         .transition_dep => |d| return .{ .text = d.target.text },
         .label, .source_label, .plugin_dep => |l| return .{ .text = l.text },
-        .source_file => |s| return .{ .text = try std.mem.concat(a, u8, &.{ s.package.cell, "//", try tree.join(a, s.package.path, s.path) }) },
+        // As Buck2 displays a source, its package then its path: `root//pkg/a.c`, and `root///a.c` in the root package.
+        .source_file => |s| return .{ .text = try std.fmt.allocPrint(a, "{s}//{s}/{s}", .{ s.package.cell, s.package.path, s.path }) },
         .arg => |x| return .{ .text = x.text },
         .query => |q| return .{ .text = q.text },
     }

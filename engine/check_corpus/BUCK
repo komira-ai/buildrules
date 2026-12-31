@@ -1,0 +1,36 @@
+# The `check_corpus` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its
+# coverage and floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module(
+    deps = [
+        "//engine/check_load:check_load",
+        "//engine/config:config",
+        "//engine/cquery:cquery",
+        "//engine/labels:labels",
+        "//engine/query:query",
+        "//engine/rule:rule",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+    ],
+    srcs = [
+        "command.zig",
+        "compare.zig",
+        "evaluate.zig",
+        "listed.zig",
+    ],
+    test_srcs = [
+        "command_test.zig",
+        "compare_test.zig",
+        "evaluate_test.zig",
+        "kit_test.zig",
+        "listed_test.zig",
+        "page_test.zig",
+    ],
+    data = {
+        # The page of listed differences, which page_test.zig reads as the command reads it.
+        "corpus-differences.md": "//:corpus-differences.md",
+    },
+    # The `buildrules` command line runs `check-corpus` (cli/src/check_corpus_cmd.zig).
+    visibility = ["//cli:"],
+)

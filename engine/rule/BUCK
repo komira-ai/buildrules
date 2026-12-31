@@ -14,6 +14,7 @@ engine_module(
         "//starlark/syntax:starlark_syntax",
     ],
     srcs = [
+        "buck2_config.zig",
         "json.zig",
         "load_natives.zig",
         "modules.zig",

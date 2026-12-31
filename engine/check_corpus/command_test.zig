@@ -1,0 +1,293 @@
+//! `check-corpus` (command.zig) over kit_test.zig's checkout, compared with what the engine itself printed for it, changed as each test
+//! says: the report, its listed, unlisted and stale lines, its exit codes, each usage error and each refusal by its exact words.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const command = @import("command.zig");
+const evaluate = @import("evaluate.zig");
+const tree = @import("tree");
+const kit = @import("kit_test.zig");
+const t = std.testing;
+
+const Run = struct { code: u8, out: []const u8, err: []const u8 };
+
+/// What the engine prints for the fixture's checkout: Buck2's query output when the two agree.
+fn printed(a: Allocator, f: *kit.Fixture) ![]const u8 {
+    var why: []const u8 = "";
+    const got = try evaluate.evaluate(a, .{ .gpa = a, .rules = f.rules, .resolver = f.resolver, .repository = f.repo.tree(), .external = &f.mounts }, &why);
+    return got.json;
+}
+
+/// The command run over `repo` against `against`, with the page `page` when not null, and the external cell `ext` given.
+fn runOver(a: Allocator, gpa: Allocator, f: *kit.Fixture, repo: tree.Tree, against: []const u8, page: ?[]const u8) Run {
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    const code = command.run(.{
+        .gpa = gpa,
+        .out = &out.writer,
+        .err = &err.writer,
+        .repo = repo,
+        .against = against,
+        .listed = page,
+        .listed_name = "p.md",
+        .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }},
+    });
+    return .{ .code = code, .out = out.written(), .err = err.written() };
+}
+
+const head = "| kind | node | attribute | Buck2 | engine | question |\n|---|---|---|---|---|---|\n";
+
+test "check_corpus command: a checkout whose targets equal Buck2's has no difference, and exits 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.files);
+    const r = runOver(a, t.allocator, &f, f.repo.tree(), try printed(a, &f), head);
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqualStrings("packages 2, nodes 2, differences 0 (listed 0, unlisted 0, stale 0)\n", r.out);
+    try t.expectEqual(command.exit_ok, r.code);
+}
+
+test "check_corpus command: a difference the page lists passes, one it does not list and a row that lists none fail, each on its own line" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.files);
+    const ours = try printed(a, &f);
+    const changed = try std.mem.replaceOwned(u8, a, ours, "\"out\": \"x\"", "\"out\": \"y\"");
+    try t.expect(!std.mem.eql(u8, ours, changed));
+    const row = "| attribute | `root//:a` | `out` | `\"y\"` | `\"x\"` |";
+    const stale = "| extra node | `root//:q` |  | `absent` | `present` |";
+
+    const both = runOver(a, t.allocator, &f, f.repo.tree(), changed, head ++ row ++ " Is it? |\n" ++ stale ++ " Gone? |\n");
+    try t.expectEqualStrings("listed: " ++ row ++ "\nstale: " ++ stale ++ " Gone? |\npackages 2, nodes 2, differences 1 (listed 1, unlisted 0, stale 1)\n", both.out);
+    try t.expectEqual(command.exit_fail, both.code);
+
+    const listed_only = runOver(a, t.allocator, &f, f.repo.tree(), changed, head ++ row ++ " Is it? |\n");
+    try t.expectEqualStrings("listed: " ++ row ++ "\npackages 2, nodes 2, differences 1 (listed 1, unlisted 0, stale 0)\n", listed_only.out);
+    try t.expectEqual(command.exit_ok, listed_only.code);
+
+    const no_page = runOver(a, t.allocator, &f, f.repo.tree(), changed, null);
+    try t.expectEqualStrings("unlisted: " ++ row ++ "\npackages 2, nodes 2, differences 1 (listed 0, unlisted 1, stale 0)\n", no_page.out);
+    try t.expectEqual(command.exit_fail, no_page.code);
+}
+
+test "check_corpus command: a package the engine cannot evaluate is reported with its error, and its targets are not missing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &(kit.files ++ [_][2][]const u8{.{ "bad/BUCK", "fail(\"bad\")\n" }}));
+    const ours = try printed(a, &f);
+    // Buck2 printed a target of the package; the engine's output is an object whose first line is its `{`.
+    const against = try std.mem.concat(a, u8, &.{ "{\n  \"root//bad:t\": {},", ours[1..] });
+    const r = runOver(a, t.allocator, &f, f.repo.tree(), against, null);
+    try t.expect(std.mem.startsWith(u8, r.out, "unlisted: | package | `root//bad` |  | `1 targets` | ``"));
+    try t.expect(std.mem.indexOf(u8, r.out, "Error evaluating build file: `root//bad") != null);
+    try t.expect(std.mem.endsWith(u8, r.out, "packages 3, nodes 3, differences 1 (listed 0, unlisted 1, stale 0)\n"));
+    try t.expectEqual(command.exit_fail, r.code);
+}
+
+/// The refusal the command gives over the fixture's files with RULES.toml `rules_text` (null: none), against `against`, the page `page`.
+fn refusal(a: Allocator, rules_text: ?[]const u8, against: []const u8, page: ?[]const u8, cell: []const u8, broken: bool) ![]const u8 {
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.files);
+    var repo = try tree.MemTree.init(a);
+    if (rules_text) |text| try repo.addFile("RULES.toml", text);
+    for (kit.files) |x| try repo.addFile(x[0], x[1]);
+    var fails: kit.ListFails = .{ .inner = repo.tree() };
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    const code = command.run(.{
+        .gpa = t.allocator,
+        .out = &out.writer,
+        .err = &err.writer,
+        .repo = if (broken) fails.asTree() else repo.tree(),
+        .against = against,
+        .listed = page,
+        .listed_name = "p.md",
+        .cells = &.{.{ .cell = cell, .tree = f.ext.tree() }},
+    });
+    try t.expectEqual(command.exit_fail, code);
+    try t.expectEqualStrings("", out.written());
+    return err.written();
+}
+
+test "check_corpus command: a checkout, a query output or a page the command cannot read is refused with the reason, and exits 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rules = try kit.rulesText(a);
+    const p = "buildrules: check-corpus: ";
+    try t.expectEqualStrings(p ++ "cannot read RULES.toml: `RULES.toml` does not exist in the tree\n", try refusal(a, null, "{}", null, "ext", false));
+    try t.expect(std.mem.startsWith(u8, try refusal(a, "x = \n", "{}", null, "ext", false), p ++ "RULES.toml:1"));
+    try t.expectEqualStrings(p ++ "No cell name for the root path, add an entry for `.`\n", try refusal(a, "[cells]\nlib = \"lib\"\n", "{}", null, "ext", false));
+    try t.expectEqualStrings(p ++ "--cell-dir names `lib`, which is not an external cell of RULES.toml\n", try refusal(a, rules, "{}", null, "lib", false));
+    try t.expectEqualStrings(p ++ "the uquery output is not JSON: SyntaxError\n", try refusal(a, rules, "nope", null, "ext", false));
+    try t.expectEqualStrings(p ++ "p.md:2: a row has 6 cells, and this one has 1\n", try refusal(a, rules, "{}", "|---|\n| x |\n", "ext", false));
+    try t.expectEqualStrings(p ++ "cannot list ``: the directory cannot be listed\n", try refusal(a, rules, "{}", null, "ext", true));
+    try t.expectEqualStrings(p ++ "the uquery output is not an object of targets\n", try refusal(a, rules, "[]", null, "ext", false));
+}
+
+test "check_corpus command: a report that cannot be written keeps the comparison's exit code, and a run with no memory exits 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.files);
+    const against = try printed(a, &f);
+    var buf: [4]u8 = undefined;
+    var out = kit.failingWriter(&buf);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(command.exit_ok, command.run(.{ .gpa = t.allocator, .out = &out, .err = &err.writer, .repo = f.repo.tree(), .against = against, .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }} }));
+    try t.expectEqualStrings("", err.written());
+    // A report that fits the writer's buffer fails only when the buffer is flushed.
+    var big: [4096]u8 = undefined;
+    var out_big = kit.failingWriter(&big);
+    try t.expectEqual(command.exit_ok, command.run(.{ .gpa = t.allocator, .out = &out_big, .err = &err.writer, .repo = f.repo.tree(), .against = against, .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }} }));
+    try t.expectEqualStrings("", err.written());
+    var out_unlisted = kit.failingWriter(&buf);
+    try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &out_unlisted, .err = &err.writer, .repo = f.repo.tree(), .against = "{\"root//:gone\": {}}", .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }} }));
+
+    var empty: [0]u8 = undefined;
+    var none = kit.failingWriter(&empty);
+    try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.failing_allocator, .out = &none, .err = &err.writer, .repo = f.repo.tree(), .against = against }));
+    try t.expectEqualStrings("buildrules: check-corpus: out of memory\n", err.written());
+}
+
+test "check_corpus command: a message the error stream cannot take is dropped, and the exit code still says what happened" {
+    var empty: [0]u8 = undefined;
+    var none = kit.failingWriter(&empty);
+    try t.expectEqual(command.exit_fail, command.fail(&none, &.{ "a", "b" }));
+    try t.expectEqual(command.exit_usage, command.usage(&none, "why"));
+}
+
+test "check_corpus command: a usage error is said, then the usage, and exits 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(command.exit_usage, command.usage(&err.writer, "unknown argument -x"));
+    try t.expectEqualStrings("buildrules: check-corpus: unknown argument -x\n" ++ command.usage_text, err.written());
+}
+
+/// What `parse` says of `argv`: the usage error, or the arguments, one per line.
+fn parsed(a: Allocator, argv: []const []const u8) ![]const u8 {
+    switch (try command.parse(a, argv)) {
+        .usage => |why| return std.mem.concat(a, u8, &.{ "usage: ", why }),
+        .args => |x| {
+            var out: std.Io.Writer.Allocating = .init(a);
+            try out.writer.print("repo {s}\nagainst {s}\nlisted {s}\n", .{ x.repo, x.against, x.listed orelse "-" });
+            for (x.config) |c| try out.writer.print("config {s} {s} {s}\n", .{ c.section, c.key, c.value });
+            for (x.cell_dirs) |c| try out.writer.print("cell {s} {s}\n", .{ c.cell, c.dir });
+            return out.written();
+        },
+    }
+}
+
+test "check_corpus command: the arguments are read in any order, --config and --cell-dir as often as given" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings(
+        \\repo r
+        \\against q.json
+        \\listed p.md
+        \\config buildrules_re mode local
+        \\config a b.c d=e
+        \\cell prelude /x/prelude
+        \\cell ext d=e
+        \\
+    , try parsed(a, &.{ "--config", "buildrules_re.mode=local", "--against", "q.json", "--cell-dir", "prelude=/x/prelude", "--repo", "r", "--listed", "p.md", "--config", "a.b.c=d=e", "--cell-dir", "ext=d=e" }));
+    try t.expectEqualStrings("repo r\nagainst q\nlisted -\nconfig s k \n", try parsed(a, &.{ "--repo", "r", "--against", "q", "--config", "s.k=" }));
+}
+
+test "check_corpus command: an unknown argument, a flag without its value, a malformed --config or --cell-dir, a flag twice, or a missing one is a usage error" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("usage: unknown argument -x", try parsed(a, &.{"-x"}));
+    try t.expectEqualStrings("usage: --repo needs a value", try parsed(a, &.{"--repo"}));
+    try t.expectEqualStrings("usage: --config takes SECTION.KEY=VALUE, not sk=v", try parsed(a, &.{ "--config", "sk=v" }));
+    try t.expectEqualStrings("usage: --config takes SECTION.KEY=VALUE, not s.k", try parsed(a, &.{ "--config", "s.k" }));
+    try t.expectEqualStrings("usage: --config takes SECTION.KEY=VALUE, not .k=v", try parsed(a, &.{ "--config", ".k=v" }));
+    try t.expectEqualStrings("usage: --config takes SECTION.KEY=VALUE, not s.=v", try parsed(a, &.{ "--config", "s.=v" }));
+    try t.expectEqualStrings("usage: --cell-dir takes CELL=DIR, not d", try parsed(a, &.{ "--cell-dir", "d" }));
+    try t.expectEqualStrings("usage: --cell-dir takes CELL=DIR, not =d", try parsed(a, &.{ "--cell-dir", "=d" }));
+    try t.expectEqualStrings("usage: --cell-dir takes CELL=DIR, not c=", try parsed(a, &.{ "--cell-dir", "c=" }));
+    try t.expectEqualStrings("usage: --cell-dir names the cell c twice", try parsed(a, &.{ "--cell-dir", "c=d", "--cell-dir", "c=e" }));
+    try t.expectEqualStrings("usage: --repo given twice", try parsed(a, &.{ "--repo", "r", "--repo", "s" }));
+    try t.expectEqualStrings("usage: --against given twice", try parsed(a, &.{ "--against", "r", "--against", "s" }));
+    try t.expectEqualStrings("usage: --listed given twice", try parsed(a, &.{ "--listed", "r", "--listed", "s" }));
+    try t.expectEqualStrings("usage: give the checkout: --repo DIR", try parsed(a, &.{ "--against", "q" }));
+    try t.expectEqualStrings("usage: give what Buck2's query printed: --against FILE", try parsed(a, &.{ "--repo", "r" }));
+}
+
+const Swept = struct {
+    fn run(_: void, a: Allocator, refused: bool) !void {
+        var f: kit.Fixture = undefined;
+        try f.init(a, &kit.files);
+        const ours = try printed(a, &f);
+        const changed = try std.mem.replaceOwned(u8, a, ours, "\"out\": \"x\"", "\"out\": \"y\"");
+        const row = "| attribute | `root//:a` | `out` | `\"y\"` | `\"x\"` |";
+        const stale = "| extra node | `root//:q` |  | `absent` | `present` |";
+        const r = runOver(a, a, &f, f.repo.tree(), changed, head ++ row ++ " Is it? |\n" ++ stale ++ " Gone? |\n");
+        // Out of memory, the command says so, or a report it could not write: exit 1 either way.
+        if (refused) return t.expectEqual(command.exit_fail, r.code);
+        try t.expectEqualStrings("listed: " ++ row ++ "\nstale: " ++ stale ++ " Gone? |\npackages 2, nodes 2, differences 1 (listed 1, unlisted 0, stale 1)\n", r.out);
+        try t.expectEqual(command.exit_fail, r.code);
+    }
+};
+
+test "check_corpus command: with each allocation refused in turn, the command runs out of memory, says so and exits 1, or gives its report" {
+    try kit.sweep({}, Swept.run);
+}
+
+const SweptIn = struct {
+    fn run(_: void, a: Allocator, refused: bool) !void {
+        var f: kit.Fixture = undefined;
+        try f.init(a, &kit.files);
+        const ours = try printed(a, &f);
+        const changed = try std.mem.replaceOwned(u8, a, ours, "\"out\": \"x\"", "\"out\": \"y\"");
+        const row = "| attribute | `root//:a` | `out` | `\"y\"` | `\"x\"` |";
+        const stale = "| extra node | `root//:q` |  | `absent` | `present` |";
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        const code = try command.runIn(a, .{
+            .gpa = a,
+            .out = &out.writer,
+            .err = &err.writer,
+            .repo = f.repo.tree(),
+            .against = changed,
+            .listed = head ++ row ++ " Is it? |\n" ++ stale ++ " Gone? |\n",
+            .listed_name = "p.md",
+            .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }},
+        });
+        // A report the writer could not grow for is cut short; the exit code still says what happened.
+        try t.expectEqual(command.exit_fail, code);
+        if (refused) return;
+        try t.expectEqualStrings("listed: " ++ row ++ "\nstale: " ++ stale ++ " Gone? |\npackages 2, nodes 2, differences 1 (listed 1, unlisted 0, stale 1)\n", out.written());
+    }
+};
+
+test "check_corpus command: with each of the command's own allocations refused in turn, it runs out of memory or gives its report" {
+    try kit.sweep({}, SweptIn.run);
+}
+
+const SweptParse = struct {
+    fn run(_: void, a: Allocator, _: bool) !void {
+        try t.expectEqualStrings("repo r\nagainst q\nlisted -\nconfig s k v\ncell c d\n", try parsed(a, &.{ "--repo", "r", "--against", "q", "--config", "s.k=v", "--cell-dir", "c=d" }));
+        try t.expectEqualStrings("usage: unknown argument -x", try parsed(a, &.{"-x"}));
+        try t.expectEqualStrings("usage: --repo needs a value", try parsed(a, &.{"--repo"}));
+        try t.expectEqualStrings("usage: --config takes SECTION.KEY=VALUE, not s", try parsed(a, &.{ "--config", "s" }));
+        try t.expectEqualStrings("usage: --cell-dir takes CELL=DIR, not d", try parsed(a, &.{ "--cell-dir", "d" }));
+        try t.expectEqualStrings("usage: --cell-dir names the cell c twice", try parsed(a, &.{ "--cell-dir", "c=d", "--cell-dir", "c=e" }));
+        try t.expectEqualStrings("usage: --repo given twice", try parsed(a, &.{ "--repo", "r", "--repo", "s" }));
+    }
+};
+
+test "check_corpus command: with each allocation refused in turn, reading the arguments runs out of memory or gives them" {
+    try kit.sweep({}, SweptParse.run);
+}

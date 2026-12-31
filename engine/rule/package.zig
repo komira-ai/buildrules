@@ -50,7 +50,7 @@
 //! | `oncall(name)` | names the package's team: once, before any target is declared, `rule_exists` is asked or `read_oncall` is called (Buck2's three refusals); build file only; `Package.oncall` |
 //! | `read_oncall()` | the team `oncall` gave, or None; after it `oncall` is refused; build file only |
 //! | `__internal__.sub_packages()` | the packages below the package (each directory below it that holds a build file, not those below another one), as paths relative to it, sorted; build file only |
-//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none), but read by a file of an external cell (Buck2's prelude) it is `default`, as Buck2 gives the default of a key nothing sets. Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules |
+//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none), but read by a file of an external cell (Buck2's prelude) it is `default`, as Buck2 gives the default of a key nothing sets. Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules. With `Options.buck2_config`, Buck2's answer instead: the value set for the section and key, or `default` (buck2_config.zig) |
 //! | `read_root_config(section, key, default=None)` | `read_config`: Buck2 reads the root cell's configuration, and RULES.toml is the one configuration |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds, and names the value as an assignment of a global does (a rule takes its key as its name) |
 //! | `npm_lock(path)` | the entries of the package-lock.json at `path` in the package, read through the recording (npm.zig); build file only |
@@ -84,6 +84,7 @@ const spec = @import("spec.zig");
 const package_file = @import("package_file.zig");
 const vis = @import("visibility.zig");
 const plugins = @import("plugins.zig");
+const buck2_config = @import("buck2_config.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -174,6 +175,8 @@ pub const Options = struct {
     package_files_only: bool = false,
     /// Whether a source of a target that the repository holds nothing at is taken as a file (engine/attrs's `Package.missing_sources`).
     missing_sources: bool = false,
+    /// Buck2's configuration, which `read_config` then reads in place of RULES.toml's `[config]` (buck2_config.zig); null: RULES.toml's.
+    buck2_config: ?[]const buck2_config.Setting = null,
 };
 
 /// What a host gives the evaluation besides the natives of this module: the globals of the modules after it (engine/select's `select`,
@@ -299,6 +302,7 @@ pub fn begin(a: Allocator, o: Options, failure: *Failure) EvalError!*Host {
         .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = plugins.kindOf, .all_plugins = plugins.isAll, .selector = o.natives.selector },
         .natives = o.natives,
         .machine = o.machine,
+        .buck2_config = o.buck2_config,
     };
     h.base = try h.predeclared();
     session.init(o.gpa, .{
@@ -365,6 +369,7 @@ pub const Host = struct {
     env: attrs.Env,
     natives: Natives,
     machine: @import("load_natives.zig").Machine,
+    buck2_config: ?[]const buck2_config.Setting, // `Options.buck2_config`
     /// What every file sees (`predeclared`), made once by `begin`.
     base: eval.resolve.Predeclared = .{ .names = &.{}, .values = &.{} },
     nodes: std.ArrayList(Node) = .empty,
@@ -833,6 +838,7 @@ fn readConfigAs(ev: *Eval, self: ?Value, args: Args, func: []const u8) Error!Val
     if (out[0].? != .string) return spec.paramType(ev, "section", "str", out[0].?);
     const key = out[1].?;
     if (key != .string) return spec.paramType(ev, "key", "str", key);
+    if (h.buck2_config) |settings| return buck2_config.read(settings, out[0].?.string, key.string, out[2]);
     var refusal: rules_toml.Refusal = .{};
     // A file of an external cell (Buck2's prelude) reading a key RULES.toml does not declare gets its default, as Buck2 gives the default
     // of a key the configuration does not set: the cell is not the repository's to change. No key is read, so none is kept.
