@@ -1,0 +1,14 @@
+# An application bundle of the binary and the resources, signed ad hoc with two code signing flags in a fixed order and one the target
+# platform's OS selects.
+apple_bundle(
+    name = "app",
+    binary = "//apple_binary:b",
+    codesign_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--sign-linux"],
+        "config//os:macos": ["--sign-macos"],
+    }),
+    deps = ["//apple_resource:r"],
+    extension = "app",
+    info_plist = "Info.plist",
+    _apple_tools = "toolchains//:apple-tools",
+)

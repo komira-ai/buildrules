@@ -1,0 +1,9 @@
+# The prelude's OS settings, as `config//os`.
+[
+    configuration_alias(
+        name = n,
+        actual = "prelude//os:" + n,
+        visibility = ["PUBLIC"],
+    )
+    for n in ["android", "building_android_binary", "freebsd", "fuchsia", "illumos", "iphoneos", "linux", "linux-arm64", "linux-sgx", "macos", "maybe_building_android_binary", "netbsd", "none", "tvos", "wasi", "watchos", "windows"]
+]

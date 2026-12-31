@@ -1,0 +1,9 @@
+# The resource files of a bundle: two in a fixed order, and one the target platform's OS selects.
+apple_resource(
+    name = "r",
+    files = ["first.txt", "second.txt"] + select({
+        "config//os:linux": ["linux.txt"],
+        "config//os:macos": ["macos.txt"],
+    }),
+    visibility = ["PUBLIC"],
+)

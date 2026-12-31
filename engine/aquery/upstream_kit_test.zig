@@ -1,8 +1,9 @@
-//! What the tests that compare the engine's actions with Buck2's share (upstream_test.zig for the prelude's generic rules, cxx_test.zig
-//! for its C/C++ rules, go_test.zig for its Go rules, jvm_test.zig for its JVM rules, python_test.zig for its Python rules, rust_test.zig
-//! for its Rust rules): the fixture project testdata/project with the prelude mounted and Buck2's listing of it (`Upstream`), the
-//! comparison of a list of rules for both target platforms with the rules an exclusions file lists (`compareRules`), and the helpers of
-//! the tests of a missing attribute, of a platform's flags and of a changed flag order.
+//! What the tests that compare the engine's actions with Buck2's share (upstream_test.zig for the prelude's generic rules,
+//! android_test.zig for its Android rules, apple_test.zig for its Apple rules, cxx_test.zig for its C/C++ rules, go_test.zig for its Go
+//! rules, jvm_test.zig for its JVM rules, python_test.zig for its Python rules, rust_test.zig for its Rust rules): a fixture project
+//! (testdata/project, or testdata/apple_project) with the prelude mounted and Buck2's listing of it (`Upstream`), the comparison of a list
+//! of rules for both target platforms with the rules an exclusions file lists (`compareRules`), and the helpers of the tests of a missing
+//! attribute, of a platform's flags and of a changed flag order.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -48,14 +49,20 @@ pub const Upstream = struct {
     p: project.Project,
     buck2: listing.Listing,
 
+    /// The project testdata/project and Buck2's listing of it.
     pub fn init(u: *Upstream, a: Allocator) !void {
+        return u.initProject(a, "project", "buck2_actions.txt");
+    }
+
+    /// The project `dir` and Buck2's listing of it `actions`, each a file of the tests' directory.
+    pub fn initProject(u: *Upstream, a: Allocator, dir: []const u8, actions: []const u8) !void {
         u.repository = try tree.MemTree.init(a);
-        try copyProject(a, &u.repository, try work(a, "project"), "");
+        try copyProject(a, &u.repository, try work(a, dir), "");
         // The cell `none` (where RULES.toml's aliases of Buck2's own cells point) is an empty directory, which git does not keep.
         try u.repository.addDir("none");
         var refusal: rules_toml.Refusal = .{};
         u.rules = try a.create(rules_toml.Rules);
-        u.rules.* = try rules_toml.load(a, "RULES.toml", try readWork(a, "project/RULES.toml"), &refusal);
+        u.rules.* = try rules_toml.load(a, "RULES.toml", try readWork(a, try std.fs.path.join(a, &.{ dir, "RULES.toml" })), &refusal);
         var lf: labels.Failure = .{};
         u.resolver = try a.create(labels.Resolver);
         u.resolver.* = try labels.Resolver.init(a, u.rules, &lf);
@@ -77,8 +84,8 @@ pub const Upstream = struct {
             .natives = try project.natives(a),
         });
         var lr: listing.Refusal = .{};
-        u.buck2 = listing.parse(a, try readWork(a, "buck2_actions.txt"), &lr) catch |e| {
-            std.debug.print("buck2_actions.txt:{d}: {s}\n", .{ lr.line, lr.message });
+        u.buck2 = listing.parse(a, try readWork(a, actions), &lr) catch |e| {
+            std.debug.print("{s}:{d}: {s}\n", .{ actions, lr.line, lr.message });
             return e;
         };
     }

@@ -1,0 +1,12 @@
+# The Apple feature settings of the defaults of the prelude's Apple attributes.
+load("//:defs.bzl", "settings")
+
+settings([
+    ("entitlements_verification_check", ["entitlements_verification_check_disabled", "entitlements_verification_check_enabled"]),
+    ("fast_adhoc_signing", ["fast_adhoc_signing_disabled", "fast_adhoc_signing_enabled"]),
+    ("fb_xplat_suffixing_check", ["fb_xplat_suffixing_check_disabled", "fb_xplat_suffixing_check_enabled"]),
+    ("skip_universal_resource_dedupe", ["skip_universal_resource_dedupe_disabled", "skip_universal_resource_dedupe_enabled"]),
+    ("strict_provisioning_profile_search", ["strict_provisioning_profile_search_enabled"]),
+    ("swift_enable_testing", ["swift_enable_testing_enabled"]),
+    ("swift_library_evolution", ["swift_library_evolution_enabled"]),
+])

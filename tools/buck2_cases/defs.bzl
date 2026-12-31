@@ -104,6 +104,8 @@ def _prelude_actions_impl(ctx):
         cmd.add("--platform", platform)
     for pattern in ctx.attrs.fails:
         cmd.add("--fails", pattern)
+    if ctx.attrs.buckconfig:
+        cmd.add("--buckconfig", ctx.attrs.buckconfig)
     ctx.actions.run(cmd, category = "prelude_actions")
     return [DefaultInfo(default_output = out)]
 
@@ -111,6 +113,8 @@ prelude_actions = rule(
     impl = _prelude_actions_impl,
     doc = "The actions of each of `targets` that the pinned Buck2 release lists for each of the target platforms `platforms`, over the project directory `project` and the prelude `prelude` of `source`, and the `Missing` line of each package of `fails`; the output is the program's (prelude_actions.zig).",
     attrs = {
+        # The cells and settings of the project's `.buckconfig`, when they are not those of the prelude probe (buck2_run.zig).
+        "buckconfig": attrs.option(attrs.source(), default = None),
         # The packages (as `root//dir:`) whose loading must fail.
         "fails": attrs.list(attrs.string(), default = []),
         # The platforms the targets are configured for (labels of the project).

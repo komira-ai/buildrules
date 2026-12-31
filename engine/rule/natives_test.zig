@@ -29,6 +29,12 @@ fn outAfter(prefix: []const u8, expr: []const u8, more: []const [2][]const u8, o
     return t.allocator.dupe(u8, rest[0..std.mem.indexOfScalar(u8, rest, '"').?]);
 }
 
+fn expectOutAfter(prefix: []const u8, want: []const u8, expr: []const u8, more: []const [2][]const u8, o: kit.Options) !void {
+    const got = try outAfter(prefix, expr, more, o);
+    defer t.allocator.free(got);
+    try t.expectEqualStrings(want, got);
+}
+
 fn expectOut(want: []const u8, expr: []const u8, more: []const [2][]const u8, o: kit.Options) !void {
     const got = try outOf(expr, more, o);
     defer t.allocator.free(got);
@@ -186,6 +192,23 @@ test "natives: the globals file's symbols are globals of the build file, over th
     try refused("implicit_package_symbol()\n", &.{}, "implicit_package_symbol: missing argument for name");
     try refused("implicit_package_symbol(1)\n", &.{}, "Type of parameter `name` doesn't match, expected `str`, actual `int (repr: 1)`");
     try inBzl("implicit_package_symbol(\"G\")", "`implicit_package_symbol()` can only be called from a build file context; current file context is Bzl");
+}
+
+test "natives: a .bzl file outside the globals file's directory sees its symbols, its native among them, and one inside it does not (defect: native held only the natives)" {
+    const o: kit.Options = .{ .rules = "globals = \"lib/globals.bzl\"\n" ++ kit.rules_src };
+    const globals = .{ "lib/globals.bzl", "G = \"g\"\nnative = struct(extra = \"e\")\n" };
+    const f = "def f():\n    return G + native.extra\n";
+    // Beside the directory, in a directory whose name starts with its name, and in another cell.
+    try expectOutAfter("load(\"//rules:b.bzl\", \"f\")\n", "ge", "f()", &.{ globals, .{ "rules/b.bzl", f } }, o);
+    try expectOutAfter("load(\"//lib2:b.bzl\", \"f\")\n", "ge", "f()", &.{ globals, .{ "lib2/b.bzl", f } }, o);
+    const another = [_][2][]const u8{ .{ "rules/defs.bzl", kit.defs_bzl }, globals, .{ "other/b.bzl", f }, .{ "pkg/RULES", "load(\"@other//:b.bzl\", \"f\")\nfail(f())\n" } };
+    try kit.expectRefused(&another, o, "fail: ge");
+    // Below the directory: every file's globals, whose `native` has no `extra`.
+    const inside = [_][2][]const u8{ globals, .{ "lib/sub/inner.bzl", "def h():\n    return native.extra\n" }, .{ "pkg/RULES", "load(\"//lib/sub:inner.bzl\", \"h\")\nh()\n" } };
+    try kit.expectRefused(&inside, o, "Object of type `namespace` has no attribute `extra`");
+    // A globals file at the root of its cell: every file of that cell is below it.
+    const root = [_][2][]const u8{ .{ "globals.bzl", "G = 1\n" }, .{ "rules/b.bzl", "def read():\n    return G\n" }, .{ "pkg/RULES", "load(\"//rules:b.bzl\", \"read\")\nread()\n" } };
+    try kit.expectRefused(&root, .{ .rules = "globals = \"globals.bzl\"\n" ++ kit.rules_src }, "Variable `G` not found");
 }
 
 test "natives: a globals file that cannot be read or evaluated refuses the package" {

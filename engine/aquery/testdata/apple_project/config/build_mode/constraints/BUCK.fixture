@@ -1,0 +1,7 @@
+# The build mode constraints of the defaults of the prelude's Apple attributes.
+load("//:defs.bzl", "constraints")
+
+constraints([
+    ("_whatsapp", ["whatsapp"]),
+    ("distributed-thin-lto", ["enabled"]),
+])

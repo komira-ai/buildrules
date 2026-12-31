@@ -1,15 +1,18 @@
-# The fake tools of the toolchains cell: a tool is the command line of one word that names it, a program no fixture action runs.
-load("@prelude//java:java_toolchain.bzl", "DepFiles", "JavaTestToolchainInfo")
+# The fake tools of the toolchains cell: a tool is the command line of the word that names it and the arguments it is given, a program no
+# fixture action runs.
+load("@prelude//java:java_toolchain.bzl", "AbiGenerationMode", "DepFiles", "JavaPlatformInfo", "JavaTestToolchainInfo", "JavaToolchainInfo")
 load("@prelude//kotlin:kotlin_toolchain.bzl", "KotlinToolchainInfo")
 load("@prelude//tests:test_listing.bzl", "TestListingInfo")
 load("@prelude//zip_file:zip_file_toolchain.bzl", "ZipFileToolchainInfo")
 
 def _fake_tool_impl(ctx):
-    return [DefaultInfo(), RunInfo(args = cmd_args(ctx.attrs.tool))]
+    return [DefaultInfo(), RunInfo(args = cmd_args(ctx.attrs.tool, ctx.attrs.args))]
 
 fake_tool = rule(
     impl = _fake_tool_impl,
     attrs = {
+        # Arguments the tool's command line holds after its name.
+        "args": attrs.list(attrs.string(), default = []),
         "tool": attrs.string(),
     },
 )
@@ -88,6 +91,56 @@ fake_kotlin_toolchain = rule(
         "kotlin_stdlib": attrs.dep(),
         "kotlin_version": attrs.string(),
         "kotlinc": attrs.dep(providers = [RunInfo]),
+    },
+    is_toolchain_rule = True,
+)
+
+# The Java toolchain of the prelude's Android rules: they compile through the Java compiler daemon's protocol (javacd), whose tools the
+# prelude's own javacd toolchain builds from its Java sources, so this rule gives the provider over the fake java and jars of this cell.
+def _fake_android_java_toolchain_impl(ctx):
+    java = ctx.attrs.java[RunInfo]
+    return [
+        DefaultInfo(),
+        JavaPlatformInfo(name = ctx.label.name),
+        JavaToolchainInfo(
+            abi_generation_mode = AbiGenerationMode("none"),
+            class_abi_generator = ctx.attrs.tool,
+            class_loader_bootstrapper = ctx.attrs.class_loader_bootstrapper,
+            compile_and_package = ctx.attrs.tool,
+            cp_snapshot_generator = None,
+            dep_files = None,
+            fat_jar = ctx.attrs.tool,
+            gen_class_to_source_map = ctx.attrs.tool,
+            gen_class_to_source_map_debuginfo = None,
+            gen_class_to_source_map_include_sourceless_compiled_packages = [],
+            global_code_config = {},
+            is_bootstrap_toolchain = True,
+            jar_builder = RunInfo(args = cmd_args(java, "-jar", ctx.attrs.jar_builder)),
+            java = ctx.attrs.java,
+            java_for_tests = java,
+            javac_protocol = "javacd",
+            javacd = ctx.attrs.javacd,
+            javacd_jvm_args = [],
+            javacd_jvm_args_target = [],
+            javacd_main_class = "com.facebook.buck.jvm.java.stepsbuilder.javacd.main.JavaCDMain",
+            merge_class_to_source_maps = ctx.attrs.tool,
+            source_level = "8",
+            target_level = "8",
+            track_class_usage = False,
+            uses_content_based_paths = False,
+            zip_scrubber = RunInfo(args = cmd_args(java, "-jar", ctx.attrs.zip_scrubber)),
+        ),
+    ]
+
+fake_android_java_toolchain = rule(
+    impl = _fake_android_java_toolchain_impl,
+    attrs = {
+        "class_loader_bootstrapper": attrs.source(),
+        "jar_builder": attrs.source(),
+        "java": attrs.exec_dep(providers = [RunInfo]),
+        "javacd": attrs.source(),
+        "tool": attrs.exec_dep(providers = [RunInfo]),
+        "zip_scrubber": attrs.source(),
     },
     is_toolchain_rule = True,
 )
