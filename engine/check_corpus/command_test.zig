@@ -163,6 +163,10 @@ test "check_corpus command: an empty query output over a checkout with targets i
     try t.expectEqualStrings("unlisted: | missing node | `root//:gone` |  | `present` | `absent` |\npackages 1, nodes 1, differences 1 (listed 0, unlisted 1, stale 0)\n", one.out);
     try t.expectEqualStrings("", one.err);
     try t.expectEqual(command.exit_fail, one.code);
+    const one_flag = try runEmpty(a, t.allocator, &no_target, "{\"root//:gone\": {}}", true);
+    try t.expectEqualStrings(one.out, one_flag.out);
+    try t.expectEqualStrings("", one_flag.err);
+    try t.expectEqual(command.exit_fail, one_flag.code);
 }
 
 /// The refusal the command gives over the fixture's files with RULES.toml `rules_text` (null: none), against `against`, the page `page`.
