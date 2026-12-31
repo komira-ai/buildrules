@@ -512,12 +512,12 @@ test "an output read back that holds a directory that may not be listed is the f
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // Outside the checkout (`outside_scratch`): buck2's file watcher of a local run fails its next command on a directory below the root
-    // that it may not list, as cli/src/local_host_test.zig says of its own.
+    // Outside the checkout (`outside_scratch`), the mode given with its `lock`: buck2's file watcher of a local run fails its next command
+    // on a directory below the root that it may not list, as cli/src/local_host_test.zig says of its own.
     var tmp = try outside_scratch.tmpDir();
     defer tmp.cleanup();
     try tmp.dir.makePath("d/locked");
-    try std.posix.fchmodat(tmp.dir.fd, "d/locked", 0o000, 0);
+    try outside_scratch.lock(tmp.dir, "d/locked", 0o000);
     // The test's directory is removed after: the mode is given back first.
     defer std.posix.fchmodat(tmp.dir.fd, "d/locked", 0o755, 0) catch {};
     try t.expectError(error.AccessDenied, linux_sandbox.read(a, try pathIn(a, tmp, "d")));
