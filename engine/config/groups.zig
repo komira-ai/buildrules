@@ -29,8 +29,9 @@ pub const Group = struct {
 /// The number of the group `g` (null: the default group) of the rule `r`; a group the rule declares, as engine/rule holds each.
 pub fn index(r: *const rule.Rule, g: ?ExecGroupId) usize {
     const id = g orelse return 0;
-    for (r.exec_groups, 1..) |x, i| if (x.eql(id)) return i;
-    unreachable;
+    var i: usize = 0;
+    while (!r.exec_groups[i].eql(id)) i += 1;
+    return i + 1;
 }
 
 /// The group a dependency of the type `ty` is in: an exec dep's or a toolchain dep's, an arg's tools'; null for the default group.

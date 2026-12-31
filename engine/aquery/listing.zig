@@ -17,8 +17,8 @@
 //! | `contents` | of a write: the bytes written |
 //! | `buck.exec_group` | of an action of a rule that declares a named execution group: its group, `DefaultExecGroup` or the group's name (engine/analysis/docs/execution-groups.md); none otherwise |
 //!
-//! Buck2's other attributes (the other `buck.*`, `executor_preference`, `weight` and the like) are not compared: each is a setting of an action
-//! that no fixture changes from its default.
+//! Buck2's other attributes (the other `buck.*`, `executor_preference`, `weight` and the like) are not compared: each is a setting of an
+//! action that no fixture changes from its default.
 //!
 //! **Paths.** The two layouts of the outputs differ: Buck2 puts an output of `cell//pkg:name` configured with the hash `H` at
 //! `buck-out/v2/art/<cell>/<H>/<pkg>/__<name>__/<path>`, the engine at `out/<cell>/<pkg>/<name>__<H>/<path>` (engine/analysis's

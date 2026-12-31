@@ -17,9 +17,9 @@
 //! - modifier.zig: configuration modifiers: the configuration constructor of the root package file called for a target a command asks
 //!   for and for an exec dep, the modifiers of its package and its own read by Buck2's grammar, and the prelude's modifier natives;
 //! - groups.zig: the execution group of a dependency, read from its attribute's type, and the constraints of each group's platform;
-//! - configured.zig: a target configured with its dependencies: its compatibility, its execution platform and each named execution
-//!   group's, each `exec_dep` and `toolchain_dep` configured for its group's, each target literal of a query a `dep`, the plugins of each kind its rule uses, its rule's
-//!   incoming transition and each `transition_dep` and `split_transition_dep`;
+//! - configured.zig: a target configured with its dependencies: its compatibility, its execution platform and each named execution group's,
+//!   each `exec_dep` and `toolchain_dep` configured for its group's, each target literal of a query a `dep`, the plugins of each kind its
+//!   rule uses, its rule's incoming transition and each `transition_dep` and `split_transition_dep`;
 //! - plugins.zig: a target's plugin lists: its plugin dependencies and the plugins its dependencies push to it, by kind;
 //! - cquery.zig: `cquery` and `ctargets` over a tree, configured targets printed as `buck2 cquery` and `buck2 ctargets` print them.
 

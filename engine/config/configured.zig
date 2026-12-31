@@ -58,9 +58,9 @@
 //! - each of the group's constraints (groups.zig: the target's `exec_compatible_with`, and the rule's `attrs.exec_compatible_with` of the
 //!   group) matches the platform's configuration (as a select key matches one), else ``exec_compatible_with requires `<key>` but it was
 //!   not satisfied``, the first key that does not;
-//! - each toolchain dependency of the group, configured for `cfg`: each key of its own `exec_compatible_with` matches the platform (the same words),
-//!   and, built with this platform, it is compatible (else its reason); a toolchain's own `toolchain_dep` takes the platform it is
-//!   given, its keys not checked against it;
+//! - each toolchain dependency of the group, configured for `cfg`: each key of its own `exec_compatible_with` matches the platform (the
+//!   same words), and, built with this platform, it is compatible (else its reason); a toolchain's own `toolchain_dep` takes the platform
+//!   it is given, its keys not checked against it;
 //! - each `exec_dep` of the group, configured for the platform's configuration, is compatible (else its reason).
 //!
 //! A dependency is in the group its attribute names (groups.zig), and is configured with that group's platform. A group's platform is
@@ -387,8 +387,9 @@ pub const Targets = struct {
         return .{ .lists = try gathered.finish(g.a) };
     }
 
-    /// The execution platform of a group of the target `c` configured for `cfg` (the file comment), whose constraints are `keys` and dependencies `found`:
-    /// the first that holds; when none does, refused if the group `needs` one (the message names a named group, `group`), else null.
+    /// The execution platform of a group of the target `c` configured for `cfg` (the file comment), whose constraints are `keys` and
+    /// dependencies `found`: the first that holds; when none does, refused if the group `needs` one (the message names a named group,
+    /// `group`), else null.
     fn execution(ts: *Targets, c: resolve.Configured, cfg: *const data.Configuration, keys: []const labels.Label, found: *const Found, needs: bool, group: ?[]const u8) Error!?*const platform.Execution {
         const a = ts.g.a;
         const all = ts.platforms orelse try platform.executionPlatforms(ts.g);

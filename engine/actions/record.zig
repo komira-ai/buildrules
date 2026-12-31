@@ -1,7 +1,7 @@
-//! The action record (`TACT`, version 1, or 2 with an execution group): one action an analysis registered, as data and as canonical bytes. A record names what the
-//! action reads (its inputs), what it writes (its outputs) and what it does (its payload, one shape for each kind of action), and holds
-//! nothing of the evaluator: no Starlark value, no pointer into an analysis. Its bytes are what the action key hashes and what the store
-//! keeps.
+//! The action record (`TACT`, version 1, or 2 with an execution group): one action an analysis registered, as data and as canonical bytes.
+//! A record names what the action reads (its inputs), what it writes (its outputs) and what it does (its payload, one shape for each kind
+//! of action), and holds nothing of the evaluator: no Starlark value, no pointer into an analysis. Its bytes are what the action key hashes
+//! and what the store keeps.
 //!
 //! The kinds, each with Buck2's category and identifier (app/buck2_action_impl/src/actions/impls at the commit analysis.zig names):
 //!
@@ -88,11 +88,10 @@
 //! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
 //! each name once, each output for the error handler an output of the action, given once; each dep file's key given once, its output
 //! an output of the action and its inputs inputs of it, increasing), so one record has one encoding. A run with no dep file ends at
-//! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md); a tree with no link
-//! ends at its last package, as the records written before links did. A record with no execution group is version 1, byte for byte as before groups; one with a group,
-//! version 2, which holds its name (`Record.exec_group`) after the identifier. `decode`
-//! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
-//! back equal.
+//! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md); a tree with no link ends
+//! at its last package, as the records written before links did. A record with no execution group is version 1, byte for byte as before
+//! groups; one with a group, version 2, which holds its name (`Record.exec_group`) after the identifier. `decode` refuses whatever is not
+//! that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads back equal.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

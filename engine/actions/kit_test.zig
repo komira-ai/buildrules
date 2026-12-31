@@ -165,12 +165,12 @@ pub const Fixture = struct {
 };
 
 /// The natives of analysis and: `test_artifact(path)`, the source artifact of the file `path` of the root package;
-/// `test_associated(artifact)`, the list of the artifacts it carries (artifact.zig, `associated`);
-/// `test_write_macros(actions, output, content, macros, allow_args = False, exec_group = None)`, `ctx.actions.write` of a content that
-/// holds `macros` macros that write to a file (the engine resolves none yet: write.zig, `writeOf`); and `test_extend(actions)`, which adds to
-/// `actions` the methods of a later module (`Actions.extension`): `bind_dynamic(output, n)`, the output bound to the dynamic step `n`
-/// (artifact.zig, `bindDynamic`), and `step_output(n, name)`, an output `name` the dynamic step `n` declares, bound to its action 0;
-/// `test_in_step(actions, n)`, `actions` made those of the dynamic step `n`; and `test_tag_id(tag)`, the text that keys a tag.
+/// `test_associated(artifact)`, the list of the artifacts it carries (artifact.zig, `associated`); `test_write_macros(actions, output,
+/// content, macros, allow_args = False, exec_group = None)`, `ctx.actions.write` of a content that holds `macros` macros that write to a
+/// file (the engine resolves none yet: write.zig, `writeOf`); and `test_extend(actions)`, which adds to `actions` the methods of a later
+/// module (`Actions.extension`): `bind_dynamic(output, n)`, the output bound to the dynamic step `n` (artifact.zig, `bindDynamic`), and
+/// `step_output(n, name)`, an output `name` the dynamic step `n` declares, bound to its action 0; `test_in_step(actions, n)`, `actions`
+/// made those of the dynamic step `n`; and `test_tag_id(tag)`, the text that keys a tag.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{

@@ -352,7 +352,7 @@ test "run: an action in a group the rule declares is recorded in it; every other
         "c - [] -> [{t}/o file_or_directory]: [\"touch\", \"{t}/o\"] in Link\n" ++
         "d - [] -> [{t}/d file_or_directory]: [\"touch\", \"{t}/d\"] in DefaultExecGroup\n" ++
         "copy e [out {t}/o #0] -> [{t}/e file_or_directory]: copy in DefaultExecGroup");
-    // A rule that declares no group records none.
+    // A rule that declares no group refuses a named group, its list of groups empty, and records no group.
     try kit.expectOutcome(&files, "//:p", "error: Execution group `Link` is not declared by this rule. Declared groups: []");
     const plain = comptime grouped(touch ++ ")\n");
     try kit.expectOutcome(&plain, "//:p", "ok\nc - [] -> [{p}/o file_or_directory]: [\"touch\", \"{p}/o\"]");

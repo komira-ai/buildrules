@@ -10,10 +10,11 @@
 //! 2. A forward node (a target its rule's incoming transition moved to another configuration) runs no implementation: its providers
 //!    are those of the target it stands for, as Buck2's forward node has them.
 //! 3. Otherwise the implementation runs in the session that evaluated the target's package (engine/analysis's `run`) with a `ctx.actions`
-//!    that has the target's execution groups (engine/config's `Node.groups`, engine/actions's `Groups`), engine/actions's methods, engine/tset's `tset`, engine/dynamic's `dynamic_output` and `dynamic_output_new`, and
-//!    engine/anon's `anon_target` and `anon_targets` (each anon target it asks for, from its implementation or from a dynamic step,
-//!    analysed in the same run, once for each key, its records after the target's own), under the limits of `Inputs.limits`
-//!    (limits.zig), which hold for that run alone: the session's own limits and counters are as they were once it returns.
+//!    that has the target's execution groups (engine/config's `Node.groups`, engine/actions's `Groups`), engine/actions's methods,
+//!    engine/tset's `tset`, engine/dynamic's `dynamic_output` and `dynamic_output_new`, and engine/anon's `anon_target` and `anon_targets`
+//!    (each anon target it asks for, from its implementation or from a dynamic step, analysed in the same run, once for each key, its
+//!    records after the target's own), under the limits of `Inputs.limits` (limits.zig), which hold for that run alone: the session's own
+//!    limits and counters are as they were once it returns.
 //!
 //! The result (`Result`): the providers the implementation returned, frozen; the record of each action it registered, in order, then
 //! those of each anon target it analysed (`Result.anon` says which are whose); each

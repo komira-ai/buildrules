@@ -227,8 +227,8 @@ pub fn flag(v: ?Value) bool {
 }
 
 /// The `exec_group` argument of an action, which `method` registers (Buck2's `action_execution_group`): None and `DefaultExecGroup` are
-/// the default group; a group no global names is refused as the group's own value is. Another value is refused as any parameter the
-/// engine has no use for (`unsupported`).
+/// the default group; a group no global names is refused as the group's own value is. Another value is refused in the words of a
+/// parameter the engine has no use for (`unsupported`'s).
 pub fn execGroup(ev: *Eval, method: []const u8, v: ?Value) Error!attrs.types.GroupRef {
     const x = v orelse return .default;
     if (x == .none) return .default;
@@ -258,10 +258,10 @@ fn inGroup(ev: *Eval, x: *const Actions, p: Pending, id: attrs.types.ExecGroupId
     return ev.fail("Execution group `{}` is not declared by this rule. Declared groups: [{}]{}", &.{ .{ .s = id.name }, .{ .s = try std.mem.join(ev.arena, ", ", names) }, .{ .s = same } });
 }
 
-/// Refuses a parameter the engine has no use for yet, given a value other than its default (None or False; for `exec_group`, None).
+/// Refuses a parameter the engine has no use for yet, given a value other than its default (None or False).
 pub fn unsupported(ev: *Eval, method: []const u8, name: []const u8, v: ?Value) Error!void {
     const x = v orelse return;
-    if (x == .none or (x == .bool and !x.bool and !std.mem.eql(u8, name, "exec_group"))) return;
+    if (x == .none or (x == .bool and !x.bool)) return;
     return ev.fail("ctx.actions.{}: `{}` is not supported by the engine yet", &.{ .{ .s = method }, .{ .s = name } });
 }
 
