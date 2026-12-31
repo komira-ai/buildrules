@@ -28,17 +28,17 @@ const groups_bzl =
     \\Pack = exec_group()
     \\
     \\grouped = rule(impl = _impl, attrs = {
-    \\    "tool": attrs.option(attrs.exec_dep(exec_group = DefaultExecGroup), default = None),
-    \\    "link_tool": attrs.option(attrs.exec_dep(exec_group = Link), default = None),
-    \\    "pack_tools": attrs.list(attrs.exec_dep(exec_group = Pack), default = []),
-    \\    "link_toolchain": attrs.option(attrs.toolchain_dep(exec_group = Link), default = None),
+    \\    "main": attrs.option(attrs.exec_dep(exec_group = DefaultExecGroup), default = None),
+    \\    "linker": attrs.option(attrs.exec_dep(exec_group = Link), default = None),
+    \\    "packers": attrs.list(attrs.exec_dep(exec_group = Pack), default = []),
+    \\    "link_tc": attrs.option(attrs.toolchain_dep(exec_group = Link), default = None),
     \\    "link_cmd": attrs.arg(exec_group = Link, default = ""),
     \\    "default_with": attrs.exec_compatible_with(exec_group = DefaultExecGroup, default = []),
     \\    "link_with": attrs.exec_compatible_with(exec_group = Link, default = []),
     \\}, exec_groups = [DefaultExecGroup, Link, Pack])
     \\
     \\only_named = rule(impl = _impl, attrs = {
-    \\    "link_tool": attrs.option(attrs.exec_dep(exec_group = Link), default = None),
+    \\    "linker": attrs.option(attrs.exec_dep(exec_group = Link), default = None),
     \\}, exec_groups = [Link])
     \\
 ;
@@ -74,16 +74,16 @@ test "configured: two named groups whose constraints differ each get their own p
     // `Link` is constrained to macOS by its own attribute; `Pack` has no constraint and takes Linux, the first platform; the default
     // group's tool is built for Linux too. One target, `t`, in each group is built once for each platform its groups chose.
     try expectGroups(
-        "grouped(name = \"x\", tool = \":t\", link_tool = \":t\", pack_tools = [\":t\"], link_with = [\"//cfg:macos\"])\n",
+        "grouped(name = \"x\", main = \":t\", linker = \":t\", packers = [\":t\"], link_with = [\"//cfg:macos\"])\n",
         linux_then_mac,
-        &.{ "//pkg:x", on_linux, "-a", "link_tool", "-a", "pack_tools", "-a", "tool" },
+        &.{ "//pkg:x", on_linux, "-a", "linker", "-a", "packers", "-a", "main" },
         \\exit 0
         \\out:
         \\{
         \\  "root//pkg:x ({L})": {
-        \\    "tool": "root//pkg:t ({L})",
-        \\    "link_tool": "root//pkg:t ({M})",
-        \\    "pack_tools": [
+        \\    "linker": "root//pkg:t ({M})",
+        \\    "main": "root//pkg:t ({L})",
+        \\    "packers": [
         \\      "root//pkg:t ({L})"
         \\    ]
         \\  }
@@ -96,16 +96,16 @@ test "configured: two named groups whose constraints differ each get their own p
 test "configured: a group's dependency constrains its own group alone, never the default group or another" {
     // `mac_tool` runs on macOS alone: `Link`, which holds it, takes macOS; the default group and `Pack` keep Linux.
     try expectGroups(
-        "grouped(name = \"x\", tool = \":t\", link_tool = \":mac_tool\", pack_tools = [\":t\"])\n",
+        "grouped(name = \"x\", main = \":t\", linker = \":mac_tool\", packers = [\":t\"])\n",
         linux_then_mac,
-        &.{ "//pkg:x", on_linux, "-a", "link_tool", "-a", "pack_tools", "-a", "tool" },
+        &.{ "//pkg:x", on_linux, "-a", "linker", "-a", "packers", "-a", "main" },
         \\exit 0
         \\out:
         \\{
         \\  "root//pkg:x ({L})": {
-        \\    "tool": "root//pkg:t ({L})",
-        \\    "link_tool": "root//pkg:mac_tool ({M})",
-        \\    "pack_tools": [
+        \\    "linker": "root//pkg:mac_tool ({M})",
+        \\    "main": "root//pkg:t ({L})",
+        \\    "packers": [
         \\      "root//pkg:t ({L})"
         \\    ]
         \\  }
@@ -115,15 +115,15 @@ test "configured: a group's dependency constrains its own group alone, never the
     );
     // And the other way round: the default group's tool moves the default group to macOS, and `Link` stays on Linux.
     try expectGroups(
-        "grouped(name = \"x\", tool = \":mac_tool\", link_tool = \":t\")\n",
+        "grouped(name = \"x\", main = \":mac_tool\", linker = \":t\")\n",
         linux_then_mac,
-        &.{ "//pkg:x", on_linux, "-a", "link_tool", "-a", "tool" },
+        &.{ "//pkg:x", on_linux, "-a", "linker", "-a", "main" },
         \\exit 0
         \\out:
         \\{
         \\  "root//pkg:x ({L})": {
-        \\    "tool": "root//pkg:mac_tool ({M})",
-        \\    "link_tool": "root//pkg:t ({L})"
+        \\    "linker": "root//pkg:t ({L})",
+        \\    "main": "root//pkg:mac_tool ({M})"
         \\  }
         \\}
         \\err:
@@ -133,16 +133,16 @@ test "configured: a group's dependency constrains its own group alone, never the
 
 test "configured: the target's exec_compatible_with constrains every group; the default group's own attribute constrains it alone" {
     try expectGroups(
-        "grouped(name = \"x\", exec_compatible_with = [\"//cfg:macos\"], tool = \":t\", link_tool = \":t\", pack_tools = [\":t\"])\n",
+        "grouped(name = \"x\", exec_compatible_with = [\"//cfg:macos\"], main = \":t\", linker = \":t\", packers = [\":t\"])\n",
         linux_then_mac,
-        &.{ "//pkg:x", on_linux, "-a", "link_tool", "-a", "pack_tools", "-a", "tool" },
+        &.{ "//pkg:x", on_linux, "-a", "linker", "-a", "packers", "-a", "main" },
         \\exit 0
         \\out:
         \\{
         \\  "root//pkg:x ({L})": {
-        \\    "tool": "root//pkg:t ({M})",
-        \\    "link_tool": "root//pkg:t ({M})",
-        \\    "pack_tools": [
+        \\    "linker": "root//pkg:t ({M})",
+        \\    "main": "root//pkg:t ({M})",
+        \\    "packers": [
         \\      "root//pkg:t ({M})"
         \\    ]
         \\  }
@@ -151,15 +151,15 @@ test "configured: the target's exec_compatible_with constrains every group; the 
         \\
     );
     try expectGroups(
-        "grouped(name = \"x\", default_with = [\"//cfg:macos\"], tool = \":t\", link_tool = \":t\")\n",
+        "grouped(name = \"x\", default_with = [\"//cfg:macos\"], main = \":t\", linker = \":t\")\n",
         linux_then_mac,
-        &.{ "//pkg:x", on_linux, "-a", "link_tool", "-a", "tool" },
+        &.{ "//pkg:x", on_linux, "-a", "linker", "-a", "main" },
         \\exit 0
         \\out:
         \\{
         \\  "root//pkg:x ({L})": {
-        \\    "tool": "root//pkg:t ({M})",
-        \\    "link_tool": "root//pkg:t ({L})"
+        \\    "linker": "root//pkg:t ({L})",
+        \\    "main": "root//pkg:t ({M})"
         \\  }
         \\}
         \\err:
@@ -167,21 +167,14 @@ test "configured: the target's exec_compatible_with constrains every group; the 
     );
 }
 
-test "configured: a group's toolchain is built with the group's platform, and an arg's tool for it" {
-    // The toolchain `tc` is `tc (target cfg) (Link's platform)`, its exec dep built for that platform; `$(exe :t)` of `Link`'s arg is
-    // built for it too.
+test "configured: an arg's tool in a group is built for the group's platform, a location for the target's configuration" {
     try expectGroups(
-        "grouped(name = \"x\", link_toolchain = \":tc\", link_cmd = \"$(exe :t) $(location :t)\", link_with = [\"//cfg:macos\"])\n",
+        "grouped(name = \"x\", link_cmd = \"$(exe :t) $(location :t)\", link_with = [\"//cfg:macos\"])\n",
         linux_then_mac,
-        &.{ "//pkg:x", "//pkg:tc", on_linux, "-a", "link_cmd", "-a", "exec_deps" },
+        &.{ "//pkg:x", on_linux, "-a", "link_cmd" },
         \\exit 0
         \\out:
         \\{
-        \\  "root//pkg:tc ({L}) ({M})": {
-        \\    "exec_deps": [
-        \\      "root//pkg:t ({M})"
-        \\    ]
-        \\  },
         \\  "root//pkg:x ({L})": {
         \\    "link_cmd": "$(exe root//pkg:t ({M})) $(location root//pkg:t ({L}))"
         \\  }
@@ -194,20 +187,20 @@ test "configured: a group's toolchain is built with the group's platform, and an
 test "configured: a group with a dependency on which no platform holds refuses the target, naming the group and each platform skipped" {
     const why = "exec_compatible_with requires `root//cfg:macos` but it was not satisfied";
     try expectGroupsRefused(
-        "grouped(name = \"x\", link_tool = \":t\", link_with = [\"//cfg:macos\"])\n",
+        "grouped(name = \"x\", linker = \":t\", link_with = [\"//cfg:macos\"])\n",
         rulesWith("[\"linux\", \"linux_arm\"]"),
         &.{ "//pkg:x", on_linux },
         "No compatible execution platform for `root//pkg:x ({L})` in execution group `Link`:\n  Skipped root//cfg:linux_x86_64\n    " ++ why ++ "\n  Skipped root//cfg:linux_arm64\n    " ++ why,
     );
     // An exec dep of the group that no platform runs, and no execution platform at all.
     try expectGroupsRefused(
-        "grouped(name = \"x\", pack_tools = [\":mac_tool\"])\n",
+        "grouped(name = \"x\", packers = [\":mac_tool\"])\n",
         rulesWith("[\"linux\"]"),
         &.{ "//pkg:x", on_linux },
         "No compatible execution platform for `root//pkg:x ({L})` in execution group `Pack`:\n  Skipped root//cfg:linux_x86_64\n    root//pkg:mac_tool\n        is incompatible with {L} (root//cfg:macos unsatisfied), check the target's compatibility attributes",
     );
     try expectGroupsRefused(
-        "grouped(name = \"x\", link_tool = \":t\")\n",
+        "grouped(name = \"x\", linker = \":t\")\n",
         kit.rules_src,
         &.{ "//pkg:x", on_linux },
         "No compatible execution platform for `root//pkg:x ({L})` in execution group `Link`: RULES.toml lists no execution_platforms",
@@ -217,21 +210,21 @@ test "configured: a group with a dependency on which no platform holds refuses t
 test "configured: a group's keys and its constraint attribute's are sorted and each kept once, so the first unsatisfied is by label" {
     // On macOS, `//cfg:x86_64` (the target's) and `//cfg:linux` (the group's) are both unsatisfied: sorted, `linux` is named.
     try expectGroupsRefused(
-        "grouped(name = \"x\", exec_compatible_with = [\"//cfg:x86_64\"], link_tool = \":t\", link_with = [\"//cfg:linux\"])\n",
+        "grouped(name = \"x\", exec_compatible_with = [\"//cfg:x86_64\"], linker = \":t\", link_with = [\"//cfg:linux\"])\n",
         rulesWith("[\"mac\"]"),
         &.{ "//pkg:x", on_linux },
         "No compatible execution platform for `root//pkg:x ({L})` in execution group `Link`:\n  Skipped root//cfg:macos_arm64\n    exec_compatible_with requires `root//cfg:linux` but it was not satisfied",
     );
     // A key both list is one key.
     try expectGroups(
-        "grouped(name = \"x\", exec_compatible_with = [\"//cfg:linux\"], link_tool = \":t\", link_with = [\"//cfg:linux\", \"//cfg:linux\"])\n",
+        "grouped(name = \"x\", exec_compatible_with = [\"//cfg:linux\"], linker = \":t\", link_with = [\"//cfg:linux\", \"//cfg:linux\"])\n",
         linux_then_mac,
-        &.{ "//pkg:x", on_linux, "-a", "link_tool" },
+        &.{ "//pkg:x", on_linux, "-a", "linker" },
         \\exit 0
         \\out:
         \\{
         \\  "root//pkg:x ({L})": {
-        \\    "link_tool": "root//pkg:t ({L})"
+        \\    "linker": "root//pkg:t ({L})"
         \\  }
         \\}
         \\err:
@@ -241,14 +234,14 @@ test "configured: a group's keys and its constraint attribute's are sorted and e
 
 test "configured: a group with no dependency on which no platform holds has none, and the target is configured" {
     try expectGroups(
-        "grouped(name = \"x\", tool = \":t\", link_with = [\"//cfg:macos\"])\n",
+        "grouped(name = \"x\", main = \":t\", link_with = [\"//cfg:macos\"])\n",
         rulesWith("[\"linux\"]"),
-        &.{ "//pkg:x", on_linux, "-a", "tool" },
+        &.{ "//pkg:x", on_linux, "-a", "main" },
         \\exit 0
         \\out:
         \\{
         \\  "root//pkg:x ({L})": {
-        \\    "tool": "root//pkg:t ({L})"
+        \\    "main": "root//pkg:t ({L})"
         \\  }
         \\}
         \\err:
@@ -259,8 +252,8 @@ test "configured: a group with no dependency on which no platform holds has none
 /// The groups of `//pkg:x`, configured for Linux over execution platforms Linux then macOS, read from `Targets`.
 fn nodeGroups(_: void, a: Allocator, refused: bool) !void {
     const build = tools_build ++
-        \\grouped(name = "x", tool = ":mac_tool", link_tool = ":t", link_with = ["//cfg:linux"])
-        \\only_named(name = "n", link_tool = ":t")
+        \\grouped(name = "x", main = ":mac_tool", linker = ":t", link_tc = ":tc", link_with = ["//cfg:linux"])
+        \\only_named(name = "n", linker = ":t")
         \\stub(name = "plain")
         \\
     ;
@@ -274,6 +267,12 @@ fn nodeGroups(_: void, a: Allocator, refused: bool) !void {
     const x = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:x")), linux, .named)).?;
     const n = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:n")), linux, .named)).?;
     const plain = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:plain")), linux, .named)).?;
+    // `Link`'s toolchain, built with `Link`'s platform, and its exec dep built for it.
+    const tc = for (x.deps) |d| {
+        if (std.mem.eql(u8, d.label.label.name, "tc")) break d;
+    } else return error.TestUnexpectedResult;
+    const want = [_][]const u8{ try fill(a, "root//pkg:tc ({L}) ({L})"), try fill(a, "root//pkg:t ({L})") };
+    const got = [_][]const u8{ try tc.label.text(a), try tc.deps[0].label.text(a) };
     if (refused) return;
     // The default group runs on macOS (its tool's), `Link` on Linux (its constraint's), `Pack`, with nothing, on the first platform.
     try t.expectEqualStrings("mac", x.execution.?.name);
@@ -282,8 +281,9 @@ fn nodeGroups(_: void, a: Allocator, refused: bool) !void {
     try t.expectEqualStrings("linux", x.groups[0].execution.?.name);
     try t.expectEqualStrings("Pack", x.groups[1].id.name);
     try t.expectEqualStrings("linux", x.groups[1].execution.?.name);
-    // The dependencies: the default group's tool, then `Link`'s, each once.
-    try t.expectEqual(@as(usize, 2), x.deps.len);
+    // The dependencies: the default group's tool, `Link`'s and `Link`'s toolchain, each once.
+    try t.expectEqual(@as(usize, 3), x.deps.len);
+    for (want, got) |w, y| try t.expectEqualStrings(w, y);
     // A rule with `Link` alone: its default group has no dependency and no platform; a rule with no group has no groups.
     try t.expect(n.execution == null);
     try t.expectEqualStrings("linux", n.groups[0].execution.?.name);

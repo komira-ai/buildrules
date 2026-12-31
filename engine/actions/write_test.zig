@@ -228,16 +228,16 @@ fn grouped(comptime body: []const u8) [2][2][]const u8 {
 
 test "write: write and write_json in a group are recorded in it, a write's macro files with it; the others of the rule in DefaultExecGroup" {
     const files = comptime grouped(
-        \    ctx.actions.write("w", "x", exec_group = Link)
-        \    ctx.actions.write_json("j", [], exec_group = Link)
-        \    ctx.actions.write("d", "y")
-        \    test_write_macros(ctx.actions, "m", "z", 1, exec_group = Link)
+        \\    ctx.actions.write("w", "x", exec_group = Link)
+        \\    ctx.actions.write_json("j", [], exec_group = Link)
+        \\    ctx.actions.write("d", "y")
+        \\    test_write_macros(ctx.actions, "m", "z", 1, exec_group = Link)
     );
     try kit.expectOutcome(&files, "//:t", "ok\n" ++
         "write w [] -> [{t}/w file]: \"x\" in Link\n" ++
         "write_json j [] -> [{t}/j file]: \"[]\" in Link\n" ++
         "write d [] -> [{t}/d file]: \"y\" in DefaultExecGroup\n" ++
-        "write_macros_to_file m [] -> [{t}/__macros/66d6bd7f4d3fec2ca1c0bf10c42f4b5b4a50c1c9/0.macro file]: [\"\"] in Link\n" ++
+        "write_macros_to_file m [] -> [{t}/__macros/6b0d31c0d563223024da45691584643ac78c96e8/0.macro file]: 1 macros in Link\n" ++
         "write m [] -> [{t}/m file]: \"z\" in Link");
 }
 

@@ -34,9 +34,9 @@ const records = [_]Record{
     } } } },
     .{ .category = "npm_tree", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/e", .type = .directory, .content_based = false }}, .payload = .{ .npm_tree = .{ .packages = &.{} } } },
     .{ .category = "npm_scripts", .identifier = "s", .inputs = &.{ .{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 3, .path = "out/t" } } }, .{ .base = .{ .output = .{ .owner = "root//:n (cfg)", .action = 0, .path = "out/n" } } } }, .outputs = &.{.{ .path = "out/s", .type = .directory, .content_based = true }}, .payload = .{ .npm_scripts = .{ .path = "node_modules/@s/a", .name = "@s/a", .version = "1.0.0" } } },
+    .{ .category = "link", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/l", .type = .file, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{"ld"} } }, .exec_group = "Link" },
     .{ .category = "copy", .identifier = "dyn", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 2, .action = null, .path = "out/d/y" } } }}, .outputs = &.{.{ .path = "out/q", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
-    .{ .category = "copy", .identifier = "dyn2", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 0, .action = 300, .path = "out/d/__dynamic_0__/z" } }, .tree = "out/d/__dynamic_0__" }}, .outputs = &.{.{ .path = "out/q2", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },    .{ .category = "link", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/l", .type = .file, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{"ld"} } }, .exec_group = "Link" },
-};
+    .{ .category = "copy", .identifier = "dyn2", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 0, .action = 300, .path = "out/d/__dynamic_0__/z" } }, .tree = "out/d/__dynamic_0__" }}, .outputs = &.{.{ .path = "out/q2", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },};
 
 /// A run with every field other than its default.
 const run_all: record.Run = .{
