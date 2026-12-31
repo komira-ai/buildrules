@@ -34,6 +34,7 @@ const records = [_]Record{
     } } } },
     .{ .category = "npm_tree", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/e", .type = .directory, .content_based = false }}, .payload = .{ .npm_tree = .{ .packages = &.{} } } },
     .{ .category = "npm_scripts", .identifier = "s", .inputs = &.{ .{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 3, .path = "out/t" } } }, .{ .base = .{ .output = .{ .owner = "root//:n (cfg)", .action = 0, .path = "out/n" } } } }, .outputs = &.{.{ .path = "out/s", .type = .directory, .content_based = true }}, .payload = .{ .npm_scripts = .{ .path = "node_modules/@s/a", .name = "@s/a", .version = "1.0.0" } } },
+    .{ .category = "link", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/l", .type = .file, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{"ld"} } }, .exec_group = "Link" },
     .{ .category = "copy", .identifier = "dyn", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 2, .action = null, .path = "out/d/y" } } }}, .outputs = &.{.{ .path = "out/q", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
     .{ .category = "copy", .identifier = "dyn2", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 0, .action = 300, .path = "out/d/__dynamic_0__/z" } }, .tree = "out/d/__dynamic_0__" }}, .outputs = &.{.{ .path = "out/q2", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
 };
@@ -248,7 +249,8 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     _ = try record.decode(arena.allocator(), good);
     try expectDecodeError(error.BadMagic, "TACX\x01");
     try expectDecodeError(error.Truncated, "TAC");
-    try expectDecodeError(error.UnsupportedVersion, "TACT\x02\x01");
+    try expectDecodeError(error.UnsupportedVersion, "TACT\x00\x01");
+    try expectDecodeError(error.UnsupportedVersion, "TACT\x03\x01");
     // The first kind past the last one this format has.
     const past = comptime past: {
         var last: u8 = 0;
@@ -293,6 +295,22 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     // The same run, well formed but with no output.
     const no_output = "TACT\x01\x08\x03run\x00\x00\x00" ++ "\x00\x01\x04true\x00" ++ "\x00\x01\x00\x01\x01" ++ "\x00" ++ "\x00\x00\x00\x00\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00\x00\x00";
     try expectDecodeError(error.Inconsistent, no_output);
+}
+
+test "record: a record with an execution group is version 2, the group's name after its identifier, and read back; one with none keeps version 1's bytes (defect: every record's bytes changed by groups, or the group lost)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings(good, try record.encode(a, records[0]));
+    var grouped = records[0];
+    grouped.exec_group = "DefaultExecGroup";
+    const bytes = try record.encode(a, grouped);
+    try t.expectEqualStrings("TACT\x02\x01\x05write\x01\x05a.txt\x10DefaultExecGroup" ++ good["TACT\x01\x01\x05write\x01\x05a.txt".len..], bytes);
+    try t.expectEqualStrings("DefaultExecGroup", (try record.decode(a, bytes)).exec_group.?);
+    try t.expect((try record.decode(a, good)).exec_group == null);
+    // A version 2 record that ends before its group, or inside it.
+    try expectDecodeError(error.Truncated, "TACT\x02\x01\x05write\x01\x05a.txt");
+    try expectDecodeError(error.Truncated, "TACT\x02\x01\x05write\x01\x05a.txt\x04Li");
 }
 
 test "record: the bytes of a run are exactly the documented layout (defect: a run field dropped or written out of order)" {

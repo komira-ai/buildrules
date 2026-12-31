@@ -352,28 +352,9 @@ const group_bzl =
     \\def _impl(ctx):
     \\    return [DefaultInfo()]
     \\
-    \\Link = exec_group()
-    \\Cc = exec_group()
-    \\named = rule(impl = _impl, attrs = {"d": attrs.option(attrs.exec_dep(exec_group = Link), default = None)}, exec_groups = [Link, Cc])
-    \\default_constraint = rule(impl = _impl, attrs = {"c": attrs.exec_compatible_with(exec_group = DefaultExecGroup, default = [])})
-    \\named_constraint = rule(impl = _impl, attrs = {"c": attrs.exec_compatible_with(exec_group = Link, default = [])}, exec_groups = [Link])
     \\default_group = rule(impl = _impl, attrs = {"d": attrs.option(attrs.exec_dep(exec_group = DefaultExecGroup), default = None), "a": attrs.arg(exec_group = DefaultExecGroup, default = "")})
     \\
 ;
-
-fn groupsRefusal(a: Allocator, comptime build: []const u8) ![]const u8 {
-    const files = [_][2][]const u8{ .{ "pkg/RULES", "load(\":g.bzl\", \"default_constraint\", \"default_group\", \"named\")\n" ++ build }, .{ "pkg/g.bzl", group_bzl } };
-    return kit.cqueryRefusal(a, &files, &.{ "//pkg:x", on_linux });
-}
-
-test "configured: a target whose rule declares named execution groups is refused by name, as is one with a constraint of the default group" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const named = try groupsRefusal(arena.allocator(), "named(name = \"x\")\n");
-    try t.expect(std.mem.endsWith(u8, named, ": its rule declares the named execution groups `Link`, `Cc`, and named execution groups are not supported by the engine yet"));
-    const constrained = try groupsRefusal(arena.allocator(), "default_constraint(name = \"x\")\n");
-    try t.expect(std.mem.endsWith(u8, constrained, ": its attribute `c` is an `attrs.exec_compatible_with()` of the default execution group, which is not supported by the engine yet"));
-}
 
 test "configured: a target whose rule uses the default group alone is configured as any is" {
     const files = [_][2][]const u8{ .{ "pkg/RULES", "load(\":g.bzl\", \"default_group\")\ndefault_group(name = \"x\")\n" }, .{ "pkg/g.bzl", group_bzl } };

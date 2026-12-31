@@ -3,7 +3,6 @@ load("//:defs.bzl", "constraints", "settings")
 
 settings([
     ("skip_adhoc_resigning_scrubbed_frameworks", ["skip_adhoc_resigning_scrubbed_frameworks_disabled", "skip_adhoc_resigning_scrubbed_frameworks_enabled"]),
-    ("swift_enable_testing", ["swift_enable_testing_enabled"]),
     ("swift_library_evolution", ["swift_library_evolution_enabled"]),
     ("versioned_macos_bundle", ["versioned_macos_bundle_false", "versioned_macos_bundle_true"]),
 ])
@@ -12,4 +11,5 @@ constraints([
     ("hot_reload", ["disabled", "enabled"]),
     ("include_build_info_file", ["disabled", "enabled"]),
     ("swift_dynamic_replacement", ["disabled", "enabled"]),
+    ("swift_enable_testing", ["enabled"]),
 ])
