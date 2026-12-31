@@ -7,7 +7,7 @@ replaced by its members, as it names them (a sub-target stays one), until none i
 group builds its members' default outputs and nothing of its own, so the shards together build what the set builds.
 
 The rows follow the longest actions of the whole set, as the logs of its runs show them: the evaluator's tests and their coverage
-(starlark/), the engine's tests and coverage in five parts (below), the graph store's tests and coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
+(starlark/), the engine's tests and coverage in six parts (below), the graph store's tests and coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
 tools' tests and coverage (the directories of tools/ that do not run the command line). The command line is built on the graph store and the
 engine, and each module's importers wait for its tests, so a row that builds the command line (the last row: the crates syncs and the docs run
 it) runs the engine's tests one after another, and its other work delays the start of that chain: the tools have a row of their own so that
@@ -18,23 +18,23 @@ is in exactly one shard.
 The engine's parts. A module's tests run after the tests of every module it imports, and its coverage runs its tests again under kcov
 after the same ones (engine/defs.bzl), so a part that holds a module runs the tests, not the coverage, of everything that module imports,
 again: a part is as long as the tests below its modules plus their own tests and coverage, on the four cores of a hosted runner. The
-modules are split in three runs of the order of engine/modules.bzl (`engine_base`, `engine_analyze`, `engine_job`) whose parts are about as
-long; `client` imports nearly every module, so it is a part alone (`engine_client`); and the row `engine` holds the rest of engine/ (its root
-package, testdata, and graph_use, which imports nothing), the runs of Buck2's test data, and the farm runner, which imports `client` and so
-waits for its tests (not its coverage) and those below them. A label is in the first row that names its directory or one above it, so the
-modules' rows come before `engine` (`shards_problems` refuses a row below an earlier row's directory); a module added to engine/ is in
-`engine` until a row above names it.
+modules are split in three runs of the order of engine/modules.bzl (`engine_base`, `engine_analyze`, `engine_job`); aquery, whose tests and
+coverage are the longest of a module that nothing imports, is a part alone (`engine_aquery`); `client` imports nearly every module, so it is
+a part alone with the farm runner, the one package outside engine/ that imports it (`engine_client`); and the row `engine` holds the rest of
+engine/ (its root package, testdata, and graph_use, which imports nothing) and the runs of Buck2's test data, none of which waits for the
+tests of `client`. A label is in the first row that names its directory or one above it, so the modules' rows come before `engine`
+(`shards_problems` refuses a row below an earlier row's directory); a module added to engine/ is in `engine` until a row above names it.
 """
 
 SHARDS = [
     ("starlark", ["starlark"]),
-    # The engine's parts (see the file comment): the modules' rows, then the rest of engine/ and what builds on `client`.
+    # The engine's parts (see the file comment): the modules' rows, then the rest of engine/ and the runs of Buck2's test data.
     ("engine_analyze", [
         "engine/analyze",
         "engine/anon",
-        "engine/aquery",
         "engine/check_load",
     ]),
+    ("engine_aquery", ["engine/aquery"]),
     ("engine_base", [
         "engine/actions",
         "engine/analysis",
@@ -52,7 +52,7 @@ SHARDS = [
         "engine/tree",
         "engine/tset",
     ]),
-    ("engine_client", ["engine/client"]),
+    ("engine_client", ["engine/client", "farmrunner"]),
     ("engine_job", [
         "engine/cquery",
         "engine/events",
@@ -65,7 +65,7 @@ SHARDS = [
         "engine/store",
         "engine/test",
     ]),
-    ("engine", ["engine", "farmrunner", "tools/buck2_cases"]),
+    ("engine", ["engine", "tools/buck2_cases"]),
     ("graphstore", ["graphstore"]),
     ("cli", ["cli"]),
     ("rules", ["rules"]),
