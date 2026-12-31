@@ -325,8 +325,9 @@ test "12f an inlined indirect call's i1 at the try call: w.ll gives w.golden.inf
 }
 
 // 12g. The br at 55:26 given counts, 3 taken (LLVM's true: the hook raised)
-// and 5 not: arm 0, returned, is 5, arm 1, raised, is 3. Catches: the arms
-// in LLVM's order (the flag read as true when the call returned).
+// and 5 not: arm 0, returned, is 5, arm 1, raised, is 3, the call written
+// `call` or `tail call`. Catches: the arms in LLVM's order (the flag read as
+// true when the call returned), a `tail call` refused.
 test "12g an inlined indirect call's i1: the arms are returned, then raised" {
     var c = try h.Case.init("inlined indirect call arms");
     defer c.deinit();
@@ -336,6 +337,13 @@ test "12g an inlined indirect call's i1: the arms are returned, then raised" {
     try r.exits(0);
     try r.has("BRDA:55,26:try:0/1,0,5", "55,26's arm 0 (returned) is not 5");
     try r.has("BRDA:55,26:try:0/1,1,3", "55,26's arm 1 (raised) is not 3");
+    // The same call marked `tail`: the same flag.
+    c.name = "inlined indirect tail call arms";
+    try e.subExact(w_call, "  %178 = tail call i1 %176(ptr %177, i16 %169, ptr %21), !dbg !49350");
+    const t = try m13Classify(&c, try e.text());
+    try t.exits(0);
+    try t.has("BRDA:55,26:try:0/1,0,5", "a tail call: 55,26's arm 0 (returned) is not 5");
+    try t.has("BRDA:55,26:try:0/1,1,3", "a tail call: 55,26's arm 1 (raised) is not 3");
 }
 
 // 12h. The br at 55:26 on an `i1` that is not the indirect call's own
@@ -400,8 +408,9 @@ test "12i a typed raise's i8 tested at the try call: u.ll gives u.golden.info by
 
 // 12j. The br at 14:34 on an i8 that is not a typed raise's flag stays
 // refused: the i8 field of a user struct `{ i64, i8 }` a call returns (its
-// first field no aggregate), or of `{ { i64, i64 }, i8, i8 }` (more than the
-// payload and the flag), field 1 of a value no call returns (a load of such
+// first field no aggregate), or of a struct of three fields (more than the
+// payload and the flag: `{ { i64, i64 }, i8, i8 }`, and
+// `{ { { i64 }, i64 }, { i64 }, i8 }`, an i8 last after two aggregates), field 1 of a value no call returns (a load of such
 // a struct), the call at another location (14:22, `String(`), the i8
 // compared `ne` 0 (true when the call returned: arms swapped) or `eq` 1.
 // Catches: any i8 field of a call's result taken, the type, the call, its
@@ -412,7 +421,8 @@ test "12j a br at the try call on no typed raise's i8: refused" {
     const Edit = struct { name: []const u8, old: []const u8, new: []const u8, also_old: ?[]const u8 = null, also_new: ?[]const u8 = null };
     const edits = [_]Edit{
         .{ .name = "a user struct { i64, i8 }", .old = u_call, .new = "  %314 = call { i64, i8 } @\"pkg::u::pair()\"({ ptr, i64 } %313), !dbg !59761", .also_old = u_field, .also_new = "  %315 = extractvalue { i64, i8 } %314, 1, !dbg !59761" },
-        .{ .name = "three fields", .old = u_call, .new = "  %314 = call { { i64, i64 }, i8, i8 } @\"pkg::u::triple()\"({ ptr, i64 } %313), !dbg !59761", .also_old = u_field, .also_new = "  %315 = extractvalue { { i64, i64 }, i8, i8 } %314, 1, !dbg !59761" },
+        .{ .name = "three fields, the i8 second", .old = u_call, .new = "  %314 = call { { i64, i64 }, i8, i8 } @\"pkg::u::triple()\"({ ptr, i64 } %313), !dbg !59761", .also_old = u_field, .also_new = "  %315 = extractvalue { { i64, i64 }, i8, i8 } %314, 1, !dbg !59761" },
+        .{ .name = "three fields, the i8 last", .old = u_call, .new = "  %314 = call { { { i64 }, i64 }, { i64 }, i8 } @\"pkg::u::triple()\"({ ptr, i64 } %313), !dbg !59761", .also_old = u_field, .also_new = "  %315 = extractvalue { { { i64 }, i64 }, { i64 }, i8 } %314, 1, !dbg !59761" },
         .{ .name = "no call", .old = u_call, .new = "  %314 = load { { i64, i64 }, i8 }, ptr %272, align 8, !dbg !59761" },
         .{ .name = "another location", .old = u_call, .new = "  %314 = call { { i64, i64 }, i8 } @\"std::collections::string::string_span::StringSpan::__init__()\"({ ptr, i64 } %313), !dbg !59769" },
         .{ .name = "ne 0", .old = u_test, .new = "  %316 = icmp ne i8 %315, 0, !dbg !59761" },

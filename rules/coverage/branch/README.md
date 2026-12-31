@@ -369,7 +369,10 @@ propagation to the caller. So the scope is read from the source, and the shape f
   an `else` or `finally` body, or after the `try`, does not (its error goes to the caller), nor does one in a `with` body outside a `try:` body.
 - Shape, at a call, a subscript or a `+` in the scope: the br must test the call's flag at its own location (the `i1` of `call i1`: `touch(x)`, a raising constructor `Box(x)`; field 0 of the
   `{ i1, ... }` one returns: `checked(x)`, a method `b.get(x)`, `d[key]`), field 0 of the `{ i1, ... }` a call in the code of a callee inlined at the call returns (whose location's
-  `inlinedAt` chain holds the br's: Mojo 1.3.0 tests it at the call when no other raise of the callee is left to join it in a phi), or a `phi i1` of such flags, of `true`/`false` and of the code of a callee inlined at the call (whose `inlinedAt` chain
+  `inlinedAt` chain holds the br's: Mojo 1.3.0 tests it at the call when no other raise of the callee is left to join it in a phi), the `i1` an indirect call (`call i1 %f(...)`, through a
+  function pointer) in that code returns (an `@always_inline` method calling a raising function pointer it holds; the `i1` of a direct call there is not taken, as it is also how a function
+  returning a `Bool` reads), `icmp eq i8 F, 0` where F is field 1 of the `{ {...}, i8 }` a call at the call's location returns (a call raising a typed error, `StringSlice(from_utf8=...)`:
+  the value or the error, and an i8 that is 0 when it raised; another result type, field, comparison or location is not taken), or a `phi i1` of such flags, of `true`/`false` and of the code of a callee inlined at the call (whose `inlinedAt` chain
   holds the br's location: a plain `@always_inline` raising callee, the `phi i1` of its `if`'s condition; `Int(s)`, a phi of `String.__int__`'s flag; the raising right operand of an `and`, a phi
   of its flag and `false` at the `and`), with one such value at least, or one constant arriving from a block of the inlined callee's code. A phi of constants alone says which arm is which by its
   constants only, so each one from the callee's code must match its block: `true` from the raise path (the block calling `__mojo_debugger_raise_hook`, which Mojo emits at every `raise`),
