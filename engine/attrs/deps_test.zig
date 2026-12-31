@@ -231,7 +231,7 @@ test "each allocation of a dependency coercion refused stops it with out of memo
         \\assert_eq(each_refused(attrs.list(attrs.label()), [":x"]), '["root//foo:x"]')
         \\assert_eq(each_refused(attrs.plugin_dep(kind = RustProcMacro), ":m"), '"root//foo:m"')
         \\assert_eq(each_refused(attrs.arg(), "$(exe :t)"), '"$(exe root//foo:t)"')
-        \\assert_eq(each_refused(attrs.query(), "deps(:x)"), '"deps(:x)"')
+        \\assert_eq(each_refused(attrs.query(), "deps(:x)"), '"deps(root//foo:x)"')
         \\assert_eq(each_refused(attrs.source(), "missing.c"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"missing.c\": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.")
         \\assert_eq(each_refused(attrs.source(allow_directory = True), "wide"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"wide\": Coercing `wide` as a source: Directory `wide` of package `root//foo` may not cover any subpackages, but includes subpackage `wide/inner`.")
         \\assert_eq(each_refused(attrs.source(), "nope//x:y.c"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"nope//x:y.c\": Couldn't coerce `nope//x:y.c` as a source.\n  Error when treated as a target: Error parsing target pattern `nope//x:y.c`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`\n  Error when treated as a path: Relative path contains an empty path component: `nope//x:y.c`")
@@ -325,4 +325,17 @@ test "the namespace made with each of its allocations refused stops with out of 
         try std.testing.expectError(error.OutOfMemory, got);
     }
     try std.testing.expectEqual(@as(usize, attrs.namespace.names.len + 3), k);
+}
+
+test "configuration_label and configured_dep refuse a doc that is no string, a providers that is no sequence and an argument they do not take" {
+    try kit.expectError("attrs.configuration_label(doc = 1)", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try kit.expectError("attrs.configured_dep(nope = 1)", "attrs.configured_dep: unexpected keyword argument \"nope\"");
+    try kit.expectError("attrs.configured_dep(providers = 1)", "Type of parameter `providers` doesn't match, expected `list | tuple`, actual `int (repr: 1)`");
+    try kit.expectError("attrs.configured_dep(doc = 1)", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
+}
+
+test "an environment that gives no plugins.All reads no value as it" {
+    const env: attrs.Env = .{ .resolver = undefined, .provider = undefined, .plugin_kind = undefined };
+    try std.testing.expect(!env.all_plugins(.none));
+    try std.testing.expect(!env.all_plugins(.{ .string = "All" }));
 }

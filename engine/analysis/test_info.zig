@@ -20,8 +20,8 @@
 //!
 //! (`CL` a command-line argument: typing.zig.) Each field holds the value given. A resource `required_local_resources` names must be
 //! a key of `local_resources` (its value may be None), else ``` `required_local_resources` contains `a` which is not present in
-//! `local_resources` ```: when the provider is made and again once frozen. The engine has no execution groups yet, so `exec_group` is
-//! None or refused by its type, and `default_executor` is never made from a group's platform: it is the value given.
+//! `local_resources` ```: when the provider is made and again once frozen. `exec_group` holds the group given (None, `DefaultExecGroup` or a
+//! named group, a value of type `ExecGroup`), and `default_executor` is never made from a group's platform: it is the value given.
 //!
 //! `RequiredTestLocalResource(name, *, listing = True, execution = True)` is a value of type `RequiredTestLocalResource`, written
 //! `RequiredTestLocalResource(name: a, listing: false, execution: true)` (Buck2's `Display`, the name unquoted), with the attributes

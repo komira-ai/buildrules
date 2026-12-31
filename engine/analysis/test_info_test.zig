@@ -94,3 +94,7 @@ test "RequiredTestLocalResource: a name by position, listing and execution named
     try expectShowsRefused("", "RequiredTestLocalResource(\"a\", execution = 1)", "Type of parameter `execution` doesn't match, expected `bool`, actual `int (repr: 1)`");
     try expectShowsRefused("", "RequiredTestLocalResource(name = \"a\")", "RequiredTestLocalResource: unexpected keyword argument \"name\"");
 }
+
+test "test info: exec_group holds the default execution group, written as Buck2 writes it" {
+    try expectShows("", "repr(ExternalRunnerTestInfo(type = \"custom\", exec_group = DefaultExecGroup).exec_group)", "\"<execution_group DefaultExecGroup>\"");
+}

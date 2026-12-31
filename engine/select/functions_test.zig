@@ -128,6 +128,26 @@ test "select_map: a plain value is the function's, a sum maps both sides, a sele
     );
 }
 
+test "select_map and select_test leave a bare select_fail or select_incompatible alone, at the top level and as a sum operand" {
+    try kit.expectRuns(
+        \\def tag(v):
+        \\    return "mapped"
+        \\f = select_fail("x")
+        \\i = select_incompatible("i")
+        \\assert_eq(repr(select_map(f, tag)), '"x"')
+        \\assert_eq(type(select_map(f, tag)), type(f))
+        \\assert_eq(repr(select_map(i, tag)), '"i"')
+        \\assert_eq(type(select_map(i, tag)), type(i))
+        \\assert_eq(repr(select_map(select({"a": 1}) + select_fail("x"), tag)), 'select({"a": "mapped"}) + "x"')
+        \\assert_eq(repr(select_map(select_fail("x") + select({"a": 1}), tag, recurse = True)), '"x" + select({"a": "mapped"})')
+        \\assert_eq(select_test(f, lambda v: True), False)
+        \\assert_eq(select_test(i, lambda v: True), False)
+        \\assert_eq(select_test(select({"a": 1}) + select_fail("x"), lambda v: v != 1), False)
+        \\assert_eq(select_test(select({"a": 1}) + select_fail("x"), lambda v: v == 1), True)
+        \\assert_eq(select_test(select_incompatible("i") + select({"a": 1}), lambda v: v == 1), True)
+    );
+}
+
 test "select_map without recurse gives a nested select to the function; with recurse it maps the values inside it" {
     try kit.expectRuns(
         \\def show(v):

@@ -234,7 +234,7 @@ jobs:
         run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
 
       - name: "engine-corpus: the engine's targets of this checkout against Buck2's"
-        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-6507dd157a6f81a810c48583edf1758dd0c337c5/prelude"
+        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude"
 
       - name: Buck2's graph of the packages the query checks read
         run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"

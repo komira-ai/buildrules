@@ -2,11 +2,12 @@
 //! each refusal with its class and exact message; and every allocation failing in turn.
 //!
 //! The cases marked "Buck2:" are the inputs and outcomes of Buck2's own unit tests at facebook/buck2
-//! 6507dd157a6f81a810c48583edf1758dd0c337c5, named by their file and test function: app/buck2_core/src/pattern/pattern.rs
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968, named by their file and test function: app/buck2_core/src/pattern/pattern.rs
 //! (parse_absolute_pattern, parse_relative_pattern, test_relaxed, test_parsed_opt_absolute, parse_providers_pattern,
 //! test_parse_configured_providers_pattern, parse_pattern_failure, bad_providers_label, test_parsed_pattern_display,
 //! test_relative_pattern_with_parent, test_parsed_pattern_with_modifiers_relaxed, test_parsed_pattern_fails_with_modifiers,
-//! test_split_cfg_with_spaces_in_path), target/name.rs (test_name_length_bound, target_name_validation), provider/label.rs
+//! test_split_cfg_with_spaces_in_path, hash_in_text_is_not_a_flavor, test_relative_pattern_with_qualified_modifier,
+//! configuration_on_package_and_recursive_patterns), target/name.rs (test_name_length_bound, target_name_validation), provider/label.rs
 //! (providers_name_validation), configuration/bound_label.rs and hash.rs, app/buck2_fs/src/paths/relative_path.rs (test_verify) and
 //! app/buck2_interpreter/src/parse_import.rs. Buck2's tests assert a part of a message; these assert the whole of Buck2's message.
 //! The other cases follow Buck2's code at that commit where it has no test, and this module's own decisions (labels.zig, label.zig).
@@ -68,6 +69,13 @@ const unexpected = "unexpected_format: " ++ g.msg.unexpected_format;
 const absolute = "absolute_required: " ++ g.msg.absolute_required;
 const trailing = "package_trailing_slash: " ++ g.msg.package_trailing_slash;
 const unclosed = "unclosed_providers: " ++ g.msg.unclosed_providers;
+const many_modifiers = "modifiers: " ++ g.msg.many_modifiers;
+const no_modifiers = "modifiers: " ++ g.msg.modifiers;
+
+/// Buck2's refusal of a buck1 flavor (its `Buck1Flavor` error): the flavors after the first `#`, and the pattern text it was cut from.
+fn flavorRefused(comptime flavors: []const u8, comptime full: []const u8) []const u8 {
+    return "flavor: buck1 flavor `#" ++ flavors ++ "` on `" ++ full ++ "` is not supported: write a secondary output as a subtarget (`[name]`) and pick the platform with a mode file, `--target-platforms` or `-m`";
+}
 
 fn invalidName(comptime name: []const u8) []const u8 {
     return "target_name: Invalid target name `" ++ name ++ "`. Target names are non-empty strings and can only contain alpha numeric characters, and symbols `,`, `.`, `=`, `-`, `/`, `~`, `@`, `!`, `+`, `$`, and `_`. No other characters are allowed.";
@@ -120,10 +128,24 @@ const pattern_cases = [_]Case{
     .{ .op = build, .input = "foo/bar", .want = unexpected },
     .{ .op = build, .input = "foo/bar:bar", .want = absolute },
     .{ .op = abs, .input = "foo/bar:bar", .want = absolute },
-    // Buck2: parse_providers_pattern (a flavor is refused: see label.zig).
+    // Buck2: parse_providers_pattern (a buck1 flavor is refused with Buck2's own text).
     .{ .op = abs, .input = "//package/path:target[java-output]", .want = "//package/path:target[java-output]" },
     .{ .op = abs, .input = "//package/path:target[FDSIcon+FDSInternal.h]", .want = "//package/path:target[FDSIcon+FDSInternal.h]" },
-    .{ .op = abs, .input = "//package/path:target#flavor", .want = "flavor: " ++ g.msg.flavor },
+    .{ .op = abs, .input = "//package/path:target#flavor", .want = flavorRefused("flavor", "//package/path:target#flavor") },
+    // Buck2: hash_in_text_is_not_a_flavor. Only a target name followed by comma-separated flavors of letters, digits and `-_.` is a flavor;
+    // any other `#` stays in the text and the name is refused as invalid.
+    .{ .op = abs, .input = "//package/path:target#shared", .want = flavorRefused("shared", "//package/path:target#shared") },
+    .{ .op = abs, .input = "//package/path:target#a,b-c.d_e1", .want = flavorRefused("a,b-c.d_e1", "//package/path:target#a,b-c.d_e1") },
+    .{ .op = abs, .input = "//package/path:target#not a flavor", .want = invalidName("target#not a flavor") },
+    .{ .op = abs, .input = "//package/path:target#", .want = invalidName("target#") },
+    .{ .op = abs, .input = "//package/path:target#a,,b", .want = invalidName("target#a,,b") },
+    .{ .op = abs, .input = "//package/path:target#a,", .want = invalidName("target#a,") },
+    .{ .op = abs, .input = "//package/path:target#a[x]", .want = invalidName("target#a") },
+    .{ .op = abs, .input = "//package/path:not a target#flavor", .want = invalidName("not a target#flavor") },
+    .{ .op = abs, .input = "//package/path:#flavor", .want = invalidName("#flavor") },
+    // The text of the error is the pattern as it was given, with its cell and `?modifier`.
+    .{ .op = abs, .input = "cell1//p:t#fl?m", .want = flavorRefused("fl", "cell1//p:t#fl?m") },
+    .{ .op = cfg, .input = "//p:t#fl (cfg)", .want = flavorRefused("fl", "//p:t#fl") },
     // Buck2: parse_pattern_failure (bad_alias//package/path: is a resolver case, cells_test.zig).
     .{ .op = abs, .input = "", .want = unexpected },
     .{ .op = abs, .input = "//package/path", .want = unexpected },
@@ -176,8 +198,8 @@ const more_pattern_cases = [_]Case{
     // The name: the first `:` splits, every other character is checked.
     .{ .op = abs, .input = "//foo:a:b", .want = invalidName("a:b") },
     .{ .op = abs, .input = "//foo:...", .want = "target_name: Target name must not be equal to `...`" },
-    .{ .op = abs, .input = "//foo:a,b", .want = "target_name: Target name `a,b` has special character `,`, which is discouraged" },
-    .{ .op = abs, .input = "//foo:a$b", .want = "target_name: Target name `a$b` has special character `$`, which is discouraged" },
+    .{ .op = abs, .input = "//foo:a,b", .want = "//foo:a,b" },
+    .{ .op = abs, .input = "//foo:a$b", .want = "//foo:a$b" },
     .{ .op = abs, .input = "//foo:a_eqsb_b", .want = "target_name: Target name `a_eqsb_b` should not contain pattern: `_eqsb_`" },
     .{ .op = abs, .input = "//foo:a=b", .want = "//foo:a=b" },
     .{ .op = abs, .input = "//foo:.", .want = "//foo:." },
@@ -208,7 +230,7 @@ const more_pattern_cases = [_]Case{
     .{ .op = cli, .input = "foo/./bar", .want = "relative_path: Invalid path `foo/./bar` for file relative import path. Should be a forward relative path." },
     .{ .op = cli, .input = "foo/bar/", .want = "foo/bar:bar" },
     .{ .op = cli, .input = "//foo//", .want = "path: " ++ g.msg.empty_component ++ ": `foo/`" },
-    .{ .op = cli, .input = "foo/b,r", .want = "target_name: Target name `b,r` has special character `,`, which is discouraged" },
+    .{ .op = cli, .input = "foo/b,r", .want = "foo/b,r:b,r" },
     .{ .op = cli, .input = "foo//", .want = unexpected },
     .{ .op = cli, .input = "a//b//c", .want = "path: " ++ g.msg.empty_component ++ ": `b//c`" },
     // A macro is named only when the text holds all of `$`, ` `, `(` and `)`.
@@ -219,8 +241,14 @@ const more_pattern_cases = [_]Case{
     .{ .op = abs, .input = "@@x//foo:t", .want = "@x//foo:t" },
     .{ .op = abs, .input = "@//foo:t", .want = "//foo:t" },
     .{ .op = abs, .input = "a//b//c:t", .want = "path: " ++ g.msg.empty_component ++ ": `b//c`" },
-    // A flavor is refused wherever it is.
-    .{ .op = cli, .input = "foo#bar", .want = "flavor: " ++ g.msg.flavor },
+    // Without a `:`, a `#` is looked at only when there is a `[`; otherwise it is a character of the last part of the path.
+    .{ .op = cli, .input = "foo#bar", .want = invalidName("foo#bar") },
+    .{ .op = cli, .input = "data#1.json", .want = invalidName("data#1.json") },
+    .{ .op = cli, .input = "foo#bar[x]", .want = invalidName("foo#bar") },
+    // Buck2: test_relative_pattern_with_qualified_modifier. The `?modifier` is cut off before the cell alias is split at `//`.
+    .{ .op = cli, .input = "path:target?root//modifier:x", .want = no_modifiers },
+    .{ .op = cli, .input = ":target?cell1//modifier:x", .want = no_modifiers },
+    .{ .op = abs, .input = "a?b//c:d?m", .want = many_modifiers },
 };
 
 test "label: sub-target paths, every target name and package path rule, the command line's inferred names, and `@` before a cell" {
@@ -324,6 +352,10 @@ fn badCfgLabel(comptime debug: []const u8) []const u8 {
     return "configuration: Invalid characters in configuration label: " ++ debug;
 }
 
+fn notOnPackage(comptime input: []const u8) []const u8 {
+    return "literal_required: Configuration is not supported on package or recursive pattern `" ++ input ++ "`";
+}
+
 const configured_cases = [_]Case{
     // Buck2: test_parse_configured_providers_pattern.
     .{ .op = cfg, .input = "//package/path:target (<unspecified>)", .want = "//package/path:target | <unspecified> | -" },
@@ -353,9 +385,22 @@ const configured_cases = [_]Case{
     .{ .op = cfg, .input = "//foo:bar (foo(bar))", .want = "configuration: " ++ g.msg.no_configuration },
     // A configured label has a configuration, and names one target.
     .{ .op = cfg, .input = "//foo:bar", .want = "configuration: " ++ g.msg.no_configuration },
-    .{ .op = cfg, .input = "//foo: (cfg)", .want = "literal_required: Required a target literal, but got a non-literal pattern `//foo:`" },
-    .{ .op = cfg, .input = "//foo/... (cfg)", .want = "literal_required: Required a target literal, but got a non-literal pattern `//foo/...`" },
+    // Buck2: configuration_on_package_and_recursive_patterns. The refusal quotes the whole text, and comes before the configuration, the
+    // path and whether a relative form is accepted are looked at.
+    .{ .op = cfg, .input = "//foo: (cfg)", .want = notOnPackage("//foo: (cfg)") },
+    .{ .op = cfg, .input = "//foo/... (cfg)", .want = notOnPackage("//foo/... (cfg)") },
+    .{ .op = cfg, .input = "//... (cfg)", .want = notOnPackage("//... (cfg)") },
+    .{ .op = cfg, .input = "//foo: (cfg) (exec)", .want = notOnPackage("//foo: (cfg) (exec)") },
+    .{ .op = cfg, .input = "//a/../b: (cfg)", .want = notOnPackage("//a/../b: (cfg)") },
+    .{ .op = cfg, .input = "foo: (cfg)", .want = notOnPackage("foo: (cfg)") },
+    .{ .op = cfg, .input = "//foo: (bad cfg)", .want = notOnPackage("//foo: (bad cfg)") },
+    // A bad target is refused before the configuration is read, and a configuration before whether a relative form is accepted.
+    .{ .op = cfg, .input = "//foo:bad name (bad cfg)", .want = invalidName("bad name") },
+    .{ .op = cfg, .input = "foo:bar?m (cfg//:x)", .want = "modifiers: Modifiers incompatible with explicit configuration" },
     .{ .op = cfg, .input = "//foo (cfg)", .want = unexpected },
+    // An ambiguous pattern is refused only after the configuration is read: Buck2 resolves it in the parse that follows the lex.
+    .{ .op = cfg, .input = "//foo (a b)", .want = badCfgLabel("\"a b\"") },
+    .{ .op = cfg, .input = "//foo?m (cfg//:x)", .want = "modifiers: Modifiers incompatible with explicit configuration" },
     .{ .op = cfg, .input = "//foo:bar (cfg) (a) (b)", .want = invalidName("bar (cfg)") },
     // A `?modifier` with a platform configuration, then with a built-in one, which is refused as on a pattern; a bad path comes first.
     .{ .op = cfg, .input = "//foo:bar?m (cfg//:x)", .want = "modifiers: Modifiers incompatible with explicit configuration" },

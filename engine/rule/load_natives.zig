@@ -9,6 +9,7 @@
 //! | `BuckRegex` | the type of those values, in a type annotation (`regex` names it too, as Buck2's `as_type`) |
 //! | `regex_match(regex, str, /)` | whether the pattern matches anywhere in the string (functions/regex.rs) |
 //! | `host_info()`, bound to the package | the struct Buck2 gives (functions/host_info.rs): `os` and `arch`, a struct of `is_<name>` flags each, the one of the machine its caller names true (`Machine`), `is_unknown` when it names none; `buck2 = True`; `xcode`, a struct of `version_string`, `major_version`, `minor_version`, `patch_version` and `build_number`, each `None` (the engine reads no Xcode) |
+//! | `deprecation(category, message, /, *, owner, started, stack=True)` | `None`, and nothing printed (Buck2 logs it where no user sees it, functions/deprecation.rs); the call is refused, with Buck2's text, when `owner` is empty, `category` does not start with `starlark_` or is not lower snake case (`a-z` words joined by one `_`), or `started` is not a `YYYY-MM-DD` date |
 //! | `warning(x, /)` | `None`; the message goes where `print` writes, after `warning: ` (Buck2 logs it) |
 //! | `bxl` | the types of Buck2's `bxl` namespace (`bxl.Context`, `bxl.ConfiguredTargetNode`, ...), for annotations: no value is of one, as this engine runs no BXL script; the namespace's functions are not here |
 //! | `get_path_without_materialization(artifact, ctx, /, *, abs=False)`, `get_paths_without_materialization(cmd_line, ctx, /, *, abs=False)` | names Buck2 registers for every file (buck2_bxl's `register_artifact_function`), so that a `.bzl` file a BXL script loads, and a build file loads too, resolves them; a call fails, needing a `bxl.Context`, which no value is here |
@@ -32,6 +33,7 @@ const Error = eval.interp.Error;
 pub const globals = [_]eval.value.Named{
     .{ .name = "BuckRegex", .value = .{ .builtin = &b_buck_regex } },
     .{ .name = "bxl", .value = .{ .structure = &bxl } },
+    .{ .name = "deprecation", .value = .{ .builtin = &b_deprecation } },
     .{ .name = "get_path_without_materialization", .value = .{ .builtin = &b_get_path } },
     .{ .name = "get_paths_without_materialization", .value = .{ .builtin = &b_get_paths } },
     .{ .name = "regex", .value = .{ .builtin = &b_regex } },
@@ -46,6 +48,7 @@ const b_sha256: eval.value.Builtin = .{ .name = "sha256", .call = sha256Fn };
 const b_regex: eval.value.Builtin = .{ .name = "regex", .call = regexFn, .as_type = &regex_type };
 const b_regex_match: eval.value.Builtin = .{ .name = "regex_match", .call = regexMatchFn };
 const b_warning: eval.value.Builtin = .{ .name = "warning", .call = warningFn };
+const b_deprecation: eval.value.Builtin = .{ .name = "deprecation", .call = deprecationFn };
 const b_buck_regex: eval.value.Builtin = .{ .name = "BuckRegex", .call = callType, .as_type = &regex_type };
 
 const regex_type: eval.types.Type = .{ .custom = &.{ .name = "BuckRegex", .id = 0, .matches = isRegex } };
@@ -147,6 +150,57 @@ fn warningFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     const x = try oneString(ev, "warning", "x", args);
     try ev.session.print(try std.fmt.allocPrint(ev.arena, "warning: {s}\n", .{x}));
     return .none;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// deprecation.
+
+fn deprecationFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    const params = [_]eval.args.Param{
+        .{ .name = "category", .required = true, .positional_only = true },
+        .{ .name = "message", .required = true, .positional_only = true },
+        .{ .name = "owner", .required = true, .named_only = true },
+        .{ .name = "started", .required = true, .named_only = true },
+        .{ .name = "stack", .named_only = true },
+    };
+    var out: [params.len]?Value = undefined;
+    try eval.args.bind(ev, "deprecation", args, &params, &out);
+    var text: [4][]const u8 = undefined;
+    for (text[0..], params[0..4], out[0..4]) |*s, p, v| {
+        if (v.? != .string) return spec.paramType(ev, p.name, "str", v.?);
+        s.* = v.?.string;
+    }
+    if (out[4]) |v| if (v != .bool) return spec.paramType(ev, "stack", "bool", v);
+    const category = text[0];
+    if (text[2].len == 0) return ev.fail("`owner` must be the unixname of the person driving the removal", &.{});
+    if (!std.mem.startsWith(u8, category, "starlark_"))
+        return ev.fail("Deprecation category must start with `starlark_`, got: `{}`", &.{.{ .s = category }});
+    if (!snakeCase(category)) return ev.fail("Invalid category, must be lower_snake_case, got `{}`", &.{.{ .s = category }});
+    if (!isDay(text[3])) return ev.fail("Invalid deprecation start, must be a `YYYY-MM-DD` date, got `{}`", &.{.{ .s = text[3] }});
+    return .none;
+}
+
+/// Buck2's `validate_logview_category`: `a-z` letters, each `_` after a letter, the last a letter.
+fn snakeCase(s: []const u8) bool {
+    var after_letter = false;
+    for (s) |c| {
+        if (std.ascii.isLower(c)) {
+            after_letter = true;
+        } else if (after_letter and c == '_') {
+            after_letter = false;
+        } else return false;
+    }
+    return after_letter;
+}
+
+/// Buck2's `validate_deprecation_start`: ten characters, `-` at 4 and 7, digits elsewhere.
+fn isDay(s: []const u8) bool {
+    if (s.len != 10) return false;
+    for (s, 0..) |c, i| {
+        const ok = if (i == 4 or i == 7) c == '-' else std.ascii.isDigit(c);
+        if (!ok) return false;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

@@ -5,6 +5,7 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 engine_module(
     deps = [
         "//engine/analysis:analysis",
+        "//engine/attrs:attrs",
         "//engine/labels:labels",
         "//starlark/eval:starlark_eval",
     ],

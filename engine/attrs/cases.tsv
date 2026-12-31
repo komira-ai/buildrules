@@ -1,5 +1,5 @@
 # Buck2's attribute constructors and coercion, one row per case: the attrs.* constructors of the value kinds and the dependency kinds,
-# and the coercion of a literal to their types, with Buck2's texts, at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5
+# and the coercion of a literal to their types, with Buck2's texts, at facebook/buck2 commit 5b3b13d3eacefe325bf971369197e33c5f4b3968
 # (app/buck2_interpreter_for_build/src/attrs and its tests, app/buck2_interpreter_for_build_tests/src/attr.rs, app/buck2_node/src/attrs,
 # starlark-rust's unpack and repr).
 # cases_test.zig runs each row in a session of the interpreter with the kit of kit_test.zig: an attribute is made in the file root//defs.bzl,
@@ -59,7 +59,7 @@ default_only_of_default_only	repr	attrs.default_only(attrs.default_only(attrs.in
 attr_type_name	repr	type(attrs.int())	-	"Attr"
 attrs_type_name	repr	type(attrs)	-	"namespace"
 attr_module_registered	repr	getattr(attrs, "string") != None	-	True
-attrs_names	repr	dir(attrs)	-	["any", "arg", "bool", "configuration_label", "configured_dep", "default_only", "dep", "dict", "enum", "exec_dep", "int", "label", "list", "named_set", "one_of", "option", "plugin_dep", "query", "regex", "set", "source", "split_transition_dep", "string", "toolchain_dep", "transition_dep", "tuple", "versioned"]
+attrs_names	repr	dir(attrs)	-	["any", "arg", "bool", "configuration_label", "configured_dep", "default_only", "dep", "dict", "enum", "exec_compatible_with", "exec_dep", "int", "label", "list", "named_set", "one_of", "option", "plugin_dep", "query", "regex", "set", "source", "split_transition_dep", "string", "toolchain_dep", "transition_dep", "tuple", "versioned"]
 string_default_int	made	attrs.string(default=1)	-	Error coercing attribute default: Error coercing 1: Expected `str`, but got `int (repr: 1)`
 string_default_none	made	attrs.string(default=None)	-	Error coercing attribute default: Error coercing None: Expected `str`, but got `NoneType (repr: None)`
 bool_default_string	made	attrs.bool(default="x")	-	Error coercing attribute default: Error coercing "x": Expected `bool`, but got `string (repr: "x")`
@@ -146,6 +146,7 @@ enum_case_insensitive	ok	attrs.enum(["red", "green", "blue"])	"RED"	"red"
 enum_non_ascii_lowercased	ok	attrs.enum(["é", "ü"])	"Ü"	"ü"
 one_of_first	ok	attrs.one_of(attrs.int(), attrs.string())	1	1
 one_of_second	ok	attrs.one_of(attrs.int(), attrs.string())	"a"	"a"
+one_of_dep_string_text_with_hash	ok	attrs.one_of(attrs.dep(), attrs.string())	"echo a:b # comment: x y"	"echo a:b # comment: x y"
 named_set_dict	ok	attrs.named_set(attrs.int())	{"a": 1}	{"a": 1}
 named_set_list	ok	attrs.named_set(attrs.int())	[1, 2]	[1, 2]
 versioned_ok	ok	attrs.versioned(attrs.string())	[({"k": "v"}, "x")]	[({"k": "v"}, "x")]
@@ -154,6 +155,9 @@ any_bool	ok	attrs.any()	False	False
 any_int	ok	attrs.any()	7	7
 any_string	ok	attrs.any()	"s"	"s"
 any_nested	ok	attrs.any()	{"a": [1, (2,)], 3: ("x", True)}	{"a": [1, (2)], 3: ("x", True)}
+any_float	ok	attrs.any()	1.5	"1.5"
+any_nested_float	ok	attrs.any()	[1.5]	["1.5"]
+any_function	ok	attrs.any()	len	"<built-in function len>"
 string_not_string	error	attrs.string()	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
 string_none	error	attrs.string()	None	Error coercing None: Expected `str`, but got `NoneType (repr: None)`
 string_validate_type_still_checked	error	attrs.string(validate=lambda v: True)	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
@@ -182,9 +186,6 @@ one_of_all_refuse	error	attrs.one_of(attrs.int(), attrs.bool())	"x"	Error coerci
 one_of_chain_of_alternative	error	attrs.one_of(attrs.list(attrs.string()), attrs.int())	[1]	Error coercing [1]: one_of fails, the errors against each alternative in turn were:\nError coercing 1: Expected `str`, but got `int (repr: 1)`\nExpected `int`, but got `list (repr: [1])`
 one_of_single_refuses	error	attrs.one_of(attrs.int())	"x"	Error coercing "x": Expected `int`, but got `string (repr: "x")`
 one_of_empty	error	attrs.one_of()	1	Error coercing 1: Used one_of with an empty list.
-any_float	error	attrs.any()	1.5	Error coercing 1.5: Cannot coerce value of type `float` to any: `1.5`
-any_nested_float	error	attrs.any()	[1.5]	Error coercing [1.5]: Cannot coerce value of type `float` to any: `1.5`
-any_function	error	attrs.any()	len	Error coercing <built-in function len>: Cannot coerce value of type `function` to any: `<built-in function len>`
 any_too_big	error	attrs.any()	1 << 63	Error coercing 9223372036854775808: Integer value is too big to fit in i64: 9223372036854775808
 repr_truncated	error	attrs.string()	list(range(30))	Error coercing [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]: Expected `str`, but got `list (repr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,<<...>>, 26, 27, 28, 29])`
 repr_truncated_at_characters	error	attrs.int()	"é" * 70	Error coercing "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé": Expected `int`, but got `string (repr: "ééééééééééééééééé<<...>>éééééééé")`
@@ -235,6 +236,21 @@ dep_pulls_plugins_not_kind	made	attrs.dep(pulls_plugins=[RunInfo])	-	Type of par
 dep_pushes_not_kind	made	attrs.dep(pulls_plugins=[RustProcMacro], pulls_and_pushes_plugins="x")	-	Type of parameter `pulls_and_pushes_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...] | AllPlugins`, actual `string (repr: "x")`
 exec_dep_no_plugins	made	attrs.exec_dep(pulls_plugins=[])	-	attrs.exec_dep: unexpected keyword argument "pulls_plugins"
 toolchain_dep_providers_not_provider	made	attrs.toolchain_dep(providers=("x",))	-	Type of parameter `providers` doesn't match
+exec_dep_group_repr	repr	attrs.exec_dep(exec_group=DefaultExecGroup, default="//tools:t")	-	attrs.dep(default="root//tools:t")
+toolchain_dep_group_none_repr	repr	attrs.toolchain_dep(exec_group=None)	-	attrs.dep()
+arg_group_repr	repr	attrs.arg(exec_group=DefaultExecGroup, default="-x")	-	attrs.arg(default="-x")
+exec_compatible_with_repr	repr	attrs.exec_compatible_with(exec_group=DefaultExecGroup)	-	attrs.list(attrs.label())
+exec_dep_group_not_group	made	attrs.exec_dep(exec_group=1)	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup | None`, actual `int (repr: 1)`
+toolchain_dep_group_not_group	made	attrs.toolchain_dep(exec_group="g")	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup | None`, actual `string (repr: "g")`
+arg_group_not_group	made	attrs.arg(exec_group=[])	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup | None`, actual `list (repr: [])`
+exec_dep_group_unbound	made	attrs.exec_dep(exec_group=exec_group())	-	Execution group has not yet been assigned to a global
+exec_compatible_with_no_group	made	attrs.exec_compatible_with()	-	attrs.exec_compatible_with: missing argument for exec_group
+exec_compatible_with_group_none	made	attrs.exec_compatible_with(exec_group=None)	-	Type of parameter `exec_group` doesn't match, expected `ExecGroup`, actual `NoneType (repr: None)`
+exec_compatible_with_default_not_labels	made	attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[1])	-	Error coercing attribute default: Error coercing [1]: Error coercing 1: Expected `str`, but got `int (repr: 1)`
+exec_compatible_with_nested	made	attrs.list(attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[]))	-	`attrs.exec_compatible_with()` cannot be used in nested attributes
+exec_compatible_with_default_only	made	attrs.default_only(attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[]))	-	`attrs.default_only()` cannot wrap `attrs.exec_compatible_with()`
+exec_compatible_with_ok	ok	attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[])	[":a"]	["root//foo:a"]
+exec_compatible_with_not_label	error	attrs.exec_compatible_with(exec_group=DefaultExecGroup, default=[])	[1]	Error coercing [1]: Error coercing 1: Expected `str`, but got `int (repr: 1)`
 transition_dep_cfg_not_transition	made	attrs.transition_dep(cfg=1)	-	cfg parameter is not a transition object: 1
 transition_dep_cfg_relative	made	attrs.transition_dep(cfg=":t")	-	Error parsing target pattern `:t`: Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.
 transition_dep_default_no_context	made	attrs.transition_dep(cfg="//c:t", default=1)	-	Error coercing 1: Expected `str`, but got `int (repr: 1)`
@@ -277,7 +293,7 @@ source_empty_dir_allowed	ok	attrs.source(allow_directory=True)	"empty"	"root//fo
 transition_dep_pair_unquoted	ok	attrs.transition_dep()	(":a", "//cfg:t")	root//foo:a
 transition_dep_with_cfg	ok	attrs.transition_dep(cfg="//cfg:t")	":a"	root//foo:a
 arg_raw	ok	attrs.arg()	"$(location :x) --flag"	"$(location root//foo:x) --flag"
-query_raw	ok	attrs.query()	"deps(:x)"	"deps(:x)"
+query_raw	ok	attrs.query()	"deps(:x)"	"deps(root//foo:x)"
 label_relative	ok	attrs.label()	":x"	"root//foo:x"
 plugin_dep_label	ok	attrs.plugin_dep(kind=RustProcMacro)	":m"	"root//foo:m"
 canonical_dep_providers	canonical	attrs.dep(providers=[RunInfo, FooInfo])	":a"	dep("root//foo:a", providers = [("", "RunInfo"), ("root//foo/defs.bzl", "FooInfo")])
@@ -285,12 +301,13 @@ canonical_exec_dep	canonical	attrs.exec_dep()	":a"	exec_dep("root//foo:a")
 canonical_toolchain_dep	canonical	attrs.toolchain_dep()	":a"	toolchain_dep("root//foo:a")
 canonical_transition_dep_cfg	canonical	attrs.transition_dep(cfg="//c:t")	":a"	transition_dep("root//foo:a", None)
 canonical_transition_dep_pair	canonical	attrs.transition_dep(providers=[RunInfo])	(":a", ":t")	transition_dep("root//foo:a", "root//foo:t", providers = [("", "RunInfo")])
+canonical_transition_dep_cfg_none	canonical	attrs.transition_dep(cfg=None)	(":a", ":t")	transition_dep("root//foo:a", "root//foo:t")
 canonical_label	canonical	attrs.label()	":x"	label("root//foo:x")
 canonical_source_label	canonical	attrs.source()	":gen"	source_label("root//foo:gen")
 canonical_source	canonical	attrs.source()	"a.c"	source("root", "foo", "a.c")
 canonical_source_dir	canonical	attrs.source(allow_directory=True)	"dir"	source_dir("root", "foo", "dir", ["dir/x.c", "dir/y/z.c"])
 canonical_arg	canonical	attrs.arg()	"$(exe :t) \"q\""	arg(exe(exec_dep, "root//foo:t"), " \\"q\\"")
-canonical_query	canonical	attrs.query()	"deps(:x)"	query("deps(:x)")
+canonical_query	canonical	attrs.query()	"deps(:x)"	query("deps(root//foo:x)")
 canonical_plugin_dep	canonical	attrs.plugin_dep(kind=RustProcMacro)	"//p:m"	plugin_dep("root//p:m")
 source_missing	error	attrs.source()	"missing.c"	Error coercing "missing.c": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.
 source_in_subpackage	error	attrs.source()	"sub/s.c"	Error coercing "sub/s.c": Coercing `sub/s.c` as a source: Source file `sub/s.c` does not exist as a member of package `root//foo`.

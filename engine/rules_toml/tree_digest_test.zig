@@ -43,7 +43,7 @@ fn rulesWith(a: Allocator, sha256: []const u8, subdir: []const u8) !rt.Rules {
     const src = try std.mem.concat(a, u8, &.{
         "[external_cells.prelude]\n",
         "git = \"https://github.com/facebook/buck2.git\"\n",
-        "commit = \"6507dd157a6f81a810c48583edf1758dd0c337c5\"\n",
+        "commit = \"5b3b13d3eacefe325bf971369197e33c5f4b3968\"\n",
         "sha256 = \"", sha256, "\"\n",
         subdir,
     });
@@ -121,7 +121,7 @@ test "verify tree: a tree whose digest is not the pin is refused at the line of 
         try t.expectEqualStrings("external_cells.prelude.sha256", refusal.key);
         try t.expectEqualStrings(try std.mem.concat(a, u8, &.{
             "RULES.toml:4: external_cells.prelude.sha256: the tree of the external cell `prelude` (https://github.com/facebook/buck2.git at ",
-            "6507dd157a6f81a810c48583edf1758dd0c337c5", c[1], ") has the SHA-256 ", edited_digest, ", not the pinned ", fixture_digest,
+            "5b3b13d3eacefe325bf971369197e33c5f4b3968", c[1], ") has the SHA-256 ", edited_digest, ", not the pinned ", fixture_digest,
             ": a tree that is not the pinned one is refused",
         }), refusal.message);
     }

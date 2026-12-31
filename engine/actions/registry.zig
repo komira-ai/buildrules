@@ -36,6 +36,7 @@ const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");
+const attrs = @import("attrs");
 const record = @import("record.zig");
 const json = @import("json.zig");
 const write = @import("write.zig");
@@ -190,6 +191,17 @@ pub fn optBool(v: ?Value) ?bool {
 /// The value of a `bool` parameter (its type checked): false when not given.
 pub fn flag(v: ?Value) bool {
     return if (v) |x| x.bool else false;
+}
+
+/// The `exec_group` argument of an action, which `method` registers (Buck2's `action_execution_group`): None and `DefaultExecGroup` are
+/// the default group, whose platform is the target's, as the engine has it; a group no global names is refused as the group's own
+/// value is; a named group is refused, the engine having no execution platform for it. Another value is refused as any parameter the
+/// engine has no use for (`unsupported`).
+pub fn execGroup(ev: *Eval, method: []const u8, v: ?Value) Error!void {
+    const x = v orelse return;
+    if (x == .none) return;
+    const group = (try attrs.exec_group.ref(ev, x)) orelse return unsupported(ev, method, "exec_group", v);
+    if (group == .named) return ev.fail("ctx.actions.{}: named execution groups are not supported by the engine yet", &.{.{ .s = method }});
 }
 
 /// Refuses a parameter the engine has no use for yet, given a value other than its default (None or False; for `exec_group`, None).

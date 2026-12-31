@@ -11,8 +11,12 @@
 //! - `\` makes the byte after it plain (`\*` is `*`, `\{` is `{`, `\]` in a class is `]`); an entry may not end in it. In a path entry (no
 //!   `* ? [ {` at all) a `\` is a plain byte.
 //!
+//! An entry that starts with `!` (then any whitespace, after its trailing `/` is dropped) un-ignores what its text matches, read as above
+//! (a plain `!name` covers `name` and everything below it). It wins wherever in the list it stands: a path is ignored when an ignored entry
+//! matches it and no `!` entry matches it. A `!` with no path after it is refused.
+//!
 //! A glob matches the path it names only; `Ignore.match` tries each directory above a path too, as Buck2's walk never enters an ignored
-//! directory.
+//! directory, and a `!` entry un-ignores a directory only where it matches that directory itself.
 
 const std = @import("std");
 const labels = @import("labels.zig");
@@ -52,34 +56,58 @@ pub const Entry = struct {
 };
 
 pub const Ignore = struct {
+    /// The entries that ignore, in their order.
     entries: []const Entry = &.{},
+    /// The `!` entries, in their order, each with its text less the `!`.
+    unignored: []const Entry = &.{},
 
-    /// The first entry that ignores `path` (a path of the repository): one that matches it or a directory above it. Null when none does.
+    /// The first entry that ignores `path` (a path of the repository): one that matches it or a directory above it, where no `!` entry
+    /// matches that same path. Null when none does.
     pub fn match(self: Ignore, path: []const u8) ?[]const u8 {
         for (self.entries) |e| {
             var end: usize = 0;
             while (end < path.len) {
                 end = if (std.mem.indexOfScalarPos(u8, path, end + 1, '/')) |i| i else path.len;
-                if (e.matchesPath(path[0..end])) return e.text;
+                if (e.matchesPath(path[0..end]) and !self.unignores(path[0..end])) return e.text;
             }
         }
         return null;
     }
+
+    /// Whether a `!` entry matches `path` itself.
+    fn unignores(self: Ignore, path: []const u8) bool {
+        for (self.unignored) |u| {
+            if (u.matchesPath(path)) return true;
+        }
+        return false;
+    }
 };
 
-/// Compiles the `ignore` entries. An entry that is not a glob of the forms above fails with `bad_ignore`.
+/// Compiles the `ignore` entries. An entry that is not a glob of the forms above fails with `bad_ignore`, and so does a `!` entry that
+/// names no path.
 pub fn compile(a: Allocator, entries: []const []const u8, failure: *labels.Failure) labels.Error!Ignore {
-    const out = try a.alloc(Entry, entries.len);
-    for (entries, out) |text, *e| {
-        e.* = .{ .text = text, .globs = null };
-        if (std.mem.indexOfAny(u8, text, "*?[{") == null) continue;
-        var alternatives: std.ArrayList([]const u8) = .empty;
-        try expand(a, text, &alternatives, failure);
-        const globs = try a.alloc([]const Token, alternatives.items.len);
-        for (alternatives.items, globs) |alt, *g| g.* = try tokens(a, text, alt, failure);
-        e.globs = globs;
+    var ignored: std.ArrayList(Entry) = .empty;
+    var unignored: std.ArrayList(Entry) = .empty;
+    for (entries) |text| {
+        const trimmed = std.mem.trimEnd(u8, text, "/");
+        if (std.mem.startsWith(u8, trimmed, "!")) {
+            const body = std.mem.trimStart(u8, trimmed[1..], &std.ascii.whitespace);
+            if (body.len == 0) return labels.fail(a, failure, .bad_ignore, text, &.{"`project.ignore` has a `!` entry that names no path"});
+            try unignored.append(a, try compileEntry(a, body, failure));
+        } else {
+            try ignored.append(a, try compileEntry(a, text, failure));
+        }
     }
-    return .{ .entries = out };
+    return .{ .entries = ignored.items, .unignored = unignored.items };
+}
+
+fn compileEntry(a: Allocator, text: []const u8, failure: *labels.Failure) labels.Error!Entry {
+    if (std.mem.indexOfAny(u8, text, "*?[{") == null) return .{ .text = text, .globs = null };
+    var alternatives: std.ArrayList([]const u8) = .empty;
+    try expand(a, text, &alternatives, failure);
+    const globs = try a.alloc([]const Token, alternatives.items.len);
+    for (alternatives.items, globs) |alt, *g| g.* = try tokens(a, text, alt, failure);
+    return .{ .text = text, .globs = globs };
 }
 
 fn bad(a: Allocator, failure: *labels.Failure, text: []const u8, why: []const u8) labels.Error {

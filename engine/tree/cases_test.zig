@@ -53,7 +53,7 @@ test "cases: every row of Buck2's glob cases answers as Buck2 does" {
     defer arena.deinit();
     const a = arena.allocator();
     const all = try rows(a, table);
-    try t.expectEqual(@as(usize, 56), all.len);
+    try t.expectEqual(@as(usize, 66), all.len);
     for (all) |row| {
         try t.expectEqual(@as(usize, 6), row.len);
         const include = try items(a, row[2]);

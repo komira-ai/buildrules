@@ -11,7 +11,7 @@
 //! - glob.zig: the `ignore` entries of RULES.toml, compiled and matched.
 //!
 //! Upstream: the grammar and every message quoted as Buck2's are those of facebook/buck2 at commit
-//! 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_core/src/pattern, target, provider, configuration and cells,
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968 (app/buck2_core/src/pattern, target, provider, configuration and cells,
 //! app/buck2_fs/src/paths, app/buck2_interpreter/src/parse_import.rs, app/buck2_common/src/ignores). Where Buck2 wraps a message in a
 //! context ("Error parsing target pattern `x`"), `Failure.input` holds the `x` and `Failure.message` the message under the context.
 //!
@@ -37,7 +37,8 @@ pub const Class = enum {
     absolute_required,
     /// Buck2's `PackageTrailingSlash`.
     package_trailing_slash,
-    /// Buck2's `TargetLiteralRequired`: a package or recursive pattern where a label is required.
+    /// Buck2's `TargetLiteralRequired`: a package or recursive pattern where a label is required; also a package or recursive pattern
+    /// with a configuration, which Buck2 refuses with its own message.
     literal_required,
     /// Buck2's `PossibleMacroUsage`.
     possible_macro_usage,
@@ -47,13 +48,13 @@ pub const Class = enum {
     unclosed_providers,
     /// Buck2's `InvalidProviderName`: a sub-target name with a character outside its set.
     provider_name,
-    /// Buck2's `TargetNameError`: a target name too long, with a character outside its set, `_eqsb_`, `...`, `,` or `$`.
+    /// Buck2's `TargetNameError`: a target name too long, with a character outside its set, `_eqsb_` or `...`.
     target_name,
     /// Buck2's `PathError`: a package path or a load path that is absolute, has a backslash, an empty part, or a `.` or `..` part.
     path,
     /// Buck2's `InvalidCurrentPathWhenFileRelativeImport`: a relative package or load path that is not a forward relative path.
     relative_path,
-    /// A `#flavor` suffix (not supported: a sub-target is `[name]`).
+    /// A buck1 `#flavor` suffix on a target (Buck2 refuses it with its own message: a sub-target is `[name]`).
     flavor,
     /// The configuration of a configured label: missing, or a label or hash Buck2 refuses.
     configuration,
@@ -205,8 +206,7 @@ pub const Configuration = struct {
 };
 
 /// A label with its configuration, and the execution configuration of a toolchain dependency: `cell//p:n[s] (cfg)` or
-/// `cell//p:n (cfg) (exec)`, Buck2's `ConfiguredTargetLabel` display (which `ConfiguredProvidersLabel` shares but for the execution
-/// configuration, which it does not print).
+/// `cell//p:n (cfg) (exec)`, Buck2's `ConfiguredTargetLabel` display (which `ConfiguredProvidersLabel` shares).
 pub const ConfiguredLabel = struct {
     label: Label,
     cfg: Configuration,

@@ -13,6 +13,7 @@ export_file(
         "//engine/check_load:",
         "//engine/rules_toml:",
         "//engine/tree:",
+        "//tools/buck2_cases:",
     ],
 )
 
@@ -220,7 +221,7 @@ export_file(
 export_file(
     name = "buck2.pin",
     src = "tools/buck2",
-    visibility = ["//ci:", "//tools/buck2_contract:"],
+    visibility = ["//ci:", "//tools/buck2_cases:", "//tools/buck2_contract:"],
 )
 
 scrub_files(extra = [

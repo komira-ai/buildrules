@@ -351,6 +351,7 @@ test "anon_rule: Buck2's checks run in its order, a build file first, then the n
 test "anon_rule: a transition dep or a query, at any depth, is refused naming the innermost type" {
     try refused(tr_bzl ++ "r = anon_rule(impl = len, attrs = {\"d\": attrs.list(attrs.transition_dep(cfg = tr))}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.transition_dep()` is not supported for anon rules");
     try refused("r = anon_rule(impl = len, attrs = {\"d\": attrs.dict(attrs.query(), attrs.int())}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.query()` is not supported for anon rules");
+    try refused("r = anon_rule(impl = len, attrs = {\"d\": attrs.dict(attrs.string(), attrs.query())}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.query()` is not supported for anon rules");
     try refused("r = anon_rule(impl = len, attrs = {\"d\": attrs.tuple(attrs.int(), attrs.one_of(attrs.query()))}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.query()` is not supported for anon rules");
 }
 
