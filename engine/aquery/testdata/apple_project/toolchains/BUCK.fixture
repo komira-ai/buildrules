@@ -131,7 +131,11 @@ fake_apple_tools(
         name = n,
         visibility = ["PUBLIC"],
     )
-    for n in ["apple-xctoolchain", "apple-xctoolchain-bundle-id", "apple-xctoolchain-full"]
+    for n in [
+        "apple-xctoolchain",
+        "apple-xctoolchain-bundle-id",
+        "apple-xctoolchain-full",
+    ]
 ]
 
 system_genrule_toolchain(

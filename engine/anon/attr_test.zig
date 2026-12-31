@@ -92,6 +92,7 @@ test "anon attr: an option takes None or what its type takes (defect: None refus
 test "anon attr: a label takes a TargetLabel or a ProvidersLabel, and gives a ProvidersLabel (defect: a configured Label taken)" {
     try expectGiven("attrs.label()", "ctx.label.raw_target()", "root//:t");
     try expectRefused("attrs.label()", "ctx.label", "Expected value of type `providers_label or target_label`, got value with type `Label` (value was `root//:t ({L})`)");
+    try expectRefused("attrs.label()", "1", "Expected value of type `providers_label or target_label`, got value with type `int` (value was `1`)");
 }
 
 test "anon attr: an arg takes a string (defect: refused)" {

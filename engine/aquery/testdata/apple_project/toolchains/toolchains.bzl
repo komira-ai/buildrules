@@ -35,8 +35,8 @@ _APPLE_TOOLS = [
     "selective_debugging_scrubber",
     "signing_context_tree_postprocessor",
     "signing_info",
-    "split_arch_combine_dsym_bundles_tool",
     "spm_packager",
+    "split_arch_combine_dsym_bundles_tool",
     "static_archive_linker",
     "xcframework_maker",
 ]
