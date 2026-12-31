@@ -727,7 +727,7 @@ size). **buildrules has no Mojo pin of its own**: `toolchains//:mojo_<v>` fetche
 **One graph per subdir.** A mopm that takes `plan --unit-graph --subdir <s>` (linux-64 is its default; `linux-aarch64` and `osx-arm64` are the others) prints a graph
 per conda subdir: the same units, sources and dependencies, with the toolchain (compiler, runtime packages and zig of that platform), the `.conda` of every registry package and the keys
 of that subdir. `sync` asks for the graph of every other subdir whose toolchain closure the package's `mopm.lock` records (`"toolchain": {"1.0.0": {"linux-64": ..., "osx-arm64": ...}}`, which `mopm lock` writes for all three
-from mopm 0.0.73 on; a lock that records linux-64 alone gets the table it always had, whatever mopm is pinned), and a subdir mopm cannot plan stops the sync. The table then holds, after `GRAPH`, one block per other subdir and the map of all of them:
+from mopm 0.0.73 on; a lock that records linux-64 alone gets the table it always had, whatever mopm is pinned). A subdir mopm cannot plan because a dependency is not in the lock for it is recorded as unavailable (below); any other failure of mopm for any subdir stops the sync, and nothing is written. The table then holds, after `GRAPH`, one block per other subdir and the map of all of them:
 
 ```text
 GRAPH_JSON_LINUX_AARCH64 = r'''<the same, for --subdir linux-aarch64>'''
@@ -736,6 +736,39 @@ GRAPHS = {"linux-64": GRAPH, "linux-aarch64": json.decode(GRAPH_JSON_LINUX_AARCH
 ```
 
 `CLOSURE_SHA256` stays the one of the linux-64 graph; `buildrules.mojo.bzl` loads and passes `GRAPHS` only for such a table (a table with `GRAPH` alone has the glue it always had).
+
+**A subdir mopm cannot plan.** The lock may record the toolchain of a subdir for which a dependency has no build: mopm then refuses that subdir's graph with exit 4 and
+`error: <package> is not in mopm.lock for <subdir>` on standard error. `sync` writes the graph of every subdir it can plan and records each such subdir, with mopm's
+message (without its `error: `), after `GRAPHS` (or after `GRAPH` when no other subdir has a graph):
+
+```text
+UNAVAILABLE = {
+    "linux-aarch64": "example/crypto is not in mopm.lock for linux-aarch64",
+}
+```
+
+and says so on standard output (`<pkg>: mopm cannot plan linux-aarch64: example/crypto is not in mopm.lock for linux-aarch64. ...`); the sync succeeds. Only that refusal is
+recorded: exit 4 with any other message, a message naming another subdir, the same message with another exit code (a stale or unreadable lock is 3, an unknown flag 2) and a
+refusal of linux-64 (whose graph is `GRAPH`, which every table holds) still stop the sync, with mopm's standard error shown before buildrules' line. The lock is never edited,
+and a subdir the lock records is never left out without an entry. A reason is one line of printable ASCII: any other byte is written `?`, and `\` and `"` are escaped. In a
+package of several Mojo versions, a subdir mopm cannot plan for any version is unavailable for all of them (the rules build every version for the same subdirs): no version
+keeps a graph of it, and the reason of a version other than the default starts `Mojo <version>: `. `UNAVAILABLE` is a new optional key of schema 1 (the schema number does
+not move); `buildrules.mojo.bzl` loads and passes it only for a table that has it, so a table without it, and its glue, are byte for byte what they were. `mojo check` holds
+that each entry is linux-aarch64 or osx-arm64, once, with a reason, and that the table holds no graph of it; it does not run mopm, and whether mopm still refuses the subdir
+is the lock's to say, which `MANIFEST_SHA256` holds (publish the missing package, run `mopm lock`, and the table is stale until `sync` runs). `:table` compares the graphs
+the table holds and asks mopm for no unavailable subdir.
+
+On a target platform of an unavailable subdir, the package's `:check`, which every target waits for, fails analysis (rules/mojo/subdirs.bzl, `unavailable_refusal`), naming
+the package (the root package of its graph) and giving mopm's reason, which names the missing package:
+
+```text
+<pkg>:check: example/app cannot be built for linux-aarch64: mopm cannot plan this subdir from the package's mopm.lock, and `buildrules mojo sync` recorded its reason in
+buildrules.mojo.lock.bzl: example/crypto is not in mopm.lock for linux-aarch64. Builds for linux-64, osx-arm64 are not affected. Once the missing package is published for
+linux-aarch64, run `mopm lock`, then `buildrules mojo sync`.
+```
+
+(one line; `Builds for` lists the subdirs the table has graphs for). The platforms of the other subdirs are built as they would be without the entry. The analysis refuses
+a table whose `UNAVAILABLE` names a subdir the rules do not know, linux-64, or a subdir it also holds a graph of.
 `toolchains/mojo_pins.bzl` gets a row per subdir: the key is the Mojo version for linux-64 and `<version>@<subdir>` for the others, and `mojo_toolchains()` declares
 `toolchains//:mojo_<v>_<subdir with _>` beside `mojo_<v>` (the compiler closure, the zig and the toolchain; the coverage toolchains exist for linux-64 only). `mojo_package` chooses by the
 **target platform**: its constraint on the OS and the CPU selects the graph a unit is built from, in either vocabulary: this package's own constraint values (`//platforms:linux`, `macos`, `x86_64`, `aarch64`), the prelude's (`prelude//os/constraints:linux`, `macos`, `prelude//cpu/constraints:x86_64`, `arm64`), which a repository that does not know buildrules has on its platforms, or both. `//platforms` has three config settings for each pair (`is_linux_x86_64`, `is_prelude_linux_x86_64`, `is_both_linux_x86_64`, and the same for `linux_aarch64` and `macos_aarch64`); the third matches only a platform that carries both vocabularies and is the more specific, so a platform that carries both is not an ambiguous `select`, and every `select` by host lists all three (`by_os_cpu` in rules/core/platform.bzl). A platform that carries neither vocabulary (or one value of each) matches no pair: it takes the `DEFAULT`, which for a table with several graphs is the refusal below. A platform that contradicts itself, one vocabulary naming one pair and the other a different pair, matches two pairs and neither is the more specific, so buck2 refuses its `select` with an ambiguity error instead of the refusal below. The same selects choose the host that runs the actions and the linux arm64 gate, so a platform of either vocabulary is placed, equipped and gated as the same platform of the other. The configuration of the platforms of this package does not change: they carry this package's values only. The pair also selects the graph a unit is built from,

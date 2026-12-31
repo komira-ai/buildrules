@@ -10,6 +10,7 @@
 //!     GRAPH = json.decode(GRAPH_JSON)
 //!     GRAPH_JSON_LINUX_AARCH64 = r'''<the same for plan --subdir linux-aarch64>'''     # and GRAPH_JSON_OSX_ARM64, only when mopm takes --subdir
 //!     GRAPHS = {"linux-64": GRAPH, "linux-aarch64": json.decode(GRAPH_JSON_LINUX_AARCH64), ...}
+//!     UNAVAILABLE = {"linux-aarch64": "<mopm's reason>"}     # only for a subdir the lock records and mopm cannot plan: no graph, and builds for it are refused
 //!
 //! The graph text is mopm's, line for line, but for the sources and keys of path dependencies (their own tables hold those), so reviewing
 //! the diff of the table is reviewing mopm's output, and `check` reads the same bytes the rules do.
@@ -40,7 +41,16 @@ pub const Lock = struct {
     /// byte what it was.
     mojos: []const MojoEntry = &.{},
     mojo_blocks: []const MojoBlock = &.{},
+    /// The subdirs the lock records a toolchain for and mopm cannot plan, because a dependency is not in mopm.lock for them, each with mopm's reason, in the
+    /// order of `extra_subdirs`: `UNAVAILABLE`. No graph of any Mojo version is kept for them. Empty when mopm planned every subdir, and then the table is byte
+    /// for byte what it was.
+    unavailable: []const Unavailable = &.{},
 };
+
+/// A subdir mopm cannot plan from the lock, and why, in mopm's words (one line: `<package> is not in mopm.lock for <subdir>`).
+pub const Unavailable = struct { subdir: []const u8, why: []const u8 };
+
+const unavailable_open = "\nUNAVAILABLE = {\n";
 
 /// One line of `MOJOS`: the version and its `CLOSURE_SHA256` (the text between the quotes; empty for the default's entry, which names `CLOSURE_SHA256` itself).
 pub const MojoEntry = struct { mojo: []const u8, closure_sha256: []const u8 };
@@ -115,6 +125,19 @@ pub fn render(a: std.mem.Allocator, l: Lock) ![]u8 {
         for (l.extra) |x| try o.print(a, "    \"{s}\": json.decode({s}),\n", .{ x.subdir, try graphVar(a, x.subdir) });
         try o.appendSlice(a, "}\n");
     }
+    if (l.unavailable.len > 0) {
+        try o.appendSlice(a, unavailable_open[1..]);
+        for (l.unavailable) |u| {
+            try o.print(a, "    \"{s}\": \"", .{u.subdir});
+            // A Starlark string: the backslash and the quote are escaped. The reason is one line of printable text (`mojo_plan.zig` makes it so).
+            for (u.why) |c| {
+                if (c == '\\' or c == '"') try o.append(a, '\\');
+                try o.append(a, c);
+            }
+            try o.appendSlice(a, "\",\n");
+        }
+        try o.appendSlice(a, "}\n");
+    }
     if (l.mojos.len > 0) {
         for (l.mojo_blocks) |b| try appendGraph(a, &o, try std.fmt.allocPrint(a, "{s}{s}", .{ try graphVarMojo(a, b.mojo, b.subdir), blocks_open }), b.graph_json);
         try o.appendSlice(a, "MOJOS = {\n");
@@ -163,6 +186,7 @@ pub fn parse(a: std.mem.Allocator, name: []const u8, text: []const u8, diag: *Di
         extra.append(a, .{ .subdir = sd, .graph_json = text[eb..ee] }) catch return error.Invalid;
     }
     l.extra = extra.items;
+    l.unavailable = try parseUnavailable(a, name, text[ge..], diag);
     // The blocks of the other Mojo versions, and the MOJOS table, which follow everything above.
     var blocks = std.ArrayList(MojoBlock).empty;
     var pos = ge;
@@ -269,6 +293,52 @@ pub fn parse(a: std.mem.Allocator, name: []const u8, text: []const u8, diag: *Di
     if (!valid.isSha256(l.closure_sha256)) diag.add("{s}: CLOSURE_SHA256 is not a sha256", .{name});
     if (diag.count() != before) return error.Invalid;
     return l;
+}
+
+/// The rows of `UNAVAILABLE` in `rest` (the table after the GRAPH_JSON block), as `render` writes them: `    "<subdir>": "<reason>",`, the reason a Starlark
+/// string whose backslashes and quotes are escaped. None when the table has no such block. A row that is not of that form is a problem in `diag`.
+fn parseUnavailable(a: std.mem.Allocator, name: []const u8, rest: []const u8, diag: *Diag) error{Invalid}![]const Unavailable {
+    var out = std.ArrayList(Unavailable).empty;
+    const at = std.mem.indexOf(u8, rest, unavailable_open) orelse return out.items;
+    var rows = std.mem.splitScalar(u8, rest[at + unavailable_open.len ..], '\n');
+    while (rows.next()) |row| {
+        if (std.mem.eql(u8, row, "}")) return out.items;
+        // An empty line (the end of the file, or anything else) is where the table should have been closed.
+        if (row.len == 0) break;
+        const u = unavailableRow(a, row) catch |e| switch (e) {
+            error.OutOfMemory => return error.Invalid,
+            error.Unreadable => {
+                diag.add("{s}: cannot read the UNAVAILABLE line {s}", .{ name, row });
+                continue;
+            },
+        };
+        out.append(a, u) catch return error.Invalid;
+    }
+    diag.add("{s}: the UNAVAILABLE table is not closed", .{name});
+    return out.items;
+}
+
+fn unavailableRow(a: std.mem.Allocator, row: []const u8) error{ OutOfMemory, Unreadable }!Unavailable {
+    const lead = "    \"";
+    const sep = "\": \"";
+    const tail = "\",";
+    if (!std.mem.startsWith(u8, row, lead) or !std.mem.endsWith(u8, row, tail)) return error.Unreadable;
+    const key_end = std.mem.indexOfPos(u8, row, lead.len, sep) orelse return error.Unreadable;
+    if (key_end + sep.len > row.len - tail.len) return error.Unreadable;
+    const body = row[key_end + sep.len .. row.len - tail.len];
+    var why = std.ArrayList(u8).empty;
+    var i: usize = 0;
+    while (i < body.len) : (i += 1) {
+        var c = body[i];
+        if (c == '"') return error.Unreadable;
+        if (c == '\\') {
+            i += 1;
+            if (i == body.len or (body[i] != '\\' and body[i] != '"')) return error.Unreadable;
+            c = body[i];
+        }
+        try why.append(a, c);
+    }
+    return .{ .subdir = row[lead.len..key_end], .why = why.items };
 }
 
 pub fn manifestHash(l: Lock, path: []const u8) ?[]const u8 {
