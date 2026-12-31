@@ -28,8 +28,11 @@ fn fifo(dir: []const u8, name: []const u8) !void {
     try t.expectEqual(@as(usize, 0), linux.mknodat(linux.AT.FDCWD, p, linux.S.IFIFO | 0o644, 0));
 }
 
+/// What `check` gives: the states, or the failure.
+const Checked = union(enum) { states: []spec.OutputState, failed: outputs.Failure };
+
 /// `outputs.check` of `outs` in `dir` through `f`; the states, or the failure.
-fn check(a: Allocator, f: *Fake, dir: []const u8, outs: []const spec.Output) !union(enum) { states: []spec.OutputState, failed: outputs.Failure } {
+fn check(a: Allocator, f: *Fake, dir: []const u8, outs: []const spec.Output) !Checked {
     const paths = try a.alloc([*:0]const u8, outs.len);
     for (outs, paths) |o, *p| p.* = (try a.dupeZ(u8, o.path)).ptr;
     const states = try a.alloc(spec.OutputState, outs.len);
@@ -209,36 +212,76 @@ test "outputs: openat2 refusing a path that left the directory (EXDEV) is an esc
     try t.expectEqual(outputs.Failure{ .what = .open, .errno = @intFromEnum(linux.E.ACCES) }, failed.failed);
 }
 
-/// The failure `check` returns when the `nth` call of `nr` fails, over a tree with every kind of entry.
-fn expectFailure(nr: linux.SYS, nth: usize, what: outputs.Failure.What) !void {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const dir = try scratch(a, "failures");
-    defer std.fs.cwd().deleteTree(dir) catch {};
+/// The tree of `expectFailure`'s cases, made in `dir`: an output `l`, a link that stays inside the outputs directory, and an output `d`
+/// holding a directory `sub` and a link `l` that stays inside `d`. No link in `d` ends the walk, so every entry of `d` is judged whatever
+/// order the file system lists them in.
+fn failureTree(dir: []const u8) !void {
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     try d.makePath("d/sub");
     d.symLink("x", "l", .{}) catch |e| if (e != error.PathAlreadyExists) return e;
-    d.symLink("../x", "d/l", .{}) catch |e| if (e != error.PathAlreadyExists) return e;
-    // The calls, in order: openat (the outputs directory); openat2, statx, readlinkat (l); openat2, statx, openat ("."), getdents64,
-    // statx, openat, getdents64 (d/sub), statx, readlinkat (d/l).
-    var f = Fake{ .gpa = t.allocator, .forward = true, .fail_nr = nr, .fail_nth = nth, .fail_errno = .IO };
-    defer f.deinit();
-    const got = try check(a, &f, dir, &.{ .{ .path = "l", .kind = .file }, .{ .path = "d", .kind = .directory } });
-    try t.expectEqual(outputs.Failure{ .what = what, .errno = @intFromEnum(linux.E.IO) }, got.failed);
+    d.symLink("sub", "d/l", .{}) catch |e| if (e != error.PathAlreadyExists) return e;
 }
 
-test "outputs: each call that fails while the outputs are read is named" {
-    try expectFailure(.openat, 0, .open_out_dir);
-    try expectFailure(.statx, 0, .stat);
-    try expectFailure(.readlinkat, 0, .read_link);
-    try expectFailure(.openat, 1, .open_dir);
-    try expectFailure(.getdents64, 0, .read_dir);
-    try expectFailure(.statx, 2, .stat);
-    try expectFailure(.openat, 2, .open_dir);
-    try expectFailure(.getdents64, 1, .read_dir);
-    try expectFailure(.readlinkat, 1, .read_link);
+/// What `check` gives over `failureTree` through `f`.
+fn checkTree(a: Allocator, f: *Fake, dir: []const u8) !Checked {
+    return check(a, f, dir, &.{ .{ .path = "l", .kind = .file }, .{ .path = "d", .kind = .directory } });
+}
+
+/// The failure `check` returns over `failureTree` when the first call of `nr` about `path` fails (`Fake.fail_path`: the path argument of an
+/// openat, statx or readlinkat, the path a getdents64's descriptor was opened at; null, the outputs directory itself), with `d` listed in
+/// the order the file system gives and in the reverse order. Each call is named by what it is about, never by how many calls came before.
+fn expectFailure(nr: linux.SYS, path: ?[]const u8, what: outputs.Failure.What) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dir = try scratch(a, "failure_tree");
+    defer std.fs.cwd().deleteTree(dir) catch {};
+    try failureTree(dir);
+    for ([_]bool{ false, true }) |reverse| {
+        var f = Fake{ .gpa = t.allocator, .forward = true, .fail_nr = nr, .fail_path = path orelse dir, .fail_errno = .IO, .reverse_dirents = reverse };
+        defer f.deinit();
+        switch (try checkTree(a, &f, dir)) {
+            .failed => |got| try t.expectEqual(outputs.Failure{ .what = what, .errno = @intFromEnum(linux.E.IO) }, got),
+            .states => |s| {
+                std.debug.print("no failure from {s} of {?s}, d listed in reverse: {}; states {any}\n", .{ @tagName(nr), path, reverse, s });
+                return error.TestExpectedFailure;
+            },
+        }
+        try t.expectEqual(@as(usize, 1), f.path_calls);
+    }
+}
+
+test "outputs: each call that fails while the outputs are read is named, whatever order a directory is listed in" {
+    try expectFailure(.openat, null, .open_out_dir);
+    // The statx and readlinkat of an output open with openat2 have the empty path: the first is the output `l`'s.
+    try expectFailure(.statx, "", .stat);
+    try expectFailure(.readlinkat, "", .read_link);
+    try expectFailure(.openat, ".", .open_dir);
+    try expectFailure(.getdents64, ".", .read_dir);
+    try expectFailure(.statx, "sub", .stat);
+    try expectFailure(.statx, "l", .stat);
+    try expectFailure(.openat, "sub", .open_dir);
+    try expectFailure(.getdents64, "sub", .read_dir);
+    try expectFailure(.readlinkat, "l", .read_link);
+}
+
+test "outputs: the tree of the failure cases is judged whole in either listing order, so each case's call is made" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dir = try scratch(a, "failures_whole");
+    defer std.fs.cwd().deleteTree(dir) catch {};
+    try failureTree(dir);
+    for ([_]bool{ false, true }) |reverse| {
+        var f = Fake{ .gpa = t.allocator, .forward = true, .reverse_dirents = reverse };
+        defer f.deinit();
+        try t.expectEqualSlices(spec.OutputState, &.{ .wrong_kind, .present }, (try checkTree(a, &f, dir)).states);
+        // d and sub: each listed until the end (two calls each); every descriptor closed.
+        try t.expectEqual(@as(usize, 4), f.count(.getdents64));
+        try t.expectEqual(@as(usize, 2), f.count(.readlinkat));
+        try t.expectEqual(@as(usize, 0), f.dirs.items.len);
+    }
 }
 
 test "outputs: leaves judges a link's text against its depth, and refuses a .. after a name" {
