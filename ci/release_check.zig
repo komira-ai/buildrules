@@ -189,9 +189,14 @@ const write_job_actions = [_][]const u8{ "actions/checkout", "actions/download-a
 const attest_actions = [_][]const u8{ "actions/download-artifact", "actions/upload-artifact", "sigstore/cosign-installer", "actions/attest-build-provenance" };
 const cosign_action = "sigstore/cosign-installer";
 /// The cosign that the release installs: the retry of `release verify` reads its stderr, so the installer names the version and does not take the action's default.
-const cosign_release = "v3.0.6";
+/// It is at least `cosign_floor` (a test holds it there).
+pub const cosign_release = "v3.1.7";
+/// The oldest cosign the release may install: the first whose `sign-blob` bundles sigstore-go v1.3.0, which takes the entry a Rekor v1 409
+/// (`createLogEntryConflict`, "an equivalent entry already exists") names instead of failing. Older releases fail the signature when Rekor recorded the first
+/// upload of the call but its answer was lost and sigstore-go's own HTTP retry posted the same entry again.
+pub const cosign_floor = [3]u32{ 3, 1, 5 };
 /// The install of cosign as the workflow spells it: the pinned action and the version it is told.
-const cosign_step = "      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: '" ++ cosign_release ++ "'\n";
+pub const cosign_step = "      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: '" ++ cosign_release ++ "'\n";
 const app_token_action = "actions/create-github-app-token";
 /// The environment that holds the release bot's key (the owner restricts it to main as a setup step; nothing here checks that); declared by the jobs that read `RELEASE_BOT_*` and by no other.
 const release_environment = "release";
@@ -952,7 +957,7 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     if (std.mem.count(u8, text, "actions/attest-build-provenance@") != 1) try add(a, &f, "`actions/attest-build-provenance` is used other than once, in `attest`", .{});
     // cosign is installed twice: to sign in `attest`, to check the signatures in `verify`.
     if (std.mem.count(u8, text, cosign_action ++ "@") != 2) try add(a, &f, "`sigstore/cosign-installer` is used other than twice, in `attest` and in `verify`", .{});
-    // every install of cosign names its release: `with:` and `cosign-release: 'v3.0.6'` are the two lines after the `uses:` line
+    // every install of cosign names its release: `with:` and `cosign-release: '<cosign_release>'` are the two lines after the `uses:` line
     {
         var lines = std.ArrayList([]const u8).init(a);
         var it = std.mem.splitScalar(u8, text, '\n');
@@ -1566,7 +1571,7 @@ const fixture_wf =
     \\      - run: chmod +x tool/release
     \\      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
     \\        with:
-    \\          cosign-release: 'v3.0.6'
+    \\          cosign-release: 'v3.1.7'
     \\      - name: Sign the release files, keyless
     \\        run: tool/release sign --dist dist --dry false
     \\      - name: Attest the archive, the three tarballs, the two .debs, the docs files and SHA256SUMS
@@ -1625,7 +1630,7 @@ const fixture_wf =
     \\      - run: chmod +x buck2 tool/release tool/channels
     \\      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
     \\        with:
-    \\          cosign-release: 'v3.0.6'
+    \\          cosign-release: 'v3.1.7'
     \\      - name: Build the command line again for the three targets
     \\        run: ./buck2 build --console simple -c buildrules_re.mode=local -c "buildrules.release_version=$NUMBER" --out rebuilt-bins "//cli:release_binaries[ungated]"
     \\      - name: Package the three tarballs again
@@ -2948,6 +2953,46 @@ test "rule: the tag job is in the release concurrency group and none is cancelle
     try expectFinding(a, r, try mutateIn(a, r.wf, "tag", "    concurrency:\n      group: release\n      cancel-in-progress: false\n", ""), need);
 }
 
+/// The three numbers of a cosign release spelled `vX.Y.Z`; null for any other spelling.
+fn cosignVersion(release: []const u8) ?[3]u32 {
+    if (release.len < 2 or release[0] != 'v') return null;
+    var out: [3]u32 = undefined;
+    var it = std.mem.splitScalar(u8, release[1..], '.');
+    for (&out) |*n| {
+        const part = it.next() orelse return null;
+        n.* = std.fmt.parseInt(u32, part, 10) catch return null;
+    }
+    if (it.next() != null) return null;
+    return out;
+}
+
+/// Whether `release` is a `vX.Y.Z` at least `floor`.
+fn cosignAtLeast(release: []const u8, floor: [3]u32) bool {
+    const v = cosignVersion(release) orelse return false;
+    for (v, floor) |got, want| {
+        if (got != want) return got > want;
+    }
+    return true;
+}
+
+test "the cosign the release installs takes the entry of a Rekor 409 instead of failing the signature" {
+    // The defect: cosign v3.0.6 (sigstore-go v1.1.4) failed `sign-blob` with `createLogEntryConflict` when Rekor had recorded the first upload and the retry of
+    // the same entry was answered 409; the release ended red in attest.
+    try t.expect(cosignAtLeast(cosign_release, cosign_floor));
+    // the comparison: each number in order, the floor itself is enough, anything not `vX.Y.Z` is refused
+    try t.expect(!cosignAtLeast("v3.0.6", cosign_floor));
+    try t.expect(!cosignAtLeast("v3.1.4", cosign_floor));
+    try t.expect(cosignAtLeast("v3.1.5", cosign_floor));
+    try t.expect(cosignAtLeast("v3.2.0", cosign_floor));
+    try t.expect(cosignAtLeast("v4.0.0", cosign_floor));
+    try t.expect(!cosignAtLeast("v2.9.9", cosign_floor));
+    try t.expect(!cosignAtLeast("3.1.7", cosign_floor));
+    try t.expect(!cosignAtLeast("v3.1", cosign_floor));
+    try t.expect(!cosignAtLeast("v3.1.7.1", cosign_floor));
+    try t.expect(!cosignAtLeast("v3.x.7", cosign_floor));
+    try t.expect(!cosignAtLeast("v", cosign_floor));
+}
+
 test "rule: the signature and the attestation are made in attest, once, in that order, by a job that runs no buck2" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
@@ -2977,9 +3022,10 @@ test "rule: the signature and the attestation are made in attest, once, in that 
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, ""), "does not install cosign");
     // each install names the cosign release, and a different release, a dropped input or a leftover default each turn it red
     const unnamed = "      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n";
-    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", cosign_step, unnamed), "does not name `cosign-release: 'v3.0.6'`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, unnamed), "does not name `cosign-release: 'v3.0.6'`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "cosign-release: 'v3.0.6'", "cosign-release: 'v3.0.5'"), "does not name `cosign-release: 'v3.0.6'`");
+    const unnamed_finding = "does not name `cosign-release: '" ++ cosign_release ++ "'`";
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", cosign_step, unnamed), unnamed_finding);
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, unnamed), unnamed_finding);
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "cosign-release: '" ++ cosign_release ++ "'", "cosign-release: 'v3.0.6'"), unnamed_finding);
     {
         const sign_step = "      - name: Sign the release files, keyless\n        run: tool/release sign --dist dist --dry false\n";
         const moved = try mutateIn(a, r.wf, "attest", sign_step, "");

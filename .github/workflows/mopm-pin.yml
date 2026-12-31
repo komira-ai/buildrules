@@ -44,7 +44,7 @@ jobs:
       # The same cosign as release.yml, named here and not left to the action's default: the retry of the verifier reads cosign's stderr, whose shape is that of this release.
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
-          cosign-release: 'v3.0.6'
+          cosign-release: 'v3.1.7'
 
       - name: Verify the pinned mopm release against its signature
         run: |
