@@ -13,6 +13,7 @@
 //!   package.json read without a shell, each read through the package's recording of the tree with engine/npm_lock;
 //! - modules.zig: `evalModules`, `.bzl` files loaded one after another in one session, each file's result and the rules they defined;
 //! - load_natives.zig: the natives Buck2 registers for every file (`sha256`, `regex`, `warning`, `bxl`, ..., and `host_info`, which describes the machine `Options.machine` names);
+//! - buck2_config.zig: Buck2's configuration, which `read_config` reads in place of RULES.toml's when a package is evaluated as Buck2 evaluates one;
 //! - stubs.zig: the natives of Buck2 the engine does not implement yet, each a global that fails when called (docs/prelude-stubs.md);
 //! - json.zig: target nodes as `buck2 targets --json --output-all-attributes` prints them;
 //! - targets.zig: `buildrules targets --json PATTERN...`, the packages of the patterns evaluated and printed over a tree;
@@ -33,6 +34,7 @@ pub const plugins = @import("plugins.zig");
 pub const modules = @import("modules.zig");
 pub const stubs = @import("stubs.zig");
 pub const load_natives = @import("load_natives.zig");
+pub const buck2_config = @import("buck2_config.zig");
 
 pub const Rule = spec.Rule;
 pub const Node = package.Node;

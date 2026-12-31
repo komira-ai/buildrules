@@ -64,6 +64,12 @@ test "nodes: a scalar, a string and an enum variant are the value they are" {
     try expectValue(.{ .string = "v" }, .{ .enum_variant = "v" });
 }
 
+test "nodes: a source is its package then its path, as Buck2 displays it, three slashes in the root package" {
+    try expectValue(.{ .text = "root///AGENTS.md" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "" }, .path = "AGENTS.md" } });
+    try expectValue(.{ .text = "root//pkg/a.c" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "pkg" }, .path = "a.c" } });
+    try expectValue(.{ .text = "root//pkg/sub/b.c" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "pkg" }, .path = "sub/b.c" } });
+}
+
 test "nodes: a list, a tuple, a concatenation and a dict hold their members' values in order" {
     const xs = [_]NV{ .{ .int = 1 }, .{ .string = "s" } };
     const want = [_]graph.Value{ .{ .int = 1 }, .{ .string = "s" } };
@@ -276,4 +282,8 @@ test "nodes: each named group's platform is buck.exec_group_platforms: a group t
     try expectFiltered("buck.exec_group_platforms", "<NONE>", &.{"link_nowhere"});
     // `Pack` of each takes the first platform; a target of a rule with no group has no groups.
     try expectFiltered("buck.exec_group_platforms", "root//cfg:exec", &.{ "default_on_mac", "link_on_mac", "link_nowhere" });
+}
+
+test "nodes: with each allocation refused in turn, reading the named groups' platforms runs out of memory or gives the same targets" {
+    try kit.expectSweptWith(exec_then_macos, &groups_files, &.{ "attrfilter(buck.exec_group_platforms, 'root//cfg:exec', set(//pkg:t //pkg:link_on_mac))", kit.on_linux }, "exit 0\nout:\nroot//pkg:link_on_mac ({L})\nerr:\n");
 }
