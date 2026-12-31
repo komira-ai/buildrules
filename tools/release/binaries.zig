@@ -613,8 +613,8 @@ pub const SignRetry = struct {
 ///   --yes                           no confirmation prompt
 ///   --fulcio-auth-flow token        the real guard: when the Actions endpoint hands back no token, cosign fails at once; unset, it falls back to the OAuth
 ///                                   device flow ("Non-interactive mode detected, using device flow") and waits for a human until the device code expires
-///   --oidc-provider github-actions  defence in depth only: cosign v3.0.6's `sign-blob` ignores it (cmd/cosign/cli/signblob.go builds its KeyOpts without
-///                                   OIDCProvider; only sign, attest and attest-blob set it). Kept so that a cosign that honours it takes the Actions token alone
+///   --oidc-provider github-actions  takes the token of the Actions endpoint alone (cosign v3.1.7's `sign-blob` passes it to its KeyOpts; v3.0.6 ignored
+///                                   it, and `--fulcio-auth-flow token` was then the only guard)
 ///   --timeout 90s                   cosign's own deadline for the whole call
 fn signArgv(cosign: []const u8, bundle: []const u8, file: []const u8) [12][]const u8 {
     return .{
