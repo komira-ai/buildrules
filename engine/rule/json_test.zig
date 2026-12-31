@@ -234,6 +234,8 @@ test "json: buck.deps tells transition objects apart by file and name, an unname
     var out: std.Io.Writer.Allocating = .init(a);
     try rule.json.writeTarget(a, &out.writer, &node);
     try t.expect(std.mem.indexOf(u8, out.written(), "\"buck.deps\":[\"root//a:a\",\"root//a:a\",\"root//a:a\"],") != null);
+    // Naming each transition allocates: with each allocation refused in turn, the target runs out of memory or is written whole.
+    try expectFailures(out.written(), &node, writeNode);
 }
 
 test "json: the target of each macro of an arg is in buck.deps by the macro's kind, and a $(source) file in buck.inputs" {
