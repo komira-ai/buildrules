@@ -98,6 +98,7 @@ for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`, 
 `query` and `rule` name them in `engine_module(visibility = [...])`.
 The `buildrules` command also imports `job` for its command `job-build` (over a store in a directory or in an S3 front, `cli/src/job_store.zig`), `fetch` for the downloads of that job, and `events` for `job-build --request` and its command `log`; each names it in `engine_module(visibility = [...])`.
 Its commands `build`, `test` and `run` (`cli/build`) import `runner` for the runner interface, `labels` and `rules_toml` to read their patterns and `--config` against RULES.toml, and `events` for the summary of jobs; each names `//cli/build:` in `engine_module(visibility = [...])`.
+Its command `convert` (`cli/convert`) imports `rule` for the engine's stubs (`rule.stubs`), which it refuses in a BUCK or PACKAGE file it would copy to RULES; `rule` names `//cli/convert:` in `engine_module(visibility = [...])`.
 The `buildrules` command imports `sandbox` and `store` for the sandbox bridge (`cli/src/sandbox_bridge.zig`), which runs a `run` action of the local runner in the sandbox with its inputs laid out from the store; each names `//cli:` in `engine_module(visibility = [...])`.
 
 **Buck2's test data.** `engine/testdata` is a package of engine/ that is not a module: the harness that runs the data directories of Buck2's

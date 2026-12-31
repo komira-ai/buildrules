@@ -51,5 +51,9 @@ engine_module(
         "plugins_test.zig": 3,
         "spec_test.zig": 2,
     },
-    visibility = ["//cli:"],
+    # `buildrules convert` (cli/convert) refuses a build file that calls a stub (stubs.zig).
+    visibility = [
+        "//cli:",
+        "//cli/convert:",
+    ],
 )
