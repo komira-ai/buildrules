@@ -10,7 +10,8 @@
 //!   differ;
 //! - `buck.deps`: the targets of its dependencies, as Buck2 collects them over every attribute in the rule's order, defaults included:
 //!   `attrs.dep` and source labels, then transition dependencies, then execution dependencies, then toolchain dependencies, then plugin
-//!   dependencies, each list without repeats; the target of a macro of an `attrs.arg` is in the list of its kind (attrs' macros.zig), and
+//!   dependencies, each list without repeats, but a transition dependency once per target and transition; the target of a macro of an
+//!   `attrs.arg` is in the list of its kind (attrs' macros.zig), and
 //!   each target literal of a query (an `attrs.query`, or a query macro) is an `attrs.dep`;
 //! - `buck.inputs`: the source files of its attributes (`cell//path`), those of a `$(source ...)` macro too, in the same walk, repeats
 //!   kept;
@@ -76,7 +77,7 @@ pub fn writeTarget(a: Allocator, w: *Writer, n: *const Node) Error!void {
     const walk = try collect(a, n);
     try key(w, "buck.deps", false);
     var deps: std.ArrayList([]const u8) = .empty;
-    for (walk.deps) |bucket| try deps.appendSlice(a, bucket.keys());
+    for (walk.deps) |bucket| for (bucket.values()) |l| try deps.append(a, try l.text(a));
     try writeStrings(w, deps.items);
     try key(w, "buck.inputs", false);
     try w.writeByte('[');
@@ -133,9 +134,26 @@ pub const Walk = struct {
     inputs: std.ArrayList(labels.CellPath) = .empty,
 
     fn dep(walk: *Walk, bucket: Bucket, l: attrs.node_value.LabelValue) Allocator.Error!void {
+        try walk.depVia(bucket, l, null);
+    }
+
+    /// `l` in `bucket`; a transition dependency is one per target and transition (Buck2's `transition_deps` set holds
+    /// `(target, TransitionId)`), so `via` is the id of its transition, and two attributes naming one target under two transitions
+    /// are two entries.
+    fn depVia(walk: *Walk, bucket: Bucket, l: attrs.node_value.LabelValue, via: ?[]const u8) Allocator.Error!void {
         // The target, without its sub-targets.
         const target: labels.Label = .{ .cell = l.label.cell, .package = l.label.package, .name = l.label.name };
-        try walk.deps[@intFromEnum(bucket)].put(walk.a, try target.text(walk.a), target);
+        const text = try target.text(walk.a);
+        const entry = if (via) |v| try std.fmt.allocPrint(walk.a, "{s}\x00{s}", .{ text, v }) else text;
+        try walk.deps[@intFromEnum(bucket)].put(walk.a, entry, target);
+    }
+
+    /// The id of the transition a transition dependency names: the label it names, else the transition object (its file and global
+    /// name, else its address), else none (a `cfg` given as the label of a target, which the value does not keep).
+    fn transitionId(walk: *Walk, d: *const attrs.node_value.TransitionDep) Allocator.Error!?[]const u8 {
+        if (d.transition) |tr| return tr.text;
+        if (d.object) |o| return try std.fmt.allocPrint(walk.a, "{s}:{s}", .{ o.path, o.name orelse try std.fmt.allocPrint(walk.a, "{*}", .{o}) });
+        return null;
     }
 
     /// Each file of the source file or directory `s`, an input.
@@ -158,7 +176,7 @@ pub const Walk = struct {
             },
             .dep => |d| try walk.dep(bucketOf(d.kind), d.target),
             .source_label => |l| try walk.dep(.dep, l.*),
-            .transition_dep => |d| try walk.dep(.transition_dep, d.target),
+            .transition_dep => |d| try walk.depVia(.transition_dep, d.target, try walk.transitionId(d)),
             .plugin_dep => |l| try walk.dep(.plugin_dep, l.*),
             .source_file => |s| try walk.sourceFile(s),
             .arg => |arg| for (arg.parts) |p| switch (p) {

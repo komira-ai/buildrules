@@ -248,29 +248,46 @@ test "a package of an external cell, and one with globals as cell//path, stop cl
     try expectOutcome("globals = \"nope//g.bzl\"\n", &.{.{ "app/RULES", "" }}, &.{}, "root", "app", "error: cannot load the globals file `nope//g.bzl`: " );
 }
 
+/// As Buck2's native.bzl: every member of `__buck2_builtins__`, then the prelude's rules.
+const from_builtins =
+    \\def _impl(ctx):
+    \\    return []
+    \\
+    \\_hidden = rule(impl = _impl, attrs = {"out": attrs.string(default = "")})
+    \\
+    \\def _to_dict(s):
+    \\    d = {}
+    \\    for name in dir(s):
+    \\        d[name] = getattr(s, name)
+    \\    return d
+    \\
+    \\_members = _to_dict(__buck2_builtins__)
+    \\_members["member"] = _hidden
+    \\native = struct(**_members)
+    \\
+;
+
 test "a native struct the globals file builds from __buck2_builtins__ is the build file's native, and its rules are called through it" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // As Buck2's native.bzl: every member of `__buck2_builtins__`, then the prelude's rules.
-    const from_builtins =
-        \\def _impl(ctx):
-        \\    return []
-        \\
-        \\_hidden = rule(impl = _impl, attrs = {"out": attrs.string(default = "")})
-        \\
-        \\def _to_dict(s):
-        \\    d = {}
-        \\    for name in dir(s):
-        \\        d[name] = getattr(s, name)
-        \\    return d
-        \\
-        \\_members = _to_dict(__buck2_builtins__)
-        \\_members["member"] = _hidden
-        \\native = struct(**_members)
-        \\
-    ;
     var w: World = undefined;
     try w.init(a, "globals = \"ext//prelude.bzl\"\n", &.{.{ "app/RULES", "prelude = native\nprelude.member(name = \"m\", out = \"x\")\nmember(name = \"n\", out = \"y\")\n" }}, &.{.{ "prelude.bzl", from_builtins }});
     try t.expectEqualStrings("m:x\nn:y\n", try outcome(a, &w, "root", "app"));
+}
+
+test "a .bzl file outside the globals file's cell calls the prelude's rules through its native; one of that cell sees the builtins' native" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var w: World = undefined;
+    // A macro of the root cell calls a rule of the globals file's `native`, and reads a builtin through it; the cell's own file sees the
+    // namespace of the builtins, which has no rule.
+    const macro = "def mk(n, o):\n    native.member(name = n, out = o + native.package_name())\n";
+    const app = "load(\":defs.bzl\", \"mk\")\nload(\"@ext//:peek.bzl\", \"seen\")\nmk(\"m\", \"x\")\nmember(name = \"p\", out = str(seen))\n";
+    try w.init(a, "globals = \"ext//prelude.bzl\"\n", &.{ .{ "app/defs.bzl", macro }, .{ "app/RULES", app } }, &.{
+        .{ "peek.bzl", "seen = hasattr(native, \"member\")\n" },
+        .{ "prelude.bzl", from_builtins },
+    });
+    try t.expectEqualStrings("m:xapp\np:False\n", try outcome(a, &w, "root", "app"));
 }

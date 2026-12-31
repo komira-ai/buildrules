@@ -14,7 +14,8 @@
 //!    and bxl and audit and query and test alike, must pass `-c buildrules_re.mode=remote`, because the execution platforms are analysed by all of
 //!    them, and in remote mode their executor runs no action on the machine that runs buck2 (rules/platforms.bzl); a `buildrules graph check`,
 //!    which runs a buck2 of its own, must pass it as `--buck2-config buildrules_re.mode=remote`; any other value of that key anywhere is refused,
-//!    but `local` in the analyses of local mode (`local_analyses`), each as written, in the `completeness` job before it joins the farm; buck2 is
+//!    but `local` in the analyses of local mode (`local_analyses`), each as written, in the `completeness` job before it joins the farm, and in
+//!    the engine-corpus check's query of Buck2's targets, before `cli_checks` joins the farm, and its comparison (`corpus`); buck2 is
 //!    run only as the literal `./buck2`: a bare `buck2`, `/path/buck2`, `$BUCK2`, or a shell wrapper (`bash -c`, `eval`, `env`, `sudo`, ...)
 //!    around one is refused, because a command this check cannot read as `./buck2 <subcommand> <args>` is a command whose mode it cannot
 //!    check; and no remote-execution endpoint is named;
@@ -98,6 +99,19 @@ const local_analyses = [_][]const u8{
 
 /// The job in which the analyses of local mode run.
 const local_analyses_job = "completeness";
+
+/// The query of Buck2's targets for the engine-corpus check: in local mode, in `cli_checks` before it joins the farm, as an analysis of local mode is.
+const corpus_query = corpus[1];
+
+/// The job the steps of the engine-corpus check run in.
+const corpus_job = "cli_checks";
+
+/// The `./buck2` commands of ci.yml held to local mode: the analyses of local mode and the query of the engine-corpus check.
+const local_buck2 = local_analyses ++ [_][]const u8{corpus_query};
+
+/// The commands of ci.yml whose line may pass `buildrules_re.mode=local`: those of `local_buck2`, and the engine-corpus check's comparison, which
+/// evaluates the packages in the mode of its query and runs no buck2.
+const local_held = local_buck2 ++ [_][]const u8{corpus[2]};
 
 /// The last step of `farm_steps`: it stops the job unless the machine buckconfig names the farm's linux x86_64 worker property set under the section
 /// buildrules reads. The one command of ci.yml that may name that key: it reads whether the key is set, and prints no value.
@@ -198,6 +212,16 @@ const side_by_side = [_]Step{
     .{ .job = "cli_checks", .cmd = "./ci-query-checks blackbox-candidate --state given \"$RUNNER_TEMP/blackbox_candidate_given.json\" > \"$RUNNER_TEMP/blackbox_candidate_given.new\"" },
     .{ .job = "cli_checks", .cmd = "./ci-query-checks mojo-versions \"$RUNNER_TEMP/mojo_versions.json\" > \"$RUNNER_TEMP/mojo_versions.new\"" },
     .{ .job = "cli_checks", .cmd = "./ci-query-checks side-by-side --exclusions tools/query_checks/exclusions.txt blackbox_candidate_absent \"$RUNNER_TEMP/blackbox_candidate_absent.old\" \"$RUNNER_TEMP/blackbox_candidate_absent.new\" blackbox_candidate_given \"$RUNNER_TEMP/blackbox_candidate_given.old\" \"$RUNNER_TEMP/blackbox_candidate_given.new\" mojo_versions \"$RUNNER_TEMP/mojo_versions.old\" \"$RUNNER_TEMP/mojo_versions.new\"" },
+};
+
+/// The engine-corpus check (docs/corpus-differences.md): the tree of the prelude, Buck2's targets of this checkout and the engine's compared
+/// with them, in `cli_checks`, the job that builds the command line the last step runs; the steps pass files to each other under $RUNNER_TEMP.
+/// Buck2's targets are queried in local mode, before the job joins the farm (`corpus_query`), and the engine evaluates the packages in the mode
+/// that query ran with: in remote mode both would read the farm's worker property set, which the targets they print would then hold.
+const corpus = [_][]const u8{
+    "./buck2 build --console simple -c buildrules_re.mode=remote --out \"$RUNNER_TEMP/buck2-source\" //engine/rules_toml:buck2",
+    "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > \"$RUNNER_TEMP/corpus_buildrules.json\"",
+    "./ci-buildrules check-corpus --repo . --against \"$RUNNER_TEMP/corpus_buildrules.json\" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\"",
 };
 
 /// A command of the workflow and the job it runs in.
@@ -359,6 +383,11 @@ const buck2 = "./buck2 ";
 /// The command line's `graph check` runs a buck2 of its own (`--buck2 BUCK2`), whose uquery loads the graph as a `./buck2` command does, and hands
 /// it each `--buck2-config KEY=VALUE` as `-c KEY=VALUE` (graphstore/graph_cmd.zig). It is held to the workflow's mode the same way, in its own spelling.
 const graph_check = "buildrules graph check ";
+
+/// The command line's `check-corpus` evaluates the packages of the checkout as Buck2 does (docs/corpus-differences.md), its `read_config`
+/// answering each `--config KEY=VALUE`: it reads the platforms local mode declares only when it is given the mode its uquery ran with.
+const corpus_check = "check-corpus ";
+const corpus_check_local = "--config " ++ mode_key ++ "=local";
 
 /// `./buck2` subcommands that load no graph, so no execution platform is analysed and no mode is needed. Everything else is held to
 /// the workflow's mode (an allow-list of the exempt, so a subcommand this parser has not heard of, or a global flag before it, is not exempt).
@@ -555,8 +584,15 @@ fn modeRules(a: std.mem.Allocator, f: *Findings, workflow: []const u8, mode: []c
             mode_on_graph += std.mem.count(u8, inv, mode_key);
             if (!hasArgs(inv, graph_flag)) try add(a, f, "a `buildrules graph check` runs buck2 without `{s}`: {s}", .{ graph_flag, cmd });
         }
+        from = 0;
+        while (std.mem.indexOfPos(u8, cmd, from, corpus_check)) |i| {
+            const inv = untilSeparator(cmd[i..]);
+            from = i + corpus_check.len;
+            mode_on_graph += std.mem.count(u8, inv, mode_key);
+            if (!hasArgs(inv, corpus_check_local)) try add(a, f, "a `buildrules check-corpus` evaluates the packages without `{s}`: {s}", .{ corpus_check_local, cmd });
+        }
     }
-    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph or a `buildrules graph check`", .{mode_key});
+    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`", .{mode_key});
     var mit = std.mem.splitScalar(u8, workflow, '\n');
     while (mit.next()) |line| {
         const value = if (holdsHeld(line, held)) "local" else mode;
@@ -849,6 +885,7 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
     // workflow does not run at all is `check`'s finding.
     for (side_by_side) |step| try inJob(a, f, workflow, all, step, "the side-by-side check");
     for (blackbox_candidate) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the check of which package a black-box test runs");
+    for (corpus) |cmd| try inJob(a, f, workflow, all, .{ .job = corpus_job, .cmd = cmd }, "the engine-corpus check");
 
     const needed = [_][]const u8{ "completeness", "cli_checks", "shard" };
     if (jobBlock(workflow, "build", &buf)) |job| {
@@ -888,7 +925,7 @@ fn firstFarmBuck2(job: []const u8, skip_from: usize, skip_to: usize) ?usize {
         if (pos >= skip_from and pos < skip_to) continue;
         const body = std.mem.trimLeft(u8, line, " ");
         if (body.len > 0 and body[0] == '#') continue;
-        if (holdsHeld(line, &local_analyses)) continue;
+        if (holdsHeld(line, &local_buck2)) continue;
         var from: usize = 0;
         while (std.mem.indexOfPos(u8, line, from, buck2)) |i| {
             from = i + buck2.len;
@@ -938,6 +975,12 @@ pub fn farmJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !void 
             if (!std.mem.eql(u8, name, local_analyses_job)) {
                 try add(a, f, "an analysis of local mode runs outside the `{s}` job: `{s}`", .{ local_analyses_job, cmd });
             } else if (farm_at != null and at > farm_at.?) try add(a, f, "an analysis of local mode runs after its job joins the farm, where local mode does not load: `{s}`", .{cmd});
+        }
+        // the job of the corpus query is `shardJobs`'s rule (the steps of the engine-corpus check run in `cli_checks`)
+        if (std.mem.eql(u8, name, corpus_job)) {
+            if (runAt(job, corpus_query)) |at| {
+                if (farm_at != null and at > farm_at.?) try add(a, f, "the engine-corpus check queries Buck2's targets after its job joins the farm, where local mode does not load: `{s}`", .{corpus_query});
+            }
         }
     }
     if (std.mem.count(u8, try withoutComments(a, workflow), "id-token") != tokens)
@@ -1039,17 +1082,21 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
 
     // Remote mode (but the analyses of local mode), every job that builds on the farm joined to it first, never a remote-execution endpoint,
     // every promised target.
-    const builds = try modeRules(a, &f, workflow, ci_mode, &local_analyses, farm_guard);
+    const builds = try modeRules(a, &f, workflow, ci_mode, &local_held, farm_guard);
     if (builds == 0) try add(a, &f, "no `./buck2 build` command found (the build does not pass `-c buildrules_re.mode=remote`; or this parser is blind)", .{});
     try farmJobs(a, &f, workflow);
     var ran_completeness = [_]bool{false} ** completeness_jobs.len;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
+    var ran_corpus = [_]bool{false} ** corpus.len;
     var ran_selection = [_]?usize{null} ** selection.len;
     var ran_selection_run = [_]bool{false} ** selection_runs.len;
     var ran_side_by_side = [_]bool{false} ** side_by_side.len;
     for (try commands(a, workflow), 0..) |cmd, at| {
         for (blackbox_candidate, 0..) |want, k| {
             if (std.mem.endsWith(u8, cmd, want)) ran_candidate[k] = true;
+        }
+        for (corpus, 0..) |want, k| {
+            if (runs(cmd, want)) ran_corpus[k] = true;
         }
         for (selection, 0..) |part, k| {
             if (ran_selection[k] == null and runs(cmd, part.cmd)) ran_selection[k] = at;
@@ -1079,6 +1126,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     }
     for (blackbox_candidate, ran_candidate) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not check which package a black-box test runs, `{s}`", .{want});
+    }
+    for (corpus, ran_corpus) |want, ran| {
+        if (!ran) try add(a, &f, "the workflow does not run the engine-corpus check of this checkout, `{s}`", .{want});
     }
     for (side_by_side, ran_side_by_side) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not run the side-by-side check of a BXL script and the program that replaces it, `{s}`", .{want.cmd});
@@ -1240,6 +1290,8 @@ const fixture_wf =
     \\      contents: read
     \\      id-token: write
     \\    steps:
+    \\      - name: Corpus, step 2
+    \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
     \\      - name: A pull request from a fork has no farm access
     \\        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     \\        run: echo "::error title=farm::this pull request comes from a fork, which has no access to the build farm, and this job builds nowhere else. A maintainer pushes the change to a branch of this repository to have it checked." && exit 1
@@ -1282,6 +1334,10 @@ const fixture_wf =
     \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:check -- --part cli
     \\      - name: Side by side, the command line
     \\        run: ./buck2 build --console simple -c buildrules_re.mode=remote --out ci-buildrules //cli:buildrules_linux_x86_64
+    \\      - name: Corpus, step 1
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=remote --out "$RUNNER_TEMP/buck2-source" //engine/rules_toml:buck2
+    \\      - name: Corpus, step 3
+    \\        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude"
     \\      - name: Side by side, step 3
     \\        run: ./buck2 uquery -c buildrules_re.mode=remote --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4
@@ -1908,6 +1964,59 @@ test "the side-by-side check of each BXL script and its query program must run, 
     try expectFinding(a, r, try mutate(a, r.wf, "--state given \"$RUNNER_TEMP/blackbox_candidate_given.json\"", "--state given \"$RUNNER_TEMP/blackbox_candidate_absent.json\""), missing);
 }
 
+test "the engine-corpus check runs in cli_checks, each step as written: one dropped or moved to another job is found" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    for (corpus, 0..) |want, k| {
+        const line = try std.mem.concat(a, u8, &.{ "        run: ", want, "\n" });
+        const dropped = try check(a, try mutate(a, r.wf, line, "        run: true\n"), r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), dropped.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "the workflow does not run the engine-corpus check of this checkout, `{s}`", .{want}), dropped.items[0]);
+        const whole = try std.fmt.allocPrint(a, "      - name: Corpus, step {d}\n{s}", .{ k + 1, line });
+        const moved = try mutateLast(a, try mutate(a, r.wf, whole, ""), "      - name: Stop buck2\n", try std.mem.concat(a, u8, &.{ whole, "      - name: Stop buck2\n" }));
+        const f = try check(a, moved, r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), f.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "a step of the engine-corpus check runs outside the `cli_checks` job, whose other steps write the files it reads or read the files it writes: `{s}`", .{want}), f.items[0]);
+    }
+    // the comparison with no page of listed differences: every difference fails, and the page's rows are never held to the code
+    try expectFinding(a, r, try mutate(a, r.wf, " --listed docs/corpus-differences.md", ""), "the engine-corpus check");
+    // the engine evaluating the packages in another mode than Buck2's uquery: the platforms of local mode are not those it reads
+    const mode = " --config buildrules_re.mode=local";
+    try expectFinding(a, r, try mutate(a, r.wf, mode, ""), "a `buildrules check-corpus` evaluates the packages without `--config buildrules_re.mode=local`");
+    // the mode moved to a command after the corpus check, an echo, is outside every command that loads the graph
+    try expectFinding(a, r, try mutate(a, r.wf, mode ++ " --cell-dir", " --cell-dir prelude=x && echo" ++ mode ++ " --cell-dir"), "appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`");
+}
+
+test "the engine-corpus check queries Buck2 in local mode before cli_checks joins the farm, builds the prelude on the farm, and compares in the query's mode" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const query = "      - name: Corpus, step 2\n        run: " ++ corpus_query ++ "\n";
+    // the query moved after the farm steps of its job, where local mode does not load: found, and found alone
+    {
+        const after = "      - name: The pinned package, with no candidate\n";
+        const f = try check(a, try mutate(a, try mutate(a, r.wf, query, ""), after, query ++ after), r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), f.items.len);
+        try t.expectEqualStrings("the engine-corpus check queries Buck2's targets after its job joins the farm, where local mode does not load: `" ++ corpus_query ++ "`", f.items[0]);
+    }
+    // the query in remote mode: its targets would hold the farm's worker property set, and the comparison's mode would differ from it; it is not
+    // the corpus query, and it runs on the farm before its job joins it
+    {
+        const f = try check(a, try mutate(a, r.wf, "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...'", "./buck2 uquery -c buildrules_re.mode=remote --output-all-attributes --json '//...'"), r.ds, r.cb, r.sb);
+        try expectIn(f, "the workflow does not run the engine-corpus check of this checkout, `" ++ corpus_query ++ "`");
+        try expectIn(f, "the job `cli_checks` runs a `./buck2` command before it joins the farm");
+    }
+    // the prelude built in local mode, on the runner
+    try expectFinding(a, r, try mutate(a, r.wf, "-c buildrules_re.mode=remote --out \"$RUNNER_TEMP/buck2-source\"", "-c buildrules_re.mode=local --out \"$RUNNER_TEMP/buck2-source\""), "does not pass `-c buildrules_re.mode=remote`");
+    // the comparison in remote mode, other than its query's
+    try expectFinding(a, r, try mutate(a, r.wf, "--listed docs/corpus-differences.md --config buildrules_re.mode=local", "--listed docs/corpus-differences.md --config buildrules_re.mode=remote"), "a `buildrules check-corpus` evaluates the packages without `--config buildrules_re.mode=local`");
+    // another uquery in local mode, beside the corpus query before the farm, is not the corpus query
+    try expectFinding(a, r, try mutate(a, r.wf, query, query ++ "      - run: ./buck2 uquery -c buildrules_re.mode=local --json '//x/...'\n"), "does not pass `-c buildrules_re.mode=remote`");
+}
+
 test "each step of a side-by-side check runs in the job whose steps write the files it reads" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
@@ -1929,13 +2038,14 @@ test "each step of a side-by-side check runs in the job whose steps write the fi
     const candidate = "      - name: The pinned package, with no candidate\n        run: " ++ blackbox_candidate[0] ++ "\n";
     const moved = try mutate(a, try mutate(a, r.wf, candidate, ""), "      - name: Coverage side by side, step 1\n", candidate ++ "      - name: Coverage side by side, step 1\n");
     try expectFinding(a, r, moved, "a step of the check of which package a black-box test runs " ++ outside ++ "cli_checks` job");
-    // with no `cli_checks` job, every step of it is outside its job
+    // with no `cli_checks` job, every step of it is outside its job: those of the side-by-side checks, the black-box candidate and the
+    // engine-corpus check
     const gone = try check(a, try mutate(a, r.wf, "  cli_checks:\n", "  command_line:\n"), r.ds, r.cb, r.sb);
     var outside_count: usize = 0;
     for (gone.items) |m| {
         if (std.mem.indexOf(u8, m, outside ++ "cli_checks` job") != null) outside_count += 1;
     }
-    var want: usize = blackbox_candidate.len;
+    var want: usize = blackbox_candidate.len + corpus.len;
     for (side_by_side) |step| {
         if (std.mem.eql(u8, step.job, "cli_checks")) want += 1;
     }

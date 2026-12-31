@@ -11,7 +11,8 @@
 # the farm's machine buckconfig; gives the worker property set the action writes to buildrules under the section buildrules reads, `[buildrules_re]`
 # (the rename tools/stage/farm.zig makes for the beta and gamma stages); and stops unless the buckconfig then names that property set. The job's
 # first build follows (the CPU check). No step prints the value of a variable. Nothing falls back to the runner: a job with no farm fails.
-# The completeness job's analyses of local mode run before it joins the farm (the comment at those steps says why).
+# The completeness job's analyses of local mode, and the cli_checks job's query of Buck2's targets for the engine-corpus check, run in local mode
+# before their job joins the farm (the comments at those steps say why).
 #
 # A pull request runs on linux x86_64 runners alone (ci/pr_runners_check.zig holds every workflow a pull request starts to it). The other hosts (linux aarch64, macOS arm64)
 # are the beta stage of the release (beta.yml, called by release.yml after the merge).
@@ -230,6 +231,14 @@ jobs:
           chmod +x buck2
           ./buck2 --version
 
+      # The query of the engine-corpus check (below): Buck2's targets of this checkout, in local mode. It builds nothing; in remote mode the targets
+      # would hold the farm's worker property set, which the check prints, and local mode refuses to load on a machine that names a farm
+      # (rules/platforms.bzl), so it runs here, before the job joins the farm, and buck2 is stopped after it.
+      - name: "engine-corpus: Buck2's targets of this checkout"
+        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
+      - name: Stop the buck2 of the query of local mode
+        run: ./buck2 kill
+
       # The farm (the header of this file says what each step refuses).
       - name: A pull request from a fork has no farm access
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -295,6 +304,16 @@ jobs:
         run: ./buck2 build --console simple -c buildrules_re.mode=remote --out ci-buildrules //cli:buildrules_linux_x86_64
 
       - run: chmod +x ci-buildrules ci-query-checks
+
+      # engine-corpus (docs/corpus-differences.md): every BUCK file of this checkout evaluated through the build engine, its targets compared
+      # with Buck2's for the same checkout. The prelude's tree is the archive of the commit RULES.toml pins (engine/rules_toml/BUCK). The
+      # last step prints a line per difference and `packages N, nodes N, differences D`, and fails on a difference the page does not list.
+      # Buck2's targets were queried in local mode before this job joined the farm (above), and the engine evaluates in that mode.
+      - name: "engine-corpus: the tree of Buck2's prelude at the commit RULES.toml pins"
+        run: ./buck2 build --console simple -c buildrules_re.mode=remote --out "$RUNNER_TEMP/buck2-source" //engine/rules_toml:buck2
+
+      - name: "engine-corpus: the engine's targets of this checkout against Buck2's"
+        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude"
 
       - name: Buck2's graph of the packages the query checks read
         run: ./buck2 uquery -c buildrules_re.mode=remote --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"

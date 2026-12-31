@@ -17,6 +17,14 @@ export_file(
     ],
 )
 
+# The differences between Buck2's targets and the engine's that are listed with a question: `buildrules check-corpus --listed` reads it, and
+# engine/check_corpus's tests read it as the command does.
+export_file(
+    name = "corpus-differences.md",
+    src = "docs/corpus-differences.md",
+    visibility = ["//engine/check_corpus:"],
+)
+
 # The natives the engine gives Buck2's prelude as stubs: engine/check_load's tests hold the table to engine/rule/stubs.zig.
 export_file(
     name = "prelude-stubs.md",
