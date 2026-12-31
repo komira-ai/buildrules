@@ -861,7 +861,9 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
     } else try add(a, f, "the `build` job is missing (the check a pull request and release.yml wait for)", .{});
 }
 
-/// The names of the jobs of `workflow`: the keys indented two spaces under `jobs:`, up to the next key of the top level.
+/// The key lines of the jobs of `workflow`, without their indent: each line indented exactly two spaces under `jobs:` that is not a comment, up to the
+/// next key of the top level. A job written `  name:` alone on its line gives `name:`; any other spelling (a comment after the key, a CR LF line end) is
+/// returned as it is written, for `farmJobs` to refuse by name.
 fn jobNames(a: std.mem.Allocator, workflow: []const u8) ![]const []const u8 {
     var out = std.ArrayList([]const u8).init(a);
     const open = "\njobs:\n";
@@ -871,8 +873,8 @@ fn jobNames(a: std.mem.Allocator, workflow: []const u8) ![]const []const u8 {
         const line = std.mem.trimRight(u8, raw, " \r");
         if (line.len == 0 or line[0] == '#') continue;
         if (line[0] != ' ') break;
-        if (line.len < 4 or line[1] != ' ' or line[2] == ' ' or line[2] == '#' or line[line.len - 1] != ':') continue;
-        try out.append(line[2 .. line.len - 1]);
+        if (line.len < 3 or line[1] != ' ' or line[2] == ' ' or line[2] == '#') continue;
+        try out.append(line[2..]);
     }
     return out.toOwnedSlice();
 }
@@ -914,8 +916,13 @@ fn runAt(job: []const u8, cmd: []const u8) ?usize {
 pub fn farmJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !void {
     var tokens: usize = 0;
     var buf: [64]u8 = undefined;
-    for (try jobNames(a, workflow)) |name| {
-        const job = jobBlock(workflow, name, &buf) orelse continue;
+    for (try jobNames(a, workflow)) |key| {
+        // a job the check cannot find is refused by name, never passed unchecked
+        const job = (if (key[key.len - 1] == ':') jobBlock(workflow, key[0 .. key.len - 1], &buf) else null) orelse {
+            try add(a, f, "the check cannot read the job `{s}`: write its key alone on its line, `  <name>:`, so that its farm steps and permissions are checked", .{key});
+            continue;
+        };
+        const name = key[0 .. key.len - 1];
         const farm_at = std.mem.indexOf(u8, job, farm_steps);
         const skip_to = if (farm_at) |at| at + farm_steps.len else 0;
         if (firstFarmBuck2(job, farm_at orelse 0, skip_to)) |first| {
@@ -2119,6 +2126,25 @@ test "every job that runs buck2 on the farm joins it first, with the farm's toke
     try expectFinding(a, r, try mutate(a, r.wf, farm_permissions, farm_permissions ++ "      packages: write\n"), "a `: write` permission is granted");
     // the farm-connect action is the one local `uses:` allowed without a commit of its own
     try expectFinding(a, r, try withStep(a, r.wf, "      - uses: ./elsewhere/.github/actions/farm-connect\n"), "not pinned");
+}
+
+test "a job whose key the check cannot read is refused by name, not passed unchecked" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const job = "    runs-on: ubuntu-latest\n    steps:\n      - run: ./buck2 build -c buildrules_re.mode=remote //x:y\n  build:\n";
+    // a comment after the key, a line ending of CR LF: each a job that builds without the farm steps, found by its key
+    for ([_][]const u8{ "  extra: # why\n", "  extra:\r\n" }) |key| {
+        const wf = try mutate(a, r.wf, "  build:\n", try std.mem.concat(a, u8, &.{ key, job }));
+        const want = try std.fmt.allocPrint(a, "the check cannot read the job `{s}`", .{std.mem.trimRight(u8, key[2..], "\r\n")});
+        try expectFinding(a, r, wf, want);
+    }
+    // a quoted key is read, and the job checked as any other
+    try expectFinding(a, r, try mutate(a, r.wf, "  build:\n", "  'extra':\n" ++ job), "the job `'extra'` runs buck2 without joining the farm");
+    // a name too long for the check's buffer is refused too
+    const long = "  " ++ "x" ** 70 ++ ":\n";
+    try expectFinding(a, r, try mutate(a, r.wf, "  build:\n", long ++ job), "the check cannot read the job `" ++ "x" ** 70 ++ ":`");
 }
 
 test "local mode is held to the analyses of local mode, in the completeness job before it joins the farm" {

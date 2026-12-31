@@ -4,7 +4,7 @@
 #
 # `--part` (ci/cli_rows.bzl) is what the run holds: `all`, the default, everything below; `cli`, the rows of FAULTY (ci/negative.bzl) whose
 # build reaches the command line of this commit (//cli:buildrules, whose tests take most of two hours to build cold); `without_cli`, every other
-# part. The public CI runs `without_cli` in its job `completeness` and `cli` in its job `cli_checks`, each on a runner of its own.
+# part. The public CI runs `without_cli` in its job `completeness` and `cli` in its job `cli_checks`, each a job of its own that builds on the farm.
 #
 # A target of `//...` or `crates//...` is covered when it is in the dependency closure of //ci:all or //ci:mojo (a library is welded to its
 # tests, so a test is in the closure of what it gates), when its rule only describes a configuration, or when ci/all.bzl lists it under

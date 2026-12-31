@@ -1,10 +1,10 @@
-//! The isolation tests: linux.zig on the kernel, run where the module's tests run (a build action on the farm's linux x86_64 nodes, or
-//! the public CI's runner). Each runs `escape` (fixture/escape.zig, copied to BUILDRULES_TEST_WORK by the BUCK file's `data`) inside the
+//! The isolation tests: linux.zig on the kernel, run where the module's tests run (a build action on the farm's linux x86_64 nodes, where
+//! the public CI builds too, or a machine in local mode). Each runs `escape` (fixture/escape.zig, copied to BUILDRULES_TEST_WORK by the BUCK file's `data`) inside the
 //! sandbox, has it try one thing an action must not be able to do, and holds what it printed to what the sandbox must give. Each test
 //! works in a directory of its own below BUILDRULES_TEST_WORK.
 //!
 //! They need what the sandbox needs from the host: an unprivileged process may make a user namespace and write its maps there. A farm
-//! job may. A host that refuses it (an Ubuntu host whose AppArmor restricts unprivileged user namespaces, as the public CI's runner
+//! job may. A host that refuses it (an Ubuntu host whose AppArmor restricts unprivileged user namespaces, as GitHub's hosted runner
 //! does: the write is EACCES) cannot run the sandbox at all, so there each test is skipped, saying why. `userNamespaces` asks the
 //! host in a child of its own and without the sandbox's code, so a fault of the sandbox still fails the tests where the host allows it.
 //!

@@ -1,5 +1,5 @@
-//! The tests of the sandbox bridge (sandbox_bridge.zig). Those that run a command run it in the real sandbox, as the farm's jobs and the
-//! public CI's runner give it (`userNamespaces`: where the host refuses a user namespace the test is skipped, saying so): the static
+//! The tests of the sandbox bridge (sandbox_bridge.zig). Those that run a command run it in the real sandbox, as the farm's jobs and a
+//! machine in local mode give it (`userNamespaces`: where the host refuses a user namespace the test is skipped, saying so): the static
 //! program `act` (fixture/act.zig, copied to BUILDRULES_TEST_WORK by the BUCK file's `data`) is an input of the action and does what its
 //! command line says. The others run the bridge's own code against a runner of their own (`Case.bridge.runner`), which makes the outputs a
 //! command would and says how it ended, so each state the sandbox reports and each refusal is driven here. What a store or an
