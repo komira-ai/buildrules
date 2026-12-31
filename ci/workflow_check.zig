@@ -3,19 +3,25 @@
 //!
 //! What the rules catch:
 //!  - an action referenced by a tag or branch (a moved tag changes what runs with the repository's token): every `uses:` is an
-//!    owner/repo@<40 hex>;
-//!  - a token with more than read access, or a trigger that runs fork code with secrets (`pull_request_target`);
+//!    owner/repo@<40 hex>, but for the farm-connect action, which is checked out at the commit a variable names and refused at any other;
+//!  - a token with more than read access (but the `id-token: write` of a job that joins the farm), or a trigger that runs fork code with secrets
+//!    (`pull_request_target`);
 //!  - a CI that stops building what it promises (the targets ci/pr_targets.bxl selects from the files of the change: for a pull request those
 //!    the change can affect, for every other run, a merge group's among them, the whole set //ci:all), stops running the completeness check,
 //!    the selection on the changes ci/ knows its answer to, the check of which package a black-box test runs (ci/blackbox_candidate.bxl), or
-//!    the side-by-side check of each BXL script that has a query-based replacement and the program that replaces it (docs/bxl-replacements.md),
-//!    runs in remote mode (every
-//!    `./buck2` command that loads the graph, which is every one but `kill` and `--version`, build and bxl and audit and query and test
-//!    alike, must pass `-c buildrules_re.mode=local`, because the execution platforms are analysed by all of them and fail without a mode;
-//!    a `buildrules graph check`, which runs a buck2 of its own, must pass it as `--buck2-config buildrules_re.mode=local`;
-//!    any other value of that key anywhere is refused; and buck2 is run only as the literal `./buck2`: a bare `buck2`, `/path/buck2`,
-//!    `$BUCK2`, or a shell wrapper (`bash -c`, `eval`, `env`, `sudo`, ...) around one is refused, because a command this check cannot
-//!    read as `./buck2 <subcommand> <args>` is a command whose mode it cannot check), or names a remote-execution endpoint;
+//!    the side-by-side check of each BXL script that has a query-based replacement and the program that replaces it (docs/bxl-replacements.md);
+//!  - a CI that builds anywhere but on the farm: every `./buck2` command that loads the graph, which is every one but `kill` and `--version`, build
+//!    and bxl and audit and query and test alike, must pass `-c buildrules_re.mode=remote`, because the execution platforms are analysed by all of
+//!    them, and in remote mode their executor runs no action on the machine that runs buck2 (rules/platforms.bzl); a `buildrules graph check`,
+//!    which runs a buck2 of its own, must pass it as `--buck2-config buildrules_re.mode=remote`; any other value of that key anywhere is refused,
+//!    but `local` in the analyses of local mode (`local_analyses`), each as written, in the `completeness` job before it joins the farm; buck2 is
+//!    run only as the literal `./buck2`: a bare `buck2`, `/path/buck2`, `$BUCK2`, or a shell wrapper (`bash -c`, `eval`, `env`, `sudo`, ...)
+//!    around one is refused, because a command this check cannot read as `./buck2 <subcommand> <args>` is a command whose mode it cannot
+//!    check; and no remote-execution endpoint is named;
+//!  - a job that runs buck2 on the farm without joining it first (`farm_steps`, word for word, before its first such command: the refusal of
+//!    a fork's pull request, the farm-connect action at the commit FARM_CONNECT_REF names, the section buildrules reads, and the refusal of a
+//!    buckconfig that names no worker property set), or without the token the action joins with;
+//!  - a step that restores or saves buck-out: every output comes from the farm's cache;
 //!  - a buck2 install that drifted from the release pinned in tools/buck2 (url or sha256).
 //!  - a run that leaves a shard out (the matrix of the `shard` job is not the rows of ci/shards.bzl, in their order, or a shard job does not
 //!    select its own labels), a part of the completeness check or a step of the side-by-side check outside its job (`without_cli` in the
@@ -27,7 +33,8 @@
 //!  - a package installed from the runner's archive without an exact version (`apt-get install name`, not `name=version`): the gate would change with the archive.
 //!  - a `push` trigger on ci.yml: a push to main is tested through release.yml (ci/release_check.zig), which calls this workflow.
 //!
-//! The pure checks that release.yml shares with this file (`pinnedUses`, `localMode`, `buck2Install`) are public here.
+//! The pure checks that release.yml and beta.yml share with this file (`pinnedUses`, `localMode`, `buck2Install`) are public here: those two keep
+//! local mode.
 const std = @import("std");
 const t = std.testing;
 
@@ -42,8 +49,8 @@ const aggregate = "//ci:all";
 /// change.
 const selection = [_]struct { cmd: []const u8, does: []const u8 }{
     .{ .cmd = "git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"", .does = "write the files of its change" },
-    .{ .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"", .does = "select the targets it builds" },
-    .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=local @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
+    .{ .cmd = "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"", .does = "select the targets it builds" },
+    .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=remote @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
 };
 
 /// Whether the command `cmd` (an element of `commands`) is `want` itself, written alone or as the value of a `run:` key.
@@ -56,8 +63,8 @@ fn runs(cmd: []const u8, want: []const u8) bool {
 
 /// The workflow runs the completeness check in two parts (ci/cli_rows.bzl), each in a job of its own beside the shards that build: the rows whose
 /// build reaches the command line of this commit, whose tests take most of two hours, in `cli_checks`, and every other part in `completeness`.
-const completeness = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part without_cli";
-const completeness_cli = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part cli";
+const completeness = "./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:check -- --part without_cli";
+const completeness_cli = "./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:check -- --part cli";
 
 /// The jobs of the completeness check, each with the part it runs.
 const completeness_jobs = [_]struct { job: []const u8, cmd: []const u8, does: []const u8 }{
@@ -69,27 +76,97 @@ const completeness_jobs = [_]struct { job: []const u8, cmd: []const u8, does: []
 /// the lines of its step after the name. Without `working-directory`, buck2 builds this repository, whose own cells are all declared.
 const external_cell_step =
     "        working-directory: tests/external_cell\n" ++
-    "        run: ./buck2 build --console simple -c buildrules_re.mode=local -c external_cell_buildrules.git_origin=\"file://$GITHUB_WORKSPACE\" -c external_cell_buildrules.commit_hash=\"$GITHUB_SHA\" buildrules//cli:buildrules buildrules//rules/rust:sync_patch\n";
+    "        run: ./buck2 build --console simple -c buildrules_re.mode=remote -c external_cell_buildrules.git_origin=\"file://$GITHUB_WORKSPACE\" -c external_cell_buildrules.commit_hash=\"$GITHUB_SHA\" buildrules//cli:buildrules buildrules//rules/rust:sync_patch\n";
+
+/// The mode of every `./buck2` command of ci.yml that loads the graph: remote, so its actions run on the farm (docs/contract.md section 14).
+const ci_mode = "remote";
+
+/// The analyses of local mode, each a command as written: BXL scripts that read configured targets and build nothing (ci/exec_select.bxl,
+/// ci/tool_exec.bxl and ci/root_keys.bxl in their local states). Each holds where local mode places actions, and local mode refuses to load on a
+/// machine that names a farm (rules/platforms.bzl), so these are the one place ci.yml passes `-c buildrules_re.mode=local`: in the `completeness`
+/// job, before it joins the farm.
+const local_analyses = [_][]const u8{
+    "./buck2 bxl -c buildrules_re.mode=local //ci:exec_select.bxl:check -- --state absent",
+    "./buck2 bxl -c buildrules_re.mode=local -c buildrules_re.linux_arm64_enabled=true //ci:exec_select.bxl:check -- --state absent_enabled",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:tool_exec.bxl:check -- --state local_linux",
+    "./buck2 bxl -c buildrules_re.mode=local --config-file ci/tool_exec/local_mac.buckconfig //ci:tool_exec.bxl:check -- --state local_mac",
+    "./buck2 bxl -c buildrules_re.mode=local --config-file ci/tool_exec/local_mac_named.buckconfig //ci:tool_exec.bxl:check -- --state local_mac_named",
+    "./buck2 bxl -c buildrules_re.mode=local --config-file ci/tool_exec/local_mac_mixed.buckconfig //ci:tool_exec.bxl:check -- --state local_mac_mixed",
+    "./buck2 bxl -c buildrules_re.mode=local --config-file ci/tool_exec/local_mac_sentinel.buckconfig //ci:tool_exec.bxl:check -- --state local_mac_sentinel",
+    "./buck2 bxl -c buildrules_re.mode=local -c buildrules//buildrules_re.linux_arm64_enabled=true //ci:root_keys.bxl:check -- --state local",
+};
+
+/// The job in which the analyses of local mode run.
+const local_analyses_job = "completeness";
+
+/// The last step of `farm_steps`: it stops the job unless the machine buckconfig names the farm's linux x86_64 worker property set under the section
+/// buildrules reads. The one command of ci.yml that may name that key: it reads whether the key is set, and prints no value.
+const farm_guard = "./buck2 audit config -c buildrules_re.mode=remote buildrules_re.linux_x86_64_properties --style json | grep -q '\":[[:space:]]*\"[^\"]' || { echo \"::error title=farm::the machine buckconfig names no worker property set of the farm under [buildrules_re], so this job has no farm configured, and it builds nowhere else.\"; exit 1; }";
+
+/// The farm-connect action, checked out of the repository FARM_CONNECT_REPO names at the commit FARM_CONNECT_REF names (the step after the checkout
+/// refuses any other commit): a local path, so it carries no `@<sha>` of its own.
+const farm_action = "./farm-action/.github/actions/farm-connect";
+
+/// How a job of ci.yml joins the farm, word for word, before its first `./buck2` command on the farm: a pull request from a fork has no access to
+/// the farm and is refused, saying so; the farm-connect action is checked out at the commit FARM_CONNECT_REF names, and refused at any other (the
+/// comparison is an `if:`, so no value is printed); the action joins the farm with the variables beta.yml's farm leg gives it (it refuses empty
+/// ones and a farm that does not answer within its bounded wait, and writes the machine buckconfig); the worker property set it writes is put
+/// under `[buildrules_re]`, the section buildrules reads (as tools/stage/farm.zig does for the beta and gamma stages: no tool of this repository
+/// is built before the farm is joined); and `farm_guard` stops the job unless the buckconfig then names it.
+const farm_steps =
+    "      - name: A pull request from a fork has no farm access\n" ++
+    "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository\n" ++
+    "        run: echo \"::error title=farm::this pull request comes from a fork, which has no access to the build farm, and this job builds nowhere else. A maintainer pushes the change to a branch of this repository to have it checked.\" && exit 1\n" ++
+    "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" ++
+    "        with:\n" ++
+    "          repository: ${{ vars.FARM_CONNECT_REPO }}\n" ++
+    "          ref: ${{ vars.FARM_CONNECT_REF }}\n" ++
+    "          path: farm-action\n" ++
+    "          sparse-checkout: .github/actions/farm-connect\n" ++
+    "          sparse-checkout-cone-mode: false\n" ++
+    "          persist-credentials: false\n" ++
+    "      - name: The commit the action that joins the farm is checked out at\n" ++
+    "        id: farm_action\n" ++
+    "        run: echo \"commit=$(git -C farm-action rev-parse HEAD)\" >> \"$GITHUB_OUTPUT\"\n" ++
+    "      - name: The action that joins the farm is at the commit FARM_CONNECT_REF names\n" ++
+    "        if: steps.farm_action.outputs.commit != vars.FARM_CONNECT_REF\n" ++
+    "        run: echo \"::error title=farm::the action that joins the farm is not checked out at the full commit FARM_CONNECT_REF names (the variable is empty, or names no full commit), so this job has no farm configured, and it builds nowhere else.\" && exit 1\n" ++
+    "      - name: Connect to the farm\n" ++
+    "        uses: " ++ farm_action ++ "\n" ++
+    "        with:\n" ++
+    "          ts-client-id: ${{ vars.TS_CLIENT_ID }}\n" ++
+    "          ts-audience: ${{ vars.TS_AUDIENCE }}\n" ++
+    "          farm-address: ${{ vars.FARM_ADDRESS }}\n" ++
+    "          farm-instance: ${{ vars.FARM_INSTANCE }}\n" ++
+    "          farm-properties: ${{ vars.FARM_LINUX_X86_64_PROPERTIES }}\n" ++
+    "          tls: ${{ vars.FARM_TLS || 'false' }}\n" ++
+    "      - name: The farm's worker property set, under the section buildrules reads\n" ++
+    "        run: sed -i 's/^\\[[a-z]*_re\\]$/[buildrules_re]/' \"$HOME/.buckconfig.d/farm.buckconfig\"\n" ++
+    "      - name: The buckconfig names the farm\n" ++
+    "        run: " ++ farm_guard ++ "\n";
+
+/// The token of a job that joins the farm: read access, and the OIDC token the farm-connect action exchanges for its place on the farm's network.
+const farm_permissions = "    permissions:\n      contents: read\n      id-token: write\n";
 
 /// The selection script driven through the arguments the run that builds passes it (ci/pr_targets.args), on a change and an event written
 /// in ci/, each failing when its labels are not those its expectations name: a pull request's engine change, the same change in a push and
 /// a merge group, a pull request that names no file, and a pull request that changes a shared rule file; and with `--shard`, as each shard job
 /// runs it, the engine shard of the whole set and of the engine change. Each is a command as written.
 const selection_runs = [_][]const u8{
-    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect",
-    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect",
-    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect",
-    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect",
-    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect",
-    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect",
-    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect",
 };
 
 /// The package a black-box test runs, through the real configuration, in both states (ci/blackbox_candidate.bxl), each output kept for the
 /// side-by-side check, so in its job (`cli_checks`).
 const blackbox_candidate = [_][]const u8{
-    "./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent > \"$RUNNER_TEMP/blackbox_candidate_absent.old\"",
-    "./buck2 bxl -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given > \"$RUNNER_TEMP/blackbox_candidate_given.old\"",
+    "./buck2 bxl -c buildrules_re.mode=remote //ci:blackbox_candidate.bxl:check -- --state absent > \"$RUNNER_TEMP/blackbox_candidate_absent.old\"",
+    "./buck2 bxl -c buildrules_re.mode=remote --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given > \"$RUNNER_TEMP/blackbox_candidate_given.old\"",
 };
 
 /// The side-by-side check of each BXL script that has a query-based replacement (docs/bxl-replacements.md): the script's output, the graph
@@ -100,18 +177,18 @@ const side_by_side = [_]Step{
     // The coverage check of ci/completeness.bxl and tools/guards, in the completeness job: the script's lines on the tree and on the
     // fixture ci/guards_fixture, Buck2's graph of the tree, and the program's lines compared with each (on the fixture, also with its
     // problems.txt).
-    .{ .job = "completeness", .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems > \"$RUNNER_TEMP/completeness_bxl.txt\"" },
-    .{ .job = "completeness", .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > \"$RUNNER_TEMP/fixture_bxl.txt\"" },
-    .{ .job = "completeness", .cmd = "./buck2 uquery -c buildrules_re.mode=local \"deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)\" --output-all-attributes --json > \"$RUNNER_TEMP/graph.json\"" },
-    .{ .job = "completeness", .cmd = "./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --old \"$RUNNER_TEMP/completeness_bxl.txt\" --exclusions tools/guards/exclusions.tsv" },
-    .{ .job = "completeness", .cmd = "./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --data //ci/guards_fixture:data --old \"$RUNNER_TEMP/fixture_bxl.txt\" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt" },
+    .{ .job = "completeness", .cmd = "./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:problems > \"$RUNNER_TEMP/completeness_bxl.txt\"" },
+    .{ .job = "completeness", .cmd = "./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > \"$RUNNER_TEMP/fixture_bxl.txt\"" },
+    .{ .job = "completeness", .cmd = "./buck2 uquery -c buildrules_re.mode=remote \"deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)\" --output-all-attributes --json > \"$RUNNER_TEMP/graph.json\"" },
+    .{ .job = "completeness", .cmd = "./buck2 run -c buildrules_re.mode=remote //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --old \"$RUNNER_TEMP/completeness_bxl.txt\" --exclusions tools/guards/exclusions.tsv" },
+    .{ .job = "completeness", .cmd = "./buck2 run -c buildrules_re.mode=remote //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --data //ci/guards_fixture:data --old \"$RUNNER_TEMP/fixture_bxl.txt\" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt" },
     // ci/blackbox_candidate.bxl's outputs (above) and ci/mojo_versions.bxl's beside those of tools/query_checks, in `cli_checks`, the job that
     // builds the command line the programs read the graph with.
-    .{ .job = "cli_checks", .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > \"$RUNNER_TEMP/mojo_versions.old\"" },
-    .{ .job = "cli_checks", .cmd = "./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks" },
-    .{ .job = "cli_checks", .cmd = "./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64" },
-    .{ .job = "cli_checks", .cmd = "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > \"$RUNNER_TEMP/graph_absent.json\"" },
-    .{ .job = "cli_checks", .cmd = "./buck2 uquery -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > \"$RUNNER_TEMP/graph_given.json\"" },
+    .{ .job = "cli_checks", .cmd = "./buck2 bxl -c buildrules_re.mode=remote //ci:mojo_versions.bxl:check > \"$RUNNER_TEMP/mojo_versions.old\"" },
+    .{ .job = "cli_checks", .cmd = "./buck2 build --console simple -c buildrules_re.mode=remote --out ci-query-checks //tools/query_checks:query_checks" },
+    .{ .job = "cli_checks", .cmd = "./buck2 build --console simple -c buildrules_re.mode=remote --out ci-buildrules //cli:buildrules_linux_x86_64" },
+    .{ .job = "cli_checks", .cmd = "./buck2 uquery -c buildrules_re.mode=remote --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > \"$RUNNER_TEMP/graph_absent.json\"" },
+    .{ .job = "cli_checks", .cmd = "./buck2 uquery -c buildrules_re.mode=remote --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > \"$RUNNER_TEMP/graph_given.json\"" },
     .{ .job = "cli_checks", .cmd = "./ci-buildrules graph from-buck2 --uquery \"$RUNNER_TEMP/graph_absent.json\" --cell buildrules --trunk 1 --out \"$RUNNER_TEMP/graph\" --space absent" },
     .{ .job = "cli_checks", .cmd = "./ci-buildrules graph from-buck2 --uquery \"$RUNNER_TEMP/graph_given.json\" --cell buildrules --trunk 1 --out \"$RUNNER_TEMP/graph\" --space given" },
     .{ .job = "cli_checks", .cmd = "./ci-buildrules uquery 'set(//ci/blackbox_candidate:released_package //ci/blackbox_candidate:released_package.package0)' --store \"$RUNNER_TEMP/graph\" --cell buildrules --space absent --json --output-attribute '^(pins|url)$' > \"$RUNNER_TEMP/blackbox_candidate_absent.json\"" },
@@ -272,20 +349,19 @@ pub fn commands(a: std.mem.Allocator, text: []const u8) ![]const []const u8 {
 
 const mode_key = "buildrules_re.mode";
 
-/// Whether the `./buck2` invocation `inv` has `-c buildrules_re.mode=local` as whole arguments.
-fn inLocalMode(inv: []const u8) bool {
-    return hasArgs(inv, "-c buildrules_re.mode=local");
+/// Whether the `./buck2` invocation `inv` has `-c buildrules_re.mode=<mode>` as whole arguments.
+fn inMode(a: std.mem.Allocator, inv: []const u8, mode: []const u8) !bool {
+    return hasArgs(inv, try std.fmt.allocPrint(a, "-c " ++ mode_key ++ "={s}", .{mode}));
 }
 
 const buck2 = "./buck2 ";
 
 /// The command line's `graph check` runs a buck2 of its own (`--buck2 BUCK2`), whose uquery loads the graph as a `./buck2` command does, and hands
-/// it each `--buck2-config KEY=VALUE` as `-c KEY=VALUE` (graphstore/graph_cmd.zig). It is held to local mode the same way, in its own spelling.
+/// it each `--buck2-config KEY=VALUE` as `-c KEY=VALUE` (graphstore/graph_cmd.zig). It is held to the workflow's mode the same way, in its own spelling.
 const graph_check = "buildrules graph check ";
-const graph_check_local = "--buck2-config " ++ mode_key ++ "=local";
 
 /// `./buck2` subcommands that load no graph, so no execution platform is analysed and no mode is needed. Everything else is held to
-/// local mode (an allow-list of the exempt, so a subcommand this parser has not heard of, or a global flag before it, is not exempt).
+/// the workflow's mode (an allow-list of the exempt, so a subcommand this parser has not heard of, or a global flag before it, is not exempt).
 const no_graph = [_][]const u8{ "kill", "--version" };
 
 /// The text of `cmd` up to the first shell separator (`&&`, `||`, `;`, `|`, `&`, a parenthesis or a backtick): one command.
@@ -425,16 +501,40 @@ pub fn pinnedUses(a: std.mem.Allocator, f: *Findings, workflow: []const u8, loca
     return uses;
 }
 
-/// The local-mode rules for every `./buck2` command and every `buildrules graph check` of `workflow`: the flag on each command that loads the
-/// graph, `--buck2-config buildrules_re.mode=local` on each graph check (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run any way but the literal `./buck2`, and no
-/// remote-execution endpoint. Returns the number of `./buck2 build` commands.
+/// The local-mode rules for every `./buck2` command and every `buildrules graph check` of `workflow` (release.yml and beta.yml): `modeRules` in
+/// local mode, with no command held to another mode. Returns the number of `./buck2 build` commands.
 pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usize {
+    return modeRules(a, f, workflow, "local", &.{}, "");
+}
+
+/// Whether the command `cmd` (an element of `commands`) is one of `held` as written.
+fn isHeld(cmd: []const u8, held: []const []const u8) bool {
+    for (held) |h| {
+        if (runs(cmd, h)) return true;
+    }
+    return false;
+}
+
+/// Whether the line `line` of the workflow is one of `held` as written and nothing more (`cmd`, `run: cmd` or `- run: cmd`).
+fn holdsHeld(line: []const u8, held: []const []const u8) bool {
+    return isHeld(std.mem.trim(u8, line, " \r"), held);
+}
+
+/// The mode rules for every `./buck2` command and every `buildrules graph check` of `workflow`: `-c buildrules_re.mode=<mode>` on each command that
+/// loads the graph, `--buck2-config buildrules_re.mode=<mode>` on each graph check (not on an echo, a comment or another command), no other value of
+/// the key anywhere (comments included), no buck2 run any way but the literal `./buck2`, and no remote-execution endpoint. The commands of `held`, each
+/// exactly as written, are held to local mode instead (ci.yml's analyses of local mode; where they may run is `farmJobs`'s rule). `key_cmd` is the one
+/// command that may name the worker property set's key (ci.yml's `farm_guard`, which reads whether it is set), or empty. Returns the number of
+/// `./buck2 build` commands.
+fn modeRules(a: std.mem.Allocator, f: *Findings, workflow: []const u8, mode: []const u8, held: []const []const u8, key_cmd: []const u8) !usize {
     var builds: usize = 0;
     var mode_uses: usize = 0;
     var mode_on_graph: usize = 0;
+    const graph_flag = try std.fmt.allocPrint(a, "--buck2-config " ++ mode_key ++ "={s}", .{mode});
     for (try commands(a, workflow)) |cmd| {
         mode_uses += std.mem.count(u8, cmd, mode_key);
         try nonLiteralBuck2(a, f, cmd);
+        const want = if (isHeld(cmd, held)) "local" else mode;
         var from: usize = 0;
         while (std.mem.indexOfPos(u8, cmd, from, buck2)) |i| {
             const start = i + buck2.len;
@@ -446,28 +546,32 @@ pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usiz
             if (!loadsGraph(inv)) continue;
             if (std.mem.startsWith(u8, inv, "build ")) builds += 1;
             mode_on_graph += std.mem.count(u8, inv, mode_key);
-            if (!inLocalMode(inv)) try add(a, f, "a `./buck2` command that loads the graph does not pass `-c buildrules_re.mode=local`: {s}", .{cmd});
+            if (!try inMode(a, inv, want)) try add(a, f, "a `./buck2` command that loads the graph does not pass `-c buildrules_re.mode={s}`: {s}", .{ want, cmd });
         }
         from = 0;
         while (std.mem.indexOfPos(u8, cmd, from, graph_check)) |i| {
             const inv = untilSeparator(cmd[i..]);
             from = i + graph_check.len;
             mode_on_graph += std.mem.count(u8, inv, mode_key);
-            if (!hasArgs(inv, graph_check_local)) try add(a, f, "a `buildrules graph check` runs buck2 without `{s}`: {s}", .{ graph_check_local, cmd });
+            if (!hasArgs(inv, graph_flag)) try add(a, f, "a `buildrules graph check` runs buck2 without `{s}`: {s}", .{ graph_flag, cmd });
         }
     }
     if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph or a `buildrules graph check`", .{mode_key});
     var mit = std.mem.splitScalar(u8, workflow, '\n');
     while (mit.next()) |line| {
+        const value = if (holdsHeld(line, held)) "local" else mode;
         var from: usize = 0;
         while (std.mem.indexOfPos(u8, line, from, mode_key)) |i| : (from = i + mode_key.len) {
             const rest = line[i + mode_key.len ..];
-            const ok = std.mem.startsWith(u8, rest, "=local") and (rest.len == "=local".len or rest["=local".len] == ' ' or rest["=local".len] == '`' or rest["=local".len] == ',' or rest["=local".len] == ')' or rest["=local".len] == '.');
-            if (!ok) try add(a, f, "`{s}` is set to something other than `local`: {s}", .{ mode_key, std.mem.trim(u8, line, " ") });
+            const n = value.len + 1;
+            const ok = rest.len >= n and rest[0] == '=' and std.mem.eql(u8, rest[1..n], value) and (rest.len == n or rest[n] == ' ' or rest[n] == '`' or rest[n] == ',' or rest[n] == ')' or rest[n] == '.');
+            if (!ok) try add(a, f, "`{s}` is set to something other than `{s}`: {s}", .{ mode_key, value, std.mem.trim(u8, line, " ") });
         }
     }
     for ([_][]const u8{ "engine_address", "cas_address", "action_cache_address", "linux_x86_64_properties", "--no-remote-cache" }) |bad| {
-        if (std.mem.indexOf(u8, workflow, bad) != null) try add(a, f, "the workflow mentions `{s}`", .{bad});
+        // the one command that may name a key names it this many times, wherever it is written
+        const allowed = if (key_cmd.len == 0) 0 else std.mem.count(u8, workflow, key_cmd) * std.mem.count(u8, key_cmd, bad);
+        if (std.mem.count(u8, workflow, bad) > allowed) try add(a, f, "the workflow mentions `{s}`", .{bad});
     }
     return builds;
 }
@@ -573,10 +677,10 @@ pub fn hostArm(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !void {
             const bar = std.mem.indexOfScalar(u8, body, '|') orelse continue;
             const left = std.mem.trim(u8, body[0..bar], " ");
             const right = std.mem.trim(u8, body[bar + 1 ..], " ");
-            if (hasArgs(left, arm_target) and inLocalMode(left) and std.mem.eql(u8, right, arm_grep)) resolved = true;
+            if (hasArgs(left, arm_target) and try inMode(a, left, "local") and std.mem.eql(u8, right, arm_grep)) resolved = true;
         }
         if (std.mem.startsWith(u8, body, "./buck2 build ")) {
-            if (hasArgs(body, arm_target) and inLocalMode(body) and hasArgs(body, "--target-platforms " ++ arm_platform)) built = true;
+            if (hasArgs(body, arm_target) and try inMode(a, body, "local") and hasArgs(body, "--target-platforms " ++ arm_platform)) built = true;
         }
     }
     if (!resolved) try add(a, f, "the host_arm job does not assert the execution platform: `./buck2 audit execution-platform-resolution -c buildrules_re.mode=local {s} | {s}`", .{ arm_target, arm_grep });
@@ -757,6 +861,92 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
     } else try add(a, f, "the `build` job is missing (the check a pull request and release.yml wait for)", .{});
 }
 
+/// The names of the jobs of `workflow`: the keys indented two spaces under `jobs:`, up to the next key of the top level.
+fn jobNames(a: std.mem.Allocator, workflow: []const u8) ![]const []const u8 {
+    var out = std.ArrayList([]const u8).init(a);
+    const open = "\njobs:\n";
+    const at = std.mem.indexOf(u8, workflow, open) orelse return out.toOwnedSlice();
+    var lines = std.mem.splitScalar(u8, workflow[at + open.len ..], '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimRight(u8, raw, " \r");
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] != ' ') break;
+        if (line.len < 4 or line[1] != ' ' or line[2] == ' ' or line[2] == '#' or line[line.len - 1] != ':') continue;
+        try out.append(line[2 .. line.len - 1]);
+    }
+    return out.toOwnedSlice();
+}
+
+/// Where in `job` the first `./buck2` command on the farm is: one that loads the graph and is not an analysis of local mode, on a line that is not a
+/// comment, outside `[skip_from, skip_to)` (the farm steps, whose last step is such a command). Null when the job runs none.
+fn firstFarmBuck2(job: []const u8, skip_from: usize, skip_to: usize) ?usize {
+    var pos: usize = 0;
+    var lines = std.mem.splitScalar(u8, job, '\n');
+    while (lines.next()) |line| : (pos += line.len + 1) {
+        if (pos >= skip_from and pos < skip_to) continue;
+        const body = std.mem.trimLeft(u8, line, " ");
+        if (body.len > 0 and body[0] == '#') continue;
+        if (holdsHeld(line, &local_analyses)) continue;
+        var from: usize = 0;
+        while (std.mem.indexOfPos(u8, line, from, buck2)) |i| {
+            from = i + buck2.len;
+            if (std.mem.endsWith(u8, line[0..i], "--buck2 ")) continue;
+            if (loadsGraph(line[from..])) return pos + i;
+        }
+    }
+    return null;
+}
+
+/// Where in `job` the command `cmd` runs as written (a line that is `cmd`, `run: cmd` or `- run: cmd`), or null.
+fn runAt(job: []const u8, cmd: []const u8) ?usize {
+    var pos: usize = 0;
+    var lines = std.mem.splitScalar(u8, job, '\n');
+    while (lines.next()) |line| : (pos += line.len + 1) {
+        if (runs(std.mem.trim(u8, line, " \r"), cmd)) return pos;
+    }
+    return null;
+}
+
+/// The jobs of ci.yml and the farm. A job that runs a `./buck2` command on the farm (one that loads the graph and is not an analysis of local mode)
+/// holds `farm_steps` word for word, before the first such command, and `farm_permissions`. `id-token` is named in the permissions of those jobs and
+/// nowhere else: a job that joins no farm needs no token. An analysis of local mode runs in the `completeness` job, before the job joins the farm,
+/// where local mode still loads.
+pub fn farmJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !void {
+    var tokens: usize = 0;
+    var buf: [64]u8 = undefined;
+    for (try jobNames(a, workflow)) |name| {
+        const job = jobBlock(workflow, name, &buf) orelse continue;
+        const farm_at = std.mem.indexOf(u8, job, farm_steps);
+        const skip_to = if (farm_at) |at| at + farm_steps.len else 0;
+        if (firstFarmBuck2(job, farm_at orelse 0, skip_to)) |first| {
+            if (farm_at == null) {
+                try add(a, f, "the job `{s}` runs buck2 without joining the farm: before its first `./buck2` command its steps must be exactly\n{s}", .{ name, farm_steps });
+            } else if (farm_at.? > first) try add(a, f, "the job `{s}` runs a `./buck2` command before it joins the farm", .{name});
+            if (std.mem.indexOf(u8, job, farm_permissions) != null) {
+                tokens += 1;
+            } else try add(a, f, "the job `{s}` joins the farm without exactly `contents: read` and `id-token: write` (the token the farm-connect action joins with)", .{name});
+        }
+        for (local_analyses) |cmd| {
+            const at = runAt(job, cmd) orelse continue;
+            if (!std.mem.eql(u8, name, local_analyses_job)) {
+                try add(a, f, "an analysis of local mode runs outside the `{s}` job: `{s}`", .{ local_analyses_job, cmd });
+            } else if (farm_at != null and at > farm_at.?) try add(a, f, "an analysis of local mode runs after its job joins the farm, where local mode does not load: `{s}`", .{cmd});
+        }
+    }
+    if (std.mem.count(u8, try withoutComments(a, workflow), "id-token") != tokens)
+        try add(a, f, "`id-token` is named outside the permissions of a job that joins the farm: only those jobs hold the token the farm-connect action joins with", .{});
+}
+
+/// No step restores or saves buck-out (`actions/cache` of `buck-out`): the outputs of a run come from the farm's cache. A cache of something else is
+/// not this rule's.
+pub fn noBuckOutCache(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !void {
+    var steps = std.mem.splitSequence(u8, try withoutComments(a, workflow), "\n      - ");
+    while (steps.next()) |step| {
+        if (std.mem.indexOf(u8, step, "actions/cache") != null and std.mem.indexOf(u8, step, "buck-out") != null)
+            try add(a, f, "a step caches buck-out (`actions/cache`): every output of a run comes from the farm's cache", .{});
+    }
+}
+
 /// A finding when the workflow runs `step.cmd` (one of `all`, its commands) and not in the job `step.job`: `of` names the check the step is a part of.
 fn inJob(a: std.mem.Allocator, f: *Findings, workflow: []const u8, all: []const []const u8, step: Step, of: []const u8) !void {
     if (!hasRun(all, step.cmd)) return;
@@ -793,12 +983,12 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     try aptInstalls(a, &f, workflow);
 
     // Every `uses:` is pinned to a full commit.
-    const uses = try pinnedUses(a, &f, workflow, &.{});
+    const uses = try pinnedUses(a, &f, workflow, &.{farm_action});
     if (uses == 0) try add(a, &f, "no `uses:` line found (the checkout step is missing, or this parser is blind)", .{});
 
-    // Permissions: contents: read at the top level, nothing broader anywhere.
+    // Permissions: contents: read at the top level, nothing broader anywhere but the `id-token: write` of a job that joins the farm (`farmJobs`).
     if (!hasLine(workflow, "permissions:") or !hasLine(workflow, "  contents: read")) try add(a, &f, "top-level `permissions:` with `contents: read` is missing", .{});
-    if (std.mem.indexOf(u8, workflow, ": write") != null) try add(a, &f, "a `: write` permission is granted", .{});
+    if (std.mem.count(u8, workflow, ": write") != std.mem.count(u8, workflow, "id-token: write")) try add(a, &f, "a `: write` permission is granted", .{});
     if (std.mem.indexOf(u8, workflow, "write-all") != null) try add(a, &f, "`write-all` is granted", .{});
     if (std.mem.indexOf(u8, workflow, "pull_request_target") != null) try add(a, &f, "`pull_request_target` runs fork code with the base repository's token", .{});
     if (std.mem.indexOf(u8, workflow, "secrets.") != null) try add(a, &f, "the workflow reads a secret", .{});
@@ -823,12 +1013,12 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     // The tiers (RELEASING.md): a pull request runs build and unit tests (with coverage, where there is coverage) and nothing else. The beta, the gamma, the
     // signing, the attestation and the verification are the release's, after the merge (release.yml). So this workflow, which is the pull-request check, is
     // triggered by a pull request and by the release's call alone, never calls the beta, never builds or runs the stage tool or the release tool, and holds
-    // no signing identity.
+    // no signing identity (the one OIDC token, `id-token`, is the farm's, in the jobs that join it: `farmJobs`).
     for ([_][]const u8{ "  workflow_dispatch:", "  schedule:", "  workflow_run:" }) |trigger| {
         if (hasLine(workflow, trigger)) try add(a, &f, "`{s}` triggers the pull-request checks: only a pull request and the release's call do", .{std.mem.trim(u8, trigger, " :")});
     }
     const live = try withoutComments(a, workflow);
-    for ([_][]const u8{ "./.github/workflows/beta.yml", "tools/stage", "tool/stage", "tools/release", "tool/release", "id-token", "cosign", "sigstore", "attest-build-provenance" }) |later| {
+    for ([_][]const u8{ "./.github/workflows/beta.yml", "tools/stage", "tool/stage", "tools/release", "tool/release", "cosign", "sigstore", "attest-build-provenance" }) |later| {
         if (std.mem.indexOf(u8, live, later) != null) try add(a, &f, "the pull-request checks name `{s}`: a pull request runs build and unit tests only; the beta, the gamma and the signing belong to the release (release.yml)", .{later});
     }
 
@@ -840,9 +1030,11 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     if (!hasLine(workflow, "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"))
         try add(a, &f, "`cancel-in-progress` is not `${{{{ github.event_name == 'pull_request' }}}}`: only a pull request may cancel a run", .{});
 
-    // Local mode, never a remote-execution endpoint, every promised target.
-    const builds = try localMode(a, &f, workflow);
-    if (builds == 0) try add(a, &f, "no `./buck2 build` command found (the build does not pass `-c buildrules_re.mode=local`; or this parser is blind)", .{});
+    // Remote mode (but the analyses of local mode), every job that builds on the farm joined to it first, never a remote-execution endpoint,
+    // every promised target.
+    const builds = try modeRules(a, &f, workflow, ci_mode, &local_analyses, farm_guard);
+    if (builds == 0) try add(a, &f, "no `./buck2 build` command found (the build does not pass `-c buildrules_re.mode=remote`; or this parser is blind)", .{});
+    try farmJobs(a, &f, workflow);
     var ran_completeness = [_]bool{false} ** completeness_jobs.len;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
     var ran_selection = [_]?usize{null} ** selection.len;
@@ -898,10 +1090,8 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     // A pull request runs on linux x86_64 alone; the aarch64 host job is the beta stage's (beta.yml, ci/stages_check.zig).
     try prRunners(a, &f, workflow);
 
-    // The cache is keyed on lock files.
-    const key = std.mem.indexOf(u8, workflow, "key: buck-out-");
-    if (key == null or std.mem.indexOf(u8, workflow, "hashFiles(") == null or std.mem.indexOf(u8, workflow, "package-lock.json") == null or std.mem.indexOf(u8, workflow, "Cargo.lock") == null)
-        try add(a, &f, "the cache key is not derived from the lock files", .{});
+    // No buck-out cache: the outputs come from the farm's cache.
+    try noBuckOutCache(a, &f, workflow);
     return f;
 }
 
@@ -929,6 +1119,12 @@ fn mutate(a: std.mem.Allocator, wf: []const u8, from: []const u8, to: []const u8
 fn mutateLast(a: std.mem.Allocator, wf: []const u8, from: []const u8, to: []const u8) ![]u8 {
     const i = std.mem.lastIndexOf(u8, wf, from) orelse return error.DefectDidNotApply;
     return std.mem.concat(a, u8, &.{ wf[0..i], to, wf[i + from.len ..] });
+}
+
+/// `wf` with `step` added as the last step of the shard job (the job before `build`), which has joined the farm: a command added there is judged
+/// on its mode, not on where it runs.
+fn withStep(a: std.mem.Allocator, wf: []const u8, step: []const u8) ![]u8 {
+    return mutate(a, wf, "\n  build:\n", try std.mem.concat(a, u8, &.{ "\n", step, "  build:\n" }));
 }
 
 fn expectFinding(a: std.mem.Allocator, r: Real, wf: []const u8, needle: []const u8) !void {
@@ -969,48 +1165,120 @@ const fixture_wf =
     \\jobs:
     \\  completeness:
     \\    runs-on: ubuntu-latest
+    \\    permissions:
+    \\      contents: read
+    \\      id-token: write
     \\    steps:
+    \\      - name: An analysis of local mode
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:exec_select.bxl:check -- --state absent
+    \\      - name: Another analysis of local mode
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local -c buildrules//buildrules_re.linux_arm64_enabled=true //ci:root_keys.bxl:check -- --state local
+    \\      - name: Stop the buck2 of the analyses of local mode
+    \\        run: ./buck2 kill
+    \\      - name: A pull request from a fork has no farm access
+    \\        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    \\        run: echo "::error title=farm::this pull request comes from a fork, which has no access to the build farm, and this job builds nowhere else. A maintainer pushes the change to a branch of this repository to have it checked." && exit 1
+    \\      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    \\        with:
+    \\          repository: ${{ vars.FARM_CONNECT_REPO }}
+    \\          ref: ${{ vars.FARM_CONNECT_REF }}
+    \\          path: farm-action
+    \\          sparse-checkout: .github/actions/farm-connect
+    \\          sparse-checkout-cone-mode: false
+    \\          persist-credentials: false
+    \\      - name: The commit the action that joins the farm is checked out at
+    \\        id: farm_action
+    \\        run: echo "commit=$(git -C farm-action rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    \\      - name: The action that joins the farm is at the commit FARM_CONNECT_REF names
+    \\        if: steps.farm_action.outputs.commit != vars.FARM_CONNECT_REF
+    \\        run: echo "::error title=farm::the action that joins the farm is not checked out at the full commit FARM_CONNECT_REF names (the variable is empty, or names no full commit), so this job has no farm configured, and it builds nowhere else." && exit 1
+    \\      - name: Connect to the farm
+    \\        uses: ./farm-action/.github/actions/farm-connect
+    \\        with:
+    \\          ts-client-id: ${{ vars.TS_CLIENT_ID }}
+    \\          ts-audience: ${{ vars.TS_AUDIENCE }}
+    \\          farm-address: ${{ vars.FARM_ADDRESS }}
+    \\          farm-instance: ${{ vars.FARM_INSTANCE }}
+    \\          farm-properties: ${{ vars.FARM_LINUX_X86_64_PROPERTIES }}
+    \\          tls: ${{ vars.FARM_TLS || 'false' }}
+    \\      - name: The farm's worker property set, under the section buildrules reads
+    \\        run: sed -i 's/^\[[a-z]*_re\]$/[buildrules_re]/' "$HOME/.buckconfig.d/farm.buckconfig"
+    \\      - name: The buckconfig names the farm
+    \\        run: ./buck2 audit config -c buildrules_re.mode=remote buildrules_re.linux_x86_64_properties --style json | grep -q '":[[:space:]]*"[^"]' || { echo "::error title=farm::the machine buckconfig names no worker property set of the farm under [buildrules_re], so this job has no farm configured, and it builds nowhere else."; exit 1; }
     \\      - name: Every target of the tree is covered
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part without_cli
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:check -- --part without_cli
     \\      - name: Coverage side by side, step 1
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems > "$RUNNER_TEMP/completeness_bxl.txt"
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:problems > "$RUNNER_TEMP/completeness_bxl.txt"
     \\      - name: Coverage side by side, step 2
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > "$RUNNER_TEMP/fixture_bxl.txt"
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > "$RUNNER_TEMP/fixture_bxl.txt"
     \\      - name: Coverage side by side, step 3
-    \\        run: ./buck2 uquery -c buildrules_re.mode=local "deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)" --output-all-attributes --json > "$RUNNER_TEMP/graph.json"
+    \\        run: ./buck2 uquery -c buildrules_re.mode=remote "deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)" --output-all-attributes --json > "$RUNNER_TEMP/graph.json"
     \\      - name: Coverage side by side, step 4
-    \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --old "$RUNNER_TEMP/completeness_bxl.txt" --exclusions tools/guards/exclusions.tsv
+    \\        run: ./buck2 run -c buildrules_re.mode=remote //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --old "$RUNNER_TEMP/completeness_bxl.txt" --exclusions tools/guards/exclusions.tsv
     \\      - name: Coverage side by side, step 5
-    \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --data //ci/guards_fixture:data --old "$RUNNER_TEMP/fixture_bxl.txt" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt
+    \\        run: ./buck2 run -c buildrules_re.mode=remote //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --data //ci/guards_fixture:data --old "$RUNNER_TEMP/fixture_bxl.txt" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt
     \\      - name: From an external cell
     \\        working-directory: tests/external_cell
-    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local -c external_cell_buildrules.git_origin="file://$GITHUB_WORKSPACE" -c external_cell_buildrules.commit_hash="$GITHUB_SHA" buildrules//cli:buildrules buildrules//rules/rust:sync_patch
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=remote -c external_cell_buildrules.git_origin="file://$GITHUB_WORKSPACE" -c external_cell_buildrules.commit_hash="$GITHUB_SHA" buildrules//cli:buildrules buildrules//rules/rust:sync_patch
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect
     \\  cli_checks:
     \\    runs-on: ubuntu-latest
+    \\    permissions:
+    \\      contents: read
+    \\      id-token: write
     \\    steps:
+    \\      - name: A pull request from a fork has no farm access
+    \\        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    \\        run: echo "::error title=farm::this pull request comes from a fork, which has no access to the build farm, and this job builds nowhere else. A maintainer pushes the change to a branch of this repository to have it checked." && exit 1
+    \\      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    \\        with:
+    \\          repository: ${{ vars.FARM_CONNECT_REPO }}
+    \\          ref: ${{ vars.FARM_CONNECT_REF }}
+    \\          path: farm-action
+    \\          sparse-checkout: .github/actions/farm-connect
+    \\          sparse-checkout-cone-mode: false
+    \\          persist-credentials: false
+    \\      - name: The commit the action that joins the farm is checked out at
+    \\        id: farm_action
+    \\        run: echo "commit=$(git -C farm-action rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    \\      - name: The action that joins the farm is at the commit FARM_CONNECT_REF names
+    \\        if: steps.farm_action.outputs.commit != vars.FARM_CONNECT_REF
+    \\        run: echo "::error title=farm::the action that joins the farm is not checked out at the full commit FARM_CONNECT_REF names (the variable is empty, or names no full commit), so this job has no farm configured, and it builds nowhere else." && exit 1
+    \\      - name: Connect to the farm
+    \\        uses: ./farm-action/.github/actions/farm-connect
+    \\        with:
+    \\          ts-client-id: ${{ vars.TS_CLIENT_ID }}
+    \\          ts-audience: ${{ vars.TS_AUDIENCE }}
+    \\          farm-address: ${{ vars.FARM_ADDRESS }}
+    \\          farm-instance: ${{ vars.FARM_INSTANCE }}
+    \\          farm-properties: ${{ vars.FARM_LINUX_X86_64_PROPERTIES }}
+    \\          tls: ${{ vars.FARM_TLS || 'false' }}
+    \\      - name: The farm's worker property set, under the section buildrules reads
+    \\        run: sed -i 's/^\[[a-z]*_re\]$/[buildrules_re]/' "$HOME/.buckconfig.d/farm.buckconfig"
+    \\      - name: The buckconfig names the farm
+    \\        run: ./buck2 audit config -c buildrules_re.mode=remote buildrules_re.linux_x86_64_properties --style json | grep -q '":[[:space:]]*"[^"]' || { echo "::error title=farm::the machine buckconfig names no worker property set of the farm under [buildrules_re], so this job has no farm configured, and it builds nowhere else."; exit 1; }
     \\      - name: The pinned package, with no candidate
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent > "$RUNNER_TEMP/blackbox_candidate_absent.old"
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:blackbox_candidate.bxl:check -- --state absent > "$RUNNER_TEMP/blackbox_candidate_absent.old"
     \\      - name: The candidate
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given > "$RUNNER_TEMP/blackbox_candidate_given.old"
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given > "$RUNNER_TEMP/blackbox_candidate_given.old"
     \\      - name: Side by side, step 1
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > "$RUNNER_TEMP/mojo_versions.old"
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:mojo_versions.bxl:check > "$RUNNER_TEMP/mojo_versions.old"
     \\      - name: Side by side, step 2
-    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=remote --out ci-query-checks //tools/query_checks:query_checks
     \\      - name: The known defects that build the command line
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part cli
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:check -- --part cli
     \\      - name: Side by side, the command line
-    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=remote --out ci-buildrules //cli:buildrules_linux_x86_64
     \\      - name: Side by side, step 3
-    \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
+    \\        run: ./buck2 uquery -c buildrules_re.mode=remote --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4
-    \\        run: ./buck2 uquery -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > "$RUNNER_TEMP/graph_given.json"
+    \\        run: ./buck2 uquery -c buildrules_re.mode=remote --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > "$RUNNER_TEMP/graph_given.json"
     \\      - name: Side by side, step 5
     \\        run: ./ci-buildrules graph from-buck2 --uquery "$RUNNER_TEMP/graph_absent.json" --cell buildrules --trunk 1 --out "$RUNNER_TEMP/graph" --space absent
     \\      - name: Side by side, step 6
@@ -1034,6 +1302,9 @@ const fixture_wf =
     \\        run: ./buck2 kill
     \\  shard:
     \\    runs-on: ubuntu-latest
+    \\    permissions:
+    \\      contents: read
+    \\      id-token: write
     \\    strategy:
     \\      matrix:
     \\        shard: [one, two, rest]
@@ -1048,19 +1319,44 @@ const fixture_wf =
     \\          curl --output buck2.zst https://example.invalid/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst
     \\          echo "1268fce33fb600000000000000000000000000000000000000000000000000ff  buck2.zst" | sha256sum --check --strict -
     \\          ./buck2 --version
-    \\      - name: Restore the buck2 output cache
-    \\        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    \\      - name: A pull request from a fork has no farm access
+    \\        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    \\        run: echo "::error title=farm::this pull request comes from a fork, which has no access to the build farm, and this job builds nowhere else. A maintainer pushes the change to a branch of this repository to have it checked." && exit 1
+    \\      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     \\        with:
-    \\          path: buck-out
-    \\          key: buck-out-${{ runner.os }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock') }}
+    \\          repository: ${{ vars.FARM_CONNECT_REPO }}
+    \\          ref: ${{ vars.FARM_CONNECT_REF }}
+    \\          path: farm-action
+    \\          sparse-checkout: .github/actions/farm-connect
+    \\          sparse-checkout-cone-mode: false
+    \\          persist-credentials: false
+    \\      - name: The commit the action that joins the farm is checked out at
+    \\        id: farm_action
+    \\        run: echo "commit=$(git -C farm-action rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    \\      - name: The action that joins the farm is at the commit FARM_CONNECT_REF names
+    \\        if: steps.farm_action.outputs.commit != vars.FARM_CONNECT_REF
+    \\        run: echo "::error title=farm::the action that joins the farm is not checked out at the full commit FARM_CONNECT_REF names (the variable is empty, or names no full commit), so this job has no farm configured, and it builds nowhere else." && exit 1
+    \\      - name: Connect to the farm
+    \\        uses: ./farm-action/.github/actions/farm-connect
+    \\        with:
+    \\          ts-client-id: ${{ vars.TS_CLIENT_ID }}
+    \\          ts-audience: ${{ vars.TS_AUDIENCE }}
+    \\          farm-address: ${{ vars.FARM_ADDRESS }}
+    \\          farm-instance: ${{ vars.FARM_INSTANCE }}
+    \\          farm-properties: ${{ vars.FARM_LINUX_X86_64_PROPERTIES }}
+    \\          tls: ${{ vars.FARM_TLS || 'false' }}
+    \\      - name: The farm's worker property set, under the section buildrules reads
+    \\        run: sed -i 's/^\[[a-z]*_re\]$/[buildrules_re]/' "$HOME/.buckconfig.d/farm.buckconfig"
+    \\      - name: The buckconfig names the farm
+    \\        run: ./buck2 audit config -c buildrules_re.mode=remote buildrules_re.linux_x86_64_properties --style json | grep -q '":[[:space:]]*"[^"]' || { echo "::error title=farm::the machine buckconfig names no worker property set of the farm under [buildrules_re], so this job has no farm configured, and it builds nowhere else."; exit 1; }
     \\      # //ci:mojo is not built: its packages need a mirror.
     \\      - name: The files of the change
     \\        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
     \\      - name: The targets this run builds and tests
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" --shard "$SHARD" > "$RUNNER_TEMP/targets.txt"
+    \\        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" --shard "$SHARD" > "$RUNNER_TEMP/targets.txt"
     \\      - name: Build and test
     \\        run: |
-    \\          ./buck2 build --console simple -c buildrules_re.mode=local \
+    \\          ./buck2 build --console simple -c buildrules_re.mode=remote \
     \\            @"$RUNNER_TEMP/targets.txt"
     \\      - name: Stop buck2
     \\        if: always()
@@ -1308,23 +1604,40 @@ test "a pull-request check that runs more than build and unit tests is found" {
     try expectFinding(a, r, try mutate(a, r.wf, "  workflow_call:\n", "  workflow_call:\n  workflow_run:\n    workflows: [release]\n"), "`workflow_run` triggers");
     // a later tier among the pull-request checks
     try expectFinding(a, r, try mutate(a, r.wf, "    steps:\n", "    steps:\n      - uses: ./.github/workflows/beta.yml\n"), "name `./.github/workflows/beta.yml`");
-    try expectFinding(a, r, try mutate(a, r.wf, "      - name: Stop buck2\n", "      - name: Beta\n        run: ./buck2 build -c buildrules_re.mode=local //tools/stage:stage\n      - name: Stop buck2\n"), "name `tools/stage`");
+    try expectFinding(a, r, try mutate(a, r.wf, "      - name: Stop buck2\n", "      - name: Beta\n        run: ./buck2 build -c buildrules_re.mode=remote //tools/stage:stage\n      - name: Stop buck2\n"), "name `tools/stage`");
     try expectFinding(a, r, try mutate(a, r.wf, "      - name: Stop buck2\n", "      - name: Sign\n        run: tool/release sign --dist dist --dry false\n      - name: Stop buck2\n"), "name `tool/release`");
-    try expectFinding(a, r, try mutate(a, r.wf, "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n"), "name `id-token`");
+    try expectFinding(a, r, try mutate(a, r.wf, "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n"), "`id-token` is named outside the permissions of a job that joins the farm");
     // a comment that names a later tier is not a job that runs it
     const noted = try mutate(a, r.wf, "    steps:\n", "    # the beta (tool/stage) runs in release.yml\n    steps:\n");
     const f = try check(a, noted, r.ds, r.cb, r.sb);
     for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "pull-request checks name") == null);
 }
 
-test "a build in remote mode or an endpoint is found" {
+test "a build in local mode or an endpoint is found" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    try expectFinding(a, r, try mutateLast(a, r.wf, "-c buildrules_re.mode=local", "-c buildrules_re.mode=remote"), "mode=local");
-    try expectFinding(a, r, try mutate(a, r.wf, "--console simple", "--console simple -c buck2_re_client.engine_address=x"), "engine_address");
+    const need = "does not pass `-c buildrules_re.mode=remote`";
+    // the shape of every run before the farm: the build in local mode, on the runner
+    try expectFinding(a, r, try mutateLast(a, r.wf, "-c buildrules_re.mode=remote", "-c buildrules_re.mode=local"), need);
+    // every command in local mode, as ci.yml was: refused, and the analyses of local mode still accepted
+    {
+        const f = try check(a, try std.mem.replaceOwned(u8, a, r.wf, "-c buildrules_re.mode=remote", "-c buildrules_re.mode=local"), r.ds, r.cb, r.sb);
+        try expectIn(f, need);
+        for (f.items) |m| {
+            for (local_analyses) |cmd| try t.expect(std.mem.indexOf(u8, m, cmd) == null);
+        }
+    }
+    // an endpoint, or the remote cache turned off
+    for ([_][]const u8{ "engine_address", "cas_address", "action_cache_address" }) |key| {
+        try expectFinding(a, r, try mutate(a, r.wf, "--console simple", try std.fmt.allocPrint(a, "--console simple -c buck2_re_client.{s}=x", .{key})), key);
+    }
     try expectFinding(a, r, try mutate(a, r.wf, "--console simple", "--console simple --no-remote-cache"), "--no-remote-cache");
+    // the worker property set's key anywhere but in the guard of the farm steps, in a command or in a comment
+    const prop = "the workflow mentions `linux_x86_64_properties`";
+    try expectFinding(a, r, try mutate(a, r.wf, "--console simple", "--console simple -c buildrules_re.linux_x86_64_properties=x"), prop);
+    try expectFinding(a, r, try withStep(a, r.wf, "      # linux_x86_64_properties\n"), prop);
 }
 
 test "a run that does not read its change, select its targets from it, or build what it selected is found" {
@@ -1343,14 +1656,14 @@ test "a run that does not read its change, select its targets from it, or build 
     // the selection without the event (every run would be read as a pull request's, or none), from another file, or only echoed
     try expectFinding(a, r, try mutate(a, r.wf, " --event \"$GITHUB_EVENT_NAME\"", ""), select);
     try expectFinding(a, r, try mutate(a, r.wf, "@\"$RUNNER_TEMP/changed.txt\" --event", "@ci/pr_targets.args --event"), select);
-    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP"), select);
+    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP", "run: echo ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP"), select);
     // the build of the whole set whatever the selection says, of another file, or one that skips a selected target that is incompatible (a change
     // that makes a target incompatible would pass, where the build of //ci:all fails)
     try expectFinding(a, r, try mutate(a, r.wf, "            @\"$RUNNER_TEMP/targets.txt\"\n", "            //ci:all\n"), build);
     try expectFinding(a, r, try mutateLast(a, r.wf, "@\"$RUNNER_TEMP/targets.txt\"\n", "@\"$RUNNER_TEMP/changed.txt\"\n"), build);
     try expectFinding(a, r, try mutate(a, r.wf, "            @\"$RUNNER_TEMP/targets.txt\"\n", "            --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n"), build);
     // the build before the selection, and the selection before the files of the change: each reads a file not written yet
-    const select_step = "      - name: The targets this run builds and tests\n        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"\n";
+    const select_step = "      - name: The targets this run builds and tests\n        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"\n";
     const change_step = "      - name: The files of the change\n        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"\n";
     // (after the build, at the end of the shard job: its `Stop buck2` is the fixture's last)
     const late_select = try mutateLast(a, try mutate(a, r.wf, select_step, ""), "      - name: Stop buck2\n", select_step ++ "      - name: Stop buck2\n");
@@ -1367,63 +1680,63 @@ test "the mode flag must be on the build command, and no other mode may appear" 
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    const flag = " -c buildrules_re.mode=local \\\n";
+    const flag = " -c buildrules_re.mode=remote \\\n";
     // the flag moves from the build command to an echo line: the old substring check passed this
-    const moved = try mutateLast(a, r.wf, "./buck2 build --console simple" ++ flag, "echo -c buildrules_re.mode=local\n          ./buck2 build --console simple \\\n");
-    try expectFinding(a, r, moved, "does not pass `-c buildrules_re.mode=local`");
+    const moved = try mutateLast(a, r.wf, "./buck2 build --console simple" ++ flag, "echo -c buildrules_re.mode=remote\n          ./buck2 build --console simple \\\n");
+    try expectFinding(a, r, moved, "does not pass `-c buildrules_re.mode=remote`");
     try expectFinding(a, r, moved, "appears outside a `./buck2` command that loads the graph");
-    // a later build in remote mode, after the local one: the old check passed this too
-    const later = try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 build -c buildrules_re.mode=remote //x:y\n" });
-    try expectFinding(a, r, later, "something other than `local`");
-    try expectFinding(a, r, later, "does not pass `-c buildrules_re.mode=local`");
+    // a later build in local mode, after the remote one: the old check passed the like of this too
+    const later = try withStep(a, r.wf, "      - run: ./buck2 build -c buildrules_re.mode=local //x:y\n");
+    try expectFinding(a, r, later, "something other than `remote`");
+    try expectFinding(a, r, later, "does not pass `-c buildrules_re.mode=remote`");
     // the other value on its own line, in the same command, or in a comment
-    try expectFinding(a, r, try mutateLast(a, r.wf, " -c buildrules_re.mode=local \\\n", " -c buildrules_re.mode=local -c buildrules_re.mode=remote \\\n"), "something other than `local`");
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "# -c buildrules_re.mode=remote\n" }), "something other than `local`");
-    try expectFinding(a, r, try mutateLast(a, r.wf, "buildrules_re.mode=local \\\n", "buildrules_re.mode=localx \\\n"), "does not pass");
+    try expectFinding(a, r, try mutateLast(a, r.wf, " -c buildrules_re.mode=remote \\\n", " -c buildrules_re.mode=remote -c buildrules_re.mode=local \\\n"), "something other than `remote`");
+    try expectFinding(a, r, try withStep(a, r.wf, "# -c buildrules_re.mode=local\n"), "something other than `remote`");
+    try expectFinding(a, r, try mutateLast(a, r.wf, "buildrules_re.mode=remote \\\n", "buildrules_re.mode=remotex \\\n"), "does not pass");
     // the flag dropped altogether; and a workflow with no build command
     try expectFinding(a, r, try mutateLast(a, r.wf, flag, " \\\n"), "does not pass");
     try expectFinding(a, r, "name: x\nuses: a/b@" ++ "0" ** 40 ++ "\n", "no `./buck2 build` command");
     // the flag in a comment above the build does not count
-    try expectFinding(a, r, try mutateLast(a, r.wf, flag, " \\\n          # -c buildrules_re.mode=local\n"), "does not pass");
+    try expectFinding(a, r, try mutateLast(a, r.wf, flag, " \\\n          # -c buildrules_re.mode=remote\n"), "does not pass");
 }
 
-test "every buck2 command that loads the graph must run in local mode" {
+test "every buck2 command that loads the graph must run in remote mode" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    const need = "does not pass `-c buildrules_re.mode=local`";
+    const need = "does not pass `-c buildrules_re.mode=remote`";
     // the shape of the first public CI run: the completeness bxl without the flag (its platforms failed to analyse), the build with it
-    const old = try mutate(a, r.wf, "./buck2 bxl -c buildrules_re.mode=local //ci:completeness", "./buck2 bxl //ci:completeness");
+    const old = try mutate(a, r.wf, "./buck2 bxl -c buildrules_re.mode=remote //ci:completeness", "./buck2 bxl //ci:completeness");
     try expectFinding(a, r, old, need);
     // every other graph-loading command is held to the same
     const cmds = [_][]const u8{ "audit providers //ci:all", "cquery //ci:all", "uquery //ci:all", "aquery //ci:all", "test //ci:all", "targets //...", "run //x:y" };
     for (cmds) |c| {
         const extra = try std.fmt.allocPrint(a, "      - run: ./buck2 {s}\n", .{c});
-        try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, extra }), need);
+        try expectFinding(a, r, try withStep(a, r.wf, extra), need);
         // and with the flag it is green
-        const ok = try std.fmt.allocPrint(a, "      - run: ./buck2 {s} -c buildrules_re.mode=local\n", .{c});
-        const f = try check(a, try std.mem.concat(a, u8, &.{ r.wf, ok }), r.ds, r.cb, r.sb);
+        const ok = try std.fmt.allocPrint(a, "      - run: ./buck2 {s} -c buildrules_re.mode=remote\n", .{c});
+        const f = try check(a, try withStep(a, r.wf, ok), r.ds, r.cb, r.sb);
         try t.expectEqual(@as(usize, 0), f.items.len);
     }
     // a global flag before the subcommand does not exempt it, nor does a second invocation on the same line
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 --console simple bxl //x:y\n" }), need);
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 build -c buildrules_re.mode=local //x:y && ./buck2 bxl //x:y\n" }), need);
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: ./buck2 --console simple bxl //x:y\n"), need);
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: ./buck2 build -c buildrules_re.mode=remote //x:y && ./buck2 bxl //x:y\n"), need);
     // the flag on one command does not cover the next
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 build -c buildrules_re.mode=local //x:y && ./buck2 audit providers //x:y\n" }), need);
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: ./buck2 build -c buildrules_re.mode=remote //x:y && ./buck2 audit providers //x:y\n"), need);
     // the commands that load no graph need no mode (the real workflow has both)
     try t.expect(std.mem.indexOf(u8, r.wf, "./buck2 kill") != null and std.mem.indexOf(u8, r.wf, "./buck2 --version") != null);
     // another value is refused on any of them
-    try expectFinding(a, r, try mutate(a, r.wf, "bxl -c buildrules_re.mode=local", "bxl -c buildrules_re.mode=remote"), "something other than `local`");
-    try expectFinding(a, r, try mutate(a, r.wf, "bxl -c buildrules_re.mode=local", "bxl -c buildrules_re.mode=remote"), need);
+    try expectFinding(a, r, try mutate(a, r.wf, "bxl -c buildrules_re.mode=remote", "bxl -c buildrules_re.mode=local"), "something other than `remote`");
+    try expectFinding(a, r, try mutate(a, r.wf, "bxl -c buildrules_re.mode=remote", "bxl -c buildrules_re.mode=local"), need);
 }
 
-test "a buildrules graph check runs its buck2 in local mode, passed as --buck2-config" {
+test "a buildrules graph check runs its buck2 in remote mode, passed as --buck2-config" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    const need = "a `buildrules graph check` runs buck2 without `--buck2-config buildrules_re.mode=local`";
+    const need = "a `buildrules graph check` runs buck2 without `--buck2-config buildrules_re.mode=remote`";
     const with = struct {
         const step = "      - run: tool/buildrules graph check --buck2 \"$GITHUB_WORKSPACE/tool/buck2\" --cell buildrules{s} --out \"$RUNNER_TEMP/graph\"\n";
         fn wf(al: std.mem.Allocator, base: []const u8, flags: []const u8) ![]u8 {
@@ -1431,28 +1744,28 @@ test "a buildrules graph check runs its buck2 in local mode, passed as --buck2-c
         }
     };
     // with the flag it is green: the key is counted as on a command that loads the graph, not outside one
-    const ok = try check(a, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=local"), r.ds, r.cb, r.sb);
+    const ok = try check(a, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=remote"), r.ds, r.cb, r.sb);
     for (ok.items) |m| std.debug.print("finding: {s}\n", .{m});
     try t.expectEqual(@as(usize, 0), ok.items.len);
     // the shape of the release's beta job before the flag: no mode at all (its buck2 failed to load platforms/exec)
     try expectFinding(a, r, try with.wf(a, r.wf, ""), need);
     // another config does not stand for the mode, nor does buck2's own spelling, nor a value glued to another word
     try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.linux_arm64_enabled=true"), need);
-    try expectFinding(a, r, try with.wf(a, r.wf, " -c buildrules_re.mode=local"), need);
-    try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=localx"), need);
+    try expectFinding(a, r, try with.wf(a, r.wf, " -c buildrules_re.mode=remote"), need);
+    try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=remotex"), need);
     // another value is refused
-    try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=remote"), "something other than `local`");
+    try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=local"), "something other than `remote`");
     // the flag after a separator belongs to the next command, not to the graph check
-    try expectFinding(a, r, try with.wf(a, r.wf, " && echo --buck2-config buildrules_re.mode=local"), need);
+    try expectFinding(a, r, try with.wf(a, r.wf, " && echo --buck2-config buildrules_re.mode=remote"), need);
     // nor does a graph check's flag cover a `./buck2` command beside it
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: tool/buildrules graph check --buck2 b2 --buck2-config buildrules_re.mode=local --out o && ./buck2 uquery //...\n" }), "does not pass `-c buildrules_re.mode=local`");
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: tool/buildrules graph check --buck2 b2 --buck2-config buildrules_re.mode=remote --out o && ./buck2 uquery //...\n"), "does not pass `-c buildrules_re.mode=remote`");
     // the buck2 a graph check is given as `./buck2` is its own, not a command that needs `-c`; its mode is counted once
-    const lit = try check(a, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --buck2-config buildrules_re.mode=local --out o\n" }), r.ds, r.cb, r.sb);
+    const lit = try check(a, try withStep(a, r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --buck2-config buildrules_re.mode=remote --out o\n"), r.ds, r.cb, r.sb);
     for (lit.items) |m| std.debug.print("finding: {s}\n", .{m});
     try t.expectEqual(@as(usize, 0), lit.items.len);
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --out o\n" }), need);
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --out o\n"), need);
     // two graph checks in one command are each held to it
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: tool/buildrules graph check --buck2-config buildrules_re.mode=local --out o && tool/buildrules graph check --out p\n" }), need);
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: tool/buildrules graph check --buck2-config buildrules_re.mode=remote --out o && tool/buildrules graph check --out p\n"), need);
 }
 
 test "the completeness check must run, both of its parts" {
@@ -1460,7 +1773,7 @@ test "the completeness check must run, both of its parts" {
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:chec"), "completeness");
+    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:check", "run: echo ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:chec"), "completeness");
     // either part dropped, each found by its own command and alone
     for ([_][]const u8{ completeness, completeness_cli }) |cmd| {
         const wf = try mutate(a, r.wf, try std.mem.concat(a, u8, &.{ "        run: ", cmd, "\n" }), "        run: true\n");
@@ -1498,11 +1811,11 @@ test "every shard of ci/shards.bzl is a job that selects its own labels, and the
     try expectFinding(a, r, try mutate(a, r.wf, " --shard \"$SHARD\"", ""), "the workflow does not select the targets it builds");
     // the selection or the build in another job than the one with the matrix: it would run once, for no shard
     try expectFinding(a, r, try mutate(a, r.wf, "  shard:\n", "  shards:\n"), "the `shard` job is missing");
-    const build_step = "      - name: Build and test\n        run: |\n          ./buck2 build --console simple -c buildrules_re.mode=local \\\n            @\"$RUNNER_TEMP/targets.txt\"\n";
+    const build_step = "      - name: Build and test\n        run: |\n          ./buck2 build --console simple -c buildrules_re.mode=remote \\\n            @\"$RUNNER_TEMP/targets.txt\"\n";
     const moved_build = try mutate(a, try mutate(a, r.wf, build_step, ""), "      - name: The completeness check passed\n", build_step ++ "      - name: The completeness check passed\n");
     try expectFinding(a, r, moved_build, "the `shard` job does not build the targets it selected: another job does");
     // the completeness check moved into the shard job, which runs it once per shard and gives the check no job of its own
-    const comp_step = "      - name: Every target of the tree is covered\n        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part without_cli\n";
+    const comp_step = "      - name: Every target of the tree is covered\n        run: ./buck2 bxl -c buildrules_re.mode=remote //ci:completeness.bxl:check -- --part without_cli\n";
     try expectFinding(a, r, try mutateLast(a, try mutate(a, r.wf, comp_step, ""), "      - name: Stop buck2\n", comp_step ++ "      - name: Stop buck2\n"), "the `completeness` job does not run");
     try expectFinding(a, r, try mutate(a, r.wf, "  completeness:\n", "  covered:\n"), "the `completeness` job is missing");
     // the part `cli` moved into the completeness job, which would wait for the command line again, and the job of the command line renamed
@@ -1555,8 +1868,8 @@ test "the selection must run on each change it knows the answer to, through the 
     // the change written out of the argument file of the build's selection
     try expectFinding(a, r, try mutate(a, r.wf, "@ci/pr_targets.args @ci/pr_targets_shared.changed", "-- --changed rules/zig/zig.bzl"), missing);
     // a run only echoed, or after a comment mark
-    try expectFinding(a, r, try mutate(a, r.wf, "- run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event", "- run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event"), missing);
-    try expectFinding(a, r, try mutate(a, r.wf, "- run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push", "- run: true # ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push"), missing);
+    try expectFinding(a, r, try mutate(a, r.wf, "- run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args --event", "- run: echo ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args --event"), missing);
+    try expectFinding(a, r, try mutate(a, r.wf, "- run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push", "- run: true # ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push"), missing);
 }
 
 test "the check of which package a black-box test runs must run, in both states" {
@@ -1654,7 +1967,7 @@ test "a selection or a build named only in a comment is not run" {
     const target_line = "            @\"$RUNNER_TEMP/targets.txt\"\n";
     try expectFinding(a, r, try mutate(a, r.wf, target_line, "            # @\"$RUNNER_TEMP/targets.txt\"\n"), "the workflow does not build the targets it selected");
     // the selection after a comment mark
-    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP", "run: true # ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP"), "the workflow does not select the targets it builds");
+    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP", "run: true # ./buck2 bxl -c buildrules_re.mode=remote //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP"), "the workflow does not select the targets it builds");
 }
 
 test "mojo may only appear with its reason" {
@@ -1723,12 +2036,151 @@ test "the host_arm job must assert the machine, the execution platform and build
     try expectArm(a, r, try mutate(a, r.wf, "      - name: The machine is aarch64\n", "  other:\n    runs-on: ubuntu-latest\n    steps:\n      - name: The machine is aarch64\n"), "uname -m");
 }
 
-test "a cache key that does not follow the lock files is found" {
+test "a step that caches buck-out is found, and a cache of something else is not" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    try expectFinding(a, r, try mutate(a, r.wf, "key: buck-out-${{ runner.os }}-${{ hashFiles(", "key: buck-out-${{ runner.os }}-${{ github.sha }}${{ x("), "lock files");
+    const found = "a step caches buck-out";
+    const pin = "@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
+    // the restore-and-save step the shards had, and the restore alone the other jobs had, and a save alone
+    for ([_][]const u8{ "actions/cache", "actions/cache/restore", "actions/cache/save" }) |action| {
+        const step = try std.fmt.allocPrint(a, "      - name: The buck2 output cache\n        uses: {s}{s}\n        with:\n          path: buck-out\n          key: buck-out-${{{{ runner.os }}}}-${{{{ hashFiles('tools/buck2') }}}}\n", .{ action, pin });
+        try expectFinding(a, r, try withStep(a, r.wf, step), found);
+    }
+    // buck-out among other paths
+    try expectFinding(a, r, try withStep(a, r.wf, "      - uses: actions/cache" ++ pin ++ "\n        with:\n          path: |\n            ~/.cache/zig\n            buck-out\n          key: k\n"), found);
+    // a cache of something else, and a comment that names buck-out beside a cache of something else, are not a cache of buck-out
+    for ([_][]const u8{
+        "      - uses: actions/cache" ++ pin ++ "\n        with:\n          path: ~/.cache/zig\n          key: zig-${{ hashFiles('rules/pins/tool_zig.bzl') }}\n",
+        "      - uses: actions/cache" ++ pin ++ "\n        # not buck-out\n        with:\n          path: ~/.cache/zig\n          key: k\n",
+    }) |step| {
+        const f = try check(a, try withStep(a, r.wf, step), r.ds, r.cb, r.sb);
+        for (f.items) |m| std.debug.print("unexpected: {s}\n", .{m});
+        try t.expectEqual(@as(usize, 0), f.items.len);
+    }
+}
+
+/// `wf` with the `n`-th occurrence of `from` (from 0) replaced by `to`; fails the test if there is no such occurrence.
+fn mutateNth(a: std.mem.Allocator, wf: []const u8, from: []const u8, n: usize, to: []const u8) ![]u8 {
+    var at: usize = 0;
+    var k: usize = 0;
+    while (std.mem.indexOfPos(u8, wf, at, from)) |i| : (k += 1) {
+        if (k == n) return std.mem.concat(a, u8, &.{ wf[0..i], to, wf[i + from.len ..] });
+        at = i + from.len;
+    }
+    return error.DefectDidNotApply;
+}
+
+test "every job that runs buck2 on the farm joins it first, with the farm's token, and no other job holds that token" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    // the fixture's three jobs that build each hold the farm steps; the farm steps gone from one: that job, and that job alone, is found
+    const jobs = [_][]const u8{ "completeness", "cli_checks", "shard" };
+    try t.expectEqual(jobs.len, std.mem.count(u8, r.wf, farm_steps));
+    for (jobs, 0..) |name, n| {
+        const f = try check(a, try mutateNth(a, r.wf, farm_steps, n, ""), r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), f.items.len);
+        try t.expect(std.mem.startsWith(u8, f.items[0], try std.fmt.allocPrint(a, "the job `{s}` runs buck2 without joining the farm", .{name})));
+    }
+    // a step of them changed: the job no longer joins the farm as the farm steps say
+    const unjoined = "the job `completeness` runs buck2 without joining the farm";
+    for ([_][2][]const u8{
+        // a fork's pull request not refused, or refused for every event
+        .{ "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository\n", "        if: false\n" },
+        .{ "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository\n", "" },
+        // the action from a branch, at any commit, or with no check of its commit
+        .{ "          ref: ${{ vars.FARM_CONNECT_REF }}\n", "          ref: main\n" },
+        .{ "        if: steps.farm_action.outputs.commit != vars.FARM_CONNECT_REF\n", "" },
+        .{ "&& exit 1\n      - name: Connect to the farm\n", "\n      - name: Connect to the farm\n" },
+        // the action given another platform's workers, or an action of the workflow's own
+        .{ "${{ vars.FARM_LINUX_X86_64_PROPERTIES }}", "${{ vars.FARM_DARWIN_ARM64_PROPERTIES }}" },
+        .{ "        uses: " ++ farm_action ++ "\n", "        uses: ./.github/actions/farm-connect\n" },
+        // the property set left under the section buildrules does not read, or the guard dropped or made to pass
+        .{ "        run: sed -i 's/^\\[[a-z]*_re\\]$/[buildrules_re]/' \"$HOME/.buckconfig.d/farm.buckconfig\"\n", "        run: true\n" },
+        .{ "        run: " ++ farm_guard ++ "\n", "        run: true\n" },
+        .{ "; exit 1; }", "; exit 0; }" },
+    }) |m| try expectFinding(a, r, try mutate(a, r.wf, m[0], m[1]), unjoined);
+    // a build before the job joins the farm: the first build of the completeness job moved above the farm steps
+    const first = "      - name: Every target of the tree is covered\n        run: " ++ completeness ++ "\n";
+    const fork_step = "      - name: A pull request from a fork has no farm access\n";
+    try expectFinding(a, r, try mutate(a, try mutate(a, r.wf, first, ""), fork_step, first ++ fork_step), "the job `completeness` runs a `./buck2` command before it joins the farm");
+    // a job added that builds, with no farm steps
+    try expectFinding(a, r, try mutate(a, r.wf, "  build:\n", "  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./buck2 build -c buildrules_re.mode=remote //x:y\n  build:\n"), "the job `extra` runs buck2 without joining the farm");
+    // the token dropped from a job that joins the farm
+    try expectFinding(a, r, try mutate(a, r.wf, farm_permissions, "    permissions:\n      contents: read\n"), "the job `completeness` joins the farm without exactly `contents: read` and `id-token: write`");
+    // the token granted to the job that builds nothing, or to the whole workflow
+    const elsewhere = "`id-token` is named outside the permissions of a job that joins the farm";
+    try expectFinding(a, r, try mutate(a, r.wf, "    if: always()\n", "    if: always()\n" ++ farm_permissions), elsewhere);
+    try expectFinding(a, r, try mutate(a, r.wf, "permissions:\n  contents: read\n\n", "permissions:\n  contents: read\n  id-token: write\n\n"), elsewhere);
+    // a write scope beside it is still a broader token
+    try expectFinding(a, r, try mutate(a, r.wf, farm_permissions, farm_permissions ++ "      packages: write\n"), "a `: write` permission is granted");
+    // the farm-connect action is the one local `uses:` allowed without a commit of its own
+    try expectFinding(a, r, try withStep(a, r.wf, "      - uses: ./elsewhere/.github/actions/farm-connect\n"), "not pinned");
+}
+
+test "local mode is held to the analyses of local mode, in the completeness job before it joins the farm" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const fork_step = "      - name: A pull request from a fork has no farm access\n";
+    const before_farm = struct {
+        fn wf(al: std.mem.Allocator, base: []const u8, steps: []const u8) ![]u8 {
+            return mutate(al, base, fork_step, try std.mem.concat(al, u8, &.{ steps, fork_step }));
+        }
+    };
+    // every analysis of local mode, as written, before the completeness job joins the farm: accepted
+    {
+        var steps = std.ArrayList(u8).init(a);
+        for (local_analyses) |cmd| try steps.appendSlice(try std.mem.concat(a, u8, &.{ "      - run: ", cmd, "\n" }));
+        const f = try check(a, try before_farm.wf(a, r.wf, steps.items), r.ds, r.cb, r.sb);
+        for (f.items) |m| std.debug.print("unexpected: {s}\n", .{m});
+        try t.expectEqual(@as(usize, 0), f.items.len);
+    }
+    const analysis = "      - name: An analysis of local mode\n        run: " ++ local_analyses[0] ++ "\n";
+    // one moved after the job joins the farm, where local mode does not load
+    const first = "      - name: Every target of the tree is covered\n";
+    try expectFinding(a, r, try mutate(a, try mutate(a, r.wf, analysis, ""), first, analysis ++ first), "an analysis of local mode runs after its job joins the farm");
+    // one in another job: one that joined the farm, and one that never does
+    const outside = "an analysis of local mode runs outside the `completeness` job";
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: " ++ local_analyses[0] ++ "\n"), outside);
+    try expectFinding(a, r, try mutate(a, r.wf, "  build:\n", "  analyses:\n    runs-on: ubuntu-latest\n    steps:\n      - run: " ++ local_analyses[0] ++ "\n  build:\n"), outside);
+    // local mode on any other command, before the farm too: another state of the same script, a build, or a build chained to an analysis
+    const need = "does not pass `-c buildrules_re.mode=remote`";
+    for ([_][]const u8{
+        "      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:exec_select.bxl:check -- --state configured\n",
+        "      - run: ./buck2 build -c buildrules_re.mode=local //x:y\n",
+        "      - run: " ++ local_analyses[0] ++ " && ./buck2 build -c buildrules_re.mode=local //x:y\n",
+    }) |step| {
+        const f = try check(a, try before_farm.wf(a, r.wf, step), r.ds, r.cb, r.sb);
+        try expectIn(f, need);
+        try expectIn(f, "something other than `remote`");
+    }
+}
+
+test "release.yml and beta.yml keep local mode: localMode refuses remote mode and the property set's key" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const base = "jobs:\n  x:\n    steps:\n      - run: ./buck2 build -c buildrules_re.mode=local //x:y\n";
+    {
+        var f = Findings.init(a);
+        try t.expectEqual(@as(usize, 1), try localMode(a, &f, base));
+        try t.expectEqual(@as(usize, 0), f.items.len);
+    }
+    for ([_][2][]const u8{
+        .{ base[0 .. base.len - "-c buildrules_re.mode=local //x:y\n".len] ++ "-c buildrules_re.mode=remote //x:y\n", "does not pass `-c buildrules_re.mode=local`" },
+        .{ base[0 .. base.len - "-c buildrules_re.mode=local //x:y\n".len] ++ "-c buildrules_re.mode=remote //x:y\n", "something other than `local`" },
+        .{ base ++ "      - run: tool/buildrules graph check --buck2-config buildrules_re.mode=remote --out o\n", "without `--buck2-config buildrules_re.mode=local`" },
+        .{ base ++ "      # linux_x86_64_properties\n", "the workflow mentions `linux_x86_64_properties`" },
+    }) |m| {
+        var f = Findings.init(a);
+        _ = try localMode(a, &f, m[0]);
+        try expectIn(f, m[1]);
+    }
 }
 
 test "a //ci: target missing from ci/BUCK is found" {
@@ -1762,27 +2214,27 @@ test "buck2 run any way but the literal ./buck2 is found" {
         "echo hi && buck2 bxl //x:y",
         "echo $(buck2 bxl //x:y)",
         "FOO=1 buck2 bxl //x:y",
-        "./buck2 build -c buildrules_re.mode=local //x:y && buck2 bxl //x:y",
-        "buck2 bxl -c buildrules_re.mode=local //x:y",
+        "./buck2 build -c buildrules_re.mode=remote //x:y && buck2 bxl //x:y",
+        "buck2 bxl -c buildrules_re.mode=remote //x:y",
     };
     for (slips) |c| {
-        const wf = try std.mem.concat(a, u8, &.{ r.wf, "      - run: ", c, "\n" });
+        const wf = try withStep(a, r.wf, try std.mem.concat(a, u8, &.{ "      - run: ", c, "\n" }));
         try expectFinding(a, r, wf, not_literal);
     }
     // a variable that holds buck2 and is run through the variable
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: B=./buck2; $B bxl //x:y\n" }), "variable is set to buck2");
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: export BUCK2=buck2\n" }), "variable is set to buck2");
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: B=./buck2; $B bxl //x:y\n"), "variable is set to buck2");
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: export BUCK2=buck2\n"), "variable is set to buck2");
     // what stays allowed: buck2 as an argument or in prose, and the literal form in a wrapper with the flag
     const fine = [_][]const u8{
         "chmod +x buck2",
         "echo installing buck2",
         "echo \"buck2 is ready\"",
         "zstd --decompress buck2.zst -o buck2",
-        "bash -c './buck2 build -c buildrules_re.mode=local //ci:all'",
-        "env FOO=1 ./buck2 build -c buildrules_re.mode=local //ci:all",
+        "bash -c './buck2 build -c buildrules_re.mode=remote //ci:all'",
+        "env FOO=1 ./buck2 build -c buildrules_re.mode=remote //ci:all",
     };
     for (fine) |c| {
-        const wf = try std.mem.concat(a, u8, &.{ r.wf, "      - run: ", c, "\n" });
+        const wf = try withStep(a, r.wf, try std.mem.concat(a, u8, &.{ "      - run: ", c, "\n" }));
         const f = try check(a, wf, r.ds, r.cb, r.sb);
         for (f.items) |m| std.debug.print("unexpected: {s}\n", .{m});
         try t.expectEqual(@as(usize, 0), f.items.len);
@@ -1794,20 +2246,20 @@ test "kill and --version are exempt only alone, not when more words follow" {
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    const need = "does not pass `-c buildrules_re.mode=local`";
+    const need = "does not pass `-c buildrules_re.mode=remote`";
     for ([_][]const u8{ "kill build //x:y", "kill bxl //x:y", "--version build //x:y", "kill && ./buck2 build //x:y", "kill; ./buck2 test //x:y" }) |c| {
-        const wf = try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 ", c, "\n" });
+        const wf = try withStep(a, r.wf, try std.mem.concat(a, u8, &.{ "      - run: ./buck2 ", c, "\n" }));
         try expectFinding(a, r, wf, need);
     }
     // alone, with a redirection, or chained to a command that has the flag, they are exempt
-    for ([_][]const u8{ "kill", "kill 2>/dev/null", "--version", "kill && ./buck2 build -c buildrules_re.mode=local //x:y" }) |c| {
-        const wf = try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 ", c, "\n" });
+    for ([_][]const u8{ "kill", "kill 2>/dev/null", "--version", "kill && ./buck2 build -c buildrules_re.mode=remote //x:y" }) |c| {
+        const wf = try withStep(a, r.wf, try std.mem.concat(a, u8, &.{ "      - run: ./buck2 ", c, "\n" }));
         const f = try check(a, wf, r.ds, r.cb, r.sb);
         for (f.items) |m| std.debug.print("unexpected: {s}\n", .{m});
         try t.expectEqual(@as(usize, 0), f.items.len);
     }
     // the flag after a separator belongs to the next command, not to the build before it
-    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 build //x:y && echo -c buildrules_re.mode=local\n" }), need);
+    try expectFinding(a, r, try withStep(a, r.wf, "      - run: ./buck2 build //x:y && echo -c buildrules_re.mode=remote\n"), need);
 }
 
 test "ci.yml: continue-on-error and an inline vars or github.event expansion in a run line are found" {

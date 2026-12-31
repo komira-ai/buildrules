@@ -408,8 +408,8 @@ execution platform that carries an Arm level, and an Arm test finds no platform 
   that has a farm cannot slip into running locally.
 
 Local mode is hermetic in *what* it runs, not *where*: the machine still supplies Buck2, its kernel
-and its CPU. Action cache keys do not depend on the mode. The public CI uses local mode on GitHub's
-hosted Ubuntu runners.
+and its CPU. Action cache keys do not depend on the mode. The public CI starts on GitHub's hosted
+Ubuntu runners and builds in remote mode, on the farm.
 
 No endpoint, account or worker property appears in any rule, generated file or committed
 configuration.
