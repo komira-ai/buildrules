@@ -84,10 +84,9 @@ const Config = struct {
         switch (v) {
             .label => |l| if (labels_count) try c.out.put(c.a, l.text, .{ .label = l.label }),
             .list, .tuple, .concat => |xs| for (xs) |x| try c.walk(x, labels_count),
-            .dict => |es| for (es) |e| {
-                try c.walk(e.key, labels_count);
-                try c.walk(e.value, labels_count);
-            },
+            // The values alone: a key is never a select (a select has no hash, engine/select's `selector_kind`), and no configuration
+            // attribute is a dict, so a key adds nothing.
+            .dict => |es| for (es) |e| try c.walk(e.value, labels_count),
             .select => |s| {
                 for (s.branches) |br| {
                     try c.out.put(c.a, br.condition, .{ .label = canonical(br.condition) });

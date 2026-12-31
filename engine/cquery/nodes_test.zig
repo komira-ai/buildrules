@@ -283,3 +283,7 @@ test "nodes: each named group's platform is buck.exec_group_platforms: a group t
     // `Pack` of each takes the first platform; a target of a rule with no group has no groups.
     try expectFiltered("buck.exec_group_platforms", "root//cfg:exec", &.{ "default_on_mac", "link_on_mac", "link_nowhere" });
 }
+
+test "nodes: with each allocation refused in turn, reading the named groups' platforms runs out of memory or gives the same targets" {
+    try kit.expectSweptWith(exec_then_macos, &groups_files, &.{ "attrfilter(buck.exec_group_platforms, 'root//cfg:exec', set(//pkg:t //pkg:link_on_mac))", kit.on_linux }, "exit 0\nout:\nroot//pkg:link_on_mac ({L})\nerr:\n");
+}
