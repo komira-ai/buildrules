@@ -37,8 +37,9 @@ for refused constructs, which `convert` does before it writes a copy.
 
 Which of the two files people edit while both systems run is not decided here: the check holds them equal either way.
 
-The engine refuses a directory that has both PACKAGE and RULES.defaults (engine/rule/package_file.zig). Until it accepts the two when
-their bytes are equal, a tree converted from one with PACKAGE files is read by Buck2 alone.
+A directory may hold both PACKAGE and RULES.defaults: the engine reads the package file named for its build file (RULES.toml's
+`build_file_name`: RULES.defaults beside RULES, PACKAGE beside BUCK) and not the other, as Buck2 reads PACKAGE alone
+(docs/rules-toml.md).
 
 ## Refused constructs
 

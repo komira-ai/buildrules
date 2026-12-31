@@ -4,7 +4,7 @@
 //! - transition.zig: `transition()`, which makes the transition objects of engine/attrs, its arguments and `impl` checked as Buck2 checks them;
 //! - package.zig: `evalPackage`, one package evaluated over the repository's tree: its nodes, the files it loaded and its validity set,
 //!   with the natives a build file and a `.bzl` file see;
-//! - package_file.zig: the package files (`RULES.defaults`, `PACKAGE`) of a package's directory and the directories above it, evaluated
+//! - package_file.zig: the package files (`RULES.defaults`, or `PACKAGE` with BUCK build files) of a package's directory and the directories above it, evaluated
 //!   before its build file into its super package, and `package()` and the package values;
 //! - visibility.zig: `visibility` and `within_view`, a dependency edge refused when its target is not visible to the depender, and a
 //!   target's dependencies held to its `within_view`;

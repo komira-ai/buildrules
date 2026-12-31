@@ -76,7 +76,7 @@ test "modifiers: a PACKAGE modifier applies to every target below it, and to non
     defer arena.deinit();
     const a = arena.allocator();
     const files = try with(a, root_package, &.{
-        .{ "pkg/PACKAGE", comptime group("[\"//cfg:arm64\"]") },
+        .{ "pkg/RULES.defaults", comptime group("[\"//cfg:arm64\"]") },
         .{ "pkg/RULES", "stub(name = \"x\")\n" },
         .{ "pkg/sub/RULES", "stub(name = \"y\")\n" },
         .{ "top/RULES", "stub(name = \"z\")\n" },
@@ -91,7 +91,7 @@ test "modifiers: a target modifier overrides its package's, and a child package'
     defer arena.deinit();
     const a = arena.allocator();
     const files = try with(a, root_package ++ comptime group("[\"//cfg:macos\"]"), &.{
-        .{ "pkg/PACKAGE", comptime group("[\"//cfg:arm64\", \"//cfg:linux\"]") },
+        .{ "pkg/RULES.defaults", comptime group("[\"//cfg:arm64\", \"//cfg:linux\"]") },
         .{ "pkg/RULES", "stub(name = \"x\", modifiers = [\"//cfg:x86_64\"])\nstub(name = \"y\")\n" },
     });
     // The package's groups, the root's first: macos, then arm64 and linux; then the target's x86_64 over arm64.
@@ -149,8 +149,8 @@ test "modifiers: modifier order is deterministic: match keys by their text, the 
         \\
     ;
     const files = try with(a, echo_root, &.{
-        .{ "pkg/PACKAGE", comptime group("[\"//cfg:macos\", {\"_type\": \"ModifiersMatch\"}]") ++ "write_package_value(\"other.key\", 1)\n" },
-        .{ "pkg/sub/PACKAGE", sub_package },
+        .{ "pkg/RULES.defaults", comptime group("[\"//cfg:macos\", {\"_type\": \"ModifiersMatch\"}]") ++ "write_package_value(\"other.key\", 1)\n" },
+        .{ "pkg/sub/RULES.defaults", sub_package },
         .{ "pkg/sub/RULES", target ++ "stub(name = \"y\", modifiers = {\"k\": \"//cfg:arm64\"})\n" },
     });
     const want = "[[{\"_type\":\"TaggedModifiers\",\"location\":{\"_type\":\"ModifierPackageLocation\",\"package_path\":\"x\"},\"modifiers\":[\"root//cfg:macos\",{\"_type\":\"ModifiersMatch\"}],\"rule_name\":null}," ++ sub_groups ++ "]," ++
@@ -164,7 +164,7 @@ test "modifiers: modifier order is deterministic: match keys by their text, the 
     try t.expect(std.mem.indexOf(u8, y, "7],{\"k\":\"//cfg:arm64\"},[],\"stub\"") != null);
 }
 
-/// The groups `pkg/sub/PACKAGE` adds to its parent's: two that fit, the second with a rule name and its keys out of order; then one
+/// The groups `pkg/sub/RULES.defaults` adds to its parent's: two that fit, the second with a rule name and its keys out of order; then one
 /// that does not fit each way a group can fail to; then a value that is no group.
 const sub_package = "set_modifiers(get_parent_modifiers() + [" ++
     "{\"_type\": \"TaggedModifiers\", \"location\": {\"_type\": \"ModifierTargetLocation\"}, \"modifiers\": None}, " ++
@@ -194,7 +194,7 @@ test "modifiers: what does not fit the grammar is reported once per answer, a pa
     defer arena.deinit();
     const a = arena.allocator();
     const files = try with(a, echo_root, &.{
-        .{ "pkg/PACKAGE", "set_modifiers({\"b\": 1.5, \"a\": [2, \"q\\n\\\"\\\\\\t\\r\\b\\f\\x01\\x0b\"]})\n" },
+        .{ "pkg/RULES.defaults", "set_modifiers({\"b\": 1.5, \"a\": [2, \"q\\n\\\"\\\\\\t\\r\\b\\f\\x01\\x0b\"]})\n" },
         .{ "pkg/RULES", "stub(name = \"x\", modifiers = [{\"_type\": \"ModifiersMatch\", \"zz\": \"no\", \"aa\": [\"also no\"]}, {\"_type\": \"TaggedModifiers\"}, {1: 2}, (True, None)])\n" },
     });
     var repo = try kit.Repo.init(a, files, kit.rules_src);
@@ -227,7 +227,7 @@ test "modifiers: no constructor, no modifier, or a configuration target leaves t
     const a = arena.allocator();
     const linux = try platformText(a, "linux_x86_64");
     // No constructor: modifiers are not read.
-    const none = [_][2][]const u8{ .{ "pkg/PACKAGE", comptime group("[\"//cfg:arm64\"]") }, .{ "pkg/RULES", "stub(name = \"x\", modifiers = [\"//cfg:arm64\"])\n" } };
+    const none = [_][2][]const u8{ .{ "pkg/RULES.defaults", comptime group("[\"//cfg:arm64\"]") }, .{ "pkg/RULES", "stub(name = \"x\", modifiers = [\"//cfg:arm64\"])\n" } };
     try kit.expectCquery(&none, &.{ "//pkg:x", on_linux }, try std.fmt.allocPrint(a, "exit 0\nout:\nroot//pkg:x ({s})\nerr:\n", .{linux}));
     // A constructor, but neither the package nor the target has a modifier (`None` and `[]` are none).
     const files = try with(a, root_package ++ comptime group("[\"//cfg:arm64\"]"), &.{.{ "pkg/RULES", "stub(name = \"x\", modifiers = None)\nstub(name = \"y\", modifiers = [])\n" }});
@@ -252,7 +252,7 @@ test "modifiers: an exec dep takes the constructor's configuration for its execu
     const a = arena.allocator();
     const rules = "execution_platforms = [\"mac\"]\n" ++ kit.rules_src ++ "\n[platforms]\nmac = \"root//cfg:macos_arm64\"\n";
     const files = try with(a, root_package, &.{
-        .{ "tools/PACKAGE", comptime group("[\"//cfg:linux\", \"//cfg:x86_64\"]") },
+        .{ "tools/RULES.defaults", comptime group("[\"//cfg:linux\", \"//cfg:x86_64\"]") },
         .{ "tools/RULES", "stub(name = \"tool\", visibility = [\"PUBLIC\"])\n" },
         .{ "use/RULES", "tool_user(name = \"u\", exec_deps = [\"//tools:tool\"])\n" },
     });
@@ -363,7 +363,7 @@ const swept_root = "load(\"//ctor:swept.bzl\", \"s0\", \"s1\")\nset_cfg_construc
 const swept_files = [_][2][]const u8{
     .{ "ctor/swept.bzl", swept_bzl },
     .{ "RULES.defaults", swept_root },
-    .{ "pkg/PACKAGE", "set_modifiers([{\"_type\": \"TaggedModifiers\", \"location\": {\"_type\": \"ModifierPackageLocation\", \"package_path\": \"x\"}, \"modifiers\": " ++
+    .{ "pkg/RULES.defaults", "set_modifiers([{\"_type\": \"TaggedModifiers\", \"location\": {\"_type\": \"ModifierPackageLocation\", \"package_path\": \"x\"}, \"modifiers\": " ++
         "[\"//cfg:arm64\", {\"_type\": \"ModifiersMatch\", \"//cfg:linux\": {\"_type\": \"ModifiersMatch\", \"DEFAULT\": \"also not a label\"}, \"bad key\": None, \"DEFAULT\": [\"//cfg:arm64\"]}, \"not a label\", {\"a\": [1, True, False, None, \"q\\n\", [2]]}], \"rule_name\": None}, " ++
         "{\"_type\": \"TaggedModifiers\", \"location\": {\"_type\": \"ModifierTargetLocation\"}, \"modifiers\": [\"//cfg:linux\"], \"rule_name\": \"stub\"}])\n" },
     .{ "pkg/RULES", "stub(name = \"x\", modifiers = [\"//cfg:arm64\", {\"_type\": \"ModifiersMatch\", \"DEFAULT\": \"//cfg:arm64\", \"nope\": None, \"nope2\": None}, {\"k\": [{1: 2}]}, \"not a label\"])\n" },
