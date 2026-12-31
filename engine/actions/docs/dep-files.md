@@ -27,7 +27,7 @@ files at once (engine/actions/run.zig).
 
 ## The record
 
-A run's record (engine/actions/record.zig, TACT version 1) keeps each dep file after `expect_eligible_for_dedupe`:
+A run's record (engine/actions/record.zig, TACT version 1, or 2 with an execution group) keeps each dep file after `expect_eligible_for_dedupe`:
 
     [dep_files count uvarint (1 at least) dep_file*]
     dep_file: key str  output uvarint  inputs count uvarint*

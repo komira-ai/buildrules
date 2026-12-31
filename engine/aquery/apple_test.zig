@@ -73,14 +73,14 @@ test "aquery: apple_bundle called without its required info_plist fails its pack
 }
 
 test "aquery: apple_test fails its analysis at the line of the prelude where Buck2's fails, with Buck2's error, for linux x86_64 and macos arm64" {
-    // The prelude at the pin reads `ctx.attrs.privacy_manifest` for every bundle it assembles (apple_bundle_resources.bzl:165), an
-    // attribute apple_test does not declare, so that Buck2 fails the analysis of every apple_test, as `buck2 bxl root//aquery.bxl:main
-    // -- --target root//apple_test:t` printed it over this project in the build of `:buck2_apple_actions`:
+    // The prelude at the pin passes `ctx.attrs.default_target_platform`, None for a target that does not set it, to a function whose
+    // `platform` is a `str` (apple_test.bzl:286), so that Buck2 fails the analysis of this apple_test, in the configuration its
+    // incoming transition gives, as `buck2 bxl root//aquery.bxl:main -- --target root//apple_test:t` printed it over this project:
     //
-    //     * prelude/apple/apple_bundle_resources.bzl:79, in get_apple_bundle_resource_part_list
-    //         parts.extend(_copy_privacy_manifest_if_needed(ctx))
-    //   error: Object of type `struct` has no attribute `privacy_manifest`
-    //      --> prelude/apple/apple_bundle_resources.bzl:165:24
+    //     * prelude/apple/apple_test.bzl:286, in _get_test_info
+    //         test_device_type = get_default_test_device(sdk = sdk_name, platform = ctx.att...
+    //   error: Value `None` of type `NoneType` does not match the type annotation `str` for argument `platform`
+    //      --> prelude/apple/apple_test.bzl:286:28
     //
     // A target whose analysis fails has no listing, so `:buck2_apple_actions` does not ask for it (testdata/apple_excluded.txt).
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -94,8 +94,8 @@ test "aquery: apple_test fails its analysis at the line of the prelude where Buc
         var failed: []const u8 = "";
         if (try u.engine(a, apple_test[1], p, &failed)) |_| return error.Analysed;
         std.debug.print("\n{s}\n", .{failed});
-        try t.expect(std.mem.indexOf(u8, failed, "Object of type `struct` has no attribute `privacy_manifest`") != null);
-        try t.expect(std.mem.indexOf(u8, failed, "apple_bundle_resources.bzl:165") != null);
+        try t.expect(std.mem.indexOf(u8, failed, "Value `None` of type `NoneType` does not match the type annotation `str` for argument `platform`") != null);
+        try t.expect(std.mem.indexOf(u8, failed, "apple_test.bzl:286") != null);
     }
 }
 
