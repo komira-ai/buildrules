@@ -380,8 +380,13 @@ const more_files = files ++ [_][2][]const u8{
     .{ "two/z.txt", "z" },
     .{ "sel/RULES", "node(name = \"e\", deps = select({\"//cfg:is_macos\": []}))\n" ++
         "node(name = \"d\", deps = select({\"//cfg:is_linux\": [\":e\"], \"DEFAULT\": [\":e\"]}),\n" ++
-        "     target_compatible_with = select({\"//cfg:is_linux\": [\"//cfg:linux_os\"], \"DEFAULT\": [\"//cfg:linux_os\"]}))\n" },
+        "     target_compatible_with = select({\"//cfg:is_linux\": [\"//cfg:linux_os\"], \"DEFAULT\": [\"//cfg:linux_os\"]}))\n" ++
+        "node(name = \"m\", meta = {\"a\": [\"x\"] + select({\"//cfg:is_macos\": [\"y\"], \"DEFAULT\": []}), \"b\": select({\"//cfg:is_linux\": [\"z\"], \"DEFAULT\": []})})\n" },
 };
+
+test "uquery: the conditions of the selects that are values of a dict are configuration dependencies, in the order of the entries" {
+    try expectSwept(&more_files, &.{ "//sel:m", "-a", "buck.configuration_deps" }, "exit 0\nout:\n{\n  \"root//sel:m\": {\n    \"buck.configuration_deps\": [\n      \"root//cfg:is_macos\",\n      \"root//cfg:is_linux\"\n    ]\n  }\n}\nerr:\n");
+}
 
 test "uquery: the files of a multi-query merged, each once in the order met; a select's conditions, and the labels of one in a configuration attribute, are configuration dependencies" {
     try expectSwept(&more_files, &.{ "inputs(%s)", "//two:f", "//two:g" }, "exit 0\nout:\ntwo/x.txt\ntwo/y.txt\ntwo/z.txt\nerr:\n");

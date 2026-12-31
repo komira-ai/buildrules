@@ -72,22 +72,26 @@ pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
     const dirs = try a.dupe(labels.CellPath, under);
     std.mem.sort(labels.CellPath, dirs, {}, pathLess);
 
-    const natives = try prelude_globals.natives(a);
+    const globals = try natives(a);
     var targets: std.json.ObjectMap = .init(a);
     var failed: std.ArrayList(compare.Failed) = .empty;
     var sets: compare.Sets = .{};
-    for (dirs) |cp| try evalPackage(a, o, natives, cp, &targets, &failed, &sets);
+    for (dirs) |cp| try evalPackage(a, o, globals, cp, &targets, &failed, &sets);
     // Indented by two spaces, a space after each key's colon, as engine/query and Buck2 print them.
     const json = std.json.Stringify.valueAlloc(a, std.json.Value{ .object = targets }, .{ .whitespace = .indent_2 }) catch return error.OutOfMemory;
     return .{ .packages = dirs.len, .json = json, .failed = failed.items, .sets = sets };
 }
 
-/// The package `cp` evaluated with `natives` and its targets printed, in an arena over `o.gpa` freed before it returns: its targets are put
-/// in `targets`, the sets among their attributes in `sets`, and a package that fails in `failed`, each copied into `a`.
+/// The globals each package is evaluated with: engine/check_load's, those it loads Buck2's prelude with.
+pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
+    return prelude_globals.natives(a);
+}
+
+/// `printPackage` in an arena over `o.gpa`, freed before it returns.
 fn evalPackage(
     a: Allocator,
     o: Options,
-    natives: rule.package.Natives,
+    globals: rule.package.Natives,
     cp: labels.CellPath,
     targets: *std.json.ObjectMap,
     failed: *std.ArrayList(compare.Failed),
@@ -95,13 +99,28 @@ fn evalPackage(
 ) Error!void {
     var arena = std.heap.ArenaAllocator.init(o.gpa);
     defer arena.deinit();
-    const pa = arena.allocator();
+    return printPackage(arena.allocator(), a, o, globals, cp, targets, failed, sets);
+}
+
+/// The package `cp` evaluated with `globals` and its targets printed, its session and printing allocated from `pa`: its targets are put
+/// in `targets`, the sets among their attributes in `sets`, and a package that fails in `failed`, each copied into `a`. `evalPackage`
+/// gives it an arena; a test gives it an allocator that refuses.
+pub fn printPackage(
+    pa: Allocator,
+    a: Allocator,
+    o: Options,
+    globals: rule.package.Natives,
+    cp: labels.CellPath,
+    targets: *std.json.ObjectMap,
+    failed: *std.ArrayList(compare.Failed),
+    sets: *compare.Sets,
+) Error!void {
     var g = config.Graph.init(pa, .{
         .gpa = o.gpa,
         .rules = o.rules,
         .resolver = o.resolver,
         .repository = o.repository,
-        .natives = natives,
+        .natives = globals,
         .external = o.external,
         .machine = o.machine,
         .buck2_config = o.buck2_config,

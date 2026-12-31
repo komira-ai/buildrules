@@ -5,6 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const evaluate = @import("evaluate.zig");
+const compare = @import("compare.zig");
 const rule = @import("rule");
 const kit = @import("kit_test.zig");
 const t = std.testing;
@@ -256,4 +257,25 @@ const SweptUnlisted = struct {
 
 test "check_corpus evaluate: with each allocation refused in turn, a checkout that cannot be listed runs out of memory or is refused" {
     try kit.sweep({}, SweptUnlisted.run);
+}
+
+const SweptPackage = struct {
+    fn run(_: void, a: Allocator, refused: bool) !void {
+        var f: kit.Fixture = undefined;
+        try f.init(a, &kit.files);
+        var targets: std.json.ObjectMap = .init(a);
+        var failed: std.ArrayList(compare.Failed) = .empty;
+        var sets: compare.Sets = .{};
+        const o: evaluate.Options = .{ .gpa = a, .rules = f.rules, .resolver = f.resolver, .repository = f.repo.tree(), .external = &f.mounts };
+        try evaluate.printPackage(a, a, o, try evaluate.natives(a), .{ .cell = "root", .path = "" }, &targets, &failed, &sets);
+        // A package that ran out of memory while it was evaluated fails: only a run with nothing refused is held to the result.
+        if (refused) return;
+        try t.expectEqual(@as(usize, 0), failed.items.len);
+        try t.expect(targets.get("root//:a") != null);
+        try t.expect(sets.has("root//:a", "names"));
+    }
+};
+
+test "check_corpus evaluate: with each allocation of a package's own refused in turn, its evaluation, conversion and printing run out of memory or give its targets" {
+    try kit.sweep({}, SweptPackage.run);
 }

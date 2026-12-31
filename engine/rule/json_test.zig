@@ -193,6 +193,25 @@ test "json: buck.deps holds each dependency once per kind, in Buck2's order of k
     , out.written());
 }
 
+test "json: buck.deps holds a transition dependency once per target and transition" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try handRule(a, "other//defs.bzl", &.{ "name", "x", "y", "z" });
+    const tr_one = lv("root//t:one", "root", "t", "one");
+    const tr_two = lv("root//t:two", "root", "t", "two");
+    const given = try a.dupe(?NodeValue, &.{
+        .{ .string = "n" },
+        .{ .transition_dep = &.{ .target = dep_a, .transition = tr_one } },
+        .{ .transition_dep = &.{ .target = dep_a, .transition = tr_two } },
+        .{ .transition_dep = &.{ .target = dep_a, .transition = tr_one } },
+    });
+    const node: rule.Node = .{ .label = .{ .cell = "root", .package = "p", .name = "n" }, .text = "root//p:n", .rule = r, .given = given };
+    var out: std.Io.Writer.Allocating = .init(a);
+    try rule.json.writeTarget(a, &out.writer, &node);
+    try t.expect(std.mem.indexOf(u8, out.written(), "\"buck.deps\":[\"root//a:a\",\"root//a:a\"],") != null);
+}
+
 test "json: the target of each macro of an arg is in buck.deps by the macro's kind, and a $(source) file in buck.inputs" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
