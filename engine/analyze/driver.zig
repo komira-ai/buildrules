@@ -10,7 +10,7 @@
 //! 2. A forward node (a target its rule's incoming transition moved to another configuration) runs no implementation: its providers
 //!    are those of the target it stands for, as Buck2's forward node has them.
 //! 3. Otherwise the implementation runs in the session that evaluated the target's package (engine/analysis's `run`) with a `ctx.actions`
-//!    that has engine/actions's methods, engine/tset's `tset`, engine/dynamic's `dynamic_output` and `dynamic_output_new`, and
+//!    that has the target's execution groups (engine/config's `Node.groups`, engine/actions's `Groups`), engine/actions's methods, engine/tset's `tset`, engine/dynamic's `dynamic_output` and `dynamic_output_new`, and
 //!    engine/anon's `anon_target` and `anon_targets` (each anon target it asks for, from its implementation or from a dynamic step,
 //!    analysed in the same run, once for each key, its records after the target's own), under the limits of `Inputs.limits`
 //!    (limits.zig), which hold for that run alone: the session's own limits and counters are as they were once it returns.
@@ -214,7 +214,9 @@ pub fn analyze(a: Allocator, in: Inputs, failure: *Failure) Error!Result {
     };
     const o = try a.create(analysis.Outputs);
     o.* = try analysis.Outputs.init(a, n.label);
-    const x = try actions.Actions.make(a, o, in.actions);
+    var options = in.actions;
+    options.groups = try groupsOf(a, n);
+    const x = try actions.Actions.make(a, o, options);
     const cache = try a.create(anon.Cache);
     cache.* = .{ .options = in.actions, .storable_kinds = tset.storable_kinds };
     const exec: labels.Configuration = if (n.execution) |e| e.configuration.name() else .{ .name = "<unspecified>" };
@@ -250,6 +252,15 @@ pub fn analyze(a: Allocator, in: Inputs, failure: *Failure) Error!Result {
         .anon = cache.analysed.items,
         .validity = try validity.of(a, host, from, toolchains.items),
     };
+}
+
+/// The execution groups of the configured target `n` for its `ctx.actions` (engine/actions's `Groups`): null when its rule declares no
+/// named group.
+fn groupsOf(a: Allocator, n: *const config.configured.Node) Allocator.Error!?actions.Groups {
+    if (n.groups.len == 0) return null;
+    const named = try a.alloc(actions.Groups.Named, n.groups.len);
+    for (n.groups, named) |g, *o| o.* = .{ .id = g.id, .platform = g.execution != null };
+    return .{ .default = n.node.rule.default_exec_group, .named = named };
 }
 
 /// The stored providers of each dependency of `in.node`, or the failure naming the first that has none.

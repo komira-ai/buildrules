@@ -17,6 +17,19 @@
 //! | a file where the action makes a directory, or the reverse | ``Expected <File \| Directory>, but `<short path>` is already declared as <Directory \| File>`` |
 //! | `has_content_based_path` given and not the output's | ``Artifact `<short path>` was declared with `has_content_based_path = <bool>`, but is now being used with `has_content_based_path = <bool>` `` |
 //!
+//! **Execution groups** (engine/analysis/docs/execution-groups.md). `run`, `write` and `write_json` take an `exec_group` (`execGroup`):
+//! None and `DefaultExecGroup` are the default group. Every other action is in the default group. An action is refused, in Buck2's words
+//! and order, when it runs in:
+//!
+//! | case | message |
+//! |---|---|
+//! | the default group, which the rule does not declare (`run`, `write` and `write_json` alone: `defaultDeclared`) | ``The action runs in the default execution group, which the rule does not declare. Pass `exec_group`, or add `DefaultExecGroup` to `exec_groups` `` |
+//! | a named group the rule does not declare | ``Execution group `<group>` is not declared by this rule. Declared groups: [`<group>`, ...]``, then ``. The declared `<group>` is a different group with the same name: each `exec_group()` call creates its own group`` when one has its name |
+//! | a named group with no execution platform | ``Action with category `<category>`[ and identifier `<identifier>`] runs in execution group `<group>`, which has no compatible execution platform. Run `buck2 audit execution-platform-resolution` on the target to see why each platform was skipped`` |
+//!
+//! The groups of the rule are `Options.groups`, which the caller sets from the configured target. When it is set (the rule declares a
+//! named group), each record holds the group of its action (`Record.exec_group`): `DefaultExecGroup` or the group's name.
+//!
 //! **Registering** an action binds each of its outputs to it (artifact.zig, `bindOutput`), numbered from 0 in the order the actions were
 //! registered: an output bound to an earlier action is refused there with Buck2's words. That is how two actions that produce one output
 //! are refused.
@@ -59,6 +72,22 @@ pub const Options = struct {
     resolver: analysis.Resolver,
     /// The absolute path of the project's root, below which `absolute = True` writes each path.
     project_root: []const u8,
+    /// The execution groups of the target's rule; null when it declares no named group.
+    groups: ?Groups = null,
+};
+
+/// The execution groups of the rule of the target analysed, as its configured target has them.
+pub const Groups = struct {
+    /// Whether the rule declares the default group.
+    default: bool,
+    /// Each named group it declares, in its order.
+    named: []const Named,
+
+    pub const Named = struct {
+        id: attrs.types.ExecGroupId,
+        /// Whether an execution platform holds for the group.
+        platform: bool,
+    };
 };
 
 /// The `ctx.actions` of one analysis and the actions registered through it.
@@ -111,6 +140,8 @@ pub const Pending = struct {
     inputs: []const *const Artifact = &.{},
     outputs: []const Produced,
     work: Work,
+    /// The execution group it runs in.
+    group: attrs.types.GroupRef = .default,
 };
 
 /// An output of an action, and its type as Buck2's `BuildArtifact` has it: the type of its declaration.
@@ -134,8 +165,10 @@ pub const Work = union(enum) {
     npm_scripts: record.NpmScripts,
 };
 
-/// Registers the action `p`: binds each of its outputs to it (refused when one is bound to another action).
+/// Registers the action `p`: refused when it runs in a named group the rule does not declare, or in one with no execution platform (the
+/// file comment); binds each of its outputs to it (refused when one is bound to another action).
 pub fn register(ev: *Eval, x: *Actions, p: Pending) Error!void {
+    if (p.group == .named) try inGroup(ev, x, p, p.group.named);
     const number: u32 = @intCast(x.pending.items.len);
     for (p.outputs) |o| _ = try analysis.artifact.bindOutput(ev, o.artifact.toValue(), number);
     try x.pending.append(ev.arena, p);
@@ -194,14 +227,35 @@ pub fn flag(v: ?Value) bool {
 }
 
 /// The `exec_group` argument of an action, which `method` registers (Buck2's `action_execution_group`): None and `DefaultExecGroup` are
-/// the default group, whose platform is the target's, as the engine has it; a group no global names is refused as the group's own
-/// value is; a named group is refused, the engine having no execution platform for it. Another value is refused as any parameter the
+/// the default group; a group no global names is refused as the group's own value is. Another value is refused as any parameter the
 /// engine has no use for (`unsupported`).
-pub fn execGroup(ev: *Eval, method: []const u8, v: ?Value) Error!void {
-    const x = v orelse return;
-    if (x == .none) return;
-    const group = (try attrs.exec_group.ref(ev, x)) orelse return unsupported(ev, method, "exec_group", v);
-    if (group == .named) return ev.fail("ctx.actions.{}: named execution groups are not supported by the engine yet", &.{.{ .s = method }});
+pub fn execGroup(ev: *Eval, method: []const u8, v: ?Value) Error!attrs.types.GroupRef {
+    const x = v orelse return .default;
+    if (x == .none) return .default;
+    return (try attrs.exec_group.ref(ev, x)) orelse ev.fail("ctx.actions.{}: `exec_group` is not supported by the engine yet", &.{.{ .s = method }});
+}
+
+/// Refuses an action of `run`, `write` or `write_json` in the default group `group` is when the rule does not declare it (the file
+/// comment).
+pub fn defaultDeclared(ev: *Eval, x: *const Actions, group: attrs.types.GroupRef) Error!void {
+    const groups = x.options.groups orelse return;
+    if (group == .default and !groups.default) return ev.fail("The action runs in the default execution group, which the rule does not declare. Pass `exec_group`, or add `DefaultExecGroup` to `exec_groups`", &.{});
+}
+
+/// Refuses the action `p` in the named group `id` when the rule does not declare it, or it has no execution platform (the file comment).
+fn inGroup(ev: *Eval, x: *const Actions, p: Pending, id: attrs.types.ExecGroupId) Error!void {
+    const named: []const Groups.Named = if (x.options.groups) |g| g.named else &.{};
+    for (named) |n| if (n.id.eql(id)) {
+        if (n.platform) return;
+        const and_identifier = if (p.identifier) |i| try std.mem.concat(ev.arena, u8, &.{ " and identifier `", i, "`" }) else "";
+        return ev.fail("Action with category `{}`{} runs in execution group `{}`, which has no compatible execution platform. Run `buck2 audit execution-platform-resolution` on the target to see why each platform was skipped", &.{ .{ .s = p.category }, .{ .s = and_identifier }, .{ .s = id.name } });
+    };
+    const names = try ev.arena.alloc([]const u8, named.len);
+    for (named, names) |n, *o| o.* = try std.mem.concat(ev.arena, u8, &.{ "`", n.id.name, "`" });
+    const same = for (named) |n| {
+        if (std.mem.eql(u8, n.id.name, id.name)) break try std.mem.concat(ev.arena, u8, &.{ ". The declared `", id.name, "` is a different group with the same name: each `exec_group()` call creates its own group" });
+    } else "";
+    return ev.fail("Execution group `{}` is not declared by this rule. Declared groups: [{}]{}", &.{ .{ .s = id.name }, .{ .s = try std.mem.join(ev.arena, ", ", names) }, .{ .s = same } });
 }
 
 /// Refuses a parameter the engine has no use for yet, given a value other than its default (None or False; for `exec_group`, None).
@@ -263,7 +317,8 @@ fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
             break :blk .{ .run = done.payload };
         },
     };
-    return .{ .category = p.category, .identifier = p.identifier, .inputs = inputs, .outputs = outputs, .payload = payload };
+    const group = if (opt.groups != null) p.group.text() else null;
+    return .{ .category = p.category, .identifier = p.identifier, .inputs = inputs, .outputs = outputs, .payload = payload, .exec_group = group };
 }
 
 /// The input of the artifact `x`: a source by its cell and path, an output by its owner, its action and its path; with the edge to

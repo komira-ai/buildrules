@@ -17,6 +17,7 @@ engine_module(
         "cquery.zig",
         "data.zig",
         "graph.zig",
+        "groups.zig",
         "modifier.zig",
         "platform.zig",
         "plugins.zig",

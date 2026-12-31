@@ -1,4 +1,4 @@
-//! The action record (`TACT`, version 1): one action an analysis registered, as data and as canonical bytes. A record names what the
+//! The action record (`TACT`, version 1, or 2 with an execution group): one action an analysis registered, as data and as canonical bytes. A record names what the
 //! action reads (its inputs), what it writes (its outputs) and what it does (its payload, one shape for each kind of action), and holds
 //! nothing of the evaluator: no Starlark value, no pointer into an analysis. Its bytes are what the action key hashes and what the store
 //! keeps.
@@ -33,8 +33,8 @@
 //!
 //! The bytes:
 //!
-//!     "TACT"  version u8 (1)  kind u8  category str  identifier opt(str)  input_count uvarint  input*  output_count uvarint  output*
-//!     payload
+//!     "TACT"  version u8 (1, or 2)  kind u8  category str  identifier opt(str)  [exec_group str, version 2 alone]  input_count uvarint
+//!     input*  output_count uvarint  output*  payload
 //!     input:   base u8 (1 source, 2 output, 3 dynamic)
 //!              source: cell str  path str                          (the path below the cell)
 //!              output: owner str  action uvarint  path str         (the configured target that declared it, the index of the
@@ -89,7 +89,8 @@
 //! each name once, each output for the error handler an output of the action, given once; each dep file's key given once, its output
 //! an output of the action and its inputs inputs of it, increasing), so one record has one encoding. A run with no dep file ends at
 //! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md); a tree with no link
-//! ends at its last package, as the records written before links did. `decode`
+//! ends at its last package, as the records written before links did. A record with no execution group is version 1, byte for byte as before groups; one with a group,
+//! version 2, which holds its name (`Record.exec_group`) after the identifier. `decode`
 //! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
 //! back equal.
 
@@ -98,6 +99,8 @@ const Allocator = std.mem.Allocator;
 
 pub const magic = "TACT";
 pub const version: u8 = 1;
+/// The version of a record with an execution group.
+pub const version_grouped: u8 = 2;
 
 /// The kind of an action, as its record's kind byte holds it.
 pub const Kind = enum(u8) {
@@ -414,6 +417,8 @@ pub const Record = struct {
     inputs: []const Input,
     outputs: []const Output,
     payload: Payload,
+    /// The execution group of the action (`DefaultExecGroup` or a named group's name) when its rule declares a named group.
+    exec_group: ?[]const u8 = null,
 
     pub fn kind(r: Record) Kind {
         return r.payload;
@@ -471,10 +476,11 @@ pub fn encode(a: Allocator, r: Record) EncodeError![]u8 {
 
 fn emit(w: *Out, r: Record) void {
     w.bytes(magic);
-    w.byte(version);
+    w.byte(if (r.exec_group == null) version else version_grouped);
     w.byte(@intFromEnum(r.kind()));
     w.str(r.category);
     w.optStr(r.identifier);
+    if (r.exec_group) |g| w.str(g);
     w.uvarint(r.inputs.len);
     for (r.inputs) |in| {
         switch (in.base) {
@@ -763,7 +769,7 @@ const Out = struct {
 pub const DecodeError = Allocator.Error || error{
     /// The bytes do not begin with `TACT`.
     BadMagic,
-    /// A version other than 1.
+    /// A version other than 1 and 2.
     UnsupportedVersion,
     /// The bytes end inside a field.
     Truncated,
@@ -787,10 +793,12 @@ pub const DecodeError = Allocator.Error || error{
 pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
     var r: In = .{ .bytes = bytes };
     if (!std.mem.eql(u8, try r.take(magic.len), magic)) return error.BadMagic;
-    if (try r.byte() != version) return error.UnsupportedVersion;
+    const v = try r.byte();
+    if (v != version and v != version_grouped) return error.UnsupportedVersion;
     const k = try r.choice(Kind);
     const category = try r.str();
     const identifier = try r.optStr();
+    const exec_group: ?[]const u8 = if (v == version_grouped) try r.str() else null;
     const inputs = try a.alloc(Input, try r.count());
     for (inputs) |*in| {
         const base: Base = switch (try r.byte()) {
@@ -843,7 +851,7 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
         .npm_scripts => .{ .npm_scripts = .{ .path = try r.str(), .name = try r.str(), .version = try r.str() } },
     };
     if (r.at != bytes.len) return error.TrailingBytes;
-    const rec: Record = .{ .category = category, .identifier = identifier, .inputs = inputs, .outputs = outputs, .payload = payload };
+    const rec: Record = .{ .category = category, .identifier = identifier, .inputs = inputs, .outputs = outputs, .payload = payload, .exec_group = exec_group };
     if (!consistent(rec)) return error.Inconsistent;
     return rec;
 }

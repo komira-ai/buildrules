@@ -131,11 +131,19 @@ pub const Fixture = struct {
         for (n.deps) |d| _ = try f.analyseNode(d);
         const o = try f.a.create(analysis.Outputs);
         o.* = try analysis.Outputs.init(f.a, n.label);
-        const x = try actions.Actions.make(f.a, o, .{ .resolver = resolver, .project_root = project_root, .groups = actions.Groups.of(n) });
+        const x = try actions.Actions.make(f.a, o, .{ .resolver = resolver, .project_root = project_root, .groups = try groupsOf(f.a, n) });
         const c = try analysis.run(f.a, .{ .node = n, .deps = .{ .ctx = f, .get = get }, .actions = x.value(), .outputs = o, .finish = x.finishHook() }, &f.failure);
         const d: Done = .{ .node = n, .collection = c, .actions = x };
         try f.done.append(f.a, d);
         return d;
+    }
+
+    /// The execution groups of the configured target `n`, as engine/analyze gives them: null when its rule declares no named group.
+    fn groupsOf(a: Allocator, n: *const config.configured.Node) Allocator.Error!?actions.Groups {
+        if (n.groups.len == 0) return null;
+        const named = try a.alloc(actions.Groups.Named, n.groups.len);
+        for (n.groups, named) |g, *o| o.* = .{ .id = g.id, .platform = g.execution != null };
+        return .{ .default = n.node.rule.default_exec_group, .named = named };
     }
 
     fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const analysis.Collection {
