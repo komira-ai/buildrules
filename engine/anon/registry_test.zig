@@ -61,6 +61,33 @@ test "AnonTarget: a rule() has no artifacts, and a name that is no mapping, or n
     , "artifacts: got 1 arguments, want at most 0");
 }
 
+/// A `rule()` `plain`, which has no artifact promise mappings, analysed with no action.
+const rule_plain =
+    \\def _p_impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\plain = rule(impl = _p_impl, attrs = {})
+    \\
+;
+
+test "AnonTarget: artifact() of a rule(), which has no mappings, refuses every name (defect: a missing mapping list taken as an error of its own)" {
+    try kit.expectBodyRefused(rule_plain,
+        \\    ctx.actions.anon_target(plain, {}).artifact("out")
+        \\    return [DefaultInfo()]
+    , "artifact with name `out` was not found");
+}
+
+test "AnonTarget, AnonTargets: each type matches its own values, in isinstance and an annotation, and no other value (defect: any host value matched)" {
+    try kit.expectBody(rule_plain,
+        \\    x = ctx.actions.anon_target(plain, {})
+        \\    xs = ctx.actions.anon_targets([(plain, {})])
+        \\    def typed(t: AnonTarget) -> AnonTarget:
+        \\        return t
+        \\    out = [isinstance(typed(x), AnonTarget), isinstance(xs, AnonTargets), isinstance(x, AnonTargets), isinstance(xs, AnonTarget), isinstance("s", AnonTarget)]
+        \\    return [DefaultInfo(), OutInfo(out = out)]
+    , "[True, True, False, False, False]");
+}
+
 test "AnonTargets: each pair is an anon target, and the promise the list of their providers (defect: one pair dropped)" {
     try kit.expectBodyAt(rule_a,
         \\    xs = ctx.actions.anon_targets([(a, {"v": "one"}), (a, {"v": "two"})])
