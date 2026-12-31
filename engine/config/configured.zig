@@ -21,7 +21,8 @@
 //! 3. its plugin lists (plugins.zig): its plugin dependencies, and the plugins each `attrs.dep` that pulls plugins pulls from its
 //!    dependency, configured for `cfg` first; and the plugins of each kind its rule uses (`uses_plugins`), each an `exec_dep` (once,
 //!    and once with an `exec_dep` an attribute names), as Buck2 makes them;
-//! 4. its execution platform (below), when it has an `exec_dep` (a plugin too) or a `toolchain_dep`, or its rule is a toolchain rule;
+//! 4. its execution platform (below), when it has an `exec_dep` (a plugin too) or a `toolchain_dep` in the default execution group, or
+//!    its rule is a toolchain rule; and the platform of each named execution group its rule declares (below), in the rule's order;
 //! 5. each dependency configured: one that is incompatible makes the target incompatible, the dependency's reason its cause;
 //! 6. each dependency's `visibility` checked against the target (engine/rule's `visibility.checkEdge`), and before them (right after its
 //!    plugin lists) that of each of its own plugin dependencies, of any kind (Buck2's `check_plugin_deps`): a dependency in another
@@ -50,15 +51,21 @@
 //! The configured values hold each dependency as its configured label, `cell//pkg:name (cfg)` (with its sub-target, if it names one), as
 //! `buck2 cquery -a` prints a dependency; a toolchain's is printed without its execution configuration.
 //!
-//! **The execution platform** of a target is the first of RULES.toml's `execution_platforms` (platform.zig, in its order) for which each
-//! of these holds, checked in this order:
+//! **The execution platform** of a target is that of its default execution group. Each execution group of the target, the default one
+//! and each named one its rule declares (engine/analysis/docs/execution-groups.md), has its own: the first of RULES.toml's
+//! `execution_platforms` (platform.zig, in its order) for which each of these holds for the group, checked in this order:
 //!
-//! - each key of the target's `exec_compatible_with` matches the platform's configuration (as a select key matches one), else
-//!   ``exec_compatible_with requires `<key>` but it was not satisfied``, the first key that does not;
-//! - each toolchain dependency, configured for `cfg`: each key of its own `exec_compatible_with` matches the platform (the same words),
-//!   and, built with this platform, it is compatible (else its reason); a toolchain's own `toolchain_dep` takes the platform it is
-//!   given, its keys not checked against it;
-//! - each `exec_dep`, configured for the platform's configuration, is compatible (else its reason).
+//! - each of the group's constraints (groups.zig: the target's `exec_compatible_with`, and the rule's `attrs.exec_compatible_with` of the
+//!   group) matches the platform's configuration (as a select key matches one), else ``exec_compatible_with requires `<key>` but it was
+//!   not satisfied``, the first key that does not;
+//! - each toolchain dependency of the group, configured for `cfg`: each key of its own `exec_compatible_with` matches the platform (the
+//!   same words), and, built with this platform, it is compatible (else its reason); a toolchain's own `toolchain_dep` takes the platform
+//!   it is given, its keys not checked against it;
+//! - each `exec_dep` of the group, configured for the platform's configuration, is compatible (else its reason).
+//!
+//! A dependency is in the group its attribute names (groups.zig), and is configured with that group's platform. A group's platform is
+//! chosen from its own constraints and dependencies alone: a named group takes no account of the default group's platform, nor of
+//! another group's, as in Buck2.
 //!
 //! The first platform that holds is taken, and no later platform is tried: a later platform's toolchains and `exec_dep`s are never
 //! configured (Buck2's test_toolchain_overconfiguration: a toolchain configured for every platform, or for the target's own
@@ -66,15 +73,17 @@
 //! by two names) is tried twice, and gives the same answer each time. A toolchain asked for as a `toolchain_dep` takes the execution
 //! platform of the target that asks: its configured label is `cell//pkg:name (cfg) (exec cfg)`, and that is its key.
 //!
-//! When no platform holds, a target with an `exec_dep` or a `toolchain_dep` is refused, each platform named with why it was skipped:
+//! When no platform holds, a group with an `exec_dep` or a `toolchain_dep` refuses the target, each platform named with why it was
+//! skipped:
 //!
-//!     No compatible execution platform for `<configured label>`:
+//!     No compatible execution platform for `<configured label>`[ in execution group `<group>`]:
 //!       Skipped <platform's target>
 //!         <reason, each further line indented as much>
 //!
 //! (Buck2 says the first line, `buck2 audit execution-platform-resolution` the others; with no execution platform in RULES.toml the
-//! first line ends `: RULES.toml lists no execution_platforms`.) A target with neither needs no platform and is not refused (Buck2
-//! leaves it on `<unspecified_exec>`); a toolchain asked for alone, with neither, is `cell//pkg:name (cfg) (<unspecified_exec>)`.
+//! first line ends `: RULES.toml lists no execution_platforms`; a named group is named.) A default group with neither needs no platform
+//! and is not refused (Buck2 leaves it on `<unspecified_exec>`); a toolchain asked for alone, with neither, is `cell//pkg:name (cfg)
+//! (<unspecified_exec>)`. A named group with neither has none (`Node.groups`; `buck2 cquery` prints `<NONE>`).
 //!
 //! **Incompatibility**, Buck2's `IncompatiblePlatformReason` (`Reason.text`):
 //!
@@ -106,9 +115,11 @@ const resolve = @import("resolve.zig");
 const transition = @import("transition.zig");
 const modifier = @import("modifier.zig");
 const plugins = @import("plugins.zig");
+const groups = @import("groups.zig");
 const Graph = graph.Graph;
 const Error = graph.Error;
 const NodeValue = attrs.NodeValue;
+const AttrType = attrs.types.AttrType;
 const Dep = attrs.node_value.Dep;
 
 /// Why a configured target is incompatible with its configuration (the file comment says how it is printed).
@@ -171,6 +182,8 @@ pub const Node = struct {
     /// For each kind its rule uses (`uses_plugins`), in the rule's order: the plugins of that kind, each configured as an `exec_dep`
     /// (and in `deps`), in the order of the kind's list. None for a forward node.
     uses: []const Used = &.{},
+    /// Each named execution group of its rule, in the rule's order, with its execution platform (groups.zig). None for a forward node.
+    groups: []const groups.Group = &.{},
 
     pub const Used = struct {
         kind: attrs.types.PluginKind,
@@ -235,25 +248,9 @@ pub const Targets = struct {
         // Each caller has read the node already (`requested` was given it, `Found.collect` and `rewrite` read each dependency's):
         // its package is held and has the target.
         const n = ts.g.node(bare) catch unreachable;
-        try ts.noGroups(n);
         const o = if (n.rule.cfg) |tr| try ts.incoming(n, tr, cfg) else try ts.compute(n, cfg, exec);
         try ts.done.put(a, key, o);
         return o;
-    }
-
-    /// Refuses the target `n` when its rule declares a named execution group, or has an `attrs.exec_compatible_with` of the default one:
-    /// the engine resolves one execution platform for a target, and neither would be answered as Buck2 answers it.
-    fn noGroups(ts: *Targets, n: *const rule.Node) Error!void {
-        const r = n.rule;
-        if (r.exec_groups.len != 0) {
-            const a = ts.g.a;
-            const names = try a.alloc([]const u8, r.exec_groups.len);
-            for (r.exec_groups, names) |x, *o| o.* = x.name;
-            return ts.g.refuse("{s}: its rule declares the named execution groups `{s}`, and named execution groups are not supported by the engine yet", &.{ n.text, try std.mem.join(a, "`, `", names) });
-        }
-        if (r.default_exec_compatible_with) |attr| {
-            return ts.g.refuse("{s}: its attribute `{s}` is an `attrs.exec_compatible_with()` of the default execution group, which is not supported by the engine yet", &.{ n.text, attr });
-        }
     }
 
     fn cycle(ts: *Targets, from: usize) Error {
@@ -315,8 +312,10 @@ pub const Targets = struct {
                 .unsatisfied => |k| .{ .unsatisfied = k },
             }),
         };
-        var found: Found = .{};
-        for (c.values) |v| try found.collect(g, v);
+        // The exec deps and toolchain deps of each group: 0 the default group, then each named group (groups.zig).
+        const found = try a.alloc(Found, n.rule.exec_groups.len + 1);
+        for (found) |*f| f.* = .{};
+        for (n.rule.spec, c.values) |e, v| try collect(g, found, n.rule, e.attr.ty, v);
         const lists = switch (try ts.pluginLists(n, &c, cfg)) {
             .lists => |x| x,
             .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
@@ -325,16 +324,22 @@ pub const Targets = struct {
         for (lists) |l| for (l.entries) |e| if (e.how == .direct) try checkVisible(g, n, e.node);
         // The plugins of each kind the rule uses are `exec_dep`s: each once, an `exec_dep` an attribute names already one.
         for (n.rule.uses_plugins) |k| for (plugins.of(lists, k)) |e| {
-            for (found.exec_deps.items) |x| {
+            for (found[0].exec_deps.items) |x| {
                 if (x.target.eql(e.target)) break;
-            } else try found.exec_deps.append(a, .{ .target = e.target, .node = e.node });
+            } else try found[0].exec_deps.append(a, .{ .target = e.target, .node = e.node });
         };
+        // The default group's platform, then each named group's, each chosen by its own constraints and dependencies alone.
         const toolchain = n.rule.kind == .toolchain;
-        const needs = found.exec_deps.items.len + found.toolchain_deps.items.len != 0;
-        const chosen = exec orelse if (needs or toolchain) try ts.execution(c, cfg, &found, needs) else null;
+        const execs = try a.alloc(?*const platform.Execution, found.len);
+        for (found, execs, 0..) |*f, *x, i| {
+            const needs = f.needs();
+            const name = if (i == 0) null else n.rule.exec_groups[i - 1].name;
+            x.* = if (i == 0 and exec != null) exec else if (i != 0 or needs or toolchain) try ts.execution(c, cfg, try groups.constraints(a, c, i), f, needs, name) else null;
+        }
+        const chosen = execs[0];
         var deps: Deps = .{};
         const values = try a.alloc(NodeValue, c.values.len);
-        for (c.values, values) |v, *o| switch (try ts.rewrite(v, &c, cfg, chosen, &deps)) {
+        for (n.rule.spec, c.values, values) |e, v, *o| switch (try ts.rewrite(v, e.attr.ty, &c, cfg, execs, &deps)) {
             .value => |x| o.* = x,
             .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
         };
@@ -357,7 +362,9 @@ pub const Targets = struct {
             u.* = .{ .kind = k, .deps = nodes };
         }
         const node = try a.create(Node);
-        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = deps.nodes.items, .dep_kinds = deps.kinds.items, .plugins = lists, .uses = uses };
+        const named = try a.alloc(groups.Group, n.rule.exec_groups.len);
+        for (n.rule.exec_groups, execs[1..], named) |id, x, *o| o.* = .{ .id = id, .execution = x };
+        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = deps.nodes.items, .dep_kinds = deps.kinds.items, .plugins = lists, .uses = uses, .groups = named };
         if (toolchain) node.label.exec = if (chosen) |e| e.configuration.name() else data.Configuration.name(&unspecified_exec);
         return .{ .node = node };
     }
@@ -380,33 +387,36 @@ pub const Targets = struct {
         return .{ .lists = try gathered.finish(g.a) };
     }
 
-    /// The execution platform of the target `c` configured for `cfg` (the file comment): the first that holds; when none does, refused
-    /// if the target `needs` one, else null.
-    fn execution(ts: *Targets, c: resolve.Configured, cfg: *const data.Configuration, found: *const Found, needs: bool) Error!?*const platform.Execution {
+    /// The execution platform of a group of the target `c` configured for `cfg` (the file comment), whose constraints are `keys` and
+    /// dependencies `found`: the first that holds; when none does, refused if the group `needs` one (the message names a named group,
+    /// `group`), else null.
+    fn execution(ts: *Targets, c: resolve.Configured, cfg: *const data.Configuration, keys: []const labels.Label, found: *const Found, needs: bool, group: ?[]const u8) Error!?*const platform.Execution {
         const a = ts.g.a;
         const all = ts.platforms orelse try platform.executionPlatforms(ts.g);
         ts.platforms = all;
         var out: std.Io.Writer.Allocating = .init(a);
         const w = &out.writer;
         for (all) |*p| {
-            const why = (try ts.skip(c, cfg, found, p)) orelse return p;
+            const why = (try ts.skip(cfg, keys, found, p)) orelse return p;
             w.print("\n  Skipped {s}\n    {s}", .{ try p.target.text(a), try indent(a, why, "    ") }) catch return error.OutOfMemory;
         }
         if (!needs) return null;
         const target = try c.label.text(a);
-        if (all.len == 0) return ts.g.refuse("No compatible execution platform for `{s}`: RULES.toml lists no execution_platforms", &.{target});
-        return ts.g.refuse("No compatible execution platform for `{s}`:{s}", &.{ target, out.written() });
+        const in = if (group) |name| try std.mem.concat(a, u8, &.{ " in execution group `", name, "`" }) else "";
+        if (all.len == 0) return ts.g.refuse("No compatible execution platform for `{s}`{s}: RULES.toml lists no execution_platforms", &.{ target, in });
+        return ts.g.refuse("No compatible execution platform for `{s}`{s}:{s}", &.{ target, in, out.written() });
     }
 
-    /// Why the platform `p` cannot run the target `c` configured for `cfg`, or null when it can.
-    fn skip(ts: *Targets, c: resolve.Configured, cfg: *const data.Configuration, found: *const Found, p: *const platform.Execution) Error!?[]const u8 {
+    /// Why the platform `p` cannot run a group, whose constraints are `keys` and dependencies `found`, of a target configured for `cfg`,
+    /// or null when it can.
+    fn skip(ts: *Targets, cfg: *const data.Configuration, keys: []const labels.Label, found: *const Found, p: *const platform.Execution) Error!?[]const u8 {
         const g = ts.g;
         const a = g.a;
-        if (try unmatched(g, c.get("exec_compatible_with").?, p)) |k| return try requires(a, k);
+        if (try unmatched(g, keys, p)) |k| return try requires(a, k);
         for (found.toolchain_deps.items) |d| {
             // A toolchain incompatible with `cfg` has no `exec_compatible_with` to read: its configuring below gives its reason.
             switch (try resolve.configure(g, d.node, cfg)) {
-                .configured => |t| if (try unmatched(g, t.get("exec_compatible_with").?, p)) |k| return try requires(a, k),
+                .configured => |t| if (try unmatched(g, try keysOf(a, t.get("exec_compatible_with").?), p)) |k| return try requires(a, k),
                 .incompatible => {},
             }
             switch (try ts.configure(d.target, cfg, p)) {
@@ -465,7 +475,7 @@ pub const Targets = struct {
 
     /// The dependency `l` of the kind `kind` configured (the file comment says for which configuration), added to `deps` once: its label
     /// holding its configured text; or the reason it is incompatible. An exec_dep or a toolchain_dep makes the target need an execution
-    /// platform: `compute` found one (`exec`) or refused.
+    /// platform: `compute` found one for its group (`exec`) or refused.
     fn dependency(ts: *Targets, l: labels.Label, kind: attrs.types.DepKind, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *Deps) Error!Configured {
         const a = ts.g.a;
         const o = switch (kind) {
@@ -488,9 +498,9 @@ pub const Targets = struct {
 
     /// The target literals `ls` of a query, each configured as an `attrs.dep` is (for `cfg`, with no transition) and holding its
     /// configured label, each added to `deps` once; or the reason of the first that is incompatible.
-    fn queryLiterals(ts: *Targets, ls: []const attrs.node_value.QueryLiteral, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *Deps) Error!QueryLiterals {
+    fn queryLiterals(ts: *Targets, ls: []const attrs.node_value.QueryLiteral, cfg: *const data.Configuration, deps: *Deps) Error!QueryLiterals {
         const out = try ts.g.a.dupe(attrs.node_value.QueryLiteral, ls);
-        for (out) |*l| switch (try ts.dependency(l.target.label, .dep, cfg, exec, deps)) {
+        for (out) |*l| switch (try ts.dependency(l.target.label, .dep, cfg, null, deps)) {
             .label => |held| l.target = held,
             .incompatible => |r| return .{ .incompatible = r },
         };
@@ -502,10 +512,12 @@ pub const Targets = struct {
         incompatible: *const Reason,
     };
 
-    /// `v` with each dependency in it configured (the file comment says for which configuration) and holding its configured label, or
-    /// the reason of the first dependency that is incompatible. Each dependency configured is added to `deps`, once.
-    fn rewrite(ts: *Targets, v: NodeValue, owner: *const resolve.Configured, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *Deps) Error!Rewritten {
+    /// `v`, a value of the type `ty`, with each dependency in it configured (the file comment says for which configuration: an exec dep
+    /// or a toolchain dep with the platform of its group, `execs`, groups.zig) and holding its configured label, or the reason of the
+    /// first dependency that is incompatible. Each dependency configured is added to `deps`, once.
+    fn rewrite(ts: *Targets, v: NodeValue, ty: *const AttrType, owner: *const resolve.Configured, cfg: *const data.Configuration, execs: []const ?*const platform.Execution, deps: *Deps) Error!Rewritten {
         const a = ts.g.a;
+        const exec = execs[groups.index(owner.node.rule, groups.of(ty))];
         switch (v) {
             .transition_dep => |d| return ts.transitioned(d, owner, cfg, deps),
             .dep => |d| {
@@ -519,14 +531,14 @@ pub const Targets = struct {
             },
             .source_label => |l| {
                 const held = try a.create(attrs.node_value.LabelValue);
-                held.* = switch (try ts.dependency(l.label, .dep, cfg, exec, deps)) {
+                held.* = switch (try ts.dependency(l.label, .dep, cfg, null, deps)) {
                     .label => |x| x,
                     .incompatible => |r| return .{ .incompatible = r },
                 };
                 return .{ .value = .{ .source_label = held } };
             },
             .query => |q| {
-                const literals = switch (try ts.queryLiterals(q.literals, cfg, exec, deps)) {
+                const literals = switch (try ts.queryLiterals(q.literals, cfg, deps)) {
                     .literals => |ls| ls,
                     .incompatible => |r| return .{ .incompatible = r },
                 };
@@ -541,7 +553,7 @@ pub const Targets = struct {
                 for (parts) |*p| switch (p.*) {
                     .literal => {},
                     .macro => |*m| if (m.what == .query) {
-                        switch (try ts.queryLiterals(m.what.query.literals, cfg, exec, deps)) {
+                        switch (try ts.queryLiterals(m.what.query.literals, cfg, deps)) {
                             .literals => |ls| m.what.query.literals = ls,
                             .incompatible => |r| return .{ .incompatible = r },
                         }
@@ -554,7 +566,7 @@ pub const Targets = struct {
             },
             .list, .tuple => |xs| {
                 const out = try a.alloc(NodeValue, xs.len);
-                for (xs, out) |x, *o| switch (try ts.rewrite(x, owner, cfg, exec, deps)) {
+                for (xs, out, 0..) |x, *o, i| switch (try ts.rewrite(x, if (v == .list) groups.item(ty) else groups.element(ty, i), owner, cfg, execs, deps)) {
                     .value => |y| o.* = y,
                     .incompatible => |r| return .{ .incompatible = r },
                 };
@@ -563,11 +575,11 @@ pub const Targets = struct {
             .dict => |es| {
                 const out = try a.alloc(attrs.node_value.Entry, es.len);
                 for (es, out) |e, *o| {
-                    const k = switch (try ts.rewrite(e.key, owner, cfg, exec, deps)) {
+                    const k = switch (try ts.rewrite(e.key, groups.entry(ty, false), owner, cfg, execs, deps)) {
                         .value => |y| y,
                         .incompatible => |r| return .{ .incompatible = r },
                     };
-                    switch (try ts.rewrite(e.value, owner, cfg, exec, deps)) {
+                    switch (try ts.rewrite(e.value, groups.entry(ty, true), owner, cfg, execs, deps)) {
                         .value => |y| o.* = .{ .key = k, .value = y },
                         .incompatible => |r| return .{ .incompatible = r },
                     }
@@ -575,7 +587,7 @@ pub const Targets = struct {
                 return .{ .value = .{ .dict = out } };
             },
             .one_of => |x| {
-                const inner = switch (try ts.rewrite(x.value.*, owner, cfg, exec, deps)) {
+                const inner = switch (try ts.rewrite(x.value.*, groups.choice(ty, x.index), owner, cfg, execs, deps)) {
                     .value => |y| y,
                     .incompatible => |r| return .{ .incompatible = r },
                 };
@@ -650,66 +662,81 @@ fn incompatible(a: Allocator, target: labels.ConfiguredLabel, cause: Reason.Caus
     return .{ .incompatible = r };
 }
 
-/// The first key of `keys` (an `exec_compatible_with` value: a list of labels) that the configuration of `p` does not match, or null.
-fn unmatched(g: *Graph, keys: NodeValue, p: *const platform.Execution) Error!?labels.Label {
-    for (keys.list) |k| {
-        if (!try resolve.matches(g, &p.configuration, try rules.keyOf(g, k.label.label))) return k.label.label;
+/// The first key of `keys` that the configuration of `p` does not match, or null.
+fn unmatched(g: *Graph, keys: []const labels.Label, p: *const platform.Execution) Error!?labels.Label {
+    for (keys) |k| {
+        if (!try resolve.matches(g, &p.configuration, try rules.keyOf(g, k))) return k;
     }
     return null;
+}
+
+/// The keys of an `exec_compatible_with` value (a list of labels).
+fn keysOf(a: Allocator, v: NodeValue) Allocator.Error![]const labels.Label {
+    const out = try a.alloc(labels.Label, v.list.len);
+    for (v.list, out) |k, *o| o.* = k.label.label;
+    return out;
 }
 
 fn requires(a: Allocator, key: labels.Label) Allocator.Error![]const u8 {
     return std.mem.concat(a, u8, &.{ "exec_compatible_with requires `", try key.text(a), "` but it was not satisfied" });
 }
 
-/// The `exec_dep`s and `toolchain_dep`s of a target's resolved values, each with its target's node.
+/// The `exec_dep`s and `toolchain_dep`s of one execution group of a target's resolved values, each with its target's node.
 const Found = struct {
     exec_deps: std.ArrayList(Item) = .empty,
     toolchain_deps: std.ArrayList(Item) = .empty,
 
     const Item = struct { target: labels.Label, node: *const rule.Node };
 
-    /// Adds each `exec_dep` and `toolchain_dep` of `v`, the targets of the macros of an `attrs.arg` too (attrs' macros.zig); reads the
-    /// rule of each target literal of a query, a `dep`; refuses a dependency whose kind does not fit its target's rule (the file
-    /// comment).
-    fn collect(f: *Found, g: *Graph, v: NodeValue) Error!void {
-        switch (v) {
-            .dep => |d| try f.add(g, d.target.label, d.kind),
-            .query => |q| for (q.literals) |l| try f.add(g, l.target.label, .dep),
-            .arg => |x| for (x.parts) |p| switch (p) {
-                .literal => {},
-                .macro => |m| if (m.what == .query) {
-                    for (m.what.query.literals) |l| try f.add(g, l.target.label, .dep);
-                } else if (m.what.dependency()) |d| try f.add(g, d.target.label, d.kind),
-            },
-            .list, .tuple => |xs| for (xs) |x| try f.collect(g, x),
-            .dict => |es| for (es) |e| {
-                try f.collect(g, e.key);
-                try f.collect(g, e.value);
-            },
-            .one_of => |x| try f.collect(g, x.value.*),
-            else => {},
-        }
-    }
-
-    /// Adds the dependency `l` of the kind `kind` when it is an `exec_dep` or a `toolchain_dep`, once its target's rule is read and fits.
-    fn add(f: *Found, g: *Graph, l: labels.Label, kind: attrs.types.DepKind) Error!void {
-        const n = try g.node(l);
-        const text = n.text;
-        const is_toolchain = n.rule.kind == .toolchain;
-        switch (kind) {
-            .dep => if (is_toolchain) return notToolchainDep(g, text),
-            .exec_dep => {
-                if (is_toolchain) return notToolchainDep(g, text);
-                try f.exec_deps.append(g.a, .{ .target = l, .node = n });
-            },
-            .toolchain_dep => {
-                if (!is_toolchain) return g.refuse("Target `{s}` was used as a toolchain_dep, but is not a toolchain rule", &.{text});
-                try f.toolchain_deps.append(g.a, .{ .target = l, .node = n });
-            },
-        }
+    /// Whether the group has a dependency its execution platform runs.
+    fn needs(f: *const Found) bool {
+        return f.exec_deps.items.len + f.toolchain_deps.items.len != 0;
     }
 };
+
+/// Adds each `exec_dep` and `toolchain_dep` of `v`, a value of the type `ty` of an attribute of the rule `r`, to the `found` of its
+/// group (groups.zig), the targets of the macros of an `attrs.arg` too (attrs' macros.zig); reads the rule of each target literal of a
+/// query, a `dep`; refuses a dependency whose kind does not fit its target's rule (the file comment).
+fn collect(g: *Graph, found: []Found, r: *const rule.Rule, ty: *const AttrType, v: NodeValue) Error!void {
+    const f = &found[groups.index(r, groups.of(ty))];
+    switch (v) {
+        .dep => |d| try add(g, f, d.target.label, d.kind),
+        .query => |q| for (q.literals) |l| try add(g, f, l.target.label, .dep),
+        .arg => |x| for (x.parts) |p| switch (p) {
+            .literal => {},
+            .macro => |m| if (m.what == .query) {
+                for (m.what.query.literals) |l| try add(g, f, l.target.label, .dep);
+            } else if (m.what.dependency()) |d| try add(g, f, d.target.label, d.kind),
+        },
+        .list => |xs| for (xs) |x| try collect(g, found, r, groups.item(ty), x),
+        .tuple => |xs| for (xs, 0..) |x, i| try collect(g, found, r, groups.element(ty, i), x),
+        .dict => |es| for (es) |e| {
+            try collect(g, found, r, groups.entry(ty, false), e.key);
+            try collect(g, found, r, groups.entry(ty, true), e.value);
+        },
+        .one_of => |x| try collect(g, found, r, groups.choice(ty, x.index), x.value.*),
+        else => {},
+    }
+}
+
+/// Adds the dependency `l` of the kind `kind` to `f` when it is an `exec_dep` or a `toolchain_dep`, once its target's rule is read and
+/// fits.
+fn add(g: *Graph, f: *Found, l: labels.Label, kind: attrs.types.DepKind) Error!void {
+    const n = try g.node(l);
+    const text = n.text;
+    const is_toolchain = n.rule.kind == .toolchain;
+    switch (kind) {
+        .dep => if (is_toolchain) return notToolchainDep(g, text),
+        .exec_dep => {
+            if (is_toolchain) return notToolchainDep(g, text);
+            try f.exec_deps.append(g.a, .{ .target = l, .node = n });
+        },
+        .toolchain_dep => {
+            if (!is_toolchain) return g.refuse("Target `{s}` was used as a toolchain_dep, but is not a toolchain rule", &.{text});
+            try f.toolchain_deps.append(g.a, .{ .target = l, .node = n });
+        },
+    }
+}
 
 fn notToolchainDep(g: *Graph, text: []const u8) Error {
     return g.refuse("Target `{s}` was used not as a toolchain_dep, but is a toolchain rule", &.{text});

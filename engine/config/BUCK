@@ -17,6 +17,7 @@ engine_module(
         "cquery.zig",
         "data.zig",
         "graph.zig",
+        "groups.zig",
         "modifier.zig",
         "platform.zig",
         "plugins.zig",
@@ -28,6 +29,7 @@ engine_module(
     test_srcs = [
         "cells_test.zig",
         "configured_execution_test.zig",
+        "configured_groups_test.zig",
         "configured_kit_test.zig",
         "configured_test.zig",
         "cquery_test.zig",
@@ -49,6 +51,7 @@ engine_module(
     shards = {
         "configured_test.zig": 6,
         "configured_execution_test.zig": 5,
+        "configured_groups_test.zig": 4,
         "modifier_test.zig": 5,
         "plugins_test.zig": 7,
         "providers_test.zig": 3,
