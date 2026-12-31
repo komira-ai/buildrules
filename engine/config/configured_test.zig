@@ -130,6 +130,56 @@ test "configured: a dependency in a dict, a tuple, a one_of or naming a sub-targ
     );
 }
 
+/// A rule `src_user` of an `attrs.source` and a list of them; `//pkg:gen` the target they name, `//pkg:arm_only` one only Linux arm64
+/// takes.
+const source_files = [_][2][]const u8{
+    .{ "pkg/defs.bzl", "def _impl(ctx):\n    return [DefaultInfo()]\nsrc_user = rule(impl = _impl, attrs = {\"src\": attrs.option(attrs.source(), default = None), \"srcs\": attrs.list(attrs.source(), default = [])})\n" },
+    .{ "pkg/RULES",
+        \\load("//pkg:defs.bzl", "src_user")
+        \\stub(name = "gen")
+        \\stub(name = "arm_only", target_compatible_with = ["//cfg:is_linux_arm64"])
+        \\src_user(name = "u", src = ":gen", srcs = [":gen[sub]", "RULES"])
+        \\src_user(name = "bad", srcs = [":arm_only"])
+        \\
+    },
+};
+
+test "configured: an attrs.source naming a target is a dep built for the target's configuration, printed with its configured label, and one incompatible makes its target refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const argv = [_][]const u8{ "//pkg:u", on_mac, "-a", "src", "-a", "srcs" };
+    const want = try fill(a,
+        \\exit 0
+        \\out:
+        \\{
+        \\  "root//pkg:u ({M})": {
+        \\    "src": "root//pkg:gen ({M})",
+        \\    "srcs": [
+        \\      "root//pkg:gen[sub] ({M})",
+        \\      "root//pkg/RULES"
+        \\    ]
+        \\  }
+        \\}
+        \\err:
+        \\
+    );
+    try t.expectEqualStrings(want, try kit.cquery(a, &source_files, linux_then_mac, &argv));
+    try kit.expectCqueryWith(&source_files, linux_then_mac, &argv, want);
+    // The target is a dependency of the node, a `dep`, once for the attribute and its sub-target.
+    var repo = try kit.Repo.init(a, &source_files, linux_then_mac);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    var ts = config.configured.Targets.init(&g);
+    const mac = try a.create(config.Configuration);
+    mac.* = try config.platform.configurationOf(&g, try kit.label(&repo, a, "//cfg:macos_arm64"));
+    const u = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:u")), mac, .pattern)).?;
+    try expectTexts(&.{try fill(a, "root//pkg:gen ({M})")}, try labelTexts(a, u.deps));
+    try t.expectEqualSlices(attrs.types.DepKind, &.{.dep}, u.dep_kinds);
+    const why = "root//pkg:bad ({M}) does not pass compatibility check (will be error in future) because its transitive dep root//pkg:arm_only\n    is incompatible with {M} (root//cfg:is_linux_arm64 unsatisfied), check the target's compatibility attributes";
+    try t.expectEqualStrings(try fill(a, try std.mem.concat(a, u8, &.{ "exit 1\nout:\nerr:\n", why, "\n" })), try kit.cquery(a, &source_files, linux_then_mac, &.{ "//pkg:bad", on_mac }));
+}
+
 test "configured: the target of each macro of an attrs.arg is a dependency of the macro's kind, printed with its configured label" {
     // `$(exe)` and `$(location_exec)` name exec_deps, built for Linux, the execution platform; `$(location)`, `$(exe_target)` and a keyed
     // placeholder name deps, built for the target's macOS; `$(location_toolchain)` the toolchain, built for macOS with Linux.
@@ -228,17 +278,17 @@ fn queryNodes(_: void, a: Allocator, refused: bool) !void {
     const tool_l = try fill(a, "root//pkg:tool ({L})");
     const tc = try fill(a, "root//pkg:tc ({M}) ({L})");
     if (refused) return;
-    // A query value: each literal a dep built for the target's configuration, in the order of the literals (by text).
+    // A query value: each literal a dep built for the target's configuration, in the order they stand in its reprint.
     try expectTexts(&.{ a_m, b_m }, v_deps);
     try t.expectEqualSlices(attrs.types.DepKind, &.{ .dep, .dep }, v.dep_kinds);
     const q = v.get("q").?.query;
-    try t.expectEqualStrings("deps(:a) + :b", q.text);
+    try t.expectEqualStrings("( deps(root//pkg:a) + root//pkg:b)", q.text);
     try t.expectEqual(@as(usize, 2), q.literals.len);
-    try t.expectEqual(@as(usize, 5), q.literals[0].start);
-    try t.expectEqual(@as(usize, 7), q.literals[0].end);
+    try t.expectEqual(@as(usize, 7), q.literals[0].start);
+    try t.expectEqual(@as(usize, 18), q.literals[0].end);
     try t.expectEqualStrings(a_m, q.literals[0].target.text);
-    try t.expectEqual(@as(usize, 11), q.literals[1].start);
-    try t.expectEqual(@as(usize, 13), q.literals[1].end);
+    try t.expectEqual(@as(usize, 22), q.literals[1].start);
+    try t.expectEqual(@as(usize, 33), q.literals[1].end);
     try t.expectEqualStrings(b_m, q.literals[1].target.text);
     // A query macro of an arg likewise, each macro's literals its own.
     try expectTexts(&.{ a_m, b_m }, m_deps);
@@ -246,7 +296,7 @@ fn queryNodes(_: void, a: Allocator, refused: bool) !void {
     const parts = m.get("cmd").?.arg.parts;
     try t.expectEqualStrings(a_m, parts[0].macro.what.query.literals[0].target.text);
     try t.expectEqualStrings(b_m, parts[2].macro.what.query.literals[0].target.text);
-    try t.expectEqualStrings("deps(:a, 1)", parts[0].macro.what.query.query);
+    try t.expectEqualStrings("deps(root//pkg:a, 1)", parts[0].macro.what.query.query);
     // Each dependency once, with the kind it was first met as, the attributes in the order of their names: `tool` in the query macro
     // of `cmd` (a dep, in the target's configuration), `b` in `deps`, `tool` again as an exec_dep (in the execution platform's
     // configuration, so another node), `a` in the query (`b` met again), and the toolchain with the execution platform.
@@ -258,13 +308,13 @@ test "configured: each target literal of an attrs.query and of a query macro is 
     try kit.sweepRuns({}, queryNodes);
 }
 
-test "configured: cquery prints a query attribute as written, and a target whose query literal is incompatible is refused as for any dep" {
+test "configured: cquery prints a query attribute as its reprint, and a target whose query literal is incompatible is refused as for any dep" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const files = [_][2][]const u8{.{ "pkg/RULES", query_build }};
     const got = try kit.cquery(a, &files, linux_then_mac, &.{ "//pkg:v", on_mac, "-a", "q" });
-    try t.expectEqualStrings(try fill(a, "exit 0\nout:\n{\n  \"root//pkg:v ({M})\": {\n    \"q\": \"deps(:a) + :b\"\n  }\n}\nerr:\n"), got);
+    try t.expectEqualStrings(try fill(a, "exit 0\nout:\n{\n  \"root//pkg:v ({M})\": {\n    \"q\": \"( deps(root//pkg:a) + root//pkg:b)\"\n  }\n}\nerr:\n"), got);
     var repo = try kit.Repo.init(a, &files, linux_then_mac);
     var g = try repo.graph(a, a);
     defer g.deinit();
@@ -296,4 +346,39 @@ test "configured: a dependency whose visibility does not hold the target is refu
     try kit.expectCquery(&files, &.{ "//pkg:ok_same", on_linux }, try fill(a, "exit 0\nout:\nroot//pkg:ok_same ({L})\nerr:\n"));
     try kit.expectCquery(&files, &.{ "//pkg:good", on_linux }, try fill(a, "exit 0\nout:\nroot//pkg:good ({L})\nerr:\n"));
     try kit.expectCquery(&files, &.{ "//pkg:bad", on_linux }, "exit 1\nout:\nerr:\n`root//lib:private` is not visible to `root//pkg:bad` (run `buck2 uquery --output-attribute visibility root//lib:private` to check the visibility)\n");
+}
+
+const group_bzl =
+    \\def _impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\Link = exec_group()
+    \\Cc = exec_group()
+    \\named = rule(impl = _impl, attrs = {"d": attrs.option(attrs.exec_dep(exec_group = Link), default = None)}, exec_groups = [Link, Cc])
+    \\default_constraint = rule(impl = _impl, attrs = {"c": attrs.exec_compatible_with(exec_group = DefaultExecGroup, default = [])})
+    \\named_constraint = rule(impl = _impl, attrs = {"c": attrs.exec_compatible_with(exec_group = Link, default = [])}, exec_groups = [Link])
+    \\default_group = rule(impl = _impl, attrs = {"d": attrs.option(attrs.exec_dep(exec_group = DefaultExecGroup), default = None), "a": attrs.arg(exec_group = DefaultExecGroup, default = "")})
+    \\
+;
+
+fn groupsRefusal(a: Allocator, comptime build: []const u8) ![]const u8 {
+    const files = [_][2][]const u8{ .{ "pkg/RULES", "load(\":g.bzl\", \"default_constraint\", \"default_group\", \"named\")\n" ++ build }, .{ "pkg/g.bzl", group_bzl } };
+    return kit.cqueryRefusal(a, &files, &.{ "//pkg:x", on_linux });
+}
+
+test "configured: a target whose rule declares named execution groups is refused by name, as is one with a constraint of the default group" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const named = try groupsRefusal(arena.allocator(), "named(name = \"x\")\n");
+    try t.expect(std.mem.endsWith(u8, named, ": its rule declares the named execution groups `Link`, `Cc`, and named execution groups are not supported by the engine yet"));
+    const constrained = try groupsRefusal(arena.allocator(), "default_constraint(name = \"x\")\n");
+    try t.expect(std.mem.endsWith(u8, constrained, ": its attribute `c` is an `attrs.exec_compatible_with()` of the default execution group, which is not supported by the engine yet"));
+}
+
+test "configured: a target whose rule uses the default group alone is configured as any is" {
+    const files = [_][2][]const u8{ .{ "pkg/RULES", "load(\":g.bzl\", \"default_group\")\ndefault_group(name = \"x\")\n" }, .{ "pkg/g.bzl", group_bzl } };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try kit.cquery(arena.allocator(), &files, kit.rules_src, &.{ "//pkg:x", on_linux });
+    try t.expect(std.mem.startsWith(u8, got, "exit 0\nout:\nroot//pkg:x ("));
 }

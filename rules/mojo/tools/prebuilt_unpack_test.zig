@@ -29,8 +29,9 @@ const runWith = F.runWith;
 const sha = F.sha;
 const sweepError = F.sweepError;
 
-// The tests of `--holds`, in a file of their own.
+// The tests of `--holds` and of `--source-digest`, each in a file of its own.
 test {
+    _ = @import("prebuilt_unpack_digest_test.zig");
     _ = @import("prebuilt_unpack_holds_test.zig");
 }
 const tar = F.tar;

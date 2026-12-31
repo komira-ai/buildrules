@@ -1,0 +1,51 @@
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":buildrules.mojo.bzl", "mojo_package")
+load(":gen.bzl", "greeting_dir")
+
+# A package with a library source that a generator writes in the build and nothing commits (`[generated.greeting]` in mopm.toml): its unit graph is format 8, with a
+# generate unit `generate:example/generator/greeting` whose inputs are greeting.txt, and the library names it in `generated`. `generated = {...}` gives the library's
+# compile (`:lib_ungated`) the directory `:greeting` writes, as `--generated <id>=<dir>`; the tests import the compiled library. The test compares the generated
+# greeting with greeting.txt staged as its data, so it is red when the library was compiled from output that the input of the same build did not make.
+zig_test(
+    name = "greeting_gen_unit",
+    src = "greeting_gen.zig",
+    visibility = ["//ci:"],
+)
+
+# examples/mojo/generated_root/greeting_proto runs it too: there its output is the whole library.
+zig_exe(
+    name = "greeting_gen",
+    src = "greeting_gen.zig",
+    unit_tests = [":greeting_gen_unit"],
+    visibility = ["//examples/mojo/generated_root/greeting_proto:"],
+)
+
+# The generator runs on Linux x86_64 whatever the target platform: one output serves the library's compile on every platform.
+greeting_dir(
+    name = "greeting",
+    input = "greeting.txt",
+    tool = ":greeting_gen",
+    exec_compatible_with = LINUX_X86_64,
+)
+
+mojo_package(
+    path = ".",
+    generated = {"generate:example/generator/greeting": ":greeting"},
+    test_data = {"*": {"greeting.txt": "greeting.txt"}},
+)
+
+# `buildrules mojo sync` as a farm action (rules/mojo/sync.bzl): `buck2 run //examples/mojo/generator:sync` writes the lock and the glue. The sync runs no generator: mopm
+# hashes greeting.txt into the generate unit.
+mojo_sync(
+    name = "sync",
+    committed = ["buildrules.mojo.lock.bzl", "buildrules.mojo.bzl"],
+    files = [],
+    mopm = "0.0.173",
+    visibility = ["//ci:"],
+    workspaces = [":workspace"],
+)
+
+scrub_files()

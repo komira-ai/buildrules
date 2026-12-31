@@ -1,0 +1,7 @@
+# A Go library built as a C shared library, with a dependency on a Go library.
+go_exported_library(
+    name = "e",
+    srcs = ["export.go"],
+    build_mode = "c_shared",
+    deps = ["//go_library:l"],
+)

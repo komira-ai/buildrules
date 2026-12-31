@@ -1,0 +1,4 @@
+# The Apple SDK setting and its values, which the prelude's cpu_split_transition reads.
+load("//:defs.bzl", "settings")
+
+settings([("_", ["iphoneos", "iphonesimulator", "maccatalyst", "macosx", "watchos", "watchsimulator"])])

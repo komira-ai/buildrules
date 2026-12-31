@@ -1,0 +1,4 @@
+# The Apple build mode constraint of the defaults of the prelude's Apple attributes.
+load("//:defs.bzl", "constraints")
+
+constraints([("build_mode", ["production"])])

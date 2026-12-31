@@ -95,6 +95,21 @@ zig_test(
     zig = _ZIG,
 )
 
+# The release this package runs is the one tools/buck2 pins, and the commit it prints is the commit RULES.toml pins for the prelude
+# (pin_test.zig): the test reads the three files and runs the release, which is linux x86_64's, so the test runs there.
+zig_test(
+    name = "pin_unit",
+    src = "pin_test.zig",
+    data = {
+        "RULES.toml": "//:RULES.toml",
+        "buck2_release.zst": ":buck2_release.zst",
+        "tools/buck2": "//:buck2.pin",
+        "tools/buck2_cases/BUCK": "BUCK",
+    },
+    exec_compatible_with = LINUX_X86_64,
+    zig = _ZIG,
+)
+
 # What prelude_actions_unit runs in place of Buck2.
 zig_exe(
     name = "prelude_actions_stand_in",
@@ -113,6 +128,7 @@ group(
     name = "tests",
     deps = [
         ":disk_fs_unit",
+        ":pin_unit",
         ":prelude_actions_unit",
         ":prelude_rules_unit",
         ":sys_integration",
@@ -126,6 +142,7 @@ group(
 zig_coverage(
     test_targets = [
         ":disk_fs_unit",
+        ":pin_unit",
         ":prelude_actions_unit",
         ":prelude_rules_unit",
         ":sys_unit",
@@ -198,10 +215,10 @@ zig_exe(
 ]
 
 # The program that writes the rules Buck2 gives a build file from its prelude (prelude_rules.zig), built only when its unit tests passed,
-# and the Buck2 release it runs: linux x86_64's file of the release built from the commit RULES.toml pins for the prelude
-# (`buck2 2026-09-14-6507dd157a6f81a810c48583edf1758dd0c337c5`, docs/prelude-pin.md), so that the prelude's files and the natives
-# they name are of one commit. tools/buck2 pins a later release, which lacks natives of this prelude (`warning`). engine/check_load's
-# `:buck2_rules` runs them (defs.bzl's `prelude_rules`).
+# and the Buck2 release it runs: linux x86_64's file of the release tools/buck2 pins, built from the commit RULES.toml pins for the prelude
+# (`buck2 2026-11-14-5b3b13d3eacefe325bf971369197e33c5f4b3968`, docs/prelude-pin.md), so that the prelude's files and the natives
+# they name are of one commit (`:pin_unit` holds the three together). engine/check_load's `:buck2_rules` runs them (defs.bzl's
+# `prelude_rules`).
 zig_exe(
     name = "prelude_rules",
     src = "prelude_rules_main.zig",
@@ -230,9 +247,9 @@ zig_exe(
 
 pinned_file(
     name = "buck2_release.zst",
-    url = "https://github.com/facebook/buck2/releases/download/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst",
-    sha256 = "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89",
-    size_bytes = 39587698,
+    url = "https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-gnu.zst",
+    sha256 = "51d209f834c3509bc83024bf4ede62cd907135e7b289b29ed69d763dcde67b04",
+    size_bytes = 41561798,
     visibility = ["PUBLIC"],
 )
 

@@ -1,0 +1,2 @@
+# A Go library without its required `name`: the package fails to load.
+go_library(srcs = ["m.go"])

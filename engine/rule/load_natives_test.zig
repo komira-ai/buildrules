@@ -87,6 +87,26 @@ test "load natives: regex compiles a pattern into a BuckRegex with Buck2's metho
     try expectRun("error: regex: the text `\u{e9}` is not ASCII, and the pattern uses a Unicode class", "regex(\"\\\\w\").replace_all(\"\u{e9}\", \"x\")\n");
 }
 
+test "load natives: regexOf gives the pattern and program of a regex() value, and null for any other value (what cmd_args' replace_regex reads)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = "root//defs/x.bzl";
+    const file = [_][2][]const u8{.{ "defs/x.bzl", "r = regex(\"b+\")\ns = \"b+\"\n" }};
+    var w: kit.World = undefined;
+    try w.init(a, &file, &.{});
+    var failure: rule.package.Failure = .{};
+    var m = try w.load(t.allocator, &.{path}, null, null, &failure);
+    defer m.deinit();
+    try t.expect(m.loaded[0].failure == null);
+    const module = m.host.session.modules.get(path).?.?;
+    const r = rule.load_natives.regexOf(module.symbol("r").exported).?;
+    try t.expectEqualStrings("b+", r.pattern);
+    try t.expectEqualStrings("a-c", try r.re.replaceAll(a, "abbc", "-"));
+    try t.expect(rule.load_natives.regexOf(module.symbol("s").exported) == null);
+    try t.expect(rule.load_natives.regexOf(.none) == null);
+}
+
 test "load natives: regex_match is whether the pattern matches anywhere in the string" {
     try expectRun("True False\n", "print(regex_match(\"^[a-z]*$\", \"hello\"), regex_match(\"^[a-z]*$\", \"1234\"))\n");
     try expectRun("error: regex `[` is refused: unclosed character class", "regex_match(\"[\", \"a\")\n");
@@ -102,6 +122,39 @@ test "load natives: BuckRegex and regex name the type of the values regex makes,
 test "load natives: warning prints its message after `warning: ` and gives None" {
     try expectRun("warning: careful\nNone\n", "print(warning(\"careful\"))\n");
     try expectRun("error: Type of parameter `x` doesn't match, expected `str`, actual `int (repr: 1)`", "warning(1)\n");
+}
+
+test "load natives: deprecation gives None and prints nothing, with or without the call stack" {
+    try expectRun("None\nNone\n", "print(deprecation(\"starlark_going_away\", \"Blah\", owner = \"someone\", started = \"2026-10-26\"))\n" ++
+        "print(deprecation(\"starlark_a_b\", \"\", owner = \"x\", started = \"2026-11-02\", stack = False))\n");
+    try expectRun("True\n", "print(__buck2_builtins__.deprecation == deprecation)\n");
+}
+
+test "load natives: deprecation refuses a category that does not start with starlark_ or is not lower snake case, with Buck2's text" {
+    try expectRun("error: Deprecation category must start with `starlark_`, got: `no_starlark_prefix`", "deprecation(\"no_starlark_prefix\", \"m\", owner = \"o\", started = \"2026-11-02\")\n");
+    try expectRun("error: Deprecation category must start with `starlark_`, got: ``", "deprecation(\"\", \"m\", owner = \"o\", started = \"2026-11-02\")\n");
+    try expectRun("error: Invalid category, must be lower_snake_case, got `starlark_`", "deprecation(\"starlark_\", \"m\", owner = \"o\", started = \"2026-11-02\")\n");
+    try expectRun("error: Invalid category, must be lower_snake_case, got `starlark_has__double`", "deprecation(\"starlark_has__double\", \"m\", owner = \"o\", started = \"2026-11-02\")\n");
+    try expectRun("error: Invalid category, must be lower_snake_case, got `starlark_has_1number`", "deprecation(\"starlark_has_1number\", \"m\", owner = \"o\", started = \"2026-11-02\")\n");
+}
+
+test "load natives: deprecation refuses an empty owner before its category, and a start that is not a YYYY-MM-DD date" {
+    try expectRun("error: `owner` must be the unixname of the person driving the removal", "deprecation(\"bad\", \"m\", owner = \"\", started = \"2026-10-26\")\n");
+    try expectRun("error: Invalid deprecation start, must be a `YYYY-MM-DD` date, got `yesterday`", "deprecation(\"starlark_a\", \"m\", owner = \"o\", started = \"yesterday\")\n");
+    try expectRun("error: Invalid deprecation start, must be a `YYYY-MM-DD` date, got `2026-1-026`", "deprecation(\"starlark_a\", \"m\", owner = \"o\", started = \"2026-1-026\")\n");
+    try expectRun("error: Invalid deprecation start, must be a `YYYY-MM-DD` date, got `2026-10-2x`", "deprecation(\"starlark_a\", \"m\", owner = \"o\", started = \"2026-10-2x\")\n");
+    try expectRun("error: Invalid deprecation start, must be a `YYYY-MM-DD` date, got `2026-10-260`", "deprecation(\"starlark_a\", \"m\", owner = \"o\", started = \"2026-10-260\")\n");
+}
+
+test "load natives: deprecation takes category and message by position, owner, started and stack by name, each of its type" {
+    try expectRun("error: deprecation: missing argument for owner", "deprecation(\"starlark_a\", \"m\", started = \"2026-10-26\")\n");
+    try expectRun("error: deprecation: missing argument for started", "deprecation(\"starlark_a\", \"m\", owner = \"o\")\n");
+    try expectRun("error: deprecation: got 4 arguments, want at most 2", "deprecation(\"starlark_a\", \"m\", \"o\", \"2026-10-26\")\n");
+    try expectRun("error: Type of parameter `category` doesn't match, expected `str`, actual `int (repr: 1)`", "deprecation(1, \"m\", owner = \"o\", started = \"2026-10-26\")\n");
+    try expectRun("error: Type of parameter `message` doesn't match, expected `str`, actual `int (repr: 1)`", "deprecation(\"starlark_a\", 1, owner = \"o\", started = \"2026-10-26\")\n");
+    try expectRun("error: Type of parameter `owner` doesn't match, expected `str`, actual `int (repr: 1)`", "deprecation(\"starlark_a\", \"m\", owner = 1, started = \"2026-10-26\")\n");
+    try expectRun("error: Type of parameter `started` doesn't match, expected `str`, actual `int (repr: 1)`", "deprecation(\"starlark_a\", \"m\", owner = \"o\", started = 1)\n");
+    try expectRun("error: Type of parameter `stack` doesn't match, expected `bool`, actual `int (repr: 1)`", "deprecation(\"starlark_a\", \"m\", owner = \"o\", started = \"2026-10-26\", stack = 1)\n");
 }
 
 test "load natives: host_info gives Buck2's struct, the machine its caller names flagged and every other flag false, and no Xcode" {

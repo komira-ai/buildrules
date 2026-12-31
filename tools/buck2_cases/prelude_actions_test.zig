@@ -511,3 +511,75 @@ fn betweenRuns() void {
     const root = @import("root");
     if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }
+
+test "a --buckconfig puts its text before the execution platforms and the digest algorithm in the staged project, in place of the cells of the prelude probe, at every allocation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a);
+    defer x.tmp.cleanup();
+    try x.tmp.dir.writeFile(.{ .sub_path = "cells.txt", .data = "[cells]\n  root = .\n  config = config\n" });
+    const with = try std.mem.concat(a, []const u8, &.{ try x.args(a, "work", &.{}), &.{ "--buckconfig", try x.path(a, "cells.txt") } });
+    const status, const err = try outcome(a, with);
+    try t.expectEqualStrings("", err);
+    try t.expectEqual(@as(u8, 0), status);
+    try t.expectEqualStrings("[cells]\n  root = .\n  config = config\n" ++ prelude_actions.build_config, try x.tmp.dir.readFileAlloc(a, "work/project/.buckconfig", 1 << 20));
+    try t.expectStringEndsWith(prelude_actions.buckconfig, prelude_actions.build_config);
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        betweenRuns();
+        var run_arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer run_arena.deinit();
+        const ra = run_arena.allocator();
+        const argv = try std.mem.concat(ra, []const u8, &.{ try x.args(ra, try std.fmt.allocPrint(ra, "work{d}", .{i}), &.{}), &.{ "--buckconfig", try x.path(ra, "cells.txt") } });
+        var failing = std.testing.FailingAllocator.init(ra, .{ .fail_index = i, .resize_fail_index = 0 });
+        var e: std.Io.Writer.Allocating = .init(ra);
+        const s = prelude_actions.entry(failing.allocator(), argv, &e.writer);
+        if (!failing.has_induced_failure) {
+            try t.expectEqual(@as(u8, 0), s);
+            break;
+        }
+        try t.expectEqual(@as(u8, 1), s);
+    }
+}
+
+test "a --buckconfig whose last line has no newline gets one before the execution platforms, and an empty one adds nothing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a);
+    defer x.tmp.cleanup();
+    try x.tmp.dir.writeFile(.{ .sub_path = "unended.txt", .data = "[cells]\n  root = ." });
+    try x.tmp.dir.writeFile(.{ .sub_path = "empty.txt", .data = "" });
+    const cases = [_][3][]const u8{
+        .{ "unended.txt", "work", "[cells]\n  root = .\n" },
+        .{ "empty.txt", "work2", "" },
+    };
+    for (cases) |c| {
+        const argv = try std.mem.concat(a, []const u8, &.{ try x.args(a, c[1], &.{}), &.{ "--buckconfig", try x.path(a, c[0]) } });
+        const status, const err = try outcome(a, argv);
+        try t.expectEqualStrings("", err);
+        try t.expectEqual(@as(u8, 0), status);
+        const staged = try x.tmp.dir.readFileAlloc(a, try std.fmt.allocPrint(a, "{s}/project/.buckconfig", .{c[1]}), 1 << 20);
+        try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ c[2], prelude_actions.build_config }), staged);
+    }
+}
+
+test "a --buckconfig that cannot be read is refused, naming the path, at every allocation, and a --buckconfig without a value is refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var x = try Fixture.init(a);
+    defer x.tmp.cleanup();
+    const missing = try x.path(a, "no-such-buckconfig");
+    const argv = try std.mem.concat(a, []const u8, &.{ try x.args(a, "work", &.{}), &.{ "--buckconfig", missing } });
+    const status, const err = try outcome(a, argv);
+    try t.expectEqual(@as(u8, 1), status);
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "prelude_actions: cannot read the buckconfig {s}: FileNotFound\n", .{missing}), err);
+    try t.expectError(error.FileNotFound, x.tmp.dir.access("work/project", .{}));
+    try argvFailsAtEveryAllocation(argv);
+    const bare = try std.mem.concat(a, []const u8, &.{ try x.args(a, "work", &.{}), &.{"--buckconfig"} });
+    const s2, const e2 = try outcome(a, bare);
+    try t.expectEqual(@as(u8, 1), s2);
+    try t.expectEqualStrings("prelude_actions: `--buckconfig` needs a value\n", e2);
+}

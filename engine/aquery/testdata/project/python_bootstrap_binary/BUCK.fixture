@@ -1,0 +1,6 @@
+# A bootstrap binary over a bootstrap library: its run tree copies the library's modules and its main.
+python_bootstrap_binary(
+    name = "b",
+    main = "main.py",
+    deps = ["//python_bootstrap_library:l"],
+)

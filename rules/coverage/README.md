@@ -75,9 +75,10 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
 
 **Lines** are kcov's. They need `-fllvm`: with zig's own x86_64 backend kcov finds no line of the sources. The executable's debug information names the sources by
-absolute path, so the build and the run are one action. kcov is told the directories of the included files, not the files: it refuses an option of more than a fixed
-length ("Too long string!"), and a package of thirty files under a hosted runner's long working directory is longer. The report lists the files of those directories that the
-executable holds code of; the summary counts only `expect`.
+absolute path, so the build and the run are one action. kcov is told the top-level directory of each included file, once each (`engine`, not every `engine/*`;
+`cov_run.zig` `topDirs`): it reads every argument before the test binary into a 2048-byte buffer and ends with "Too long string!" at 2048 bytes or more, and the
+directories of cli's sources under a hosted runner's long working directory are longer. The report lists the files below those directories that the executable holds
+code of; the summary counts only `expect`.
 
 **Branches.** kcov records none for a Zig executable: its report has no `branch` attribute (a farm run of `cov_summary_test.zig` gave `grep -c 'branch="true"'`
 = 0), the line table has no branch information. The figure comes from the compiler instead: `-ffuzz` has LLVM insert a counter in every basic block (sanitizer
@@ -102,7 +103,8 @@ the column of `return`). Blocks of the `test` blocks themselves are left out (a 
 What both figures leave out:
 
 - **Code the compiler emitted none for.** Zig analyses what is referenced, so a function no test reaches has no lines and no blocks, and the percentage is an
-  upper bound (for Mojo the sources are read for the functions no test compiled, above; for Zig they are not). `expect` names a package's own sources; a file in it that no test compiled fails the summary (`... is in no report`), and the files a package
+  upper bound (for Mojo the sources are read for the functions no test compiled, above; for Zig they are not). `expect` names a package's own sources (a Mojo
+  library that is wholly a generator's output has none: `mojo_package` gives `cov_summary --expect-none`, and every row is then not counted, the totals 0/0); a file in it that no test compiled fails the summary (`... is in no report`), and the files a package
   leaves out of `expect` (an entry point no test imports, a file of constants) say why in its BUCK file. One exception, for Mojo: its report omits a source
   with no executable line, so `mojo_package` also gives `cov_summary` the text of each source (`--src <expected path>=<file>`), and an expected source that no
   report names but that holds nothing beyond comments, docstrings, `import` / `from ... import` statements (a re-export `__init__.mojo`) and top-level alias
@@ -131,6 +133,9 @@ hits the 99% target needs.
 
 To add a package: `zig_coverage(test_targets = [":a_unit", ...], expect = ["pkg/a.zig", ...])` after its `zig_test` targets, a `coverage_floor.txt` with today's figures
 (build `:coverage` and read its totals), and the package's `:coverage_floor` in `//ci:floors` (`ci/BUCK`; `ci/completeness.bxl` fails until it is).
+A package whose figure needs its test files in one program (the merge of several programs keeps, for a generic function, the most copies that
+ran in any one of them: `docs/design/zig-coverage-merge.md`) gives `zig_coverage` that program alone and lists it in `COVERAGE_ONLY` (`ci/all.bzl`): no library
+names it in `unit_tests` (`ci/coverage_only.bzl` fails when anything but a `zig_coverage` depends on it), and a pull request builds it only as the coverage.
 
 ## Rust coverage
 

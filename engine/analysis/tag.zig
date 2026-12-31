@@ -12,6 +12,9 @@
 //! (render.zig). Any other `x` gives a `TaggedValue`, written `TaggedValue(<x>, tagged ArtifactTag(...))`, which `write_json` writes
 //! as `x` (engine/actions' json.zig) and a walk of JSON content walks as `x` (cmd_args.zig). A walk of a command line (cmd_args.zig,
 //! `walk`) gives each input and each output the tags of the tagged values it was met in: `run(dep_files = ...)` reads them.
+//!
+//! A store keeps a tag, by its owner and number, and a tagged value whose value it keeps (storable.zig; engine/store's provider format,
+//! version 2).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

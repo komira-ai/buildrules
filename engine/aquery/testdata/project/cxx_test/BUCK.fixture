@@ -1,0 +1,6 @@
+# A C++ test linked with a library.
+cxx_test(
+    name = "t",
+    srcs = ["test.cpp"],
+    deps = ["//cxx_library:l"],
+)

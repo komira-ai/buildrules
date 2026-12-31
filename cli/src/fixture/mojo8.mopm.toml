@@ -1,0 +1,14 @@
+[package]
+name = "example/base"
+version = "0.1.0"
+mojo = ["1.0.0"]
+
+[targets]
+lib = { path = "src/base" }
+tests = ["tests"]
+
+# A library source a generator writes: it is not committed; the graph has a generate unit for it and is format 8.
+[generated.messages]
+generator = "protoc-gen-mojo 0.3.1"
+inputs = ["proto/*.proto"]
+out = "src/base/messages"

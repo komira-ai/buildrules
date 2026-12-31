@@ -1,0 +1,9 @@
+# The prelude's CPU settings, as `config//cpu`.
+[
+    configuration_alias(
+        name = n,
+        actual = "prelude//cpu:" + n,
+        visibility = ["PUBLIC"],
+    )
+    for n in ["arm32", "arm64", "riscv64", "wasm32", "x86_32", "x86_64"]
+]

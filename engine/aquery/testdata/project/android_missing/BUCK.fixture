@@ -1,0 +1,4 @@
+# android_binary without its required keystore: the package fails to load.
+android_binary(
+    name = "app",
+)

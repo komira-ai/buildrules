@@ -50,10 +50,10 @@ test "promise: a promise's map resolves with the anon target's providers (defect
     );
 }
 
-test "anon_target: an attr whose value cannot be hashed is refused, the attr named (defect: a function taken as an attribute)" {
-    try kit.expectBodyRefused(
+test "anon_target: a function given to an any attr is its str text, which names it in the digest (defect: the function refused)" {
+    try kit.expectBody(
         \\def _b_impl(ctx):
-        \\    return [DefaultInfo()]
+        \\    return [DefaultInfo(), P(x = ctx.attrs.v)]
         \\
         \\b = anon_rule(impl = _b_impl, attrs = {"v": attrs.any()}, artifact_promise_mappings = {})
         \\
@@ -61,9 +61,8 @@ test "anon_target: an attr whose value cannot be hashed is refused, the attr nam
         \\    pass
         \\
     ,
-        \\    ctx.actions.anon_target(b, {"v": f})
-        \\    return [DefaultInfo()]
-    , "Error coercing attribute `v`\n\nCaused by:\n    Cannot coerce value of type `function` to any: `<function f>`");
+        \\    return ctx.actions.anon_target(b, {"v": f}).promise.map(lambda p: [DefaultInfo(), OutInfo(out = p[P].x)])
+    , "\"<function f>\"");
 }
 
 test "assert_short_path: a promised artifact whose short path is not the one asserted is refused (defect: the mismatch passes)" {

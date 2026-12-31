@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const kit = @import("testkit.zig");
+const outside_scratch = @import("outside_scratch");
 const local_host = @import("local_host.zig");
 const sandbox_bridge = @import("sandbox_bridge.zig");
 const client = @import("client");
@@ -574,16 +575,18 @@ test "local_host: a working directory the session cannot open to read is the ope
     }
     const h = try kit.Harness.create();
     defer h.destroy();
-    try h.tmp.dir.makeDir("shut");
-    var shut = try h.tmp.dir.openDir("shut", .{});
+    // Outside the checkout (tools/testkit/README.md): in a local run buck2's file watcher fails the next command on a directory below the
+    // root that it may not list, or whose entries it may not stat.
+    var out = try outside_scratch.tmpDir();
+    defer out.cleanup();
+    try out.dir.makeDir("shut");
+    var shut = try out.dir.openDir("shut", .{});
     defer shut.close();
     // By name through its parent: `shut` is open without iteration, a handle that cannot change the mode itself. Read but no search: opening
-    // `.` below the handle needs search, so the open is refused, while the directory stays readable. In a local run it is in the checkout,
-    // which the buck2 daemon watches, and a directory the watcher cannot list fails its next command; being empty, it has no entry the
-    // watcher would need search to stat.
-    try std.posix.fchmodat(h.tmp.dir.fd, "shut", 0o400, 0);
-    defer std.posix.fchmodat(h.tmp.dir.fd, "shut", 0o700, 0) catch {};
-    try std.posix.faccessat(h.tmp.dir.fd, "shut", std.posix.R_OK, 0);
+    // `.` below the handle needs search, so the open is refused, while the directory stays readable.
+    try outside_scratch.lock(out.dir, "shut", 0o400);
+    defer std.posix.fchmodat(out.dir.fd, "shut", 0o700, 0) catch {};
+    try std.posix.faccessat(out.dir.fd, "shut", std.posix.R_OK, 0);
     var c = h.ctx;
     c.dir = shut;
     var s: local_host.Session = undefined;

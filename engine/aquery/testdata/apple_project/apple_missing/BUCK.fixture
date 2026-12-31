@@ -1,0 +1,6 @@
+# apple_bundle without its required info_plist: the package fails to load.
+apple_bundle(
+    name = "app",
+    binary = "//apple_binary:b",
+    extension = "app",
+)

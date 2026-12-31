@@ -1,4 +1,4 @@
-//! The provider format (`PRV`, version 1): what one analysis gives a store to keep, as data and as canonical bytes: the providers its
+//! The provider format (`PRV`, versions 1 and 2): what one analysis gives a store to keep, as data and as canonical bytes: the providers its
 //! implementation returned, the transitive set nodes they hold (a graph, each node once), and the records of the actions it registered
 //! (engine/actions/record.zig, `TACT`). Its dependents read it back to have the providers without running the analysis again.
 //! docs/provider-format.md is the whole format: each tag and its bytes, the canonical order, and what a reader refuses.
@@ -7,6 +7,8 @@
 //! what an analysis returned (and refuses a value a store cannot keep); this file writes a `Document` (`encode`) and reads one
 //! (`decode`), which refuses whatever is not the canonical form, so one document has one encoding, and names where it stopped
 //! (`Diagnostic`, `explain`). Nothing is skipped: an unknown version, tag or choice byte is refused, as are bytes after the end.
+//! A document is written as version 1 unless it holds what version 2 adds (an artifact tag, a tagged value, or an object of the
+//! project root or a cell root), so a document of version 1 has the bytes it always had.
 //!
 //! The nodes are written once each, every node after each node it refers to, in the order a depth-first walk from the providers
 //! finishes them (`place`): the walk goes into the references of each node in the order its bytes hold them. A reference to a node is
@@ -18,7 +20,9 @@ const Allocator = std.mem.Allocator;
 const record = @import("actions").record;
 
 pub const magic = "PRV";
-pub const version: u8 = 1;
+/// The newest version: version 1, the tags `artifact_tag` and `tagged`, and the object kinds `project_root` and `cell_root`. The reader
+/// reads it and version 1.
+pub const version: u8 = 2;
 
 /// The deepest a value nests, as the evaluator's `max_nesting`: a reader refuses a deeper one, so reading a value never recurses past
 /// it.
@@ -92,6 +96,8 @@ pub const Tag = enum(u8) {
     function = 25,
     dynamic_value = 26,
     object = 27,
+    artifact_tag = 28,
+    tagged = 29,
 };
 
 /// A value a provider holds.
@@ -133,6 +139,10 @@ pub const Value = union(Tag) {
     function: Function,
     dynamic_value: DynamicValue,
     object: Object,
+    /// `ctx.actions.artifact_tag()`, version 2.
+    artifact_tag: ArtifactTag,
+    /// What a tag's `tag_artifacts` or `tag_inputs` gave, version 2.
+    tagged: *const Tagged,
 };
 
 /// An int of more than 64 bits: its sign and its magnitude, little-endian, with no zero byte last.
@@ -233,7 +243,8 @@ pub const DynamicValue = struct { owner: []const u8, step: u32 };
 
 /// A value of one of Buck2's other types a provider may hold, as its fields: `ValidationSpec` (`name`, `validation_result`,
 /// `optional`), `CommandExecutorConfig` (its fields), `RequiredTestLocalResource` (`name`, `listing`, `execution`),
-/// `CommandLineInputs` (`artifacts`, `groups`) and `WriteJsonCliArgs` (`artifact`, `content`).
+/// `CommandLineInputs` (`artifacts`, `groups`), `WriteJsonCliArgs` (`artifact`, `content`), `ResolvedStringWithMacros` (`parts`:
+/// provider_values.zig, `resolved`) and, in version 2, the project root (no fields) and a cell root (`cell`).
 pub const Object = struct { kind: ObjectKind, fields: []const Field };
 pub const ObjectKind = enum(u8) {
     validation_spec = 1,
@@ -241,7 +252,40 @@ pub const ObjectKind = enum(u8) {
     required_test_local_resource = 3,
     command_line_inputs = 4,
     write_json_cli_args = 5,
+    resolved_string_with_macros = 6,
+    /// Version 2: `ctx.label.project_root`, no fields.
+    project_root = 7,
+    /// Version 2: a cell's root (`ctx.label.cell_root`): `cell`, the cell's name.
+    cell_root = 8,
+
+    /// The last kind of version 1.
+    const last_of_version_1: ObjectKind = .resolved_string_with_macros;
+
+    fn newer(k: ObjectKind) bool {
+        return @intFromEnum(k) > @intFromEnum(last_of_version_1);
+    }
 };
+
+/// The last object kind of version `v` (1 or `version`): the kinds of a version are 1 to it.
+fn lastKindOf(v: u8) u8 {
+    return if (v == 1) @intFromEnum(ObjectKind.last_of_version_1) else last_object_kind;
+}
+
+/// The last kind of `ObjectKind`, whose kinds are 1 to it.
+const last_object_kind: u8 = blk: {
+    const kinds = std.meta.fields(ObjectKind);
+    for (kinds, 1..) |k, n| std.debug.assert(k.value == n);
+    break :blk kinds.len;
+};
+
+/// An artifact tag (engine/analysis/tag.zig): the analysis that made it (its owner's text, with its dynamic step's when one made it)
+/// and its number there. Two tags are one tag when both are equal.
+pub const ArtifactTag = struct { owner: []const u8, index: u32 };
+
+/// A value `tag` tagged: a `TaggedValue`, or a `TaggedCommandLine` (a command-line argument), and whether only its inputs are tagged
+/// (`tag_inputs`).
+pub const Tagged = struct { tag: ArtifactTag, kind: TaggedKind, inputs_only: bool, value: Value };
+pub const TaggedKind = enum(u8) { value = 1, command_line = 2 };
 
 /// The bits a float is written as: its own, or, for any NaN, the one quiet NaN.
 pub fn floatBits(f: f64) u64 {
@@ -269,10 +313,10 @@ pub fn encodePlaced(a: Allocator, d: Document, places: []const u32) EncodeError!
     for (d.actions, tacts) |r, *b| b.* = try record.encode(a, r);
     const at = try a.alloc(u32, d.nodes.len);
     for (places, 0..) |p, k| at[p] = @intCast(k);
-    // Once to count the bytes, once to write them: no write can fail.
+    // Once to count the bytes and find the version, once to write them: no write can fail.
     var count: Out = .{ .place = places };
     count.document(d, at, tacts);
-    var fill: Out = .{ .place = places, .buf = try a.alloc(u8, count.n) };
+    var fill: Out = .{ .place = places, .buf = try a.alloc(u8, count.n), .version = if (count.newer) version else 1 };
     fill.document(d, at, tacts);
     return fill.buf.?;
 }
@@ -282,6 +326,10 @@ const Out = struct {
     buf: ?[]u8 = null,
     n: usize = 0,
     place: []const u32,
+    /// The version byte written: what counting found.
+    version: u8 = 1,
+    /// Whether a value of version 2 was written.
+    newer: bool = false,
 
     fn bytes(o: *Out, b: []const u8) void {
         if (o.buf) |buf| @memcpy(buf[o.n..][0..b.len], b);
@@ -329,7 +377,7 @@ const Out = struct {
 
     fn document(o: *Out, d: Document, at: []const u32, tacts: []const []const u8) void {
         o.bytes(magic);
-        o.byte(version);
+        o.byte(o.version);
         o.uvarint(d.nodes.len);
         for (at) |k| o.node(d.nodes[k]);
         o.uvarint(d.providers.len);
@@ -434,10 +482,24 @@ const Out = struct {
                 o.uvarint(d.step);
             },
             .object => |x| {
+                if (x.kind.newer()) o.newer = true;
                 o.byte(@intFromEnum(x.kind));
                 o.fields(x.fields);
             },
+            .artifact_tag => |x| o.artifactTag(x),
+            .tagged => |x| {
+                o.artifactTag(x.tag);
+                o.byte(@intFromEnum(x.kind));
+                o.flag(x.inputs_only);
+                o.value(x.value);
+            },
         }
+    }
+
+    fn artifactTag(o: *Out, x: ArtifactTag) void {
+        o.newer = true;
+        o.str(x.owner);
+        o.uvarint(x.index);
     }
 
     fn artifact(o: *Out, x: Artifact) void {
@@ -561,7 +623,7 @@ fn refsOfValues(a: Allocator, vs: []const Value, out: *std.ArrayList(u32)) Alloc
 /// Appends the nodes `v` refers to, in the order its bytes hold them.
 fn refsOf(a: Allocator, v: Value, out: *std.ArrayList(u32)) Allocator.Error!void {
     switch (v) {
-        .none, .bool, .int, .big_int, .float, .string, .enum_value, .range, .label, .dependency, .cell_path, .artifact, .output_artifact, .function, .dynamic_value => {},
+        .none, .bool, .int, .big_int, .float, .string, .enum_value, .range, .label, .dependency, .cell_path, .artifact, .output_artifact, .function, .dynamic_value, .artifact_tag => {},
         .list, .tuple, .set => |vs| try refsOfValues(a, vs, out),
         .dict => |es| for (es) |e| {
             try refsOf(a, e.key, out);
@@ -579,6 +641,7 @@ fn refsOf(a: Allocator, v: Value, out: *std.ArrayList(u32)) Allocator.Error!void
         },
         .tset => |n| try out.append(a, n),
         .projection => |p| try out.append(a, p.node),
+        .tagged => |x| try refsOf(a, x.value, out),
     }
 }
 
@@ -599,10 +662,10 @@ pub const DecodeError = Allocator.Error || error{
     NonMinimalVarint,
     /// A varint past 64 bits, or a number past its field.
     VarintOverflow,
-    /// A tag byte that names no tag.
+    /// A tag byte that names no tag of the document's version.
     UnknownTag,
     /// A byte that holds a choice (a label's form, an artifact's base, an output's type or binding, a projection's kind or order, a
-    /// function's or an object's kind) and holds none of its values.
+    /// function's or an object's kind) and holds none of its values, or an object kind of version 2 in bytes of version 1.
     UnknownValue,
     /// A bool or an option's byte other than 0 and 1.
     BadFlag,
@@ -617,7 +680,8 @@ pub const DecodeError = Allocator.Error || error{
     /// A value nested past `max_depth`.
     TooDeep,
     /// A value with a form its encoding does not have: a NaN other than the quiet one, an int written big that fits in 64 bits or with
-    /// a zero byte last, a range with a step of 0, or projected values on a node with no value.
+    /// a zero byte last, a range with a step of 0, or projected values on a node with no value; or version 2 for a document that
+    /// holds no value of version 2.
     NonCanonical,
     /// An action record `record.decode` refuses (`Diagnostic.action`).
     BadAction,
@@ -627,8 +691,11 @@ pub const DecodeError = Allocator.Error || error{
 pub const Diagnostic = struct {
     /// The offset of the field refused; for `Truncated`, the length of the bytes, where they were cut.
     offset: usize = 0,
-    /// For `UnknownVersion`: the version the bytes name.
+    /// For `UnknownVersion`, and for `UnknownValue` at an object's kind: the version the bytes name.
     version: u8 = 0,
+    /// For `UnknownValue` at an object's kind (tag 27): the kind the bytes name, one their version has not; none for every other
+    /// choice byte.
+    object_kind: ?u8 = null,
     /// For `BadAction`: why the record is not one.
     action: ?record.DecodeError = null,
 };
@@ -637,9 +704,9 @@ pub const Diagnostic = struct {
 pub fn decode(a: Allocator, bytes: []const u8, diag: *Diagnostic) DecodeError!Document {
     var r: In = .{ .a = a, .bytes = bytes, .diag = diag };
     if (!std.mem.eql(u8, try r.take(magic.len), magic)) return r.fail(error.BadMagic, 0);
-    const v = try r.byte();
-    if (v != version) {
-        diag.version = v;
+    r.version = try r.byte();
+    if (r.version != 1 and r.version != version) {
+        diag.version = r.version;
         return r.fail(error.UnknownVersion, magic.len);
     }
     const nodes = try a.alloc(Node, try r.count());
@@ -669,6 +736,8 @@ pub fn decode(a: Allocator, bytes: []const u8, diag: *Diagnostic) DecodeError!Do
         const got = p orelse return r.fail(error.Unreferenced, start);
         if (got != k) return r.fail(error.OutOfOrder, start);
     }
+    // The writer gives version 1 for a document that version 1 holds.
+    if (r.version != 1 and !r.newer) return r.fail(error.NonCanonical, magic.len);
     return .{ .nodes = nodes, .providers = providers, .actions = actions };
 }
 
@@ -679,6 +748,9 @@ const In = struct {
     diag: *Diagnostic,
     /// A reference to a node must be below this: the index of the node being read, or the number of nodes.
     limit: u32 = 0,
+    /// The version the bytes name, and whether a value of version 2 was read.
+    version: u8 = 1,
+    newer: bool = false,
 
     fn fail(r: *In, e: DecodeError, at: usize) DecodeError {
         r.diag.offset = at;
@@ -868,8 +940,39 @@ const In = struct {
             .projection => .{ .projection = .{ .kind = try r.choice(ProjectionKind), .node = try r.ref(), .index = try r.int(u32), .ordering = try r.choice(Ordering) } },
             .function => .{ .function = .{ .kind = try r.choice(FunctionKind), .module = try r.str(), .name = try r.str() } },
             .dynamic_value => .{ .dynamic_value = .{ .owner = try r.str(), .step = try r.int(u32) } },
-            .object => .{ .object = .{ .kind = try r.choice(ObjectKind), .fields = try r.fields(depth) } },
+            .object => .{ .object = .{ .kind = try r.objectKind(), .fields = try r.fields(depth) } },
+            .artifact_tag => .{ .artifact_tag = try r.artifactTag(at) },
+            .tagged => blk: {
+                const x = try r.a.create(Tagged);
+                x.* = .{ .tag = try r.artifactTag(at), .kind = try r.choice(TaggedKind), .inputs_only = try r.flag(), .value = try r.value(depth + 1) };
+                break :blk .{ .tagged = x };
+            },
         };
+    }
+
+    /// An object's kind: one of version 2 only in bytes of version 2. A byte that holds no kind of the bytes' version is refused as
+    /// `choice` refuses it, the kind and the version named (`Diagnostic.object_kind`, `Diagnostic.version`).
+    fn objectKind(r: *In) DecodeError!ObjectKind {
+        const at = r.pos;
+        const b = try r.byte();
+        const k = std.meta.intToEnum(ObjectKind, b) catch return r.unknownKind(b, at);
+        if (!k.newer()) return k;
+        if (r.version == 1) return r.unknownKind(b, at);
+        r.newer = true;
+        return k;
+    }
+
+    fn unknownKind(r: *In, b: u8, at: usize) DecodeError {
+        r.diag.object_kind = b;
+        r.diag.version = r.version;
+        return r.fail(error.UnknownValue, at);
+    }
+
+    /// An artifact tag, the value of version 2 whose tag byte is at `at`: bytes of version 1 hold none.
+    fn artifactTag(r: *In, at: usize) DecodeError!ArtifactTag {
+        if (r.version == 1) return r.fail(error.UnknownTag, at);
+        r.newer = true;
+        return .{ .owner = try r.str(), .index = try r.int(u32) };
     }
 
     fn bigInt(r: *In) DecodeError!BigInt {
@@ -955,9 +1058,13 @@ pub fn explain(w: *std.Io.Writer, e: DecodeError, d: Diagnostic) std.Io.Writer.E
     switch (e) {
         error.OutOfMemory => return w.writeAll("out of memory"),
         error.BadMagic => return w.writeAll("the bytes do not begin with `PRV`"),
-        error.UnknownVersion => return w.print("version {d} is not one this reader reads (it reads version {d})", .{ d.version, version }),
+        error.UnknownVersion => return w.print("version {d} is not one this reader reads (it reads versions 1 and {d})", .{ d.version, version }),
         error.Truncated => return w.print("the bytes end at byte {d}, inside a field", .{d.offset}),
         error.BadAction => return w.print("the action record at byte {d} is not one: {s}", .{ d.offset, @errorName(d.action.?) }),
-        else => return w.print("{s} at byte {d}", .{ @errorName(e), d.offset }),
+        error.UnknownValue => if (d.object_kind) |k| {
+            return w.print("object kind {d} at byte {d} is not one of version {d} (it has kinds 1 to {d})", .{ k, d.offset, d.version, lastKindOf(d.version) });
+        },
+        else => {},
     }
+    return w.print("{s} at byte {d}", .{ @errorName(e), d.offset });
 }

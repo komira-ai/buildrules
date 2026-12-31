@@ -17,7 +17,13 @@ The linux arm64 switch (`[buildrules_re] linux_arm64_enabled`, rules/platforms.b
   absent_enabled  switch on, no keys: both Arm platforms are refused naming their key.
   configured      switch on, both keys set (ci/exec_select.buckconfig): as the first paragraph.
   disabled        switch off, both keys set (ci/exec_select_disabled.buckconfig): linux aarch64 is skipped and its platform is NOT registered although its key is set;
-                  macOS arm64 is placed and equipped as in `configured`.
+                  macOS arm64 is placed and equipped as in `configured`, without the platform that gives Unix sockets (below).
+
+The macOS platform whose jobs may bind Unix sockets (`macos_aarch64_loopback`, rules/platforms.bzl) is registered in `configured` alone, the one state with
+`[buildrules_re] macos_loopback_properties` set too, and examples/mojo/subdirs, which does not ask for it (`mojo_package(access = ...)`), is placed on the macOS
+platform all the same: registered after it, the loopback platform takes no action that does not require its constraint. examples/mojo/loopback, which asks,
+is placed on Linux exactly as subdirs in every state; on macOS its test runs and gated library are on the loopback platform in `configured` and the rest of it on
+the macOS one, and in `disabled` (no loopback key) it is refused naming the key; without the macOS key it is refused naming that key, as subdirs is.
 
 Skipped (linux aarch64 with the switch off): every Mojo target of the package is incompatible with the platform (`configured_targets` of an incompatible target
 is `None`; `buck2 build --skip-incompatible-targets` lists it as skipped, naming `//platforms:skipped_waiting_on_linux_arm64_hardware`). The check requires that
@@ -39,6 +45,26 @@ LINUX_64_ONLY_PACKAGE = "//examples/mojo/uncompiled"
 # The mopm (0.0.48) that is pinned for linux x86_64 only. Analysed on the target platform it resolves for the host that platform is (`by_host`), as it does when a compile
 # on that host runs it. (A package that names it, examples/mojo/uncompiled, has a table with the graph of linux-64 alone, which an Arm platform refuses first.)
 OLD_MOPM = "toolchains//:mopm_0_0_48"
+
+# The macOS platform whose jobs may bind Unix sockets: registered only with `[buildrules_re] macos_loopback_properties` set beside the macOS workers' set.
+LOOPBACK_EXEC = "buildrules//platforms:macos_aarch64_loopback"
+
+# examples/mojo/subdirs with `access = ["loopback"]`.
+LOOPBACK_PACKAGE = "//examples/mojo/loopback"
+
+def _loopback_host_problems(ctx, state, platform, key, exec, zig, mopm, check):
+    """`LOOPBACK_PACKAGE` on an Arm `platform` whose workers are registered: on linux aarch64 placed as `PACKAGE` is; on macOS, with the loopback key set
+    (`configured`), its test runs and gated library on `LOOPBACK_EXEC` and the rest on `exec`; without it (`disabled`), refused naming the key."""
+    if "macos" not in platform:
+        return _host_problems(ctx, platform, exec, exec, zig, mopm, check, package = LOOPBACK_PACKAGE)
+    if state == "configured":
+        return _host_problems(ctx, platform, exec, LOOPBACK_EXEC, zig, mopm, check, package = LOOPBACK_PACKAGE, gate_exec = LOOPBACK_EXEC)
+    problems = []
+    for name in ["check", "lib", "test_tripled"]:
+        why = _refused(ctx, LOOPBACK_PACKAGE + ":" + name, platform)
+        if why == None or not _names_key(why, "macos_loopback_properties"):
+            problems.append("{}:{} on {} without `[buildrules_re] macos_loopback_properties` is not refused naming it: {}".format(LOOPBACK_PACKAGE, name, platform, why))
+    return problems
 
 X86_PLATFORMS = ["buildrules//platforms:linux_x86_64", "buildrules//platforms:linux_x86_64_v3"]
 X86_EXEC = "buildrules//platforms:linux_x86_64"
@@ -121,18 +147,19 @@ def _tools_problems(ctx, who, node, want_zig, want_mopm, want_exec):
         problems.append("{}: conda_unpack is built for {}, not {}".format(who, unpack[0].resolved_attrs_eager(ctx).target, want_zig))
     return problems
 
-def _host_problems(ctx, platform, exec, test_exec, want_zig, want_mopm, want_check):
-    """Every Mojo action of the package, on `platform`: placed on `exec` (a test run on `test_exec`: the platform of its ISA level, if it has one), with the tools of the host."""
+def _host_problems(ctx, platform, exec, test_exec, want_zig, want_mopm, want_check, package = PACKAGE, gate_exec = None):
+    """Every Mojo action of `package`, on `platform`: placed on `exec` (a test run on `test_exec`: the platform of its ISA level, if it has one; the gated library on
+    `gate_exec` when given), with the tools of the host."""
     problems = []
     seen = {}
-    for node in _package_nodes(ctx, PACKAGE, platform):
+    for node in _package_nodes(ctx, package, platform):
         kind = _kind(node)
         who = "{} on {}".format(node.label.name, platform)
         # The coverage builds are compiled with the linux x86_64 toolchain and its coverage link, on linux x86_64 whatever the target platform.
         coverage = node.label.name.endswith("__cov_bin") or node.label.name.endswith("__bc")
         if kind in _ON_HOST and not coverage:
             seen[kind] = True
-            want = test_exec if kind == "mojo_test_run_rule" else exec
+            want = test_exec if kind == "mojo_test_run_rule" else (gate_exec or exec) if kind == "mojo_gated_lib_rule" else exec
             if _exec(node) != want:
                 problems.append("{}: a {} action is placed on {}, not on {}".format(who, kind, _exec(node), want))
             if kind == "mojo_unit_rule":
@@ -206,6 +233,10 @@ def exec_problems(ctx, state):
     keys = state in ("configured", "disabled")
     # What each Arm platform is in this state: placed (its workers are registered), refused (no key), or skipped (the linux arm64 switch is off).
     registered = _registered(ctx)
+    if (state == "configured") != (LOOPBACK_EXEC in registered):
+        problems.append("the execution platform {} is {} in state `{}`: it is registered exactly when `[buildrules_re] macos_loopback_properties` is set beside the macOS workers' set".format(LOOPBACK_EXEC, "registered" if LOOPBACK_EXEC in registered else "not registered", state))
+    elif LOOPBACK_EXEC in registered and registered.index(LOOPBACK_EXEC) < registered.index("buildrules//platforms:macos_aarch64"):
+        problems.append("the execution platform {} is registered before the macOS one: an action that does not ask for Unix sockets would be placed on it".format(LOOPBACK_EXEC))
     for platform, key, exec, zig, mopm, check in HOSTS:
         is_linux = platform.endswith("linux_aarch64")
         if is_linux and not arm64_on:
@@ -222,6 +253,8 @@ def exec_problems(ctx, state):
     # Linux x86_64: the same placement and tools in every state.
     for platform in X86_PLATFORMS:
         problems += _host_problems(ctx, platform, X86_EXEC, X86_TEST_EXEC.get(platform, X86_EXEC), "x86_64-linux-musl", "mopm-0.0.73.tar.gz", "check")
+        # The package that asks for Unix sockets on a Mac is placed on Linux exactly as the one that does not.
+        problems += _host_problems(ctx, platform, X86_EXEC, X86_TEST_EXEC.get(platform, X86_EXEC), "x86_64-linux-musl", "mopm-0.0.73.tar.gz", "check", package = LOOPBACK_PACKAGE)
         for label in [PACKAGE + ":lib_ungated", PACKAGE + ":test_tripled", PACKAGE + ":conda"]:
             why = _refused(ctx, label, platform)
             if why:
@@ -243,6 +276,7 @@ def exec_problems(ctx, state):
             elif "holds a unit graph for linux-64 only" not in only or "`buildrules mojo sync` with a mopm that records" not in only:
                 problems.append("{} on {} is refused, but not for holding the graph of linux-64 only, with the fix: {}".format(LINUX_64_ONLY_PACKAGE, platform, only))
             problems += _host_problems(ctx, platform, exec, exec, zig, mopm, check)
+            problems += _loopback_host_problems(ctx, state, platform, key, exec, zig, mopm, check)
             for label in [PACKAGE + ":lib_ungated", PACKAGE + ":lib", PACKAGE + ":test_tripled", PACKAGE + ":conda"]:
                 why = _refused(ctx, label, platform)
                 if why:
@@ -255,7 +289,7 @@ def exec_problems(ctx, state):
             elif "mopm 0.0.48 has no tarball pinned for {}".format(host) not in old:
                 problems.append("{} on {} is refused, but not for the mopm that has no pin for {}: {}".format(OLD_MOPM, platform, host, old))
         else:
-            for label in [PACKAGE + ":check", PACKAGE + ":lib_ungated", PACKAGE + ":lib", PACKAGE + ":test_tripled", PACKAGE + ":conda"]:
+            for label in [p + ":" + n for p in [PACKAGE, LOOPBACK_PACKAGE] for n in ["check", "lib_ungated", "lib", "test_tripled", "conda"]]:
                 why = _refused(ctx, label, platform)
                 if why == None:
                     problems.append("{} analysed on {} with `{}` not set: a package is built for a platform with no worker kind registered".format(label, platform, key))

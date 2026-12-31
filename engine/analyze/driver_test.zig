@@ -469,7 +469,7 @@ test "analyze: a query attribute is resolved through the Queries the job gives, 
     f.options.queries = .{ .ctx = &one, .resolve = OneResult.resolve };
     const shown = try f.shown(try f.analyse("//:t"));
     try t.expect(std.mem.indexOf(u8, shown, "OutInfo(out=[\"made\"])") != null);
-    try t.expectEqualStrings("deps(:d)", one.asked.?);
+    try t.expectEqualStrings("deps(root//:d)", one.asked.?);
 }
 
 test "analyze: a query attribute with no Queries given fails naming the attribute and the target (defect: a crash or an empty result)" {
@@ -521,4 +521,41 @@ test "analyze: a dynamic step's record names a source it reads as cell//path and
     }
     // Each allocation refused in turn: an error, never another result.
     try kit.expectOutcome(&files, "//:t", .{}, try kit.outcome(a, &files, "//:t", .{}));
+}
+
+/// An anon rule `a` that writes `a.txt` and promises it as `out`; a rule `r` whose implementation asks for one anon target of `a`, twice,
+/// and writes `c.txt` holding the path of the promised artifact.
+const with_anon = kit.pkg(
+    \\def _a(ctx):
+    \\    out = ctx.actions.write("a.txt", "anon", has_content_based_path = False)
+    \\    return [DefaultInfo(default_output = out)]
+    \\a = anon_rule(impl = _a, attrs = {}, artifact_promise_mappings = {"out": lambda p: p[DefaultInfo].default_outputs[0]})
+    \\def _r(ctx):
+    \\    x = ctx.actions.anon_target(a, {})
+    \\    ctx.actions.anon_target(a, {})
+    \\    y = ctx.actions.assert_short_path(x.artifact("out"), short_path = "a.txt")
+    \\    ctx.actions.write("c.txt", y)
+    \\    return [DefaultInfo()]
+    \\r = rule(impl = _r, attrs = {})
+    \\
+,
+    \\r(name = "t")
+    \\
+);
+
+test "analyze: an implementation's anon target is analysed in the same run, once for its key; its records follow the target's own, and `anon` names it (defect: `ctx.actions` has no anon_target)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &with_anon, .{});
+    defer f.deinit();
+    const r = try f.analyse("//:t");
+    try t.expectEqual(@as(usize, 1), r.anon.len);
+    const dir = try std.fmt.allocPrint(a, "out/anon/a__{s}", .{&r.anon[0].digits});
+    try t.expectEqual(@as(usize, 2), r.actions.len);
+    try t.expectEqualStrings("c.txt", r.actions[0].identifier.?);
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/a.txt", .{dir}), r.actions[0].payload.write.content);
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/a.txt", .{dir}), r.actions[1].outputs[0].path);
+    try t.expectEqual(@as(usize, 1), r.anon[0].actions.?.records.len);
 }

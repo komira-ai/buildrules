@@ -132,6 +132,16 @@ test "a host value whose kind calls is called as a builtin is, and one whose kin
     try kit.expectErrorWith("n = new_named()\nn(1)", "named: got 1 arguments, want at most 0", .{ .extra = hooks });
 }
 
+test "a host value whose kind calls is a typing.Callable, and one whose kind does not is not (defect: a provider type refused where `typing.Callable` is annotated)" {
+    try kit.expectRunsWith(
+        \\def take(f: typing.Callable):
+        \\    return f
+        \\n = new_named()
+        \\assert_eq(take(n)(), "n")
+    , .{ .extra = hooks });
+    try kit.expectErrorWith("def take(f: typing.Callable):\n    return f\ntake(a)", "Value `thing(one)` of type `Thing` does not match the type annotation `typing.Callable` for argument `f`", .{ .extra = hooks });
+}
+
 test "a host value is told the name of each global it is assigned to, and of no local" {
     try kit.expectRunsWith(
         \\def make():

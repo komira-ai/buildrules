@@ -5,12 +5,13 @@
 //! | type | text | attributes | methods |
 //! |---|---|---|---|
 //! | `Label` (`ctx.label`, `dep.label`, an `attrs.label` value) | `cell//pkg:name[sub] (cfg)` | `name`, `package`, `cell`, `sub_target` (None, or the list of sub-target names), `path` | `raw_target()`, `configured_target()` |
-//! | `ConfiguredTargetLabel` | `cell//pkg:name (cfg)`, and ` (exec)` for a toolchain | `name`, `package`, `cell`, `path` | `raw_target()` |
+//! | `ConfiguredTargetLabel` | `cell//pkg:name (cfg)`, and ` (exec)` for a toolchain | `name`, `package`, `cell`, `path` | `raw_target()`, `config()` |
 //! | `TargetLabel` | `cell//pkg:name` | `name`, `package`, `cell`, `path` | |
 //! | `ProvidersLabel` (`ConstraintValueInfo.label`) | `cell//pkg:name[sub]` | `name`, `package`, `cell`, `sub_target`, `path` | `raw_target()` |
 //! | `CellPath` (`path`) | `cell//pkg` | | |
 //! | `CellRoot` (`cell_root`) | `cell//` | | |
 //! | `ProjectRoot` (`project_root`) | `StarlarkProjectRoot` | | |
+//! | `Configuration` (`config()`) | `cfg`, the target's configuration: `<platform>#<hash>`, or a built-in one's label | `name` (the platform's label, without the hash), `hash` | |
 //!
 //! A `Label`'s `cell_root` is the root of the cell of its target (Buck2's `CellRoot::new`, written as the `CellPath` of an empty path)
 //! and its `project_root` the root of the project (`StarlarkProjectRoot`, whose derived `Display` is its name). Neither has an
@@ -20,6 +21,11 @@
 //!
 //! A `Label` does not print the execution configuration of a toolchain (Buck2's `ConfiguredProvidersLabel`); its
 //! `configured_target()` does.
+//!
+//! A `Configuration` (Buck2's app/buck2_interpreter/src/types/configuration.rs) is the configuration of the target, never the execution
+//! configuration of a toolchain. Its `hash` is the 16 hexadecimal digits of the configuration (the prelude's Rust rules write it in
+//! `-Cmetadata`); Buck2's built-in configurations (`<unspecified>`, `<unbound>`, ...) have a hash in Buck2 that no label shows and the
+//! engine does not compute, so the `hash` of one fails, naming the configuration, where Buck2 would give a value.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -142,6 +148,7 @@ fn labelJson(_: *Eval, ptr: *const anyopaque) Error!Value {
 
 const b_raw_target: eval.value.Builtin = .{ .name = "raw_target", .call = rawTarget };
 const b_configured_target: eval.value.Builtin = .{ .name = "configured_target", .call = configuredTarget };
+const b_config: eval.value.Builtin = .{ .name = "config", .call = config };
 
 fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
     const l = labelOf(ptr);
@@ -162,6 +169,7 @@ fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
     if (l.form == .providers and std.mem.eql(u8, name, "project_root")) return projectRoot();
     if (l.form != .target and std.mem.eql(u8, name, "raw_target")) return try bound(ev, ptr, l, &b_raw_target);
     if (l.form == .providers and std.mem.eql(u8, name, "configured_target")) return try bound(ev, ptr, l, &b_configured_target);
+    if (l.form == .configured_target and std.mem.eql(u8, name, "config")) return try bound(ev, ptr, l, &b_config);
     if (!std.mem.eql(u8, name, "sub_target")) return null;
     // A sub-target is read from a `Label` or a `ProvidersLabel` only.
     if (l.form != .providers and l.form != .unconfigured) return null;
@@ -180,7 +188,7 @@ fn bound(ev: *Eval, ptr: *const anyopaque, l: *const Label, method: *const eval.
 fn labelAttrNames(_: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
     return switch (labelOf(ptr).form) {
         .providers => &.{ "cell", "cell_root", "configured_target", "name", "package", "path", "project_root", "raw_target", "sub_target" },
-        .configured_target => &.{ "cell", "name", "package", "path", "raw_target" },
+        .configured_target => &.{ "cell", "config", "name", "package", "path", "raw_target" },
         .target => &.{ "cell", "name", "package", "path" },
         .unconfigured => &.{ "cell", "name", "package", "path", "raw_target", "sub_target" },
     };
@@ -194,6 +202,46 @@ fn rawTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
 fn configuredTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try args.count(ev, "configured_target", 0, 0);
     return make(ev.arena, .configured_target, Label.fromValue(self.?).?.of);
+}
+
+fn config(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    try args.count(ev, "config", 0, 0);
+    const cfg = Label.fromValue(self.?).?.of.cfg;
+    const c = try ev.arena.create(Configuration);
+    c.* = .{ .of = cfg, .text = try cfg.text(ev.arena) };
+    return .{ .host = .{ .kind = &configuration_kind, .ptr = c } };
+}
+
+/// A target's configuration as a value (`ConfiguredTargetLabel.config()`): the configuration and its text.
+pub const Configuration = struct {
+    of: labels.Configuration,
+    text: []const u8,
+};
+
+pub const configuration_kind: eval.value.HostKind = .{
+    .name = "Configuration",
+    .repr = writeConfiguration,
+    .attr = configurationAttr,
+    .attr_names = configurationAttrNames,
+};
+
+fn configurationOf(ptr: *const anyopaque) *const Configuration {
+    return @ptrCast(@alignCast(ptr));
+}
+
+fn writeConfiguration(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll(configurationOf(ptr).text);
+}
+
+fn configurationAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
+    const c = configurationOf(ptr).of;
+    if (std.mem.eql(u8, name, "name")) return .{ .string = c.name };
+    if (!std.mem.eql(u8, name, "hash")) return null;
+    return .{ .string = c.hash orelse return ev.fail("the configuration `{}` is one of Buck2's built-in configurations, whose hash the build engine does not compute", &.{.{ .s = c.name }}) };
+}
+
+fn configurationAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
+    return &.{ "hash", "name" };
 }
 
 /// A label's package as a value: `cell//pkg`, its cell and path below it (`of`) and its text.

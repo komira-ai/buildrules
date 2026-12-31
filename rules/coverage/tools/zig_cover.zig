@@ -154,9 +154,9 @@ pub fn zigArgv(a: std.mem.Allocator, r: Args, bin: []const u8) ![]const []const 
     return argv.toOwnedSlice(a);
 }
 
-/// What kcov is told to measure: the directories of the included files, once each (a file with no directory stays itself). kcov refuses an
-/// option longer than a fixed length ("Too long string!"), and a package of thirty files under a runner's long working directory is longer; the report is
-/// the same, since kcov lists only files the executable holds code of, and what is not counted is left out by cov_summary.
+/// The directories of the included files, once each (a file with no directory stays itself): what cov_run's kcovArgv is given, which names their
+/// top-level directories to kcov (cov_run.zig `topDirs`, where kcov's limit on the length of an option is). The report is the same, since kcov lists
+/// only files the executable holds code of, and what is not counted is left out by cov_summary.
 pub fn includeDirs(a: std.mem.Allocator, includes: []const []const u8) ![]const []const u8 {
     var out = std.ArrayList([]const u8).empty;
     for (includes) |inc| {

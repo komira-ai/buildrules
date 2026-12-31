@@ -1,0 +1,16 @@
+[cells]
+  root = .
+  prelude = prelude
+  config = config
+  fbsource = fbsource
+  toolchains = toolchains
+  none = none
+[cell_aliases]
+  buck = none
+  fbcode = none
+  fbcode_macros = none
+  ovr_config = prelude
+[buildfile]
+  name = BUCK
+[apple]
+  resources_toolchain_enabled = false

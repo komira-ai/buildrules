@@ -5,9 +5,10 @@ load("//rules/mojo:defs.bzl", "check_natives_used", "check_provided_native", "gr
 load("//rules/mojo:versions.bzl", "check_toolchain_file_present", "check_toolchain_file_recorded")
 load("//rules/mojo:unit.bzl", "check_closure_ids", "check_closure_known", "check_target_cpu", "cov_link_natives")
 load("//rules/rust:refusal.bzl", "accepts", "recording", "refusal_test", "refuses")
+load(":generate.bzl", "a_generate_unit_without_an_entry_is_refused", "a_package_without_generated_sources_needs_no_entry", "a_slice_of_a_test_holds_no_generate_unit", "a_slice_of_the_library_holds_its_generate_unit_and_says_eight", "an_entry_for_no_output_of_the_library_is_refused", "an_out_above_the_library_is_refused", "an_out_beside_the_library_is_refused", "an_out_outside_the_library_is_refused", "an_out_that_is_the_library_root_is_the_classifiers_root", "generated_entries_are_the_outputs_the_library_compiles", "mopm_graph_of_format_eight_is_read", "the_coverage_reads_each_output_at_its_out_below_the_library")
 load(":generated.bzl", "generated_member_below_the_package_is_named_by_its_manifest_directory", "generated_sibling_is_named_by_its_manifest_directory", "longest_manifest_directory_wins", "manifest_directories_are_those_of_the_recorded_manifests", "src_name_is_read_before_the_manifests")
 load(":natives.bzl", "BUILT", "BUILT_UNIT", "PREBUILT", "UNIT", "USER", "built_natives_are_the_targets_of_their_units", "native_includes_are_below_the_package_in_both_bases", "native_includes_default_to_the_header_directories_below_the_package", "native_units_are_told_by_their_id", "own_natives", "reversed_graph_is_reversed", "wiring_is_as_the_graph_says")
-load(":pack.bzl", "member_leaving_the_repository_is_refused", "member_on_a_staged_manifest_is_refused", "neither_programs_nor_members_is_the_manifest_alone", "package_leaving_the_repository_is_refused", "program_source_outside_the_package_is_refused", "program_through_a_dot_dot_or_naming_a_directory_is_refused", "programs_are_the_packages_own_below_it", "two_paths_of_one_program_are_refused", "package_without_programs_stages_what_it_did", "program_is_staged_at_its_path", "program_leaving_the_package_is_refused", "program_on_a_staged_manifest_is_refused")
+load(":pack.bzl", "generated_input_is_staged_at_its_path", "generated_input_leaving_the_package_is_refused", "generated_input_on_a_staged_file_is_staged_once", "generated_input_outside_the_package_is_refused", "generated_input_through_a_dot_dot_or_naming_a_directory_is_refused", "generated_inputs_alone_make_the_workspace", "generated_inputs_are_the_packages_own_generate_srcs", "member_leaving_the_repository_is_refused", "member_on_a_staged_manifest_is_refused", "neither_programs_nor_members_is_the_manifest_alone", "package_leaving_the_repository_is_refused", "program_source_outside_the_package_is_refused", "program_through_a_dot_dot_or_naming_a_directory_is_refused", "programs_are_the_packages_own_below_it", "two_paths_of_one_program_are_refused", "package_without_programs_stages_what_it_did", "program_is_staged_at_its_path", "program_leaving_the_package_is_refused", "program_on_a_staged_manifest_is_refused")
 load(":setting.bzl", "a_coverage_slice_keeps_the_setting_of_the_test", "a_coverage_slice_of_a_unit_without_a_setting_is_as_it_was", "a_graph_older_than_seven_without_the_setting_is_accepted", "a_host_in_a_graph_older_than_seven_is_refused", "a_place_in_a_graph_older_than_seven_is_refused", "a_slice_of_a_graph_of_format_seven_says_seven_and_keeps_the_setting", "keep_setting_takes_only_the_setting", "mopm_graph_of_format_seven_is_read", "the_override_is_given_as_mopms_flags")
 load(":shared_native.bzl", "a_built_or_provided_native_is_accepted", "a_library_no_native_unit_names_keeps_its_name_in_every_subdir", "a_loaded_archive_is_refused", "a_loaded_archive_named_by_its_soname_alone_is_refused", "a_loaded_shared_library_is_accepted", "a_mode_other_than_load_is_refused", "a_native_unit_without_a_soname_is_renamed_nowhere", "a_package_of_archives_alone_keeps_one_value_for_every_subdir", "a_shared_native_built_from_sources_is_refused", "a_shared_native_of_linux_is_its_dylib_on_macos", "packed_names_are_mopms", "provided_shared_native_supplied_by_natives_is_accepted", "provided_shared_native_without_an_entry_is_refused", "shared_sonames_are_every_name_but_an_archive")
 load(":siblings.bzl", "graph_paths_below_the_package", "nested_member_keeps_its_target", "sibling_is_named_by_its_directory", "sibling_with_a_path_up_is_named_by_its_directory", "workspace_is_flat_at_repository_paths")
@@ -15,12 +16,13 @@ load("//rules/mojo:sync.bzl", "sync_packages", "sync_stage_tree")
 load(":sync.bzl", "packages_are_normalized", "stage_holds_the_workspaces_and_the_other_files_once")
 load(":subdirs.bzl", "LINUX_64", "LINUX_AARCH64", "OSX_ARM64", "a_table_with_graphs_per_subdir_is_read_as_it_is", "a_table_with_graphs_per_subdir_refuses_the_platforms_it_has_none_for", "a_table_with_the_linux_64_graph_alone_is_refused_on_arm_only", "a_table_without_graphs_per_subdir_has_the_linux_64_graph_alone", "every_vocabulary_of_a_subdir_chooses_its_value", "graph_with_a_unit_more", "graph_with_other_dependencies", "same_units_in_every_graph", "the_graph_of_a_single_subdir_gives_the_value_itself", "toolchain_rows_are_told_by_their_key")
 load("//rules/mojo:subdirs.bzl", "table_graphs")
-load(":versions.bzl", "a_table_of_mojo_1_3_0_is_read_and_checked", "the_lld_of_mojo_1_3_0_takes_its_llvm_libraries", "a_table_of_three_versions_is_read_and_checked", "a_table_without_mojos_has_its_default_alone", "a_version_holding_the_graph_of_another", "a_version_no_platform_can_ask_for", "a_version_whose_closure_is_not_its_graphs", "a_version_with_a_unit_more", "a_version_with_other_dependencies", "a_version_with_other_subdirs", "a_version_with_other_system_libs", "edited_default", "mojos_without_the_default", "one_version_leaves_every_attribute_a_plain_value", "platforms_of_the_versions_of_a_table_are_accepted", "refusal_of_a_version", "slots_are_the_id_without_the_versions")
+load(":versions.bzl", "a_table_of_mojo_1_3_0_is_read_and_checked", "the_lld_of_mojo_1_3_0_takes_its_llvm_libraries", "a_table_of_three_versions_is_read_and_checked", "a_table_without_mojos_has_its_default_alone", "a_version_holding_the_graph_of_another", "a_version_no_platform_can_ask_for", "a_version_whose_closure_is_not_its_graphs", "a_version_with_a_unit_more", "a_version_with_other_dependencies", "a_version_with_other_generated_sources", "a_version_with_other_subdirs", "a_version_with_other_system_libs", "edited_default", "mojos_without_the_default", "one_version_leaves_every_attribute_a_plain_value", "platforms_of_the_versions_of_a_table_are_accepted", "refusal_of_a_version", "slots_are_the_id_without_the_versions", "versions_that_compile_the_same_generated_sources_are_accepted")
+load(":access.bzl", "access_targets")
 load(":target_cpu.bzl", "defaults_are_the_rows_they_stand_for")
 load(":test_data_targets.bzl", "test_data_targets")
 load(":names.bzl", "a_bare_package_name_in_format_six_is_refused", "a_native_unit_not_named_for_its_package_is_refused", "a_slice_of_a_graph_of_format_five_is_as_it_was", "a_slice_of_a_graph_of_format_six_says_six_and_keeps_the_import_names", "a_unit_of_format_six_without_import_is_refused", "an_import_in_a_graph_older_than_six_is_refused", "an_import_that_is_not_the_name_of_the_package_is_refused", "import_names_are_the_name_after_the_namespace", "mopm_graph_of_format_six_says_the_import_names_mopm_prints", "the_archive_of_a_registry_package_of_format_six_is_named_by_its_import", "the_conda_name_of_a_full_name_spells_the_namespace_with_a_dot", "the_member_of_a_rooted_graph_of_format_six_is_named_by_its_import")
 load(":link.bzl", "a_graph_of_format_five_with_link_and_a_provided_native_is_accepted", "a_graph_of_format_four_with_a_provided_native_and_no_link_is_accepted", "a_graph_of_format_three_without_either_key_is_accepted", "a_link_in_a_graph_older_than_five_is_refused", "a_link_name_outside_the_list_is_refused", "a_link_name_twice_is_refused", "a_link_on_a_native_unit_is_refused", "a_provided_native_in_a_graph_older_than_four_is_refused", "a_provided_that_is_not_a_bool_is_refused", "a_provided_unit_that_is_not_native_is_refused", "a_subdir_that_provides_another_unit_is_refused", "a_subdir_whose_unit_links_other_libraries_is_refused", "a_unit_link_is_what_the_graph_says_and_none_is_empty", "an_empty_link_in_an_old_graph_is_the_same_as_none", "subdirs_with_one_link_are_accepted")
-load(":system_libs.bzl", "a_graph_without_loads_needs_no_pin", "a_format_above_seven_is_refused", "a_slice_with_a_provided_native_unit_says_format_four", "a_format_that_is_no_number_is_refused", "a_library_a_unit_loads_and_the_graph_does_not_pin_is_refused", "a_library_a_unit_loads_is_pinned", "a_library_pinned_twice_is_refused", "a_slice_for_the_compile_is_never_above_format_two", "a_slice_of_a_graph_of_format_six_says_six", "a_subdir_that_pins_another_library_is_refused", "a_subdir_whose_unit_loads_another_library_is_refused", "an_entry_with_a_short_sha256_is_refused", "an_entry_without_a_size_is_refused", "loads_in_an_older_graph_are_refused", "pinned_system_libs_are_read_by_name", "subdirs_that_pin_the_same_libraries_are_accepted", "system_libs_in_an_older_graph_are_refused", "the_formats_of_the_rules_are_accepted")
+load(":system_libs.bzl", "a_graph_without_loads_needs_no_pin", "a_format_above_eight_is_refused", "a_slice_with_a_provided_native_unit_says_format_four", "a_format_that_is_no_number_is_refused", "a_library_a_unit_loads_and_the_graph_does_not_pin_is_refused", "a_library_a_unit_loads_is_pinned", "a_library_pinned_twice_is_refused", "a_slice_for_the_compile_is_never_above_format_two", "a_slice_of_a_graph_of_format_six_says_six", "a_subdir_that_pins_another_library_is_refused", "a_subdir_whose_unit_loads_another_library_is_refused", "an_entry_with_a_short_sha256_is_refused", "an_entry_without_a_size_is_refused", "loads_in_an_older_graph_are_refused", "pinned_system_libs_are_read_by_name", "subdirs_that_pin_the_same_libraries_are_accepted", "system_libs_in_an_older_graph_are_refused", "the_formats_of_the_rules_are_accepted")
 
 _NAMED = ["mopm-toolchain.toml", "is required", "no default", "[toolchain]", "mopm = \"0.0.48\"", "mojo = \"1.0.0\""]
 
@@ -390,6 +392,10 @@ refuses(
 # the arguments are refused. `:test_data` is the group of them all.
 test_data_targets()
 
+# mojo_package(access = [...]) (rules/mojo/access.bzl, docs/contract.md section 12.16): each refusal of the argument when the BUCK file loads, beside the
+# accepted forms. `:access` is the group of them all.
+access_targets()
+
 scrub_files()
 
 
@@ -526,6 +532,15 @@ refuses(
 )
 
 refuses(
+    name = "mojo_version_with_other_generated_sources_is_refused",
+    check = a_version_with_other_generated_sources,
+    args = [],
+    contains = ["the unit graph for Mojo 1.2.0 does not name the units of the graph for Mojo 1.0.0 (their packages, sources, generated sources,"],
+)
+
+accepts(name = "mojo_versions_that_compile_the_same_generated_sources_are_accepted", check = versions_that_compile_the_same_generated_sources_are_accepted, args = [])
+
+refuses(
     name = "mojo_version_with_other_subdirs_is_refused",
     check = a_version_with_other_subdirs,
     args = [],
@@ -554,13 +569,13 @@ refuses(
 )
 
 # The system libraries a graph of format 3 pins for the tests to load (rules/mojo/system_libs.bzl, docs/contract.md section 12.11; the checks are in tests/system_libs.bzl).
-accepts(name = "graph_formats_1_to_7_are_accepted", check = the_formats_of_the_rules_are_accepted, args = [])
+accepts(name = "graph_formats_1_to_8_are_accepted", check = the_formats_of_the_rules_are_accepted, args = [])
 
 refuses(
-    name = "graph_format_8_is_refused",
-    check = a_format_above_seven_is_refused,
+    name = "graph_format_9_is_refused",
+    check = a_format_above_eight_is_refused,
     args = [],
-    contains = ["the committed unit graph is format 8", "formats 1 to 7", "update buildrules"],
+    contains = ["the committed unit graph is format 9", "formats 1 to 8", "update buildrules"],
 )
 
 refuses(
@@ -708,6 +723,46 @@ refusal_test(
     visibility = ["PUBLIC"],
 )
 
+# What `mojo_conda` stages of a package with generated sources: each input of its `[generated.<id>]` tables, which `mopm pack` puts into the source digest, at its path
+# below the package; refused where a program's path is; and taken from the package's own generate units of the graph.
+_r42, _f42 = recording()
+generated_input_is_staged_at_its_path(_f42)
+refusal_test(name = "conda_stages_a_generated_input_at_its_path", refusals = _r42, none = True, visibility = ["PUBLIC"])
+
+_r43, _f43 = recording()
+generated_inputs_alone_make_the_workspace(_f43)
+refusal_test(name = "conda_generated_inputs_alone_make_the_workspace", refusals = _r43, none = True, visibility = ["PUBLIC"])
+
+_r44, _f44 = recording()
+generated_input_leaving_the_package_is_refused(_f44)
+refusal_test(
+    name = "conda_generated_input_leaving_the_package_is_refused",
+    refusals = _r44,
+    contains = ["the generated input ../../../x.proto of the package at src/p leaves the package directory", "the generated input /etc/x.proto of the package at src/p leaves", "the generated input ../b/x.proto of the package at src/p leaves", "the generated input . of the package at src/p leaves", "the generated input ../x.proto of the package at . leaves the package directory"],
+    visibility = ["PUBLIC"],
+)
+
+_r45, _f45 = recording()
+generated_input_through_a_dot_dot_or_naming_a_directory_is_refused(_f45)
+refusal_test(
+    name = "conda_generated_input_through_a_dot_dot_or_naming_a_directory_is_refused",
+    refusals = _r45,
+    contains = ["the generated input protos/../a.proto of the package at src/p goes through a directory with `..`", "the generated input protos/ of the package at src/p ends in `/`, which names a directory", "the generated input protos/. of the package at src/p ends in `/.`, which names a directory"],
+    visibility = ["PUBLIC"],
+)
+
+_r46, _f46 = recording()
+generated_input_on_a_staged_file_is_staged_once(_f46)
+refusal_test(name = "conda_generated_input_on_a_staged_file_is_staged_once", refusals = _r46, none = True, visibility = ["PUBLIC"])
+
+_r47, _f47 = recording()
+generated_inputs_are_the_packages_own_generate_srcs(_f47)
+refusal_test(name = "conda_generated_inputs_are_the_packages_own_generate_srcs", refusals = _r47, none = True, visibility = ["PUBLIC"])
+
+_r48, _f48 = recording()
+generated_input_outside_the_package_is_refused(_f48)
+refusal_test(name = "conda_generated_input_outside_the_package_is_refused", refusals = _r48, contains = ["src/app: the graph names other/x.proto, which is not below the package's directory", "src/app: the graph names src/application/y.proto, which is not below"], visibility = ["PUBLIC"])
+
 accepts(name = "compile_slice_with_a_provided_native_says_format_four", check = a_slice_with_a_provided_native_unit_says_format_four, args = [])
 
 # What a graph of format 4 and 5 says about linking (rules/mojo/link.bzl, docs/contract.md section 12.4; the checks are in tests/link.bzl).
@@ -838,6 +893,58 @@ refuses(
 accepts(name = "setting_absent_from_a_graph_older_than_format_7_is_accepted", check = a_graph_older_than_seven_without_the_setting_is_accepted, args = [])
 
 accepts(name = "slice_of_a_graph_of_format_7_keeps_the_setting", check = a_slice_of_a_graph_of_format_seven_says_seven_and_keeps_the_setting, args = [])
+
+# A library source a generator writes, in a graph of format 8 (rules/mojo/defs.bzl, docs/contract.md section 12.15; the checks and the graph are in tests/generate.bzl): the
+# library's slice holds its generate unit and a test's none, and `generated = {...}` gives the library the target of each generate unit it compiles, both ways;
+# the coverage's branch classifier reads each output at its `out` below the library.
+accepts(name = "coverage_reads_each_output_at_its_out_below_the_library", check = the_coverage_reads_each_output_at_its_out_below_the_library, args = [])
+
+refuses(
+    name = "entry_for_no_output_of_the_library_is_refused",
+    check = an_entry_for_no_output_of_the_library_is_refused,
+    args = [],
+    contains = ["pkg: `generated` gives generate:example/app/other, whose output the library does not compile (it compiles the output of [\"generate:example/app/protos\"])"],
+)
+
+refuses(
+    name = "generate_unit_without_an_entry_is_refused",
+    check = a_generate_unit_without_an_entry_is_refused,
+    args = [],
+    contains = ["pkg: the library example/app@1.0.0#mojo1.0.0/lib compiles the output of generate:example/app/protos, which `generated` does not give: add `generated = {\"generate:example/app/protos\": \"<target>\"}`"],
+)
+
+accepts(name = "generated_entries_are_the_outputs_the_library_compiles", check = generated_entries_are_the_outputs_the_library_compiles, args = [])
+
+accepts(name = "mopm_graph_of_format_8_is_read", check = mopm_graph_of_format_eight_is_read, args = [])
+
+refuses(
+    name = "out_above_the_library_is_refused",
+    check = an_out_above_the_library_is_refused,
+    args = [],
+    contains = ["generate:example/app/protos: its out src is neither the library's root src/app nor below it: run `buildrules mojo sync`"],
+)
+
+refuses(
+    name = "out_beside_the_library_is_refused",
+    check = an_out_beside_the_library_is_refused,
+    args = [],
+    contains = ["generate:example/app/protos: its out proto/gen is neither the library's root src/app nor below it: run `buildrules mojo sync`"],
+)
+
+refuses(
+    name = "out_outside_the_library_is_refused",
+    check = an_out_outside_the_library_is_refused,
+    args = [],
+    contains = ["generate:example/app/protos: its out src/application/gen is neither the library's root src/app nor below it: run `buildrules mojo sync`"],
+)
+
+accepts(name = "out_that_is_the_library_root_is_the_classifiers_root", check = an_out_that_is_the_library_root_is_the_classifiers_root, args = [])
+
+accepts(name = "package_without_generated_sources_needs_no_entry", check = a_package_without_generated_sources_needs_no_entry, args = [])
+
+accepts(name = "slice_of_a_test_holds_no_generate_unit", check = a_slice_of_a_test_holds_no_generate_unit, args = [])
+
+accepts(name = "slice_of_the_library_holds_its_generate_unit_and_says_8", check = a_slice_of_the_library_holds_its_generate_unit_and_says_eight, args = [])
 
 # A member's provided shared library (rules/mojo/defs.bzl, link.bzl, pack.bzl; the checks and the graphs are in tests/shared_native.bzl): `natives = {...}` keys it by its linux-64
 # name, the units of osx-arm64 get the same target as `lib<id>.dylib`, a package without one is configured as before, and the graph's `mode` is held to what mopm writes.

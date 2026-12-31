@@ -1,0 +1,13 @@
+# An Objective-C binary over the library, with a linker flag and a compiler flag the target platform's OS selects.
+apple_binary(
+    name = "b",
+    srcs = ["main.m"],
+    compiler_flags = select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    linker_flags = ["--link-flag"],
+    deps = ["//apple_library:l"],
+    _apple_tools = "toolchains//:apple-tools",
+    visibility = ["PUBLIC"],
+)

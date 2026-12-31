@@ -9,12 +9,14 @@
 //!   configured value: None, a bool, an int, a string (an `attrs.enum` value too), a list, a tuple, a dict; a dependency of any kind
 //!   (`dep`, `exec_dep`, `toolchain_dep`) a `Dependency` holding the providers `DepProviders` gives for its configured label; an
 //!   `attrs.label` value a `Label` of the target's configuration; an `attrs.source` file or directory of the package a source
-//!   `Artifact` (artifact.zig); an `attrs.arg` a `ResolvedStringWithMacros`, each of its macros resolved from the providers of the
-//!   target it names (macros.zig); an `attrs.query` value a list of `Dependency`, one per target of the query's result in result order, each with the
-//!   providers `DepProviders` gives for it, the result `Inputs.queries` gives (without it the attribute is refused, and so is a result
-//!   `DepProviders` has no providers for); an `attrs.plugin_dep` value the `TargetLabel` of its target (Buck2's). A value of a kind
-//!   the analysis does not resolve yet (a source naming a target, a `transition_dep`) is refused naming the attribute, the target and
-//!   the kind.
+//!   `Artifact` (artifact.zig); an `attrs.source` naming a target the one default output of its `DefaultInfo` (another count is
+//!   refused, ``Expected a single artifact from <label>, but it returned <n> artifacts``), and as an element of a list each of its
+//!   default outputs (Buck2's `SourceAttrType::resolve_label`); an `attrs.arg` a `ResolvedStringWithMacros`, each of its macros
+//!   resolved from the providers of the target it names (macros.zig); an `attrs.query` value a list of `Dependency`, one per target of
+//!   the query's result in result order, each with the providers `DepProviders` gives for it, the result `Inputs.queries` gives
+//!   (without it the attribute is refused, and so is a result `DepProviders` has no providers for); an `attrs.plugin_dep` value the
+//!   `TargetLabel` of its target (Buck2's). A value of a kind the analysis does not resolve yet (a `transition_dep` whose transition a
+//!   target gives) is refused naming the attribute, the target and the kind.
 //! - `ctx.label`: the target's `Label`.
 //! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
 //!   whose one attribute is `declare_output` (outputs.zig).
@@ -51,6 +53,7 @@ const storable = @import("storable.zig");
 const artifact = @import("artifact.zig");
 const outputs = @import("outputs.zig");
 const macros = @import("macros.zig");
+const builtin = @import("builtin.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -181,7 +184,7 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     const returned = if (job.in.promises) |p| try p.call(p.ctx, ev, called) else called;
     eval.value.freeze(returned);
     const c = try collection.fromImpl(ev, returned);
-    try @import("builtin.zig").checkFrozen(ev, c.toValue());
+    try builtin.checkFrozen(ev, c.toValue());
     // Buck2 checks the outputs once the providers are a collection (`finalize`, after `ProviderCollection::try_from_value`).
     try job.outputs.finish(ev);
     if (job.in.finish) |f| try f.call(f.ctx, ev);
@@ -341,8 +344,12 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, compatible: bool, v: NodeVal
         .int => |i| return Value.of(i),
         .string, .enum_variant => |s| return .{ .string = s },
         .list => |xs| {
+            // A source naming a target gives each of its default outputs (Buck2's `ConfiguredAttr::resolve`), any other value one.
             const l = try eval.ops.newList(ev, xs.len);
-            for (xs) |x| l.items.appendAssumeCapacity(try resolve(ev, in, name, compatible, x));
+            for (xs) |x| switch (unwrapped(x)) {
+                .source_label => |t| try l.items.appendSlice(ev.arena, try sourceOutputs(ev, in, t.*)),
+                else => try l.items.append(ev.arena, try resolve(ev, in, name, compatible, x)),
+            };
             return .{ .list = l };
         },
         .tuple => |xs| {
@@ -360,10 +367,30 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, compatible: bool, v: NodeVal
         .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
         .plugin_dep => |l| return label.make(ev.arena, .target, .{ .label = l.label, .cfg = in.node.label.cfg }),
         .source_file => |s| return artifact.source(ev.arena, s.*),
+        .source_label => |t| {
+            const outs = try sourceOutputs(ev, in, t.*);
+            if (outs.len != 1) return ev.fail("Expected a single artifact from {}, but it returned {} artifacts", &.{ .{ .s = t.text }, .{ .u = outs.len } });
+            return outs[0];
+        },
         .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps, .query = macroQuery, .anon_target_compatible = compatible }),
         .query => |q| return queryAttr(ev, in, name, q),
         else => return ev.fail("attribute `{}` of `{}` holds a value of kind `{}`, which the analysis does not resolve yet", &.{ .{ .s = name }, .{ .s = try in.node.label.text(ev.arena) }, .{ .s = @tagName(v) } }),
     }
+}
+
+/// `v` without the `one_of` around it, at any depth.
+fn unwrapped(v: NodeValue) NodeValue {
+    return switch (v) {
+        .one_of => |o| unwrapped(o.value.*),
+        else => v,
+    };
+}
+
+/// The default outputs of the target the source `target` of `in.node` names (Buck2's `SourceAttrType::resolve_label`): those of the
+/// `DefaultInfo` of its providers, or of its sub-target's, read as a dependency is (`found`).
+fn sourceOutputs(ev: *Eval, in: Inputs, target: attrs.node_value.LabelValue) Error![]const Value {
+    const c = (try found(ev, in, target, .dep)).collection;
+    return c.get(builtin.named("DefaultInfo")).?.get("default_outputs").?.list.items.items;
 }
 
 /// An `attrs.query` value (Buck2's `ConfiguredQueryAttrExt::resolve`): a list of `Dependency`, one per target of the result in result order,

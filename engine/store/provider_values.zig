@@ -2,12 +2,14 @@
 //! transitive set nodes they hold, each once, and its action records. `write` converts each value the providers hold, at any depth,
 //! into the format's values, and refuses one a store cannot keep, naming where it is and the rule to change.
 //!
-//! **What a store keeps** is what engine/analysis/storable.zig says is storable: plain data, labels, artifacts (a promise artifact as
-//! the artifact it resolved to), providers, `cmd_args` and Buck2's other values of data, transitive sets, and definitions, kept by
-//! their module and name (a function made by a `def` at the top level of its module and held by its global there, a rule, a transitive
-//! set definition). A lambda, a closure (a function defined inside another function), a builtin, a bound method, a `partial`, a type, a
-//! namespace, a transitive set definition no global named, a promise artifact no anon target resolved, and any other value of the host
-//! are not; nor is a value nested past `provider_format.max_depth`, nor a dependency whose own providers are not storable.
+//! **What a store keeps** is what engine/analysis/storable.zig says is storable: plain data, labels, artifacts (a promise artifact as the
+//! artifact it resolved to), providers, `cmd_args` and Buck2's other values of data, transitive sets, artifact tags and the values they
+//! tagged (engine/analysis/tag.zig), the project root, cell roots, `attrs.arg` values with what each macro resolved to, and definitions,
+//! kept by their module and name (a function made by a `def` at the top level of its module and held by its global there, a rule, a
+//! transitive set definition). A lambda, a closure (a function defined inside another function), a builtin, a bound method, a
+//! `partial`, a type, a namespace, a transitive set definition no global named, a promise artifact no anon target resolved, and any
+//! other value of the host are not; nor is a value nested past `provider_format.max_depth`, nor a dependency whose own providers are
+//! not storable.
 //! The refusal names the value by its path from the collection, written as Starlark reads it, a set's nodes by their place
 //! below it:
 //!
@@ -22,6 +24,7 @@
 //! | the value of a dict at a key; the key itself | `["key"]`; `.keys()[0]` |
 //! | a hidden argument of a `cmd_args`; its `relative_to` | `.hidden[0]`; `.relative_to` |
 //! | a child of a set; its value; a projected or reduced value | `.children[0]`; `.value`; `.projections["p"]`, `.reductions["r"]` |
+//! | the value a tag tagged | `.value` |
 //!
 //! **The nodes** are found as the providers are converted: a set met for the first time is given the next number and converted after
 //! the providers, in turn (a list, not a recursion: a chain of sets is as long as the targets that made it). Their order in the bytes
@@ -83,7 +86,8 @@ const Seg = union(enum) {
     key_of: usize,
     hidden: usize,
     child: usize,
-    node_value,
+    /// A set's value; the value a tag tagged.
+    value,
     /// A projected or a reduced value of a node: `list` is `projections` or `reductions`.
     part: struct { list: []const u8, name: []const u8 },
 };
@@ -165,7 +169,7 @@ const Conv = struct {
         }
         var v: ?format.Value = null;
         if (s.value) |x| {
-            c.segs[0] = .node_value;
+            c.segs[0] = .value;
             v = try c.value(x, 1);
         }
         const projections = try c.a.alloc(format.Value, s.projections.len);
@@ -292,6 +296,7 @@ const Conv = struct {
             return .{ .object = .{ .kind = .command_line_inputs, .fields = fields } };
         }
         if (analysis.cmd_args.JsonArgs.fromValue(v)) |j| return c.object(.write_json_cli_args, &.{ "artifact", "content" }, &.{ j.artifact, j.content }, depth);
+        if (analysis.macros.Resolved.fromValue(v)) |r| return c.resolved(r, depth);
         if (h.kind == &analysis.build_info.validation_spec_kind) {
             const s = analysis.build_info.ValidationSpec.of(v);
             return c.object(.validation_spec, &.{ "name", "validation_result", "optional" }, &.{ .{ .string = s.name }, s.result, .{ .bool = s.optional } }, depth);
@@ -321,6 +326,20 @@ const Conv = struct {
             return .{ .function = .{ .kind = .rule, .module = r.path, .name = r.name.? } };
         }
         if (dynamic.values.DynamicValue.fromValue(v)) |d| return .{ .dynamic_value = .{ .owner = d.pending.owner.text, .step = d.pending.index } };
+        if (analysis.label.isProjectRoot(v)) return c.object(.project_root, &.{}, &.{}, depth);
+        if (analysis.label.CellRoot.fromValue(v)) |r| return c.object(.cell_root, &.{"cell"}, &.{.{ .string = r.cell }}, depth);
+        if (analysis.tag.Tag.fromValue(v)) |x| return .{ .artifact_tag = tagOf(x) };
+        if (analysis.tag.Tagged.fromValue(v)) |x| {
+            const out = try c.a.create(format.Tagged);
+            c.segs[depth] = .value;
+            out.* = .{
+                .tag = tagOf(x.tag),
+                .kind = if (analysis.tag.Tagged.fromLine(v) != null) .command_line else .value,
+                .inputs_only = x.inputs_only,
+                .value = try c.value(x.inner, depth + 1),
+            };
+            return .{ .tagged = out };
+        }
         return c.refuse(.{ .other = h.kind.name }, depth);
     }
 
@@ -336,6 +355,58 @@ const Conv = struct {
     /// One of Buck2's other values (`format.Object`), its fields named `names`.
     fn object(c: *Conv, kind: format.ObjectKind, names: []const []const u8, xs: []const Value, depth: usize) ConvError!format.Value {
         return .{ .object = .{ .kind = kind, .fields = try c.named(names, xs, depth) } };
+    }
+
+    /// A `ResolvedStringWithMacros` (engine/analysis/macros.zig) as an object of one field, `parts`: a list of its parts, a literal as
+    /// a string and a macro as a struct of `write_to_file` (whether it is a `$(@...)`) and what it resolved to, one of `location` (the
+    /// `DefaultInfo` of its target), `source` (the artifact), `arg` (the value) and `query` (a struct of `expansion`, the macro's word,
+    /// `separator`, `targets`, the labels of its results, and `outputs`, a list of each result's outputs).
+    /// Refused, whatever its parts, when the list of a query's outputs would be deeper than a reader reads, as storable.zig marks it:
+    /// no path segment is then written past `segs`.
+    fn resolved(c: *Conv, r: *const analysis.macros.Resolved, depth: usize) ConvError!format.Value {
+        if (depth + 5 > format.max_depth) return c.refuse(.deep, depth);
+        c.segs[depth] = .{ .field = "parts" };
+        const parts = try c.a.alloc(format.Value, r.parts.len);
+        for (r.parts, parts, 0..) |p, *o, i| {
+            c.segs[depth + 1] = .{ .index = i };
+            o.* = switch (p) {
+                .literal => |s| .{ .string = s },
+                .macro => |m| try c.macro(m, depth + 2),
+            };
+        }
+        const fields = try c.a.dupe(format.Field, &.{.{ .name = "parts", .value = .{ .list = parts } }});
+        return .{ .object = .{ .kind = .resolved_string_with_macros, .fields = fields } };
+    }
+
+    /// One macro of a `ResolvedStringWithMacros`, met at `segs[0..depth]` (`resolved`).
+    fn macro(c: *Conv, m: analysis.macros.Resolution, depth: usize) ConvError!format.Value {
+        const name = @tagName(m.value);
+        c.segs[depth] = .{ .field = name };
+        const resolution: format.Value = switch (m.value) {
+            .location => |i| .{ .provider = try c.instance(i, depth + 1) },
+            .source, .arg => |x| try c.value(x, depth + 1),
+            .query => |q| blk: {
+                const targets = try c.a.alloc(format.Value, q.targets.len);
+                for (q.targets, targets) |t, *o| o.* = .{ .string = t };
+                c.segs[depth + 1] = .{ .field = "outputs" };
+                const outputs = try c.a.alloc(format.Value, q.outputs.len);
+                for (q.outputs, outputs, 0..) |os, *o, i| {
+                    c.segs[depth + 2] = .{ .index = i };
+                    o.* = .{ .list = try c.values(os, depth + 3) };
+                }
+                const fields = try c.a.dupe(format.Field, &.{
+                    .{ .name = "expansion", .value = .{ .string = q.expansion.word() } },
+                    .{ .name = "separator", .value = .{ .string = q.separator } },
+                    .{ .name = "targets", .value = .{ .list = targets } },
+                    .{ .name = "outputs", .value = .{ .list = outputs } },
+                });
+                break :blk .{ .structure = fields };
+            },
+        };
+        return .{ .structure = try c.a.dupe(format.Field, &.{
+            .{ .name = "write_to_file", .value = .{ .bool = m.macro.write_to_file } },
+            .{ .name = name, .value = resolution },
+        }) };
     }
 
     fn cmdArgs(c: *Conv, x: *const analysis.CmdArgs, depth: usize) ConvError!*const format.CmdArgs {
@@ -404,7 +475,7 @@ fn segText(a: Allocator, s: Seg) Allocator.Error![]const u8 {
         .key_of => |i| std.fmt.allocPrint(a, ".keys()[{d}]", .{i}),
         .hidden => |i| std.fmt.allocPrint(a, ".hidden[{d}]", .{i}),
         .child => |i| std.fmt.allocPrint(a, ".children[{d}]", .{i}),
-        .node_value => ".value",
+        .value => ".value",
         .part => |p| std.fmt.allocPrint(a, ".{s}[\"{s}\"]", .{ p.list, p.name }),
     };
 }
@@ -474,6 +545,10 @@ fn artifact(a: Allocator, x: *const analysis.Artifact) Allocator.Error!format.Ar
         .promise => |p| return artifact(a, p.promise.resolved.?),
     };
     return .{ .base = base, .projected = x.projected, .hidden = @intCast(x.hidden), .associated = associated };
+}
+
+fn tagOf(x: *const analysis.tag.Tag) format.ArtifactTag {
+    return .{ .owner = x.owner, .index = x.index };
 }
 
 fn labelForm(f: analysis.label.Form) format.LabelForm {

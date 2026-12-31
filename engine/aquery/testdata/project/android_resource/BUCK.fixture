@@ -1,0 +1,7 @@
+# The resources of one resource directory: their aapt2 compile carries the flags of the Android toolchain.
+android_resource(
+    name = "r",
+    package = "com.fixture.res",
+    res = "res",
+    visibility = ["PUBLIC"],
+)

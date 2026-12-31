@@ -146,7 +146,6 @@ test "write: allow_args = True gives the artifact and the files its macros write
 test "write: each parameter's type is checked with Buck2's words, and a parameter the engine does not implement is refused by name" {
     try kit.expectBodyRefused("    ctx.actions.write(\"w\")\n", "write: missing argument for content");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\")\n", "write_json: missing argument for content");
-    try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], use_dep_files_placeholder_for_content_based_paths = True)\n", "ctx.actions.write_json: `use_dep_files_placeholder_for_content_based_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(1, \"x\")\n", "Type of parameter `output` doesn't match, expected `Artifact | OutputArtifact | str`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", 1)\n", "Type of parameter `content` doesn't match, expected `" ++ analysis.typing.arg_or_list_text ++ "`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", (\"a\",))\n", "Type of parameter `content` doesn't match, expected `" ++ analysis.typing.arg_or_list_text ++ "`, actual `tuple (repr: (\"a\",))`");
@@ -155,7 +154,6 @@ test "write: each parameter's type is checked with Buck2's words, and a paramete
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", has_content_based_path = 1)\n", "Type of parameter `has_content_based_path` doesn't match, expected `None | bool`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", use_dep_files_placeholder_for_content_based_paths = 1)\n", "Type of parameter `use_dep_files_placeholder_for_content_based_paths` doesn't match, expected `bool`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", dep_files_fingerprint_using_canonical_paths = True)\n", "ctx.actions.write: `dep_files_fingerprint_using_canonical_paths` is not supported by the engine yet");
-    try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", use_dep_files_placeholder_for_content_based_paths = True)\n", "ctx.actions.write: `use_dep_files_placeholder_for_content_based_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = \"g\")\n", "ctx.actions.write: `exec_group` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = False)\n", "ctx.actions.write: `exec_group` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write_json(1, [])\n", "Type of parameter `output` doesn't match, expected `Artifact | OutputArtifact | str`, actual `int (repr: 1)`");
@@ -164,6 +162,19 @@ test "write: each parameter's type is checked with Buck2's words, and a paramete
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], use_dep_files_placeholder_for_content_based_paths = 1)\n", "Type of parameter `use_dep_files_placeholder_for_content_based_paths` doesn't match, expected `bool`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], dep_files_fingerprint_using_canonical_paths = True)\n", "ctx.actions.write_json: `dep_files_fingerprint_using_canonical_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], exec_group = \"g\")\n", "ctx.actions.write_json: `exec_group` is not supported by the engine yet");
+}
+
+test "write: use_dep_files_placeholder_for_content_based_paths = True writes what a write without it writes, for write and write_json (defect: the prelude's redacted argsfiles refused)" {
+    try kit.expectBody(
+        \\    a = test_artifact("a.c")
+        \\    w = ctx.actions.write("w", "x")
+        \\    ctx.actions.write("p", ["-I", w, a], use_dep_files_placeholder_for_content_based_paths = True)
+        \\    ctx.actions.write("q", ["-I", w, a], use_dep_files_placeholder_for_content_based_paths = False)
+        \\    ctx.actions.write_json("j", [w, a], use_dep_files_placeholder_for_content_based_paths = True)
+    , "ok\nwrite w [] -> [{t}/w file]: \"x\"" ++
+        "\nwrite p [] -> [{t}/p file]: \"-I\\n{t}/w\\n./a.c\"" ++
+        "\nwrite q [] -> [{t}/q file]: \"-I\\n{t}/w\\n./a.c\"" ++
+        "\nwrite_json j [] -> [{t}/j file]: \"[\\\"{t}/w\\\",\\\"./a.c\\\"]\"");
 }
 
 test "write_json: with_inputs = True gives a WriteJsonCliArgs that writes the file's path and reads it and what the content reads" {
@@ -182,4 +193,28 @@ test "actions: ctx.actions is written <ctx.actions> and lists its methods" {
     try kit.expectBody("    out = [repr(ctx.actions), dir(ctx.actions), hasattr(ctx.actions, \"run_later\")]\n",
         \\["<ctx.actions>", ["artifact_tag", "cas_artifact", "copied_dir", "copy_dir", "copy_file", "declare_output", "digest_config", "download_file", "npm_scripts", "npm_tree", "npm_unpack", "run", "symlink_file", "symlinked_dir", "write", "write_json"], False]
     );
+}
+
+/// The files of one target `//:t` whose implementation's body is `body`, in a module that names the execution group `Link`.
+fn withGroup(comptime body: []const u8) [2][2][]const u8 {
+    return kit.pkg(
+        "Link = exec_group()\n\ndef _impl(ctx):\n" ++ body ++ "\n    return [DefaultInfo()]\n\nr = rule(impl = _impl, attrs = {})\n",
+        "r(name = \"t\")\n",
+    );
+}
+
+test "write: exec_group = DefaultExecGroup writes what no group writes, a named group or one no global names is refused, for write and write_json" {
+    const wrote = "ok\nwrite w [] -> [{t}/w file]: \"x\"";
+    const plain = comptime withGroup("    ctx.actions.write(\"w\", \"x\", exec_group = DefaultExecGroup)\n");
+    try kit.expectOutcome(&plain, "//:t", wrote);
+    const json = comptime withGroup("    ctx.actions.write_json(\"w\", [], exec_group = DefaultExecGroup)\n");
+    const json_none = comptime withGroup("    ctx.actions.write_json(\"w\", [], exec_group = None)\n");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings(try kit.outcome(arena.allocator(), &json_none, "//:t"), try kit.outcome(arena.allocator(), &json, "//:t"));
+    const named = comptime withGroup("    ctx.actions.write(\"w\", \"x\", exec_group = Link)\n");
+    try kit.expectRefused(&named, "//:t", "ctx.actions.write: named execution groups are not supported by the engine yet");
+    const named_json = comptime withGroup("    ctx.actions.write_json(\"w\", [], exec_group = Link)\n");
+    try kit.expectRefused(&named_json, "//:t", "ctx.actions.write_json: named execution groups are not supported by the engine yet");
+    try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = exec_group())\n", "Execution group has not yet been assigned to a global");
 }

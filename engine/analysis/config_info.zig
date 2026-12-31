@@ -29,6 +29,11 @@
 //! `insert(value)` (sets it; gives what `get` gave before), `pop(setting)` (removes it; gives what `get` gave before) and `copy()` (a
 //! new one with copies of the three dicts). A frozen one refuses `insert` and `pop` as a frozen dict does.
 //!
+//! The platform and the `refs` a transition's `impl` is given hold engine/config's `TargetLabel`s and its instances of
+//! `ConstraintSettingInfo`, `ConstraintValueInfo` and `ConfigurationInfo` (engine/config's transition.zig), whose type names these
+//! parameters admit: each is read where this module's is, so an `impl` may make a `ConfigurationInfo` of them, as the prelude's
+//! Android transitions do.
+//!
 //! `CommandExecutorConfig(local_enabled, remote_enabled, ...)` binds as engine/config's does and gives a value of type
 //! `CommandExecutorConfig` whose fields are its attributes, written `CommandExecutorConfig(local_enabled=True, ...)`: Buck2 writes it
 //! by Rust's `Debug`, which the engine does not copy.
@@ -37,6 +42,7 @@ const std = @import("std");
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
 const config = @import("config");
+const labels = @import("labels");
 const builtin = @import("builtin.zig");
 const typing = @import("typing.zig");
 const label = @import("label.zig");
@@ -72,8 +78,9 @@ pub const constraint_value_info: Spec = .{
 
 /// The label made a `ProvidersLabel` (a `TargetLabel` of no sub-target).
 fn makeConstraintValue(ev: *Eval, args: []const Value) Error![]const Value {
-    const l = label.Label.fromValue(args[1]).?;
-    return ev.arena.dupe(Value, &.{ args[0], try label.make(ev.arena, .unconfigured, l.of) });
+    // A `TargetLabel` of engine/config's (a transition's `refs` hold them) has no configuration, which the unconfigured form does not show.
+    const of: labels.ConfiguredLabel = if (label.Label.fromValue(args[1])) |l| l.of else .{ .label = config.transition.labelOf(args[1]).?.label, .cfg = .{ .name = "" } };
+    return ev.arena.dupe(Value, &.{ args[0], try label.make(ev.arena, .unconfigured, of) });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -110,12 +117,27 @@ fn makeConfiguration(ev: *Eval, args: []const Value) Error![]const Value {
 
 /// The text of `v`, a label.
 fn labelText(v: Value) []const u8 {
-    return label.Label.fromValue(v).?.text;
+    return labelTextOf(v).?;
+}
+
+/// The text of `v` if it is a label: one of this module's, or a `TargetLabel` of engine/config's, which the platform and the `refs` a
+/// transition's `impl` is given hold; else null.
+fn labelTextOf(v: Value) ?[]const u8 {
+    if (label.Label.fromValue(v)) |l| return l.text;
+    return if (config.transition.labelOf(v)) |l| l.text else null;
+}
+
+/// The field `name` of `v`, the `i`th of its provider: an instance of this module's provider, or of engine/config's, which the platform
+/// and the `refs` a transition's `impl` is given hold. A parameter's type admits the host values of the provider's name (typing.zig,
+/// `isHost`), and an instance of a `provider()` of a file is of the type `Provider`: `v` is one of the two.
+fn fieldOf(v: Value, i: usize, name: []const u8) Value {
+    if (Instance.fromValue(v)) |x| return x.values[i];
+    return config.providers.Instance.fromValue(v).?.fields.field(name).?;
 }
 
 /// The label of the setting of `v`, a `ConstraintValueInfo`.
 fn settingLabel(v: Value) Value {
-    return Instance.fromValue(Instance.fromValue(v).?.values[0]).?.values[0];
+    return fieldOf(fieldOf(v, 0, "setting"), 0, "label");
 }
 
 /// The refusal of `pair` unless it is `section.key` (Buck2's `parse_config_section_and_key`): split at the first `.`, the section
@@ -154,7 +176,7 @@ fn oneArg(ev: *Eval, name: []const u8, param: []const u8, ty: *const eval.types.
 
 /// What `get(setting)` gives when `constraints` has no value of `setting`: its default, or None.
 fn defaultOf(ev: *Eval, setting: Value) Error!Value {
-    const d = Instance.fromValue(setting).?.values[1];
+    const d = fieldOf(setting, 1, "default");
     if (d == .none) return .none;
     return builtin.instance(ev, builtin.named("ConstraintValueInfo"), try ev.arena.dupe(Value, &.{ setting, d }));
 }
@@ -166,10 +188,10 @@ fn constraintsOf(self: ?Value) *eval.value.Dict {
 /// The index in `d` (`ConfigurationInfo.constraints`) of the key that is the label of `setting`, by its text; null when none is (a key
 /// that is no label, which an implementation may put in the dict, is none).
 fn find(d: *const eval.value.Dict, setting: Value) ?usize {
-    const want = labelText(Instance.fromValue(setting).?.values[0]);
+    const want = labelText(fieldOf(setting, 0, "label"));
     for (d.map.keys(), 0..) |k, i| {
-        const l = label.Label.fromValue(k.value) orelse continue;
-        if (std.mem.eql(u8, l.text, want)) return i;
+        const text = labelTextOf(k.value) orelse continue;
+        if (std.mem.eql(u8, text, want)) return i;
     }
     return null;
 }
@@ -182,10 +204,10 @@ fn getMethod(ev: *Eval, self: ?Value, args: Args) Error!Value {
 
 fn insertMethod(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const value = try oneArg(ev, "insert", "value", &t.constraint_value, args);
-    const setting = Instance.fromValue(value).?.values[0];
+    const setting = fieldOf(value, 0, "setting");
     const d = constraintsOf(self);
     const before = if (find(d, setting)) |i| d.map.values()[i] else null;
-    try d.put(ev, Instance.fromValue(setting).?.values[0], value);
+    try d.put(ev, fieldOf(setting, 0, "label"), value);
     return before orelse defaultOf(ev, setting);
 }
 
@@ -235,8 +257,7 @@ pub const execution_platform_info: Spec = .{
 };
 
 fn checkExecutionPlatform(ev: *Eval, fields: []const Value) Error!void {
-    const c = Instance.fromValue(fields[1]).?;
-    if (c.values[1].dict.map.count() != 0 or c.values[2].dict.map.count() != 0) {
+    if (fieldOf(fields[1], 1, "values").dict.map.count() != 0 or fieldOf(fields[1], 2, "root_values").dict.map.count() != 0) {
         return ev.fail("`ConfigurationInfo` cannot have buckconfigs or root buckconfigs when it is used to create a platform", &.{});
     }
 }

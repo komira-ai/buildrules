@@ -3,11 +3,14 @@
 //! kind and size (`detail`, `listDetail`, `readLink`).
 //!
 //! The permission tests need a user the permissions bind: root reads a file of mode 000. They skip, saying so, when run as root; the
-//! farm runs tests as an unprivileged user (tools/farm_probe/README.md).
+//! farm runs tests as an unprivileged user (tools/farm_probe/README.md). Their directories are outside the checkout, and the modes are
+//! given with `lock` (outside_scratch, tools/testkit/README.md): in a local run `std.testing.tmpDir` is in the checkout, which buck2's file
+//! watcher watches, and a directory there that it may not list, or whose entries it may not stat, fails buck2's next command.
 
 const std = @import("std");
 const tree = @import("tree.zig");
 const kit = @import("kit_test.zig");
+const outside_scratch = @import("outside_scratch");
 const t = std.testing;
 const linux = std.os.linux;
 
@@ -23,13 +26,13 @@ test "dir tree: an unreadable file reports its path" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
+    var tmp = try outside_scratch.tmpDir();
     defer tmp.cleanup();
     try tmp.dir.makePath("pkg");
     try tmp.dir.writeFile(.{ .sub_path = "pkg/secret.c", .data = "int s;\n" });
     var file = try tmp.dir.openFile("pkg/secret.c", .{});
     defer file.close();
-    try file.chmod(0o000);
+    try outside_scratch.lock(tmp.dir, "pkg/secret.c", 0o000);
     defer file.chmod(0o644) catch {};
     var dir = tree.DirTree.init(tmp.dir);
     try t.expectEqualStrings("read failed unreadable: cannot read `pkg/secret.c`: AccessDenied", try kit.call(a, dir.tree(), .read, "pkg/secret.c"));
@@ -46,20 +49,21 @@ test "dir tree: a directory it may not read, and one whose entries it may not st
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
+    var tmp = try outside_scratch.tmpDir();
     defer tmp.cleanup();
     try tmp.dir.makePath("locked/inner");
     try tmp.dir.makePath("unsearchable");
     try tmp.dir.writeFile(.{ .sub_path = "unsearchable/x.c", .data = "x" });
-    // Opened to iterate: a directory opened only to resolve paths below it is a handle that refuses fchmod.
+    // Opened to iterate, for the defers that give the modes back: a directory opened only to resolve paths below it is a handle that
+    // refuses fchmod.
     var locked = try tmp.dir.openDir("locked", .{ .iterate = true });
     defer locked.close();
     var unsearchable = try tmp.dir.openDir("unsearchable", .{ .iterate = true });
     defer unsearchable.close();
-    try locked.chmod(0o000);
+    try outside_scratch.lock(tmp.dir, "locked", 0o000);
     defer locked.chmod(0o755) catch {};
     // Read but no search: its names can be listed, not stat-ed.
-    try unsearchable.chmod(0o400);
+    try outside_scratch.lock(tmp.dir, "unsearchable", 0o400);
     defer unsearchable.chmod(0o755) catch {};
     var dir = tree.DirTree.init(tmp.dir);
     try t.expectEqualStrings("list failed unreadable: cannot read `locked`: AccessDenied", try kit.call(a, dir.tree(), .list, "locked"));
@@ -67,6 +71,37 @@ test "dir tree: a directory it may not read, and one whose entries it may not st
     // A directory above the path that it may not stat: the failure names that directory, the input the path asked for.
     try t.expectEqualStrings("read failed unreadable: cannot read `locked/inner`: AccessDenied", try kit.call(a, dir.tree(), .read, "locked/inner/x.c"));
     try t.expectEqualStrings("list failed unreadable: cannot read `unsearchable/x.c`: AccessDenied", try kit.call(a, dir.tree(), .list, "unsearchable"));
+}
+
+test "dir tree: detail and listDetail name the path they could not stat, as list and stat do" {
+    try skipAsRoot();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try outside_scratch.tmpDir();
+    defer tmp.cleanup();
+    try tmp.dir.makePath("locked/inner");
+    try tmp.dir.makePath("unsearchable");
+    try tmp.dir.writeFile(.{ .sub_path = "unsearchable/x.c", .data = "x" });
+    var locked = try tmp.dir.openDir("locked", .{ .iterate = true });
+    defer locked.close();
+    var unsearchable = try tmp.dir.openDir("unsearchable", .{ .iterate = true });
+    defer unsearchable.close();
+    try outside_scratch.lock(tmp.dir, "locked", 0o000);
+    defer locked.chmod(0o755) catch {};
+    try outside_scratch.lock(tmp.dir, "unsearchable", 0o400);
+    defer unsearchable.chmod(0o755) catch {};
+    var dir = tree.DirTree.init(tmp.dir);
+    var f: tree.Failure = .{};
+    try t.expectError(error.TreeFailed, dir.detail(a, "locked/inner", &f));
+    try t.expectEqual(tree.Class.unreadable, f.class);
+    try t.expectEqualStrings("locked/inner", f.input);
+    try t.expectEqualStrings("cannot read `locked/inner`: AccessDenied", f.message);
+    var g: tree.Failure = .{};
+    try t.expectError(error.TreeFailed, dir.listDetail(a, "unsearchable", &g));
+    try t.expectEqual(tree.Class.unreadable, g.class);
+    try t.expectEqualStrings("unsearchable/x.c", g.input);
+    try t.expectEqualStrings("cannot read `unsearchable/x.c`: AccessDenied", g.message);
 }
 
 test "dir tree: a FIFO is listed as neither file nor directory, and is not read" {

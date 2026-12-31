@@ -1,0 +1,11 @@
+# A precompiled header and a library whose sources are compiled with it.
+cxx_precompiled_header(
+    name = "pch",
+    src = "pch.h",
+)
+
+cxx_library(
+    name = "l",
+    srcs = ["u.cpp"],
+    precompiled_header = ":pch",
+)

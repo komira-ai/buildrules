@@ -1,0 +1,34 @@
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/mojo:pack.bzl", "mojo_conda", "mojo_conda_holds")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The package examples/mojo/generated_root/greeting_proto packed again with other bytes for the input of its `[generated.greeting_proto]` (greeting.txt here,
+# staged at the input's path below the package's directory): the library and the manifest are that package's own. Its `:conda_holds` requires the source
+# digest to be that of these bytes, and the package's own `:conda_holds` that of its greeting.txt, so the digest `mopm pack` records changes with the bytes
+# of the input alone. The `.mojoc` is the linux-64 one, so the pack is for a linux x86_64 target platform only.
+mojo_conda(
+    name = "conda",
+    lib = "//examples/mojo/generated_root/greeting_proto:lib",
+    manifest = "//examples/mojo/generated_root/greeting_proto:mopm.toml",
+    dir = "examples/mojo/generated_root/greeting_proto",
+    generated_inputs = {"greeting.txt": "greeting.txt"},
+    mojo = "1.0.0",
+    mopm = "toolchains//:mopm_0_0_173",
+    package = "example/greeting_proto",
+    version = "0.1.0",
+    target_compatible_with = LINUX_X86_64,
+    visibility = ["//ci:"],
+)
+
+mojo_conda_holds(
+    name = "conda_holds",
+    conda = ":conda",
+    package = "greeting_proto",
+    sole = True,
+    depends = [],
+    source_digest = {"greeting.txt": "greeting.txt", "mopm.toml": "//examples/mojo/generated_root/greeting_proto:mopm.toml"},
+    target_compatible_with = LINUX_X86_64,
+    visibility = ["//ci:"],
+)
+
+scrub_files()

@@ -1,0 +1,12 @@
+# A test bundle of one Objective-C source over the library, with two flags in a fixed order and one the target platform's OS selects.
+apple_test(
+    name = "t",
+    srcs = ["t.m"],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--linux-only"],
+        "config//os:macos": ["--macos-only"],
+    }),
+    deps = ["//apple_library:l"],
+    info_plist = "Info.plist",
+    _apple_tools = "toolchains//:apple-tools",
+)

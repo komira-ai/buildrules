@@ -25,7 +25,7 @@
 //! | `exe t` | `exe` | `t`, an `exec_dep` |
 //! | `exe_target t` | `exe` | `t`, a `dep` |
 //! | `source path` | `source` | the file or directory of the package |
-//! | `query_targets q`, `query_outputs q`, `query_targets_and_outputs [sep] q` | `query`: the query as written, with its target literals (deps.zig, `query`) | each literal of `q`, a `dep` |
+//! | `query_targets q`, `query_outputs q`, `query_targets_and_outputs [sep] q` | `query`: the reprint of the query, with its target literals in it (deps.zig, `query`) | each literal of `q`, a `dep` |
 //! | `name` (no argument) | `unkeyed`, a user's placeholder a dependency's `TemplatePlaceholderInfo` names | none |
 //! | `name t` or `name t arg`, `name` not `classpath_abi`, `maven_coords`, `output` or `query_paths` | `keyed`, looked up in `t`'s `TemplatePlaceholderInfo` | `t`, a `dep` |
 //!
@@ -169,8 +169,8 @@ pub const Expansion = enum {
     }
 };
 
-/// A query macro: what it expands to, the separator of `query_targets_and_outputs` (null: a space), the query as written, and its target
-/// literals (equality and the texts read the query alone).
+/// A query macro: what it expands to, the separator of `query_targets_and_outputs` (null: a space), the reprint of the query, and the
+/// target literals in it (reprint.zig; equality reads both, the texts the reprint).
 pub const Query = struct {
     expansion: Expansion,
     separator: ?[]const u8 = null,
@@ -216,7 +216,8 @@ pub const What = union(enum) {
             .location => |t| t.kind == y.location.kind and t.target.eql(y.location.target),
             .exe => |t| t.kind == y.exe.kind and t.target.eql(y.exe.target),
             .source => |s| std.mem.eql(u8, s.path, y.source.path) and s.package.eql(y.source.package),
-            .query => |q| q.expansion == y.query.expansion and optionalEql(q.separator, y.query.separator) and std.mem.eql(u8, q.query, y.query.query),
+            .query => |q| q.expansion == y.query.expansion and optionalEql(q.separator, y.query.separator) and std.mem.eql(u8, q.query, y.query.query) and
+                node_value.literalsEql(q.literals, y.query.literals),
             .unkeyed => |n| std.mem.eql(u8, n, y.unkeyed),
             .keyed => |k| std.mem.eql(u8, k.name, y.keyed.name) and k.target.eql(y.keyed.target) and optionalEql(k.arg, y.keyed.arg),
         };

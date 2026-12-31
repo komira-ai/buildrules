@@ -211,6 +211,16 @@ test "provider: Buck2's type names are globals a type annotation writes: `Provid
     inline for (@import("typing.zig").type_names) |n| try refusedOnce(defs, n ++ "()", not_callable);
 }
 
+test "provider: a field of type ConfiguredProvidersLabel, Buck2's other name of the type Label, holds a target's label and refuses its raw target" {
+    // As the prelude's `RustDependency(label = field(ConfiguredProvidersLabel))` holds a dependency's label.
+    const defs =
+        \\LabelInfo = provider(fields = {"l": ConfiguredProvidersLabel})
+        \\
+    ;
+    try expectShows(defs, "LabelInfo(l = ctx.label).l == ctx.label", "True");
+    try expectShowsRefused(defs, "LabelInfo(l = ctx.label.raw_target())", "Value for parameter `l` mismatches type `Label`: `root//pkg:t`");
+}
+
 test "provider: a field's type may be any type expression, a tuple type among them" {
     const defs =
         \\PairInfo = provider(fields = {"t": (int, str)})
@@ -286,6 +296,16 @@ test "provider: a provider names the type of its instances in an annotation, a b
     try expectShows(defs, "pick(MyInfo(x = 1), RunInfo(), DefaultInfo()).x", "1");
     try expectShowsRefused(defs, "pick(MyInfo(x = 1), 1)", "Value `1` of type `int` does not match the type annotation `RunInfo | None` for argument `b`");
     try expectShowsRefused(defs, "pick(1)", "Value `1` of type `int` does not match the type annotation `MyInfo` for argument `a`");
+}
+
+test "provider: a provider type, a builtin's or one provider() made, is a typing.Callable, and a value that cannot be called is not (defect: the prelude's `ctor: typing.Callable` refusing CCompilerInfo)" {
+    const defs = foo ++
+        \\def take(ctor: typing.Callable):
+        \\    return ctor
+        \\
+    ;
+    try expectShows(defs, "[take(FooInfo)(b = \"x\"), take(RunInfo)(args = [\"a\"])]", "[FooInfo(a=3, b=\"x\"), RunInfo(args=cmd_args(\"a\"))]");
+    try expectShowsRefused(defs, "take(1)", "Value `1` of type `int` does not match the type annotation `typing.Callable` for argument `ctor`");
 }
 
 test "provider: isinstance of a provider is whether the value is an instance of it, a builtin's or one `provider()` made" {

@@ -15,6 +15,9 @@ The mapping is the selector of rules/affected (rules/affected/README.md) over th
     such targets;
   - a target that builds nothing of its own is left out of the answer: a group (rules/matrix.bzl), whose every member the change reaches is
     in the answer itself, and the configuration rules (NOT_BUILT_KINDS of ci/all.bzl). Building a group would build its unaffected members;
+  - a coverage program (COVERAGE_ONLY of ci/all.bzl: a package's test files again in one program, for its coverage alone) is left out of
+    the answer: //ci:all builds it only as the coverage of its package, and the answer holds that coverage whenever it holds the program
+    (the coverage depends on it), while each of its test files is a test target of its own that the change selects;
   - a target is built the way //ci:all builds it: one that its dependents in the check set name only by sub-targets (`x[sources]`) is in
     the answer as those sub-targets, not whole. //ci:all never builds its own outputs, and they may be red by design (the sync patch of
     examples/gitcrates whose output is the sync's refusal, which //rules/rust/tests:sync_patch_new_member reads by `[sources]` and
@@ -29,7 +32,7 @@ A run builds its labels in shards (ci/shards.bzl): `pr_shard` gives the labels o
 as the real graph names them.
 """
 
-load("@buildrules//ci:all.bzl", "EXCLUDED", "NOT_BUILT_KINDS")
+load("@buildrules//ci:all.bzl", "COVERAGE_ONLY", "EXCLUDED", "NOT_BUILT_KINDS")
 load("@buildrules//ci:shards.bzl", "shard_labels")
 load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "EMPTY", "VACUOUS", "WIDENED", "affected_answer", "affected_config", "make_graph", "without_left_out")
 
@@ -82,19 +85,19 @@ def built_as(labels, references):
             out.append(l)
     return out
 
-def pr_labels(event, r, not_built, references = {}):
+def pr_labels(event, r, not_built, references = {}, coverage_only = {}):
     """The labels a run builds, and why: struct(labels, why).
 
     `event` is the GitHub event of the run; `r` the selector's answer (`affected_answer`) for a pull request, None for any other event;
     `not_built` a dict whose keys are the labels of targets that build nothing of their own; `references` how the check set names each
-    label (`built_as`)."""
+    label (`built_as`); `coverage_only` a dict whose keys are the labels of the coverage programs, left out as `not_built` is."""
     if event != PULL_REQUEST:
         return struct(labels = [AGGREGATE], why = "the whole set: a run of event `{}` builds every target".format(event))
     if r.kind == AFFECTED:
-        kept = built_as([l for l in r.labels if l not in not_built], references)
+        kept = built_as([l for l in r.labels if l not in not_built and l not in coverage_only], references)
         if kept:
             return struct(labels = kept, why = "{} target(s) the change can affect: {}".format(len(kept), r.log))
-        return struct(labels = [AGGREGATE], why = "the whole set: the change reaches only targets that build nothing of their own")
+        return struct(labels = [AGGREGATE], why = "the whole set: the change reaches only targets that build nothing of their own or coverage programs")
     if r.kind == WIDENED:
         return struct(labels = [AGGREGATE], why = "the whole set: " + r.reason)
     if r.kind in [EMPTY, VACUOUS]:
@@ -116,7 +119,7 @@ def pr_targets(ctx, event, changed):
         for t in q.eval("kind('{}', {})".format(NOT_BUILT, " + ".join(["(" + u + ")" for u in CONFIG.universe]))):
             not_built[str(t.label)] = True
         references = _references(ctx, [l for l in r.labels if l not in not_built])
-    return pr_labels(event, r, not_built, references)
+    return pr_labels(event, r, not_built, references, COVERAGE_ONLY)
 
 def group_members(ctx, labels):
     """The members of every group (rules/matrix.bzl) among `labels` and among the members of those, as each names them (a sub-target stays

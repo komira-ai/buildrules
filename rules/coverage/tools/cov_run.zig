@@ -18,7 +18,8 @@
 //!   --share     the tree of copies the line tables' names resolve in; kcov's working directory
 //!   --map       a directory of the tree and the repository directory it copies (both end in `/`): the report's absolute names are
 //!               rewritten with them (cov_normalize --map)
-//!   --include   what kcov measures, by path in the tree (comma and colon are refused: kcov's option splits on them)
+//!   --include   what kcov measures, by path in the tree (comma and colon are refused: kcov's option splits on them); kcov is given the
+//!               top-level directory of each, once (`topDirs`)
 //!   --refuse-in-binary  fail before kcov runs when the binary holds this text: a binary that names the sources by the directory they
 //!               were staged in (`.stage/src/`) would have kcov drop them without an error
 //!   --env       a variable the test is given (the test's own, `test_env` of mojo_package); the names the runner sets itself are refused
@@ -245,7 +246,29 @@ pub fn stage(a: std.mem.Allocator, r: Args, share: []const u8, binary: []const u
     return .{ .tree = s.root, .binary = installed, .data = s.share, .scratch = s };
 }
 
-/// kcov's command line. `share` is the absolute (real) path of the tree, `work` where the report goes.
+/// What kcov is told to measure: the top-level directory of each include (its first path component), once each, in the order first given; an include
+/// with no directory stays itself. kcov v42 reads every argument before the test binary as a path into a 2048-byte buffer while it looks for the
+/// binary (src/configuration.cc, the scan before getopt; src/parser-manager.cc `matchParser`; src/utils.cc `peek_file`), and ends with "Too long string!"
+/// at 2048 bytes or more, before the test runs. Every directory of cli's sources, each under a hosted runner's checkout, is longer than that.
+/// The files measured are the same: kcov reports only files the binary holds code of, and kcov matches whole path components (src/filter.cc
+/// `includeFile`), so `engine` holds `engine/query/a.zig` but not `engine_x/b.zig`. In the trees kcov runs in, a file the binary holds code of below an
+/// include's top-level directory is below one of the includes already: a Mojo test's tree holds only the copies of the test and its library, and
+/// zig_cover.zig names each Zig source the test compiles below its working directory, the test runner, the generated files and the toolchain being in
+/// `buck-out`. A C source of a module's `c_libs` below the top-level directory of one of the Zig sources would be listed too, as a row the summary does
+/// not count.
+pub fn topDirs(a: std.mem.Allocator, includes: []const []const u8) ![]const []const u8 {
+    var out = std.ArrayList([]const u8).empty;
+    for (includes) |inc| {
+        const top = inc[0 .. std.mem.indexOfScalar(u8, inc, '/') orelse inc.len];
+        var seen = false;
+        for (out.items) |o| seen = seen or std.mem.eql(u8, o, top);
+        if (!seen) try out.append(a, top);
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// kcov's command line. `share` is the absolute (real) path of the tree, `work` where the report goes; `--include-path` names the includes' top-level
+/// directories under `share` (`topDirs`).
 pub fn kcovArgv(a: std.mem.Allocator, r: Args, share: []const u8, work: []const u8) ![]const []const u8 {
     var out = std.ArrayList([]const u8).empty;
     try out.append(a, try std.fs.path.join(a, &.{ r.kcov, "bin", "kcov" }));
@@ -254,7 +277,7 @@ pub fn kcovArgv(a: std.mem.Allocator, r: Args, share: []const u8, work: []const 
     try out.append(a, "--configure=cobertura-full-paths=1");
     var inc = std.ArrayList(u8).empty;
     try inc.appendSlice(a, "--include-path=");
-    for (r.includes, 0..) |p, i| {
+    for (try topDirs(a, r.includes), 0..) |p, i| {
         if (i != 0) try inc.append(a, ',');
         try inc.appendSlice(a, try std.fs.path.join(a, &.{ share, p }));
     }

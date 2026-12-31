@@ -1,0 +1,5 @@
+# A jar made by a command from a Java library's jar.
+jar_genrule(
+    name = "g",
+    cmd = "cp $(location //java_library:l) $OUT",
+)

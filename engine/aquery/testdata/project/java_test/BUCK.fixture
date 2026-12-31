@@ -1,0 +1,6 @@
+# A Java test of one source file over a library.
+java_test(
+    name = "t",
+    srcs = ["ATest.java"],
+    deps = ["//java_library:l"],
+)

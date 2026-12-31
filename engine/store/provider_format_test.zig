@@ -1,6 +1,7 @@
 //! The provider format's bytes (provider_format.zig): a document holding every tag and every choice of each byte that holds one is
 //! written and read back equal, and to the same bytes; its bytes cut anywhere are refused at the cut; each other refusal of the reader,
-//! at the byte it names; the canonical order of the nodes; and a chain of ten thousand nodes written and read on a small stack.
+//! at the byte it names; the version a document is written as and read in; artifact tags and the values they tag; the canonical order
+//! of the nodes; and a chain of ten thousand nodes written and read on a small stack.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -109,8 +110,19 @@ const plain_fields = [_]format.Field{
         .{ .object = .{ .kind = .required_test_local_resource, .fields = &.{.{ .name = "name", .value = .{ .string = "r" } }} } },
         .{ .object = .{ .kind = .command_line_inputs, .fields = &.{.{ .name = "artifacts", .value = .{ .list = &.{} } }} } },
         .{ .object = .{ .kind = .write_json_cli_args, .fields = &.{.{ .name = "content", .value = .none }} } },
+        .{ .object = .{ .kind = .resolved_string_with_macros, .fields = &.{.{ .name = "parts", .value = .{ .list = &.{ .{ .string = "-I" }, .{ .structure = &.{ .{ .name = "write_to_file", .value = .{ .bool = false } }, .{ .name = "source", .value = .{ .artifact = &source } } } } } } }} } },
+        .{ .object = .{ .kind = .project_root, .fields = &.{} } },
+        .{ .object = .{ .kind = .cell_root, .fields = &.{.{ .name = "cell", .value = .{ .string = "root" } }} } },
+    } } },
+    .{ .name = "tags", .value = .{ .list = &.{
+        .{ .artifact_tag = tag_a },
+        .{ .tagged = &.{ .tag = tag_a, .kind = .command_line, .inputs_only = false, .value = .{ .cmd_args = &plain_args } } },
+        .{ .tagged = &.{ .tag = tag_b, .kind = .value, .inputs_only = true, .value = .{ .list = &.{ .{ .tset = 0 }, .{ .artifact_tag = tag_b } } } } },
     } } },
 };
+
+const tag_a: format.ArtifactTag = .{ .owner = "root//pkg:t (cfg)", .index = 0 };
+const tag_b: format.ArtifactTag = .{ .owner = "root//pkg:t (cfg)/__dynamic_2__", .index = 7 };
 
 const rich_nodes = [_]format.Node{
     .{ .definition = .{ .module = "root//defs.bzl", .name = "S" }, .owner = "root//pkg:t (cfg)", .ordinal = 0, .value = .{ .int = 1 }, .projections = &.{ .{ .string = "p0" }, .{ .string = "p1" } }, .reductions = &.{.{ .int = 0 }} },
@@ -146,7 +158,7 @@ test "provider format: a document of every tag reads back equal, and is written 
     const back = try format.decode(a, bytes, &diag);
     try t.expectEqualStrings(try kit.describe(a, rich), try kit.describe(a, back));
     try t.expectEqualSlices(u8, bytes, try format.encode(a, back));
-    try t.expectEqualStrings("PRV\x01\x03", bytes[0..5]);
+    try t.expectEqualStrings("PRV\x02\x03", bytes[0..5]);
 }
 
 test "provider format: two writes of equal documents give equal bytes, and a document's bytes do not hold where it is in memory" {
@@ -227,6 +239,11 @@ fn oneBytes(comptime v: []const u8) []const u8 {
 const head = "PRV\x01" ++ "\x00" ++ "\x01" ++ "\x00" ++ "\x01P" ++ "\x01" ++ "\x01f";
 const at_value = head.len;
 
+/// `oneBytes` in version 2.
+fn oneBytes2(comptime v: []const u8) []const u8 {
+    return comptime "PRV\x02" ++ oneBytes(v)[4..];
+}
+
 fn expectRefused(bytes: []const u8, want: format.DecodeError, offset: usize) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -243,7 +260,7 @@ fn explained(a: Allocator, e: format.DecodeError, d: format.Diagnostic) ![]const
 }
 
 test "provider format: an unknown version is refused by name, and bytes that are not the format by their first bytes" {
-    for ([_]u8{ 0, 2, 255 }) |v| {
+    for ([_]u8{ 0, 3, 255 }) |v| {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         var diag: format.Diagnostic = .{};
@@ -251,7 +268,7 @@ test "provider format: an unknown version is refused by name, and bytes that are
         try t.expectError(error.UnknownVersion, format.decode(arena.allocator(), &bytes, &diag));
         try t.expectEqual(v, diag.version);
         try t.expectEqual(3, diag.offset);
-        const want = try std.fmt.allocPrint(arena.allocator(), "provider format: version {d} is not one this reader reads (it reads version 1)", .{v});
+        const want = try std.fmt.allocPrint(arena.allocator(), "provider format: version {d} is not one this reader reads (it reads versions 1 and 2)", .{v});
         try t.expectEqualStrings(want, try explained(arena.allocator(), error.UnknownVersion, diag));
     }
     try expectRefused("PRX\x01\x00\x00\x00", error.BadMagic, 0);
@@ -299,12 +316,14 @@ test "provider format: a varint not in its shortest form, past 64 bits, or past 
 
 test "provider format: a tag no tag has is refused, and so is each byte holding a choice that holds none of its values" {
     try expectRefused(oneBytes("\x00"), error.UnknownTag, at_value);
-    try expectRefused(oneBytes("\x1c"), error.UnknownTag, at_value);
+    try expectRefused(oneBytes("\x1e"), error.UnknownTag, at_value);
+    try expectRefused(oneBytes2("\x1e"), error.UnknownTag, at_value);
     // A label's form, a projection's kind, an object's kind, a function's kind.
     try expectRefused(oneBytes("\x11\x00\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x11\x05\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x18\x03"), error.UnknownValue, at_value + 1);
-    try expectRefused(oneBytes("\x1b\x06\x00"), error.UnknownValue, at_value + 1);
+    try expectRefused(oneBytes("\x1b\x07\x00"), error.UnknownValue, at_value + 1);
+    try expectRefused(oneBytes2("\x1b\x09\x00"), error.UnknownValue, at_value + 1);
     try expectRefused(oneBytes("\x19\x04\x00\x00"), error.UnknownValue, at_value + 1);
     // An artifact's base, an output's type and binding.
     try expectRefused(oneBytes("\x14\x03"), error.UnknownValue, at_value + 1);
@@ -313,6 +332,33 @@ test "provider format: a tag no tag has is refused, and so is each byte holding 
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expectEqualStrings("provider format: UnknownValue at byte 13", try explained(arena.allocator(), error.UnknownValue, .{ .offset = 13 }));
+}
+
+/// What `format.explain` writes of the refusal of `bytes`, made in `a`; `bytes` must be refused.
+fn refusal(a: Allocator, bytes: []const u8) ![]const u8 {
+    var diag: format.Diagnostic = .{};
+    if (format.decode(a, bytes, &diag)) |_| return error.TestUnexpectedResult else |e| return explained(a, e, diag);
+}
+
+test "provider format: a document holding an object kind its version has not is refused, naming the kind, its byte and the version" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // In bytes of version 1: the first kind past version 1's last (a kind of version 2), the byte below the first, the largest byte.
+    try t.expectEqualStrings("provider format: object kind 7 at byte 13 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x1b\x07\x00")));
+    try t.expectEqualStrings("provider format: object kind 0 at byte 13 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x1b\x00\x00")));
+    try t.expectEqualStrings("provider format: object kind 255 at byte 13 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x1b\xff\x00")));
+    // Inside a list, the byte is the kind's own, not the list's.
+    try t.expectEqualStrings("provider format: object kind 7 at byte 15 is not one of version 1 (it has kinds 1 to 6)", try refusal(a, oneBytes("\x07\x01\x1b\x07\x00")));
+    // In bytes of version 2: the first kind past its last, and the byte below the first.
+    try t.expectEqualStrings("provider format: object kind 9 at byte 13 is not one of version 2 (it has kinds 1 to 8)", try refusal(a, oneBytes2("\x1b\x09\x00")));
+    try t.expectEqualStrings("provider format: object kind 0 at byte 13 is not one of version 2 (it has kinds 1 to 8)", try refusal(a, oneBytes2("\x1b\x00\x00")));
+    // The last kind of version 1 is read in bytes of version 1.
+    var diag: format.Diagnostic = .{};
+    const d = try format.decode(a, oneBytes("\x1b\x06\x00"), &diag);
+    try t.expectEqual(format.ObjectKind.resolved_string_with_macros, d.providers[0].fields[0].value.object.kind);
+    // Another choice byte that holds none of its values is refused as before, the kind not named.
+    try t.expectEqualStrings("provider format: UnknownValue at byte 13", try refusal(a, oneBytes("\x11\x05\x00")));
 }
 
 test "provider format: a projection's order past the five is refused" {
@@ -457,6 +503,120 @@ test "provider format: an action record is read back equal, its bytes those reco
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// Artifact tags and the version a document is written as.
+
+/// The bytes of an artifact tag of the owner `o` numbered `n` (below 128), as a value.
+fn tagBytes(comptime n: u8) []const u8 {
+    return "\x1c\x01o" ++ [_]u8{n};
+}
+
+test "provider format: an artifact tag read back is the tag written: tags of one owner with other numbers, or of other owners, stay two, and one tag held twice is one" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first: format.ArtifactTag = .{ .owner = "root//pkg:t (cfg)", .index = 0 };
+    const next: format.ArtifactTag = .{ .owner = "root//pkg:t (cfg)", .index = 1 };
+    const step: format.ArtifactTag = .{ .owner = "root//pkg:t (cfg)/__dynamic_0__", .index = 0 };
+    const held = try one(a, .{ .list = &.{ .{ .artifact_tag = first }, .{ .artifact_tag = next }, .{ .artifact_tag = step }, .{ .artifact_tag = first } } });
+    var diag: format.Diagnostic = .{};
+    const back = (try format.decode(a, try format.encode(a, held), &diag)).providers[0].fields[0].value.list;
+    const Same = struct {
+        fn same(x: format.Value, y: format.Value) bool {
+            return std.mem.eql(u8, x.artifact_tag.owner, y.artifact_tag.owner) and x.artifact_tag.index == y.artifact_tag.index;
+        }
+    };
+    try t.expect(Same.same(back[0], back[3]));
+    try t.expect(!Same.same(back[0], back[1]));
+    try t.expect(!Same.same(back[0], back[2]));
+    try t.expectEqualStrings("root//pkg:t (cfg)/__dynamic_0__", back[2].artifact_tag.owner);
+    // As a dict's keys and a set's elements: three tags are three, one tag twice is refused at the second.
+    const keyed = try one(a, .{ .dict = &.{ .{ .key = .{ .artifact_tag = first }, .value = .none }, .{ .key = .{ .artifact_tag = next }, .value = .none }, .{ .key = .{ .artifact_tag = step }, .value = .none } } });
+    try t.expectEqual(3, (try format.decode(a, try format.encode(a, keyed), &diag)).providers[0].fields[0].value.dict.len);
+    try expectRefused(oneBytes2("\x09\x02" ++ tagBytes(0) ++ "\x01" ++ tagBytes(0) ++ "\x01"), error.Duplicate, at_value + 7);
+    try expectRefused(oneBytes2("\x0a\x02" ++ tagBytes(1) ++ tagBytes(1)), error.Duplicate, at_value + 6);
+    _ = try format.decode(a, oneBytes2("\x0a\x02" ++ tagBytes(0) ++ tagBytes(1)), &diag);
+}
+
+test "provider format: a document that holds no artifact tag is written as version 1, one that holds one anywhere as version 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqual(1, (try format.encode(a, try one(a, .{ .list = &.{ .none, .{ .string = "s" } } })))[3]);
+    try t.expectEqual(1, (try format.encode(a, .{}))[3]);
+    try t.expectEqual(2, (try format.encode(a, try one(a, .{ .artifact_tag = tag_a })))[3]);
+    const tagged: format.Tagged = .{ .tag = tag_a, .kind = .value, .inputs_only = false, .value = .none };
+    try t.expectEqual(2, (try format.encode(a, try one(a, .{ .dict = &.{.{ .key = .none, .value = .{ .tagged = &tagged } }} })))[3]);
+    // A tag in a node's projected value alone.
+    try t.expectEqual(2, (try format.encode(a, try twoNodes(a, .none, &.{.{ .artifact_tag = tag_a }}, &.{})))[3]);
+    // A version 2 document read back is written as version 2 again.
+    var diag: format.Diagnostic = .{};
+    const bytes = try format.encode(a, try one(a, .{ .tagged = &tagged }));
+    try t.expectEqualSlices(u8, bytes, try format.encode(a, try format.decode(a, bytes, &diag)));
+}
+
+test "provider format: bytes of version 1 holding a tag of version 2 are refused as a tag they have not, bytes of version 2 holding none as not canonical" {
+    try expectRefused(oneBytes(tagBytes(0)), error.UnknownTag, at_value);
+    try expectRefused(oneBytes("\x1d\x01o\x00\x01\x00\x01"), error.UnknownTag, at_value);
+    try expectRefused(oneBytes("\x07\x01" ++ tagBytes(0)), error.UnknownTag, at_value + 2);
+    try expectRefused(oneBytes2("\x01"), error.NonCanonical, 3);
+    try expectRefused("PRV\x02\x00\x00\x00", error.NonCanonical, 3);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var diag: format.Diagnostic = .{};
+    _ = try format.decode(arena.allocator(), oneBytes2(tagBytes(0)), &diag);
+    try t.expectEqualStrings("provider format: NonCanonical at byte 3", try explained(arena.allocator(), error.NonCanonical, .{ .offset = 3 }));
+}
+
+test "provider format: a tagged value's kind past the two, its byte of inputs only past 0 and 1, and a tag's number past 32 bits are refused" {
+    try expectRefused(oneBytes2("\x1d\x01o\x00\x00\x00\x01"), error.UnknownValue, at_value + 4);
+    try expectRefused(oneBytes2("\x1d\x01o\x00\x03\x00\x01"), error.UnknownValue, at_value + 4);
+    try expectRefused(oneBytes2("\x1d\x01o\x00\x01\x02\x01"), error.BadFlag, at_value + 5);
+    try expectRefused(oneBytes2("\x1c\x01o\x80\x80\x80\x80\x10"), error.VarintOverflow, at_value + 3);
+    try expectRefused(oneBytes2("\x1d\x01o\x80\x80\x80\x80\x10\x01\x00\x01"), error.VarintOverflow, at_value + 3);
+    // The value a tag tagged, an unknown tag.
+    try expectRefused(oneBytes2("\x1d\x01o\x00\x01\x00\x1e"), error.UnknownTag, at_value + 6);
+}
+
+test "provider format: an object of the project root or a cell root is written as version 2 and read back equal; in bytes of version 1 its kind is refused, as one no kind has" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: format.Diagnostic = .{};
+    // Each kind of version 2 alone makes the document version 2; one of version 1 alone leaves it version 1.
+    const kinds = [_]format.ObjectKind{ .project_root, .cell_root };
+    for (kinds) |k| {
+        const bytes = try format.encode(a, try one(a, .{ .object = .{ .kind = k, .fields = &.{} } }));
+        try t.expectEqual(2, bytes[3]);
+        try t.expectEqual(@intFromEnum(k), bytes[at_value + 1]);
+        const back = try format.decode(a, bytes, &diag);
+        try t.expectEqual(k, back.providers[0].fields[0].value.object.kind);
+        try t.expectEqualSlices(u8, bytes, try format.encode(a, back));
+    }
+    try t.expectEqual(1, (try format.encode(a, try one(a, .{ .object = .{ .kind = .resolved_string_with_macros, .fields = &.{} } })))[3]);
+    // A cell root's name is read back as written.
+    const root: format.Value = .{ .object = .{ .kind = .project_root, .fields = &.{} } };
+    const cell: format.Value = .{ .object = .{ .kind = .cell_root, .fields = &.{.{ .name = "cell", .value = .{ .string = "toolchains" } }} } };
+    const back = try format.decode(a, try format.encode(a, try one(a, .{ .list = &.{ root, cell } })), &diag);
+    try t.expectEqualStrings("provider :P f=[project_root{}, cell_root{cell=\"toolchains\"}]\n", try kit.describe(a, back));
+    // In bytes of version 1, each kind of version 2 is refused at its byte; in bytes of version 2 it is read.
+    inline for (.{ "\x07", "\x08" }) |k| {
+        try expectRefused(oneBytes("\x1b" ++ k ++ "\x00"), error.UnknownValue, at_value + 1);
+        _ = try format.decode(a, oneBytes2("\x1b" ++ k ++ "\x00"), &diag);
+    }
+}
+
+test "provider format: the value a tag tagged is a level below it, so 997 lists around a tagged None are read and 998 refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tagged = "\x1d\x01o\x00\x01\x00";
+    const head2 = oneBytes2("")[0..at_value];
+    var diag: format.Diagnostic = .{};
+    _ = try format.decode(a, try std.mem.concat(a, u8, &.{ head2, "\x07\x01" ** 997, tagged, "\x01", "\x00" }), &diag);
+    try expectRefused(try std.mem.concat(a, u8, &.{ head2, "\x07\x01" ** 998, tagged, "\x01", "\x00" }), error.TooDeep, at_value + 2 * 998 + tagged.len);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // The order of the nodes.
 
 test "provider format: the nodes are placed in the order a walk from the providers finishes them, each node's references in order" {
@@ -514,6 +674,7 @@ const holding_zero = [_]format.Value{
     .{ .cmd_args = &.{ .items = &.{zero} } },
     .{ .cmd_args = &.{ .hidden = &.{zero} } },
     .{ .cmd_args = &.{ .options = .{ .relative_to = &zero } } },
+    .{ .tagged = &.{ .tag = tag_a, .kind = .value, .inputs_only = false, .value = zero } },
 };
 
 /// Two nodes, the second referring to the first by `value`, `projections` or `reductions` as given, the providers to the second.

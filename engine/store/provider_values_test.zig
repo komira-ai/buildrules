@@ -359,9 +359,127 @@ test "provider values: every allocation of a write refused in turn gives out of 
     try kit.everyAllocationFails(Run{ .in = (try f.analyse("//pkg:t")).in() });
 }
 
+/// A rule `r` whose providers hold its `attrs.arg` values (`flags`, inside `wrap` lists), a `tool` with one default output, a `vars` whose placeholder `cc`
+/// is `gcc`, and a `bad` whose `DefaultInfo` holds a sub-target a store cannot keep (a lambda).
+const resolved_bzl =
+    \\OutInfo = provider(fields = ["out"])
+    \\BadInfo = provider(fields = ["f"])
+    \\
+    \\def _tool(ctx):
+    \\    return [DefaultInfo(default_output = ctx.actions.write("o.txt", "x"))]
+    \\
+    \\tool = rule(impl = _tool, attrs = {})
+    \\
+    \\def _vars(ctx):
+    \\    return [DefaultInfo(), TemplatePlaceholderInfo(unkeyed_variables = {"cc": "gcc"})]
+    \\
+    \\vars = rule(impl = _vars, attrs = {})
+    \\
+    \\def _bad(ctx):
+    \\    return [DefaultInfo(sub_targets = {"s": [DefaultInfo(), BadInfo(f = lambda: 1)]})]
+    \\
+    \\bad = rule(impl = _bad, attrs = {})
+    \\
+    \\def _impl(ctx):
+    \\    out = ctx.attrs.flags
+    \\    for i in range(ctx.attrs.wrap):
+    \\        out = [out]
+    \\    return [DefaultInfo(), OutInfo(out = out)]
+    \\
+    \\r = rule(impl = _impl, attrs = {"deps": attrs.list(attrs.dep(), default = []), "flags": attrs.list(attrs.arg()), "wrap": attrs.int(default = 0)})
+    \\
+;
+
+/// The files of `resolved_bzl` with the target `t` of `r` given `flags` (the text of a list), and the source `x.c`.
+fn resolvedFiles(comptime flags: []const u8) [3][2][]const u8 {
+    const p = kit.pkg(resolved_bzl, "load(\":defs.bzl\", \"bad\", \"tool\", \"vars\")\n" ++
+        "r(name = \"t\", deps = [\":vars\"], flags = " ++ flags ++ ")\ntool(name = \"tool\")\nvars(name = \"vars\")\nbad(name = \"bad\")\n");
+    return .{ p[0], p[1], .{ "pkg/x.c", "int x;\n" } };
+}
+
+const resolved_flags =
+    \\["-O2", "-o$(location :tool)", "$(@location :tool)", "$(cc)", "$(source x.c)", "$(query_outputs deps(:tool))"]
+;
+
+test "provider values: an attrs.arg value is kept as its parts, a literal as its text and each macro as what it resolved to" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try shown(a, &resolvedFiles(resolved_flags), "//pkg:t");
+    const tool_out = "artifact <out root//pkg:tool ({L}) o.txt hidden 0 file content_based action 0>";
+    const location = ":DefaultInfo(sub_targets={}, default_outputs=[" ++ tool_out ++ "], other_outputs=[])";
+    try t.expectEqualStrings(
+        "provider :DefaultInfo sub_targets={} default_outputs=[] other_outputs=[]\n" ++
+            "provider root//pkg/defs.bzl:OutInfo out=[" ++
+            "resolved_string_with_macros{parts=[\"-O2\"]}, " ++
+            "resolved_string_with_macros{parts=[\"-o\", struct(write_to_file=False, location=" ++ location ++ ")]}, " ++
+            "resolved_string_with_macros{parts=[struct(write_to_file=True, location=" ++ location ++ ")]}, " ++
+            "resolved_string_with_macros{parts=[struct(write_to_file=False, arg=\"gcc\")]}, " ++
+            "resolved_string_with_macros{parts=[struct(write_to_file=False, source=artifact <src root//pkg x.c>)]}, " ++
+            "resolved_string_with_macros{parts=[struct(write_to_file=False, query=struct(expansion=\"query_outputs\", separator=\" \", " ++
+            "targets=[\"root//pkg:tool\"], outputs=[[" ++ tool_out ++ "]]))]}" ++
+            "]\n",
+        text,
+    );
+}
+
+test "provider values: every allocation of a write of attrs.arg values refused in turn gives out of memory, then the bytes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &resolvedFiles(resolved_flags));
+    defer f.deinit();
+    const Run = struct {
+        in: values.In,
+        pub fn run(r: @This(), a: Allocator) !void {
+            var refusal: values.Refusal = .{};
+            _ = try values.write(a, r.in, &refusal);
+        }
+    };
+    try kit.everyAllocationFails(Run{ .in = (try f.analyse("//pkg:t")).in() });
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // What is refused.
 
+test "provider values: an attrs.arg value whose macro resolved to a value a store cannot keep is refused with the path to it, as the analysis marks it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings(
+        message("providers[OutInfo].out[1].parts[1].location.sub_targets[\"s\"][BadInfo].f", "a lambda of `root//pkg/defs.bzl`"),
+        try refused(a, &resolvedFiles("[\"-c\", \"-I$(location :bad)\"]"), "//pkg:t"),
+    );
+}
+
+/// The flag the analysis of `//pkg:t` gave its providers, whose field `out` holds the `attrs.arg` value `-O2` in a list inside `n`
+/// lists, and the refusal `write` gives, or null when it writes them.
+fn nestedResolved(a: Allocator, comptime n: []const u8) !struct { storable: bool, refusal: ?[]const u8 } {
+    var f: kit.Fixture = undefined;
+    try f.init(a, &resolvedFiles("[\"-O2\"], wrap = " ++ n));
+    defer f.deinit();
+    const d = try f.analyse("//pkg:t");
+    var refusal: values.Refusal = .{};
+    _ = values.write(a, d.in(), &refusal) catch |e| switch (e) {
+        error.Unstorable => return .{ .storable = d.collection.storable, .refusal = refusal.message },
+        else => return e,
+    };
+    return .{ .storable = d.collection.storable, .refusal = null };
+}
+
+test "provider values: an attrs.arg value whose query outputs would nest as deep as a store reads is refused at its own depth, one a level less is written, as the analysis marked them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The value is at depth n + 2 (the field's list at 1, then n lists, then the flags' list); the list of a query's outputs would be
+    // five below it, so inside 992 lists that list is at 999, read, and inside 993 at 1000, which a reader refuses.
+    const fits = try nestedResolved(a, "992");
+    try t.expect(fits.storable);
+    try t.expectEqual(null, fits.refusal);
+    const deep = try nestedResolved(a, "993");
+    try t.expect(!deep.storable);
+    try t.expectEqualStrings(message("providers[OutInfo].out" ++ "[0]" ** 994, "a value nested deeper than 1000"), deep.refusal.?);
+}
 /// The message for the target `//pkg:t` of `kit.one(top, body)`, whose providers a store cannot keep: `path` holds `what`.
 fn message(comptime path: []const u8, comptime what: []const u8) []const u8 {
     return "the rule `r` of `root//pkg/defs.bzl` returned providers a store cannot keep: `" ++ path ++ "` holds " ++ what ++
@@ -700,4 +818,104 @@ test "provider values: a promise artifact no anon target resolved is refused by 
     try t.expect(!r.storable);
     try t.expect(r.bytes == null);
     try t.expectEqualStrings(message("providers[OutInfo].out", "the promise artifact `anon//:a (anon: 0123456789abcdef) (<unspecified>)#0`, which no anon target resolved"), r.refusal);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Artifact tags.
+
+const tags_body =
+    \\    a = ctx.actions.artifact_tag()
+    \\    b = ctx.actions.artifact_tag()
+    \\    x = test_artifact("x")
+    \\    out = [a, b, a, a.tag_artifacts(cmd_args("-I", x)), b.tag_inputs({"k": x}), a.tag_inputs("s"), {a: b.tag_artifacts([x]), b: [a]}, cmd_args(b.tag_artifacts(x), "y")]
+;
+
+test "provider values: artifact tags and the values they tag are kept, each tag by its owner and number: a tagged command line and value, tags in a list and as a dict's keys, a tagged artifact in a cmd_args" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try shown(a, &kit.one("", tags_body), "//pkg:t");
+    try t.expectEqualStrings(
+        \\provider :DefaultInfo sub_targets={} default_outputs=[] other_outputs=[]
+        \\provider root//pkg/defs.bzl:OutInfo out=[tag root//pkg:t ({L})#0, tag root//pkg:t ({L})#1, tag root//pkg:t ({L})#0, tagged command_line{value=cmd_args(["-I", artifact <src root// x>], hidden=[]), tag=root//pkg:t ({L})#0, inputs_only=false}, tagged value{value={"k": artifact <src root// x>}, tag=root//pkg:t ({L})#1, inputs_only=true}, tagged command_line{value="s", tag=root//pkg:t ({L})#0, inputs_only=true}, {tag root//pkg:t ({L})#0: tagged value{value=[artifact <src root// x>], tag=root//pkg:t ({L})#1, inputs_only=false}, tag root//pkg:t ({L})#1: [tag root//pkg:t ({L})#0]}, cmd_args([tagged command_line{value=artifact <src root// x>, tag=root//pkg:t ({L})#1, inputs_only=false}, "y"], hidden=[])]
+        \\
+    , text);
+}
+
+test "provider values: the tags of two analyses of one target are written alike, and the tags of two targets are two" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = kit.pkg(
+        \\OutInfo = provider(fields = ["out"])
+        \\
+        \\def _impl(ctx):
+        \\    t = ctx.actions.artifact_tag()
+        \\    return [DefaultInfo(), OutInfo(out = [t, t.tag_inputs("s")] + ([ctx.attrs.dep[OutInfo].out[0]] if ctx.attrs.dep else []))]
+        \\
+        \\r = rule(impl = _impl, attrs = {"dep": attrs.option(attrs.dep(), default = None)})
+        \\
+    , "r(name = \"t\", dep = \":u\")\nr(name = \"u\")\n");
+    try t.expectEqualSlices(u8, try kit.written(a, &files, "//pkg:t"), try kit.written(a, &files, "//pkg:t"));
+    const text = try shown(a, &files, "//pkg:t");
+    try t.expect(std.mem.indexOf(u8, text, "out=[tag root//pkg:t ({L})#0, tagged command_line{value=\"s\", tag=root//pkg:t ({L})#0, inputs_only=true}, tag root//pkg:u ({L})#0]") != null);
+}
+
+test "provider values: a value a tag tagged that a store cannot keep is refused with its path below the tagged value, as the analysis marks it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = kit.one("", "    t = ctx.actions.artifact_tag()\n    out = [t, t.tag_artifacts(struct(f = lambda: 1))]");
+    try t.expectEqualStrings(message("providers[OutInfo].out[1].value.f", "a lambda of `root//pkg/defs.bzl`"), try refused(a, &files, "//pkg:t"));
+    const in_list = kit.one("", "    t = ctx.actions.artifact_tag()\n    out = {\"k\": t.tag_inputs([1, len])}");
+    try t.expectEqualStrings(message("providers[OutInfo].out[\"k\"].value[1]", "the builtin function `len`"), try refused(a, &in_list, "//pkg:t"));
+}
+
+test "provider values: every allocation of a write of artifact tags and tagged values refused in turn gives out of memory, then the bytes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &kit.one("", tags_body));
+    defer f.deinit();
+    try kit.everyAllocationFails(WriteRun{ .in = (try f.analyse("//pkg:t")).in() });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The project root and cell roots.
+
+/// The target `//pkg:t`, whose `flags` (`attrs.list(attrs.arg())`) are `flags`, giving the project root, its cell's root, its flags and
+/// a command line of its first flag and the project root.
+fn rootsFiles(comptime flags: []const u8) [2][2][]const u8 {
+    return kit.pkg(
+        \\OutInfo = provider(fields = ["out"])
+        \\
+        \\def _impl(ctx):
+        \\    return [DefaultInfo(), OutInfo(out = [ctx.label.project_root, ctx.label.cell_root, ctx.attrs.flags, cmd_args(ctx.attrs.flags[0], ctx.label.project_root)])]
+        \\
+        \\r = rule(impl = _impl, attrs = {"flags": attrs.list(attrs.arg())})
+        \\
+    , "r(name = \"t\", flags = " ++ flags ++ ")\n");
+}
+
+test "provider values: the project root and a cell root are kept, with attrs.arg values, as Buck2's C/C++ compile steps hold them, as version 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try shown(a, &rootsFiles("[\"-O2\", \"-I$(source defs.bzl)\"]"), "//pkg:t");
+    try t.expectEqualStrings(
+        \\provider :DefaultInfo sub_targets={} default_outputs=[] other_outputs=[]
+        \\provider root//pkg/defs.bzl:OutInfo out=[project_root{}, cell_root{cell="root"}, [resolved_string_with_macros{parts=["-O2"]}, resolved_string_with_macros{parts=["-I", struct(write_to_file=False, source=artifact <src root//pkg defs.bzl>)]}], cmd_args([resolved_string_with_macros{parts=["-O2"]}, project_root{}], hidden=[])]
+        \\
+    , text);
+    // What version 2 holds only: the document is of version 2.
+    try t.expectEqual(2, (try kit.written(a, &rootsFiles("[\"-O2\"]"), "//pkg:t"))[3]);
+}
+
+test "provider values: every allocation of a write of the roots refused in turn gives out of memory, then the bytes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &rootsFiles("[\"-O2\"]"));
+    defer f.deinit();
+    try kit.everyAllocationFails(WriteRun{ .in = (try f.analyse("//pkg:t")).in() });
 }

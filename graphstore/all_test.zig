@@ -1,6 +1,7 @@
 //! Every test file of the package in one program, for the coverage figure: coverage keeps, for a source position compiled into several test
 //! programs, the most blocks that ran in any one of them, so tests that each run some arms of one function count together only in one program.
-//! Each file is also a test target of its own (BUCK), one per scenario.
+//! Each file is also a test target of its own (BUCK), one per scenario, and those are what the libraries wait for: only `:coverage` builds this
+//! program (docs/design/zig-coverage-merge.md says why the scenario programs cannot give the figure instead).
 test {
     _ = @import("attrs_rows_test.zig");
     _ = @import("attrs_uquery_test.zig");

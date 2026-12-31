@@ -1,9 +1,10 @@
-# The provider format, version 1
+# The provider format, versions 1 and 2
 
 What one analysis gives a store to keep: the providers its rule's implementation returned, the transitive set nodes they hold, and the
 records of its actions, as one string of bytes. `provider_format.zig` writes and reads the bytes; `provider_values.zig` makes them from
-what the analysis returned, and refuses a value a store cannot keep. The golden files `testdata/prv1_*.hex` are documents of this
-format written by hand, each byte annotated.
+what the analysis returned, and refuses a value a store cannot keep. The golden files `testdata/prv*.hex` are documents of this
+format written by hand, each byte annotated. Version 2 is version 1 with two more tags, an artifact tag and a value a tag tagged,
+and two more kinds of tag 27: the project root and a cell root ("Versions").
 
 The bytes are canonical: equal documents are equal bytes, and the reader refuses bytes that are not the bytes the writer gives for
 the document they hold (every NaN is written as one, so two NaNs are one value). Two analyses that
@@ -23,7 +24,7 @@ of their values and whatever order their sets were found in.
 ## Layout
 
 ```
-"PRV" version(1)
+"PRV" version(1 or 2)
 count node*         the transitive set nodes, each after the nodes it refers to
 count provider*     the collection: each provider instance in the order the implementation returned them
 count string*       the action records, each the bytes of engine/actions/record.zig's format, in the order they were registered
@@ -69,11 +70,23 @@ each field's name, a string, and its value). Two providers of one collection hav
 | 24 | projection of a set | its kind (byte: 1 arguments, 2 JSON), a reference, the projection's index (varint), its order (byte: 1 `preorder`, 2 `postorder`, 3 `topological`, 4 `bfs`, 5 `dfs`) |
 | 25 | function | its kind (byte: 1 a `def`, 2 a rule, 3 a transitive set definition), its module (string), its name (string) |
 | 26 | dynamic value | its owner (string), the number of its step (varint) |
-| 27 | one of Buck2's other values | its kind (byte: 1 `ValidationSpec`, 2 `CommandExecutorConfig`, 3 `RequiredTestLocalResource`, 4 a command line's inputs, 5 `WriteJsonCliArgs`), fields |
+| 27 | one of Buck2's other values | its kind (byte: 1 `ValidationSpec`, 2 `CommandExecutorConfig`, 3 `RequiredTestLocalResource`, 4 a command line's inputs, 5 `WriteJsonCliArgs`, 6 `ResolvedStringWithMacros`; version 2: 7 the project root, 8 a cell root), fields |
+| 28 | artifact tag (`ctx.actions.artifact_tag()`), version 2 | a tag |
+| 29 | a value a tag tagged (`tag_artifacts`, `tag_inputs`), version 2 | a tag, its kind (byte: 1 `TaggedValue`, 2 `TaggedCommandLine`), whether only its inputs are tagged (bool, `tag_inputs`), the value it tags |
 
 The fields of tag 27: `ValidationSpec` has `name`, `validation_result` and `optional`; `CommandExecutorConfig` its own fields;
 `RequiredTestLocalResource` has `name`, `listing` and `execution`; a command line's inputs (`cmd_args(...).inputs`) have `artifacts`
-and `groups`; `WriteJsonCliArgs` has `artifact` and `content`.
+and `groups`; `WriteJsonCliArgs` has `artifact` and `content`; `ResolvedStringWithMacros` (a value of `attrs.arg()`) has `parts`, a list
+of its parts in order: a literal is a string, and a macro a struct of `write_to_file` (a bool: a `$(@...)` macro) and what the macro
+resolved to, one field of four: `location` (the `DefaultInfo` of the target it names, a provider instance), `source` (the artifact),
+`arg` (the value: a `RunInfo` or a placeholder's value) or `query` (a struct of `expansion`, the macro's word such as
+`"query_outputs"`, `separator`, a string, `targets`, a list of the results' labels, and `outputs`, a list of each result's outputs).
+Version 2: the project root (`ctx.label.project_root`) has no field; a cell root (`ctx.label.cell_root`) has `cell`, the cell's name.
+
+**tag**: its owner (string: the configured target whose analysis made it, followed by `/__dynamic_<n>__` when its dynamic step
+number `n` made it, engine/actions' registry.zig) and its number (varint: the number of tags that analysis made before it). Two tags
+are one tag when both are equal, as engine/analysis/tag.zig keys them (`<owner>#<number>`): the same tag held twice is written alike
+twice, and a dict keyed by it, or a set holding it, holds it once.
 
 **artifact**: its base, a byte and then:
 
@@ -96,7 +109,8 @@ value), the parent of `relative_to` (varint), `absolute_prefix` and `absolute_su
 ## The order of the nodes
 
 The nodes are in the order a walk finishes them: starting from each node the providers refer to, in the order their bytes refer to
-them, and going first into each node's children, then into each node its value, projected values and reduced values refer to, each in
+them, and going first into each node's children, then into each node its value, projected values and reduced values refer to (a
+value a tag tagged refers to the nodes its value refers to), each in
 the order the node's bytes hold them; a node is finished once every node it refers to is. A node two sets share, as in a diamond, is
 written once. The walk keeps a stack of its own, so a chain of sets as long as a build's targets is written and read without
 recursion.
@@ -109,16 +123,17 @@ The reader takes nothing it does not know and nothing that is not canonical. Eac
 | refusal | when |
 |---|---|
 | `BadMagic` | the bytes do not begin with `PRV` |
-| `UnknownVersion` | the version byte is not 1: `provider format: version 2 is not one this reader reads (it reads version 1)` |
+| `UnknownVersion` | the version byte is not 1 or 2: `provider format: version 3 is not one this reader reads (it reads versions 1 and 2)` |
 | `Truncated` | the bytes end inside a field, or a count is larger than the bytes left; the offset is where the bytes end |
 | `TrailingBytes` | bytes after the last action record |
 | `NonMinimalVarint`, `VarintOverflow` | a varint not in its shortest form; past 64 bits, or past its field |
-| `UnknownTag`, `UnknownValue`, `BadFlag` | a tag, a byte of a choice, or a bool that has none of its values |
+| `UnknownTag`, `UnknownValue`, `BadFlag` | a tag, a byte of a choice, or a bool that has none of its values; a tag of version 2 (28, 29) in bytes of version 1, or a kind of tag 27 of version 2 (7, 8) |
+| `UnknownValue` (an object's kind) | the kind byte of tag 27 names no kind the bytes' version has: `provider format: object kind 7 at byte 13 is not one of version 1 (it has kinds 1 to 6)`, and in bytes of version 2 `... is not one of version 2 (it has kinds 1 to 8)` (`Diagnostic.object_kind`, `Diagnostic.version`) |
 | `Duplicate` | a dict's key, a set's element, a field's name or a collection's provider twice; a node written twice |
 | `BadReference` | a node referring to itself or a node after it; the providers referring past the last node |
 | `Unreferenced`, `OutOfOrder` | a node nothing refers to; nodes not in the order above |
 | `TooDeep` | a value nested 1000 deep, an artifact's associated artifacts likewise |
-| `NonCanonical` | a NaN other than the one, an int written as tag 4 that fits 64 bits or with a zero byte last, a range with a step of 0, projected values on a node with no value |
+| `NonCanonical` | a NaN other than the one, an int written as tag 4 that fits 64 bits or with a zero byte last, a range with a step of 0, projected values on a node with no value; version 2 for a document that holds nothing of version 2 (at the version byte) |
 | `BadAction` | an action record engine/actions's reader refuses; its refusal is named too |
 
 ## What a store keeps
@@ -131,6 +146,11 @@ the rule `r` of `root//pkg/defs.bzl` returned providers a store cannot keep: `pr
 `root//pkg/defs.bzl`. Change `r` so that its providers hold data, or a function defined at the top level of a module, in its place
 ```
 
+An artifact tag is kept by its owner and number, and a value a tag tagged with its tag, when a store keeps the value it tags; a
+refusal inside it is named below the tagged value as `.value`: `providers[OutInfo].out[1].value.f`.
+
+The project root and a cell root are kept by what names them.
+
 A function is kept by its module and name: a function made by a `def` at the top level of its module, when the module's global of
 that name holds it; a rule (a package names every rule it makes); a transitive set definition a global named. A lambda, a function defined inside another
 (a closure), a function no global holds any more, a builtin function, a bound method, a `partial`, a type, a namespace, a transitive
@@ -139,12 +159,28 @@ what it is. A value inside a set is named by its path through the sets above it:
 
 ## Golden files
 
-`testdata/prv1_default_only.hex`, `prv1_plain_data.hex`, `prv1_artifacts.hex`, `prv1_tset_diamond.hex`, `prv1_references.hex` and
-`prv1_actions.hex` hold six documents, written by hand: each line a few bytes in hex and, after a `#`, what they are.
-`provider_golden_test.zig` checks each both ways, the writer giving exactly those bytes for its document and the reader reading them
-back as it. They are test data, never made by a script: a change that changes the bytes of version 1 turns them red.
+`testdata/prv1_default_only.hex`, `prv1_plain_data.hex`, `prv1_artifacts.hex`, `prv1_tset_diamond.hex`, `prv1_references.hex`,
+`prv1_actions.hex` and `prv1_untagged.hex` hold documents of version 1, and `prv2_artifact_tags.hex` one of version 2 (two tags and
+values they tagged, alone, in a list and as a dict's keys and values), written by hand: each line a few bytes in hex and, after a `#`,
+what they are. `prv1_untagged.hex` is the document of `prv2_artifact_tags.hex` with each tagged value in place of the value it tags
+and no tag. `provider_golden_test.zig` checks each both ways, the writer giving exactly those bytes for its document and the reader
+reading them back as it. They are test data, never made by a script: a change that changes the bytes of version 1 or of version 2
+turns them red.
 
 ## Versions
 
-This is version 1, the first. A reader of version 1 refuses every other version by name. A later version is a new version byte, read
-by a reader that reads both; version 1's bytes keep their meaning.
+Version 1 was the first. Version 2 adds the tags 28 and 29 and the kinds 7 and 8 of tag 27, and nothing else; every other byte
+means what it means in version 1.
+
+The writer writes version 1 for a document that holds none of these, and version 2 for one that holds any, anywhere: a document
+version 1 holds has the bytes it had before version 2, so a record a store kept before reads back as it was, and is written to the
+same bytes again. The reader reads both: in bytes of version 1 the tags 28 and 29 are unknown (`UnknownTag`) and the kinds 7 and 8 of tag 27
+(`UnknownValue`), as they are to a reader of version 1 alone, and bytes of version 2 that hold none of them are refused
+(`NonCanonical`), so one document has one encoding. A reader
+of version 1 alone refuses a document of version 2 by its version (`UnknownVersion`) before it reads a value, so it never reads a value
+of version 2 as something else. A later version is a new version byte, read by a reader that reads it and those before it; their bytes keep their
+meaning.
+
+Kind 6 of tag 27, `ResolvedStringWithMacros`, joined version 1 after its first five kinds, with the version byte kept at 1: a reader
+built before it refuses a version 1 document that holds it, `UnknownValue` at the kind's byte ("What the reader refuses"), and never
+reads it as another value. The kinds after it came with a new version, version 2, so version 1's kinds are 1 to 6.

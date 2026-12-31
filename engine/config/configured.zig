@@ -11,12 +11,13 @@
 //!    `attrs.exec_dep`, built for the configuration of the target's execution platform; each `attrs.toolchain_dep`, the toolchain built
 //!    for `cfg` with the target's execution platform; the target of each macro of an `attrs.arg` as a dependency of the macro's kind
 //!    (`$(location t)` a `dep`, `$(exe t)` an `exec_dep`, `$(location_toolchain t)` a `toolchain_dep`: attrs' macros.zig), its label in
-//!    the value then configured; each target literal of an `attrs.query` and of a query macro (attrs' deps.zig, `query`) a plain `dep`
-//!    built for `cfg` (Buck2's `QueryAttrBase::configure` configures each with the node's own configuration, as an `attrs.dep` with no
-//!    transition), its label in the value then configured. `Node.dep_kinds` keeps the kind each dependency was first met as. A
-//!    `toolchain_dep` naming a target whose rule is not a toolchain rule (`is_toolchain_rule = True`) is refused, ``Target `<label>` was
-//!    used as a toolchain_dep, but is not a toolchain rule``; an `attrs.dep` or an
-//!    `attrs.exec_dep` naming one whose rule is, ``Target `<label>` was used not as a toolchain_dep, but is a toolchain rule``;
+//!    the value then configured; the target an `attrs.source` value names when it is a label (Buck2's `SourceLabel`), a plain `dep`
+//!    built for `cfg`, its label in the value then configured; each target literal of an `attrs.query` and of a query macro (attrs'
+//!    deps.zig, `query`) a plain `dep` built for `cfg` (Buck2's `QueryAttrBase::configure` configures each with the node's own
+//!    configuration, as an `attrs.dep` with no transition), its label in the value then configured. `Node.dep_kinds` keeps the kind each
+//!    dependency was first met as. A `toolchain_dep` naming a target whose rule is not a toolchain rule (`is_toolchain_rule = True`) is
+//!    refused, ``Target `<label>` was used as a toolchain_dep, but is not a toolchain rule``; an `attrs.dep` or an `attrs.exec_dep` naming
+//!    one whose rule is, ``Target `<label>` was used not as a toolchain_dep, but is a toolchain rule``;
 //! 3. its plugin lists (plugins.zig): its plugin dependencies, and the plugins each `attrs.dep` that pulls plugins pulls from its
 //!    dependency, configured for `cfg` first; and the plugins of each kind its rule uses (`uses_plugins`), each an `exec_dep` (once,
 //!    and once with an `exec_dep` an attribute names), as Buck2 makes them;
@@ -234,9 +235,25 @@ pub const Targets = struct {
         // Each caller has read the node already (`requested` was given it, `Found.collect` and `rewrite` read each dependency's):
         // its package is held and has the target.
         const n = ts.g.node(bare) catch unreachable;
+        try ts.noGroups(n);
         const o = if (n.rule.cfg) |tr| try ts.incoming(n, tr, cfg) else try ts.compute(n, cfg, exec);
         try ts.done.put(a, key, o);
         return o;
+    }
+
+    /// Refuses the target `n` when its rule declares a named execution group, or has an `attrs.exec_compatible_with` of the default one:
+    /// the engine resolves one execution platform for a target, and neither would be answered as Buck2 answers it.
+    fn noGroups(ts: *Targets, n: *const rule.Node) Error!void {
+        const r = n.rule;
+        if (r.exec_groups.len != 0) {
+            const a = ts.g.a;
+            const names = try a.alloc([]const u8, r.exec_groups.len);
+            for (r.exec_groups, names) |x, *o| o.* = x.name;
+            return ts.g.refuse("{s}: its rule declares the named execution groups `{s}`, and named execution groups are not supported by the engine yet", &.{ n.text, try std.mem.join(a, "`, `", names) });
+        }
+        if (r.default_exec_compatible_with) |attr| {
+            return ts.g.refuse("{s}: its attribute `{s}` is an `attrs.exec_compatible_with()` of the default execution group, which is not supported by the engine yet", &.{ n.text, attr });
+        }
     }
 
     fn cycle(ts: *Targets, from: usize) Error {
@@ -499,6 +516,14 @@ pub const Targets = struct {
                 const held = try a.create(Dep);
                 held.* = .{ .target = target, .kind = d.kind, .providers = d.providers };
                 return .{ .value = .{ .dep = held } };
+            },
+            .source_label => |l| {
+                const held = try a.create(attrs.node_value.LabelValue);
+                held.* = switch (try ts.dependency(l.label, .dep, cfg, exec, deps)) {
+                    .label => |x| x,
+                    .incompatible => |r| return .{ .incompatible = r },
+                };
+                return .{ .value = .{ .source_label = held } };
             },
             .query => |q| {
                 const literals = switch (try ts.queryLiterals(q.literals, cfg, exec, deps)) {
