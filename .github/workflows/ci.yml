@@ -359,10 +359,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    # The rows of ci/shards.bzl, in their order (ci/workflow_check.zig holds the two equal).
+    # The rows of ci/shards.bzl, in their order (ci/workflow_check.zig holds the two equal). A failed shard does not cancel the others
+    # (`fail-fast: false`): each runs to its end, so every shard's result is known, and the `build` job below is red when any of them is.
     strategy:
       matrix:
         shard: [starlark, engine_analyze, engine_aquery, engine_base, engine_client, engine_job, engine, graphstore, cli, rules, tools, rest]
+      fail-fast: false
     env:
       SHARD: ${{ matrix.shard }}
     steps:

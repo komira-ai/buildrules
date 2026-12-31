@@ -193,3 +193,47 @@ test "the printers, spawn and execReal: streams that hold bytes and cannot be wr
     const ran = try ctxm.execReal(&c, .{ .argv = try act(h.a(), &.{}), .capture = true });
     try t.expectEqual(@as(u8, 0), ran.code);
 }
+
+test "execReal: with capture_stderr the child's standard error and standard output are each captured whole, more of both than a pipe holds, and its exit code is kept (defect: a child blocked on a full pipe while the other is read)" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const said = try ctxm.execReal(&h.ctx, .{ .argv = try act(h.a(), &.{ "echo", "out text", "err text", "4" }), .capture_stderr = true });
+    try t.expectEqual(@as(u8, 4), said.code);
+    try t.expectEqualStrings("out text", said.stdout);
+    try t.expectEqualStrings("err text", said.stderr);
+    // 200000 bytes to standard error first and then to standard output: a reader that waited for either stream to end before reading the other would never end.
+    const both = try ctxm.execReal(&h.ctx, .{ .argv = try act(h.a(), &.{ "fill", "2", "200000", "+", "fill", "1", "200000" }), .capture_stderr = true });
+    try t.expectEqual(@as(u8, 0), both.code);
+    try t.expectEqual(@as(usize, 200000), both.stderr.len);
+    try t.expectEqual(@as(usize, 200000), both.stdout.len);
+    // A child that a signal ends is exit 1.
+    const signalled = try ctxm.execReal(&h.ctx, .{ .argv = try act(h.a(), &.{"kill"}), .capture_stderr = true });
+    try t.expectEqual(@as(u8, 1), signalled.code);
+    try expectNoChild();
+}
+
+test "execReal: with capture_stderr, an allocation that fails while the outputs are read is the error OutOfMemory and no child is left unwaited" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const argv = try act(h.a(), &.{ "echo", "captured", "refused", "0" });
+    var failures: usize = 0;
+    var i: usize = 0;
+    while (i < 10_000) : (i += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var fa = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        var c = h.ctx;
+        c.a = fa.allocator();
+        const got = ctxm.execReal(&c, .{ .argv = argv, .capture_stderr = true });
+        if (!fa.has_induced_failure) {
+            const r = try got;
+            try t.expectEqualStrings("captured", r.stdout);
+            try t.expectEqualStrings("refused", r.stderr);
+            break;
+        }
+        failures += 1;
+        try t.expectError(error.OutOfMemory, got);
+        try expectNoChild();
+    } else return error.SweepDidNotEnd;
+    try t.expect(failures >= 3);
+}

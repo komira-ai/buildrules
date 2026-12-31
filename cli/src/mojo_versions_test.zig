@@ -11,8 +11,9 @@ const plan = @import("mojo_plan.zig");
 const base = @import("mojo_cmd_test.zig");
 const t = std.testing;
 
-/// What the fake mopm does for one asked version (and subdir, when `only_subdir` is set): exit 3, print the graph of another Mojo, or print a spoiled one.
-const How = enum { fine, refuse, other_mojo, not_json, unit_note };
+/// What the fake mopm does for one asked version (and subdir, when `only_subdir` is set): exit 3, refuse the subdir because a dependency is not in the lock
+/// for it (exit 4), print the graph of another Mojo, or print a spoiled one.
+const How = enum { fine, refuse, not_in_lock, other_mojo, not_json, unit_note };
 var how: How = .fine;
 var how_mojo: []const u8 = "";
 var how_subdir: ?[]const u8 = null;
@@ -57,6 +58,7 @@ fn answer(ctx: *ctxm.Ctx, spec: ctxm.Exec) ?ctxm.ExecResult {
     return switch (how) {
         .fine => unreachable,
         .refuse => .{ .code = 3 },
+        .not_in_lock => .{ .code = 4, .stderr = std.fmt.allocPrint(ctx.a, "error: example/crypto is not in mopm.lock for {s}\n", .{subdir}) catch return .{ .code = 9 } },
         .other_mojo => .{ .code = 0, .stdout = graphOf(ctx.a, "1.0.0", subdir) catch return .{ .code = 9 } },
         .not_json => .{ .code = 0, .stdout = "not json" },
         .unit_note => .{ .code = 0, .stdout = std.mem.replaceOwned(u8, ctx.a, graph, "    {\n      \"id\": \"util@", "    {\n      \"note\": \"first\",\n      \"id\": \"util@") catch return .{ .code = 9 } },
@@ -72,6 +74,8 @@ const sha = "\": \"" ++ "a" ** 64 ++ "\"";
 const rows_plain = "\"1.0.0\": {\"linux-64" ++ sha ++ "}, \"1.1.0\": {\"linux-64" ++ sha ++ "}, \"1.2.0\": {\"linux-64" ++ sha ++ "}";
 /// A lock that records, besides linux-64, osx-arm64 for 1.0.0 and 1.2.0, and linux-aarch64 for 1.2.0.
 const rows_subdirs = "\"1.0.0\": {\"linux-64" ++ sha ++ ", \"osx-arm64" ++ sha ++ "}, \"1.1.0\": {\"linux-64" ++ sha ++ "}, \"1.2.0\": {\"linux-64" ++ sha ++ ", \"linux-aarch64" ++ sha ++ ", \"osx-arm64" ++ sha ++ "}";
+/// Every version records every subdir.
+const rows_all = "\"1.0.0\": {\"linux-64" ++ sha ++ ", \"linux-aarch64" ++ sha ++ ", \"osx-arm64" ++ sha ++ "}, \"1.2.0\": {\"linux-64" ++ sha ++ ", \"linux-aarch64" ++ sha ++ ", \"osx-arm64" ++ sha ++ "}";
 /// Only 1.2.0 has osx-arm64.
 const rows_osx12 = "\"1.0.0\": {\"linux-64" ++ sha ++ "}, \"1.1.0\": {\"linux-64" ++ sha ++ "}, \"1.2.0\": {\"linux-64" ++ sha ++ ", \"osx-arm64" ++ sha ++ "}";
 
@@ -308,6 +312,29 @@ test "sync: a version mopm cannot plan stops the sync, names the version and say
     try t.expect(kit.contains(r.err, "--mojo 1.2.0` exited 3"));
     try t.expect(kit.contains(r.err, "run `mopm lock`"));
     try t.expect(!h.has(base.lock_path));
+}
+
+test "sync: a subdir mopm refuses for another Mojo version because a dependency is not in its lock is unavailable for every version, its reason naming the version" {
+    const h = try several("\"1.0.0\", \"1.2.0\"", rows_all);
+    defer h.destroy();
+    how = .not_in_lock;
+    how_mojo = "1.2.0";
+    how_subdir = "linux-aarch64";
+    const r = h.run(&.{ "mojo", "sync", "--buck2", "./buck2" });
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    const lock = h.read(base.lock_path);
+    // No version keeps a linux-aarch64 graph: every version is built for the same subdirs (rules/mojo/versions.bzl), so the default's is not kept either.
+    try t.expect(!kit.contains(lock, "LINUX_AARCH64"));
+    try t.expect(!kit.contains(lock, "\"linux-aarch64\": json.decode"));
+    try t.expect(kit.contains(lock, "GRAPH_JSON_OSX_ARM64 = r'''"));
+    try t.expect(kit.contains(lock, "GRAPH_JSON_MOJO_1_2_0_OSX_ARM64 = r'''"));
+    try t.expect(kit.contains(lock, "UNAVAILABLE = {\n    \"linux-aarch64\": \"Mojo 1.2.0: example/crypto is not in mopm.lock for linux-aarch64\",\n}\n"));
+    try t.expect(kit.contains(lock, "\"GRAPHS\": {\"linux-64\": json.decode(GRAPH_JSON_MOJO_1_2_0), \"osx-arm64\": json.decode(GRAPH_JSON_MOJO_1_2_0_OSX_ARM64)}},\n"));
+    try t.expect(!kit.contains(h.read("toolchains/mojo_pins.bzl"), "linux-aarch64"));
+    const checked = h.run(&.{ "mojo", "check" });
+    try t.expectEqualStrings("", checked.err);
+    try t.expectEqual(@as(u8, 0), checked.code);
 }
 
 test "sync: a graph of another version that is not JSON, or has a unit block sync cannot edit, is refused by name" {

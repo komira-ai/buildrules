@@ -56,8 +56,9 @@ pub fn listedOk(ctx: *Ctx, pkg: []const u8, listed: []const []const u8, default:
     return true;
 }
 
-/// What `MOJOS` and the version blocks of a table hold, and the toolchains of the graphs of the other versions.
-pub const Versions = struct { entries: []const lockm.MojoEntry = &.{}, blocks: []const lockm.MojoBlock = &.{}, tcs: []const lockm.Tc = &.{} };
+/// What `MOJOS` and the version blocks of a table hold, the toolchains of the graphs of the other versions, and the subdirs mopm cannot plan for one of them
+/// (`plan.planAll`), each reason starting `Mojo <version>: `.
+pub const Versions = struct { entries: []const lockm.MojoEntry = &.{}, blocks: []const lockm.MojoBlock = &.{}, tcs: []const lockm.Tc = &.{}, unavailable: []const lockm.Unavailable = &.{} };
 
 /// The graphs of every listed version other than `default`, asked of mopm in mopm.toml's order. Nothing for a one-version list. Null after reporting why
 /// (and adding to `code`) when one of them cannot be had.
@@ -67,6 +68,7 @@ pub fn planVersions(ctx: *Ctx, sub: *Ctx, pkg: []const u8, mopm: []const u8, mop
     var entries = std.ArrayList(lockm.MojoEntry).empty;
     var blocks = std.ArrayList(lockm.MojoBlock).empty;
     var tcs = std.ArrayList(lockm.Tc).empty;
+    var unavailable = std.ArrayList(lockm.Unavailable).empty;
     var failed = false;
     for (listed) |v| {
         if (std.mem.eql(u8, v, default)) {
@@ -80,9 +82,49 @@ pub fn planVersions(ctx: *Ctx, sub: *Ctx, pkg: []const u8, mopm: []const u8, mop
         try entries.append(a, .{ .mojo = v, .closure_sha256 = o.closure_sha256 });
         try blocks.appendSlice(a, o.blocks);
         try tcs.appendSlice(a, o.tcs);
+        for (o.unavailable) |u| try unavailable.append(a, .{ .subdir = u.subdir, .why = try std.fmt.allocPrint(a, "Mojo {s}: {s}", .{ v, u.why }) });
     }
     if (failed) return null;
-    return Versions{ .entries = entries.items, .blocks = blocks.items, .tcs = tcs.items };
+    return Versions{ .entries = entries.items, .blocks = blocks.items, .tcs = tcs.items, .unavailable = unavailable.items };
+}
+
+fn named(list: []const lockm.Unavailable, subdir: []const u8) bool {
+    for (list) |u| if (std.mem.eql(u8, u.subdir, subdir)) return true;
+    return false;
+}
+
+/// The `UNAVAILABLE` of a table, once every version is planned: a subdir mopm cannot plan for the default (`own`) or for any other version (`vs.unavailable`)
+/// is unavailable for every version, since the rules build every version for the same subdirs (rules/mojo/versions.bzl). It has the first reason given, the
+/// default's before the others', and the entries follow the order of `lockm.extra_subdirs`. The graphs and the toolchains of those subdirs are taken out of
+/// `extras`, `extra_tcs` and `vs`, of every version. Each is said once, as the run's note: no build for that subdir until the lock can be planned for it.
+pub fn settleUnavailable(ctx: *Ctx, pkg: []const u8, own: []const lockm.Unavailable, extras: *std.ArrayList(lockm.SubGraph), extra_tcs: *std.ArrayList(lockm.Tc), vs: *Versions) ![]const lockm.Unavailable {
+    const a = ctx.a;
+    var out = std.ArrayList(lockm.Unavailable).empty;
+    for (lockm.extra_subdirs) |sd| {
+        for ([_][]const lockm.Unavailable{ own, vs.unavailable }) |list| {
+            for (list) |u| {
+                if (std.mem.eql(u8, u.subdir, sd) and !named(out.items, sd)) try out.append(a, u);
+            }
+        }
+    }
+    if (out.items.len == 0) return out.items;
+    var keep_x = std.ArrayList(lockm.SubGraph).empty;
+    for (extras.items) |x| if (!named(out.items, x.subdir)) try keep_x.append(a, x);
+    extras.* = keep_x;
+    var keep_t = std.ArrayList(lockm.Tc).empty;
+    for (extra_tcs.items) |x| if (!named(out.items, x.subdir)) try keep_t.append(a, x);
+    extra_tcs.* = keep_t;
+    var blocks = std.ArrayList(lockm.MojoBlock).empty;
+    for (vs.blocks) |b| if (!named(out.items, b.subdir)) try blocks.append(a, b);
+    var tcs = std.ArrayList(lockm.Tc).empty;
+    for (vs.tcs) |x| if (!named(out.items, x.subdir)) try tcs.append(a, x);
+    vs.blocks = blocks.items;
+    vs.tcs = tcs.items;
+    const shown = if (pkg.len == 0) "." else pkg;
+    for (out.items) |u| {
+        ctx.say("{s}: mopm cannot plan {s}: {s}. buildrules.mojo.lock.bzl records {s} as unavailable with this reason, and holds no graph for it: a build for {s} fails at analysis with this reason, and the other subdirs build as before", .{ shown, u.subdir, u.why, u.subdir, u.subdir });
+    }
+    return out.items;
 }
 
 /// The `MOJOS` table and the `GRAPH_JSON_MOJO_*` blocks against mopm.toml's list of versions and against each other; the toolchains of the blocks go to `tcs`.
@@ -137,4 +179,20 @@ pub fn checkMojos(ctx: *Ctx, lock_path: []const u8, l: lockm.Lock, listed: []con
 fn mojoNamed(entries: []const lockm.MojoEntry, mojo: []const u8) bool {
     for (entries) |e| if (std.mem.eql(u8, e.mojo, mojo)) return true;
     return false;
+}
+
+/// `UNAVAILABLE` against the rest of the table: each entry is a subdir `sync` asks mopm for with `--subdir`, once, with a reason, and the table holds no graph
+/// of it for any Mojo version (a subdir is planned or it is not). Whether mopm still refuses it is the lock's to say: the lock is in `MANIFEST_SHA256`.
+pub fn checkUnavailable(ctx: *Ctx, lock_path: []const u8, l: lockm.Lock, bad: *usize) void {
+    for (l.unavailable, 0..) |u, i| {
+        var known = false;
+        for (lockm.extra_subdirs) |sd| known = known or std.mem.eql(u8, sd, u.subdir);
+        if (!known) stale(ctx, bad, "{s}: UNAVAILABLE names {s}, which is not a subdir sync asks mopm for with --subdir (linux-aarch64, osx-arm64): {s}", .{ lock_path, u.subdir, fix });
+        for (l.unavailable[0..i]) |p| if (std.mem.eql(u8, p.subdir, u.subdir)) stale(ctx, bad, "{s}: UNAVAILABLE names {s} twice: {s}", .{ lock_path, u.subdir, fix });
+        if (u.why.len == 0) stale(ctx, bad, "{s}: UNAVAILABLE gives no reason for {s}: {s}", .{ lock_path, u.subdir, fix });
+        var graph = false;
+        for (l.extra) |x| graph = graph or std.mem.eql(u8, x.subdir, u.subdir);
+        for (l.mojo_blocks) |b| graph = graph or std.mem.eql(u8, b.subdir, u.subdir);
+        if (graph) stale(ctx, bad, "{s}: UNAVAILABLE names {s}, and the table holds a graph of it: {s}", .{ lock_path, u.subdir, fix });
+    }
 }
