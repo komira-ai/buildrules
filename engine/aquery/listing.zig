@@ -15,9 +15,10 @@
 //! | `identifier` | the identifier, empty when there is none |
 //! | `cmd` | of a run: its command line, `exe` then the arguments, each rendered, as `[a, b, c]` |
 //! | `contents` | of a write: the bytes written |
+//! | `buck.exec_group` | of an action of a rule that declares a named execution group: its group, `DefaultExecGroup` or the group's name (engine/analysis/docs/execution-groups.md); none otherwise |
 //!
-//! Buck2's other attributes (`buck.*`, `executor_preference`, `weight` and the like) are not compared: each is a setting of an action
-//! that no fixture changes from its default.
+//! Buck2's other attributes (the other `buck.*`, `executor_preference`, `weight` and the like) are not compared: each is a setting of an
+//! action that no fixture changes from its default.
 //!
 //! **Paths.** The two layouts of the outputs differ: Buck2 puts an output of `cell//pkg:name` configured with the hash `H` at
 //! `buck-out/v2/art/<cell>/<H>/<pkg>/__<name>__/<path>`, the engine at `out/<cell>/<pkg>/<name>__<H>/<path>` (engine/analysis's
@@ -55,7 +56,7 @@ const actions = @import("actions");
 const record = actions.record;
 
 /// The attributes the comparison reads, in the order its lines name them.
-pub const compared = [_][]const u8{ "kind", "category", "identifier", "cmd", "contents" };
+pub const compared = [_][]const u8{ "kind", "category", "identifier", "cmd", "contents", "buck.exec_group" };
 
 pub const Attr = struct { name: []const u8, value: []const u8 };
 
@@ -230,14 +231,13 @@ pub fn fromRecords(a: Allocator, records: []const record.Record) Allocator.Error
             .write_json => |w| .{ .name = "contents", .value = w.content },
             else => null,
         };
-        const attrs = try a.alloc(Attr, if (more == null) 3 else 4);
-        attrs[0] = .{ .name = "kind", .value = kindName(r.kind()) };
-        attrs[1] = .{ .name = "category", .value = r.category };
-        attrs[2] = .{ .name = "identifier", .value = r.identifier orelse "" };
-        if (more) |m| attrs[3] = m;
+        var attrs: std.ArrayList(Attr) = .empty;
+        try attrs.appendSlice(a, &.{ .{ .name = "kind", .value = kindName(r.kind()) }, .{ .name = "category", .value = r.category }, .{ .name = "identifier", .value = r.identifier orelse "" } });
+        if (more) |m| try attrs.append(a, m);
+        if (r.exec_group) |g| try attrs.append(a, .{ .name = "buck.exec_group", .value = g });
         const outputs = try a.alloc([]const u8, r.outputs.len);
         for (r.outputs, outputs) |o, *p| p.* = shortPath(o.path);
-        x.* = .{ .attrs = attrs, .outputs = outputs };
+        x.* = .{ .attrs = attrs.items, .outputs = outputs };
     }
     return out;
 }

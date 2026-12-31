@@ -12,6 +12,8 @@
 //!   and an `attrs.query` their text. A forward node has the attribute `actual` alone, the configured label of the target it stands for.
 //! - The tests are the targets of the `tests` attribute, in the node's own configuration; the inputs the source files of its attributes
 //!   (a directory's files each), those of a `$(source ...)` macro too.
+//! - The execution platform is that of its default execution group; a node whose rule declares named execution groups has the
+//!   platform of each (`buck.exec_group_platforms`, `<NONE>` for a group with none: engine/config's `Node.groups`).
 
 const std = @import("std");
 const labels = @import("labels");
@@ -53,8 +55,17 @@ pub fn convert(a: Allocator, c: *const configured.Node) Allocator.Error!graph.No
         .tests = tests.items,
         .inputs = inputs.items,
         .execution_platform = if (c.execution) |e| try e.target.text(a) else null,
+        .exec_group_platforms = try groupPlatforms(a, c),
         .attrs = try attributes(a, c),
     };
+}
+
+/// `buck.exec_group_platforms`: the platform of each named execution group of `c`, in its rule's order; null when it has none.
+fn groupPlatforms(a: Allocator, c: *const configured.Node) Allocator.Error!?[]const graph.GroupPlatform {
+    if (c.groups.len == 0) return null;
+    const out = try a.alloc(graph.GroupPlatform, c.groups.len);
+    for (c.groups, out) |g, *o| o.* = .{ .group = g.id.name, .platform = if (g.execution) |e| try e.target.text(a) else null };
+    return out;
 }
 
 fn ruleType(a: Allocator, c: *const configured.Node) Allocator.Error![]const u8 {

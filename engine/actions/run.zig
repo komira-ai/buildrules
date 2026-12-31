@@ -62,9 +62,9 @@
 //! not supported by the engine yet`` (the engine has no incremental metadata to leave a tag out of).
 //!
 //! `dep_file_fingerprints`, whose values (`DepFileFingerprint`) the engine cannot make yet, is checked by its type, which lets only its
-//! empty value through; Buck2's checks of what those values hold are not made. `exec_group` (`ExecGroup`) is None or `DefaultExecGroup`,
-//! the group of every action, or refused (registry.zig, `execGroup`): a group no global names as Buck2 refuses it, a named group
-//! as ``ctx.actions.run: named execution groups are not supported by the engine yet``. Neither are Buck2's checks of
+//! empty value through; Buck2's checks of what those values hold are not made. `exec_group` (`ExecGroup`) is the execution group the
+//! run runs in, the default one for None (registry.zig, `execGroup`): the default group of a rule that does not declare it is refused
+//! once the run's own checks pass, and a named group as registry.zig refuses it. Neither are Buck2's checks of
 //! the shapes of `remote_execution_dependencies`, `re_gang_workers`, `remote_execution_dynamic_image` and
 //! `meta_internal_extra_params`, which only Buck2's remote executor reads: each is recorded as given. Of
 //! `expect_eligible_for_dedupe`, the check of the outputs is made; that of the inputs (whose paths name a configuration) is not.
@@ -222,7 +222,7 @@ pub fn run(ev: *Eval, this: ?Value, args: Args) Error!Value {
         // Only `weight`, `weight_percentage` and `timeout_seconds` take an int.
         if (given == .int) n.* = try toU32(ev, given);
     };
-    try registry.execGroup(ev, "run", g.get(.exec_group));
+    const group = try registry.execGroup(ev, "run", g.get(.exec_group));
     if (g.flag(.incremental_remote_outputs) and !g.flag(.no_outputs_cleanup)) {
         return ev.fail("Action is marked with `incremental_remote_outputs` but not `no_outputs_cleanup`, which is not allowed.", &.{});
     }
@@ -314,7 +314,8 @@ pub fn run(ev: *Eval, this: ?Value, args: Args) Error!Value {
         .string => |s| s,
         else => null,
     } else null;
-    try registry.register(ev, x, .{ .category = category, .identifier = identifier, .outputs = produced, .work = .{ .run = pending } });
+    try registry.defaultDeclared(ev, x, group);
+    try registry.register(ev, x, .{ .category = category, .identifier = identifier, .outputs = produced, .work = .{ .run = pending }, .group = group });
     return .none;
 }
 
