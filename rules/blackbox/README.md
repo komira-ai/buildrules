@@ -172,8 +172,10 @@ A VM test is remote only, in local mode too, where its executor's properties are
 Linux host boots and never on the machine. `image`, `devices`, `access` and `platform = "macos-arm64"` are refused beside `vm_image` (a device is a container job's; a Mac job books
 no VM), and so are `cpus` or `memory_gib` without it.
 
-`//rules/blackbox/tests:toy_vm` is the toy as a VM test over a manifest of no real image. It is built, never run (it carries no `blackbox-scheduled`, and
-no host holds its image); `tests:vm_test_books_the_vm_and_sends_its_code_as_inputs` reads back what it gives Buck2: the booking as this build configures it (each pair of
+`//rules/blackbox/tests:toy_vm` is the toy as a VM test of the guest image the farm's Linux hosts hold: its manifest is a byte copy of the job
+service's (jobscheduler's `crates/js-blackbox/guest/manifest.json`, the commit named beside it), so `check digest` makes a copy that drifts from the
+reference a build error. It is built in every build and run by `buck2 test` on a farm whose `vm_properties` is set, by hand (it carries no
+`blackbox-scheduled`); `tests:vm_test_books_the_vm_and_sends_its_code_as_inputs` reads back what it gives Buck2: the booking as this build configures it (each pair of
 `vm_properties`, filled in; none in local mode without the key), a command
 that names the runner, both packages and the driver and not the manifest, and its one output.
 

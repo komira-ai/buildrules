@@ -1,1 +1,13 @@
-{"files":{"rootfs.ext4":{"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3},"vmlinux":{"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3}},"name":"blackbox"}
+{
+  "files": {
+    "rootfs.ext4": {
+      "sha256": "479e9418152c8fad77c6137dbaab75e90955103e7b004f941e40e871e0f93ac7",
+      "size": 448221184
+    },
+    "vmlinux": {
+      "sha256": "7f448ecd7c7b0ab27a11f77403e9d3c27d4db6b3361c3114f43216ebe8da4a95",
+      "size": 27729208
+    }
+  },
+  "name": "blackbox"
+}
