@@ -27,8 +27,9 @@ test "transition: a transition object is the cfg of attrs.transition_dep and att
 
 test "transition: a cfg that is no transition object, a label for a split one, and a transition no global names are refused" {
     try kit.expectError("attrs.transition_dep(cfg = 1)", "cfg parameter is not a transition object: 1");
-    try kit.expectError("attrs.split_transition_dep(cfg = \"//c:t\")", "cfg parameter is not a transition object: \"//c:t\"");
-    try kit.expectError("attrs.split_transition_dep(cfg = None)", "cfg parameter is not a transition object: None");
+    try kit.expectError("attrs.split_transition_dep(cfg = \"//c:t\")", "Type of parameter `cfg` doesn't match, expected `Transition`, actual `string (repr: \"//c:t\")`");
+    try kit.expectError("attrs.split_transition_dep(cfg = None)", "Type of parameter `cfg` doesn't match, expected `Transition`, actual `NoneType (repr: None)`");
+    try kit.expectError("attrs.split_transition_dep(cfg = 1)", "Type of parameter `cfg` doesn't match, expected `Transition`, actual `int (repr: 1)`");
     try kit.expectError("attrs.split_transition_dep()", "attrs.split_transition_dep: missing argument for cfg");
     try kit.expectError("attrs.transition_dep(cfg = unassigned)", "Transition must be assigned to a variable, e.g. `android_cpus = transition(...)`");
     try kit.expectError("attrs.split_transition_dep(cfg = unassigned)", "Transition must be assigned to a variable, e.g. `android_cpus = transition(...)`");
@@ -67,4 +68,16 @@ test "transition: a global names a transition once, while the module that made i
     m.frozen = true;
     export_as(&loaded, "again");
     try t.expectEqual(@as(?[]const u8, null), loaded.name);
+}
+
+test "transition: its id is written whole into a writer that holds it, and refused by each writer that holds less" {
+    const want = "root//tr.bzl:TO";
+    var buf: [want.len]u8 = undefined;
+    for (0..want.len) |n| {
+        var w: std.Io.Writer = .fixed(buf[0..n]);
+        try t.expectError(error.WriteFailed, kit.to_transition.format(&w));
+    }
+    var w: std.Io.Writer = .fixed(&buf);
+    try kit.to_transition.format(&w);
+    try t.expectEqualStrings(want, w.buffered());
 }

@@ -1,7 +1,7 @@
 //! The `select` module of the build engine (engine/README.md): `select()` values, building and adding them, and their coercion at any
-//! depth of an attribute, as Buck2 has them at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5
+//! depth of an attribute, as Buck2 has them at facebook/buck2 commit 5b3b13d3eacefe325bf971369197e33c5f4b3968
 //! (app/buck2_interpreter_for_build/src/interpreter/selector.rs, app/buck2_interpreter_for_build/src/attrs/coerce/coerced_attr.rs and
-//! app/buck2_node/src/attrs/coerced_attr.rs), with Buck2's texts.
+//! app/buck2_node/src/attrs/coerced/select.rs), with Buck2's texts.
 //!
 //! - value.zig: the values `select()`, `select_fail()` and `select_incompatible()` make, host values of the interpreter, and `+` between
 //!   a select and any value.

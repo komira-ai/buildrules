@@ -310,7 +310,7 @@ const resolve_cases = [_]Resolve{
     .{ .load, "@z//a/../b:x.bzl", .absolute, root_top, "path: " ++ labels.label.msg.not_normalized ++ ": `a/../b`" },
     .{ .pattern, "z//a:t?m", .absolute, root_top, "modifiers: " ++ labels.label.msg.modifiers },
     .{ .configured, "//a:b? (<unspecified>)", .absolute, root_top, "modifiers: " ++ labels.label.msg.modifiers },
-    .{ .configured, "//a: (<unspecified>)", .absolute, root_top, "literal_required: Required a target literal, but got a non-literal pattern `//a:`" },
+    .{ .configured, "//a: (<unspecified>)", .absolute, root_top, "literal_required: Configuration is not supported on package or recursive pattern `//a: (<unspecified>)`" },
     .{ .configured, "//:a", .absolute, root_top, "configuration: " ++ labels.label.msg.no_configuration },
     // A load string: the package of the context is the directory of the loading file.
     .{ .load, ":defs.bzl", .relative, nested_lib, "nested//lib/defs.bzl" },

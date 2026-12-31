@@ -25,8 +25,9 @@
 //! (engine/analysis's docs/output-paths.md): a write with it writes what one without it writes, as Buck2's does for a content whose
 //! paths are not made from content.
 //!
-//! The parameters Buck2 has and the engine does not implement yet (`dep_files_fingerprint_using_canonical_paths`, `exec_group`) are
-//! accepted at their defaults and refused otherwise, by name.
+//! The parameters Buck2 has and the engine does not implement yet (`dep_files_fingerprint_using_canonical_paths`) are accepted at their
+//! defaults and refused otherwise, by name. `exec_group` is None or `DefaultExecGroup`, the group of every action, or refused: a group no
+//! global names as Buck2 refuses it, a named group as ``ctx.actions.write: named execution groups are not supported by the engine yet``.
 //!
 //! **Category and identifier.** `write` and `write_json` register an action of the category `write` and `write_json`, identified by
 //! the path the output was declared with. A `write_macros_to_file` action, identified by the short path of the write's output, has one
@@ -71,7 +72,7 @@ pub fn write(ev: *Eval, this: ?Value, args: Args) Error!Value {
     if (given[7]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
     if (given[8]) |v| try checkParam(ev, "use_dep_files_placeholder_for_content_based_paths", &typing.bool, v);
     try registry.unsupported(ev, "write", "dep_files_fingerprint_using_canonical_paths", given[5]);
-    try registry.unsupported(ev, "write", "exec_group", given[9]);
+    try registry.execGroup(ev, "write", given[9]);
     const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[7]));
     return writeOf(ev, x, out, given[1].?, .{
         .is_executable = registry.flag(given[2]),
@@ -174,7 +175,7 @@ pub fn writeJson(ev: *Eval, this: ?Value, args: Args) Error!Value {
     if (given[6]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
     if (given[7]) |v| try checkParam(ev, "use_dep_files_placeholder_for_content_based_paths", &typing.bool, v);
     try registry.unsupported(ev, "write_json", "dep_files_fingerprint_using_canonical_paths", given[3]);
-    try registry.unsupported(ev, "write_json", "exec_group", given[8]);
+    try registry.execGroup(ev, "write_json", given[8]);
     const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[6]));
     // What the content reads is checked now (Buck2's `CommandLineInputVisitor::new(false)`); nothing is collected.
     var c: analysis.cmd_args.Collected = .{ .lenient = true };

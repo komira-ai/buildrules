@@ -73,6 +73,37 @@ test "dir tree: a directory it may not read, and one whose entries it may not st
     try t.expectEqualStrings("list failed unreadable: cannot read `unsearchable/x.c`: AccessDenied", try kit.call(a, dir.tree(), .list, "unsearchable"));
 }
 
+test "dir tree: detail and listDetail name the path they could not stat, as list and stat do" {
+    try skipAsRoot();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try outside_scratch.tmpDir();
+    defer tmp.cleanup();
+    try tmp.dir.makePath("locked/inner");
+    try tmp.dir.makePath("unsearchable");
+    try tmp.dir.writeFile(.{ .sub_path = "unsearchable/x.c", .data = "x" });
+    var locked = try tmp.dir.openDir("locked", .{ .iterate = true });
+    defer locked.close();
+    var unsearchable = try tmp.dir.openDir("unsearchable", .{ .iterate = true });
+    defer unsearchable.close();
+    try outside_scratch.lock(tmp.dir, "locked", 0o000);
+    defer locked.chmod(0o755) catch {};
+    try outside_scratch.lock(tmp.dir, "unsearchable", 0o400);
+    defer unsearchable.chmod(0o755) catch {};
+    var dir = tree.DirTree.init(tmp.dir);
+    var f: tree.Failure = .{};
+    try t.expectError(error.TreeFailed, dir.detail(a, "locked/inner", &f));
+    try t.expectEqual(tree.Class.unreadable, f.class);
+    try t.expectEqualStrings("locked/inner", f.input);
+    try t.expectEqualStrings("cannot read `locked/inner`: AccessDenied", f.message);
+    var g: tree.Failure = .{};
+    try t.expectError(error.TreeFailed, dir.listDetail(a, "unsearchable", &g));
+    try t.expectEqual(tree.Class.unreadable, g.class);
+    try t.expectEqualStrings("unsearchable/x.c", g.input);
+    try t.expectEqualStrings("cannot read `unsearchable/x.c`: AccessDenied", g.message);
+}
+
 test "dir tree: a FIFO is listed as neither file nor directory, and is not read" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

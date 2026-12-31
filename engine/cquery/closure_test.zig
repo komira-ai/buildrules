@@ -68,7 +68,7 @@ test "a query attr yields the expected targets for a fixture" {
 
 test "a query attr that walks beyond the dep closure refused" {
     const q = "testsof(:c)";
-    const limit = "Query `" ++ q ++ "` of `root//pkg:app ({L})` needs `root//pkg:tst ({L})`, which is not in the configured graph its literals reach: " ++
+    const limit = "Query `testsof(root//pkg:c)` of `root//pkg:app ({L})` needs `root//pkg:tst ({L})`, which is not in the configured graph its literals reach: " ++
         "a target's analysis reads only its dependencies. `cquery` evaluates the query over the whole configured graph.";
     try kit.expectOutcome(&files("deps = [\":c\"], q = \"" ++ q ++ "\""), "//pkg:app", "error: " ++ limit, null);
     // With the test among the dependencies, the query reaches it.

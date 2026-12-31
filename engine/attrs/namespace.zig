@@ -5,7 +5,7 @@
 //! | constructor | parameters | makes |
 //! |---|---|---|
 //! | `any` | `*, doc="", default` | `attrs.any()` |
-//! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` is checked and not used, `anon_target_compatible` kept in the type for engine/anon) |
+//! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False, exec_group=None` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` is checked and not used, `anon_target_compatible` kept in the type for engine/anon, `exec_group` the group of the tools its macros name) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
 //! | `configuration_label` | `*, doc=""` | `attrs.dep()` with no providers, and no default (as Buck2 makes it) |
 //! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.tuple(attrs.dep(), attrs.label())`: a pair `(dep, platform)`, the dependency built for the platform (Buck2 coerces the same pair of strings) |
@@ -13,7 +13,8 @@
 //! | `dep` | `*, providers=[], pulls_plugins=[], pulls_and_pushes_plugins=[], default, doc=""` | `attrs.dep()`: a label, built in the target's configuration |
 //! | `dict` | `key, value, *, sorted=False, default, doc=""` | `attrs.dict(key, value, sorted=...)` |
 //! | `enum` | `variants, /, *, default, doc=""` | `attrs.enum([...])`: the variants a list or tuple of distinct lowercase strings |
-//! | `exec_dep` | `*, providers=[], default, doc=""` | `attrs.dep()`: a label, built for the execution platform |
+//! | `exec_compatible_with` | `*, exec_group, default, doc=""` | `attrs.list(attrs.label())`: the constraints the execution platform of `exec_group` must satisfy, held as the implicit `exec_compatible_with` is; Buck2 writes its type `attrs.list(attrs.configuration_dep())` |
+//! | `exec_dep` | `*, providers=[], default, doc="", exec_group=None` | `attrs.dep()`: a label, built for the execution platform (of `exec_group`) |
 //! | `int` | `*, default, doc=""` | `attrs.int()` |
 //! | `label` | `*, default, doc=""` | `attrs.label()`: a label that is not a dependency |
 //! | `list` | `inner, /, *, default, doc=""` | `attrs.list(inner)` |
@@ -26,11 +27,20 @@
 //! | `set` | `value_type, /, *, sorted=False, default, doc=""` | `attrs.list(value_type)` (`sorted` is checked and not used) |
 //! | `source` | `*, allow_directory=False, default, doc=""` | `attrs.source()`: a file of the package, or a label |
 //! | `string` | `*, default, validate, doc=""` | `attrs.string()` (`validate` is not used) |
-//! | `toolchain_dep` | `*, providers=[], default, doc=""` | `attrs.dep()`: a label, built in the toolchain's configuration |
+//! | `toolchain_dep` | `*, providers=[], default, doc="", exec_group=None` | `attrs.dep()`: a label, built in the toolchain's configuration (with the execution platform of `exec_group`) |
 //! | `split_transition_dep` | `*, providers=[], cfg, default, doc=""` | `attrs.split_transition_dep()`: a label, built in each configuration the split transition `cfg` returns |
 //! | `transition_dep` | `*, providers=[], cfg, default, doc=""` | `attrs.transition_dep()`: a label, or a pair `(dep, transition)` when `cfg` is not given |
 //! | `tuple` | `*args, default, doc=""` | `attrs.tuple(args...)` |
 //! | `versioned` | `value_type, *, doc=""` | `attrs.list(attrs.tuple(attrs.dict(attrs.string(), attrs.string(), sorted=False), value_type))`, default `[]` |
+//!
+//! `exec_group` is None or a value of type `ExecGroup` (exec_group.zig): a group no global names is refused when the constructor reads it
+//! (``Execution group has not yet been assigned to a global``), and another value as a parameter of the wrong type. A named group is kept in
+//! the type of the dependency or the arg (`AttrType.Dep.group`, `AttrType.Arg.group`); `DefaultExecGroup` makes the type none makes. What the
+//! type cannot say, an attribute keeps in `Attr.marks` (types.zig, `Marks`), which a container's constructor takes from what it holds, and an
+//! `attrs.exec_compatible_with` attribute is `Attr.exec_compatible_with`, which may not be put inside another attribute (``
+//! `attrs.exec_compatible_with()` cannot be used in nested attributes ``) nor wrapped by `attrs.default_only` (``
+//! `attrs.default_only()` cannot wrap `attrs.exec_compatible_with()` ``). spec.zig of engine/rule holds a rule's attributes to the groups
+//! it declares.
 //!
 //! A default is coerced once, when the attribute is made (coerce.zig), its refusal under the context `Error coercing attribute default`;
 //! a `select()` in it is read by the environment's `selector` (engine/select), so `attrs.option`'s default may be a `select()` one of
@@ -45,8 +55,10 @@
 //! `pulls_and_pushes_plugins` and `kind` name what the host says are providers and plugin kinds (a plugin kind the host has not bound to
 //! a name yet is refused with the host's words). A value in `providers` that is not a provider is refused with
 //! ``Type of parameter `providers` doesn't match``. `transition_dep`'s `cfg` is a transition object (transition.zig) or the label of a
-//! target giving `TransitionInfo` (read as a default is); `split_transition_dep`'s is a transition object. A transition object no global
-//! names is refused (Buck2's `transition_id()`), and a `cfg` of another type with ``cfg parameter is not a transition object: <repr>``.
+//! target giving `TransitionInfo` (read as a default is), or `None`, as if not given; `split_transition_dep`'s is a transition object.
+//! A transition object no global names is refused (Buck2's `transition_id()`). A `cfg` of another type is refused, for
+//! `split_transition_dep`, with ``Type of parameter `cfg` doesn't match, expected `Transition`, actual `<type> (repr: <repr>)` ``, and for
+//! `transition_dep` with ``cfg parameter is not a transition object: <repr>`` (Buck2's own text for the union type is not reproduced).
 //! `transition_dep`'s default is read in the file's cell too, but its refusal has no `Error coercing attribute default` context, as in
 //! Buck2. `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds, or the value the host says is `plugins.All` (every kind
 //! pulled and pushed: `pulls_plugins` is then checked and not kept, as in Buck2).
@@ -70,6 +82,7 @@ const coerce = @import("coerce.zig");
 const deps = @import("deps.zig");
 const NodeValue = @import("node_value.zig").NodeValue;
 const Transition = @import("transition.zig").Transition;
+const exec_group = @import("exec_group.zig");
 
 /// What the constructors of the dependency kinds read from the host: the cell resolver (an attribute's default is read in the cell of
 /// the `.bzl` file that makes it, as Buck2's `RequireAbsolute`), and which values are providers and plugin kinds (the values the rules of
@@ -111,6 +124,7 @@ const constructors = [_]Builtin{
     .{ .name = "dep", .call = depFn },
     .{ .name = "dict", .call = dictFn },
     .{ .name = "enum", .call = enumFn },
+    .{ .name = "exec_compatible_with", .call = execCompatibleWithFn },
     .{ .name = "exec_dep", .call = execDepFn },
     .{ .name = "int", .call = intFn },
     .{ .name = "label", .call = labelFn },
@@ -206,7 +220,7 @@ fn listFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try eval.args.bind(ev, "attrs.list", args, &.{ .{ .name = "inner", .required = true, .positional_only = true }, default_param, doc_param }, &out);
     const inner = try attrOf(ev, "inner", out[0].?);
     const doc = try docOf(ev, out[2]);
-    return make(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[1], doc);
+    return makeMarked(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[1], doc, inner.marks);
 }
 
 fn setFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -215,7 +229,7 @@ fn setFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const inner = try attrOf(ev, "value_type", out[0].?);
     _ = try boolOf(ev, "sorted", out[1]);
     const doc = try docOf(ev, out[3]);
-    return make(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[2], doc);
+    return makeMarked(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[2], doc, inner.marks);
 }
 
 fn namedSetFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -228,7 +242,7 @@ fn namedSetFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const alternatives = try ev.arena.alloc(*const AttrType, 2);
     alternatives[0] = try new(ev, .{ .dict = .{ .key = try new(ev, .string), .value = inner, .sorted = sorted } });
     alternatives[1] = try new(ev, .{ .list = inner });
-    return make(ev, envOf(self), .{ .one_of = alternatives }, out[2], doc);
+    return makeMarked(ev, envOf(self), .{ .one_of = alternatives }, out[2], doc, value_type.marks);
 }
 
 fn optionFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -236,7 +250,7 @@ fn optionFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try eval.args.bind(ev, "attrs.option", args, &.{ .{ .name = "inner", .required = true, .positional_only = true }, default_param, doc_param }, &out);
     const inner = try attrOf(ev, "inner", out[0].?);
     const doc = try docOf(ev, out[2]);
-    const attr = try build(ev, envOf(self), .{ .option = try nested(ev, inner) }, out[1], doc);
+    const attr = try build(ev, envOf(self), .{ .option = try nested(ev, inner) }, out[1], doc, inner.marks);
     // Buck2's `may_return_none`: `None`, or a `select()` one of whose values is.
     if (attr.default) |d| if (!d.mayReturnNone()) {
         var shown: Writer.Allocating = .init(ev.arena);
@@ -252,8 +266,9 @@ fn defaultOnlyFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     const inner = try attrOf(ev, "inner", out[0].?);
     const doc = try docOf(ev, out[1]);
     const default = inner.default orelse return ev.fail("`attrs.default_only` argument must have a default", &.{});
+    if (inner.exec_compatible_with != null) return ev.fail("`attrs.default_only()` cannot wrap `attrs.exec_compatible_with()`", &.{});
     const attr = try ev.arena.create(Attr);
-    attr.* = .{ .ty = inner.ty, .default = default, .doc = doc, .default_only = true };
+    attr.* = .{ .ty = inner.ty, .default = default, .doc = doc, .default_only = true, .marks = inner.marks };
     return attr.toValue();
 }
 
@@ -264,7 +279,7 @@ fn dictFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const value = try attrOf(ev, "value", out[1].?);
     const sorted = try boolOf(ev, "sorted", out[2]);
     const doc = try docOf(ev, out[4]);
-    return make(ev, envOf(self), .{ .dict = .{ .key = try nested(ev, key), .value = try nested(ev, value), .sorted = sorted } }, out[3], doc);
+    return makeMarked(ev, envOf(self), .{ .dict = .{ .key = try nested(ev, key), .value = try nested(ev, value), .sorted = sorted } }, out[3], doc, key.marks | value.marks);
 }
 
 fn versionedFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
@@ -277,31 +292,36 @@ fn versionedFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     elements[0] = try new(ev, .{ .dict = .{ .key = string, .value = string, .sorted = false } });
     elements[1] = try nested(ev, value_type);
     const attr = try ev.arena.create(Attr);
-    attr.* = .{ .ty = try new(ev, .{ .list = try new(ev, .{ .tuple = elements }) }), .default = .{ .list = &.{} }, .doc = doc };
+    attr.* = .{ .ty = try new(ev, .{ .list = try new(ev, .{ .tuple = elements }) }), .default = .{ .list = &.{} }, .doc = doc, .marks = value_type.marks };
     return attr.toValue();
 }
 
 fn oneOfFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [2]?Value = undefined;
     const got = try argsOf(ev, "attrs.one_of", args, &out);
-    return make(ev, envOf(self), .{ .one_of = got.elements }, out[0], got.doc);
+    return makeMarked(ev, envOf(self), .{ .one_of = got.elements }, out[0], got.doc, got.marks);
 }
 
 fn tupleFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [2]?Value = undefined;
     const got = try argsOf(ev, "attrs.tuple", args, &out);
-    return make(ev, envOf(self), .{ .tuple = got.elements }, out[0], got.doc);
+    return makeMarked(ev, envOf(self), .{ .tuple = got.elements }, out[0], got.doc, got.marks);
 }
 
 /// The attribute types of `*args` and the `doc`, with `default` in `out`: a positional argument that is not an attribute refuses the
 /// tuple of all of them (starlark-rust's `UnpackTuple<&StarlarkAttribute>`), and `doc` is checked before any of them is put inside.
-fn argsOf(ev: *Eval, func: []const u8, args: Args, out: *[2]?Value) Error!struct { elements: []const *const AttrType, doc: []const u8 } {
+fn argsOf(ev: *Eval, func: []const u8, args: Args, out: *[2]?Value) Error!struct { elements: []const *const AttrType, doc: []const u8, marks: u8 } {
     try eval.args.bind(ev, func, .{ .positional = &.{}, .named = args.named }, &.{ default_param, doc_param }, out);
     for (args.positional) |v| if (Attr.fromValue(v) == null) return paramType(ev, "args", "tuple[Attr, ...]", .{ .tuple = args.positional });
     const doc = try docOf(ev, out[1]);
     const elements = try ev.arena.alloc(*const AttrType, args.positional.len);
-    for (elements, args.positional) |*e, v| e.* = try nested(ev, Attr.fromValue(v).?);
-    return .{ .elements = elements, .doc = doc };
+    var marks: u8 = 0;
+    for (elements, args.positional) |*e, v| {
+        const inner = Attr.fromValue(v).?;
+        e.* = try nested(ev, inner);
+        marks |= inner.marks;
+    }
+    return .{ .elements = elements, .doc = doc, .marks = marks };
 }
 
 fn enumFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -332,6 +352,7 @@ fn enumFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
 // body runs, then reads the providers and the plugin kinds (Buck2's `dep_like_attr_handle_providers_arg`), then coerces the default.
 
 const providers_param: Param = .{ .name = "providers", .named_only = true };
+const exec_group_param: Param = .{ .name = "exec_group", .named_only = true };
 
 fn depFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [5]?Value = undefined;
@@ -367,15 +388,24 @@ fn toolchainDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     return depLike(ev, self, args, "attrs.toolchain_dep", .toolchain_dep);
 }
 
-/// `attrs.exec_dep` and `attrs.toolchain_dep`: `providers`, `default` and `doc`.
+/// `attrs.exec_dep` and `attrs.toolchain_dep`: `providers`, `default`, `doc` and `exec_group`. A dependency in a named group has it in
+/// its type; one in `DefaultExecGroup` has the type of one in none, and none of the marks (types.zig, `Marks`) of one in none.
 fn depLike(ev: *Eval, self: ?Value, args: Args, func: []const u8, kind: types.DepKind) Error!Value {
-    var out: [3]?Value = undefined;
-    try eval.args.bind(ev, func, args, &.{ providers_param, default_param, doc_param }, &out);
+    var out: [4]?Value = undefined;
+    try eval.args.bind(ev, func, args, &.{ providers_param, default_param, doc_param, exec_group_param }, &out);
     const env = envOf(self);
     const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
     const doc = try docOf(ev, out[2]);
+    const given = try groupArg(ev, out[3]);
     const ids = try providerIds(ev, env, providers);
-    return make(ev, env, .{ .dep = .{ .kind = kind, .providers = ids } }, out[1], doc);
+    const group = try groupOf(ev, given);
+    var d: AttrType.Dep = .{ .kind = kind, .providers = ids };
+    var marks: u8 = if (kind == .exec_dep) types.Marks.exec_dep else types.Marks.toolchain_dep;
+    if (group) |g| {
+        marks = 0;
+        if (g == .named) d.group = g.named;
+    }
+    return makeMarked(ev, env, .{ .dep = d }, out[1], doc, marks);
 }
 
 /// `attrs.configured_dep`: a pair of the dependency (with its providers) and the label of the platform it is built for.
@@ -414,12 +444,17 @@ fn transitionDepLike(ev: *Eval, self: ?Value, args: Args, split: bool) Error!Val
     var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where, .selector = env.selector };
     var cfg: ?labels.Label = null;
     var object: ?*const Transition = null;
+    // `transition_dep`'s `cfg` is optional, so `None` is as if it was not given; `split_transition_dep`'s is a `Transition`.
     if (out[1]) |c| {
-        if (try Transition.named(ev, c)) |tr| {
-            object = tr;
-        } else if (c == .string and !split) {
-            cfg = (deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e)).label;
-        } else return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
+        if (split or c != .none) {
+            if (try Transition.named(ev, c)) |tr| {
+                object = tr;
+            } else if (c == .string and !split) {
+                cfg = (deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e)).label;
+            } else if (split) {
+                return paramType(ev, "cfg", "Transition", c);
+            } else return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
+        }
     }
     const t = try new(ev, .{ .transition_dep = .{ .providers = ids, .cfg = cfg, .transition = object, .split = split } });
     var coerced: ?NodeValue = null;
@@ -452,13 +487,43 @@ fn labelFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     return make(ev, envOf(self), .label, out[0], try docOf(ev, out[1]));
 }
 
+/// `attrs.arg`: with `exec_group`, the tools its macros name are in that group; an arg in `DefaultExecGroup` is not one with no group
+/// (types.zig, `Marks`).
 fn argFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
-    var out: [4]?Value = undefined;
-    try eval.args.bind(ev, "attrs.arg", args, &.{ .{ .name = "json", .named_only = true }, default_param, doc_param, .{ .name = "anon_target_compatible", .named_only = true } }, &out);
+    var out: [5]?Value = undefined;
+    try eval.args.bind(ev, "attrs.arg", args, &.{ .{ .name = "json", .named_only = true }, default_param, doc_param, .{ .name = "anon_target_compatible", .named_only = true }, exec_group_param }, &out);
     _ = try boolOf(ev, "json", out[0]);
     const doc = try docOf(ev, out[2]);
     const compatible = try boolOf(ev, "anon_target_compatible", out[3]);
-    return make(ev, envOf(self), .{ .arg = .{ .anon_target_compatible = compatible } }, out[1], doc);
+    const given = try groupArg(ev, out[4]);
+    const group = try groupOf(ev, given);
+    var x: AttrType.Arg = .{ .anon_target_compatible = compatible };
+    var marks: u8 = types.Marks.arg;
+    if (group) |g| {
+        x.ungrouped = false;
+        switch (g) {
+            .default => marks = types.Marks.default_group_arg,
+            .named => |n| {
+                x.group = n;
+                marks = 0;
+            },
+        }
+    }
+    return makeMarked(ev, envOf(self), .{ .arg = x }, out[1], doc, marks);
+}
+
+/// `attrs.exec_compatible_with(*, exec_group, default, doc = "")`: a list of constraints the execution platform of `exec_group` must
+/// satisfy, held as a list of labels as the implicit `exec_compatible_with` is (spec.zig). Its default is coerced before the group is
+/// read, as Buck2 makes the attribute before it reads the group.
+fn execCompatibleWithFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [3]?Value = undefined;
+    try eval.args.bind(ev, "attrs.exec_compatible_with", args, &.{ .{ .name = "exec_group", .required = true, .named_only = true }, default_param, doc_param }, &out);
+    const group_value = out[0].?;
+    if (!exec_group.isGroup(group_value)) return paramType(ev, "exec_group", "ExecGroup", group_value);
+    const doc = try docOf(ev, out[2]);
+    const attr = try build(ev, envOf(self), .{ .list = try new(ev, .label) }, out[1], doc, 0);
+    attr.exec_compatible_with = (try exec_group.ref(ev, group_value)).?;
+    return attr.toValue();
 }
 
 fn queryFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
@@ -498,7 +563,26 @@ fn pluginKinds(ev: *Eval, env: *const Env, param: []const u8, want: []const u8, 
 
 /// The attribute of `ty`, its default coerced where `env` says (in the cell of the file the call is in), as a value.
 fn make(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const u8) Error!Value {
-    return (try build(ev, env, ty, default, doc)).toValue();
+    return makeMarked(ev, env, ty, default, doc, 0);
+}
+
+/// `make`, the attribute holding the marks `marks` (types.zig, `Marks`).
+fn makeMarked(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const u8, marks: u8) Error!Value {
+    return (try build(ev, env, ty, default, doc, marks)).toValue();
+}
+
+/// The `exec_group` argument `v` of a constructor, null when it is not given or None; a value that is not a group is refused.
+fn groupArg(ev: *Eval, v: ?Value) Error!?Value {
+    const given = v orelse return null;
+    if (given == .none) return null;
+    if (!exec_group.isGroup(given)) return paramType(ev, "exec_group", "ExecGroup | None", given);
+    return given;
+}
+
+/// The group the argument `v` (`groupArg`'s) names: a group no global names is refused.
+fn groupOf(ev: *Eval, v: ?Value) Error!?types.GroupRef {
+    const given = v orelse return null;
+    return try exec_group.ref(ev, given);
 }
 
 /// Where a `.bzl` file reads a label: in its cell, with no package.
@@ -508,7 +592,7 @@ fn bzlLabels(ev: *Eval, env: *const Env) deps.Labels {
 
 /// The attribute of `ty` with `default` coerced to it (Buck2's `Attribute::attr`), a label read in the cell of the file the call is in,
 /// and a `select()` read by the environment's `selector`.
-fn build(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const u8) Error!*const Attr {
+fn build(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const u8, marks: u8) Error!*Attr {
     const t = try new(ev, ty);
     var coerced: ?NodeValue = null;
     if (default) |d| {
@@ -520,7 +604,7 @@ fn build(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const
         });
     }
     const attr = try ev.arena.create(Attr);
-    attr.* = .{ .ty = t, .default = coerced, .doc = doc };
+    attr.* = .{ .ty = t, .default = coerced, .doc = doc, .marks = marks };
     return attr;
 }
 
@@ -535,9 +619,11 @@ fn attrOf(ev: *Eval, param: []const u8, v: Value) Error!*const Attr {
     return Attr.fromValue(v) orelse paramType(ev, param, "Attr", v);
 }
 
-/// The type of the attribute `a`, to be put inside another (Buck2's `coercer_for_inner`): not an `attrs.default_only` one.
+/// The type of the attribute `a`, to be put inside another (Buck2's `coercer_for_inner`): not an `attrs.default_only` one, nor an
+/// `attrs.exec_compatible_with` one.
 fn nested(ev: *Eval, a: *const Attr) Error!*const AttrType {
     if (a.default_only) return ev.fail("`attrs.default_only()` cannot be used in nested attributes", &.{});
+    if (a.exec_compatible_with != null) return ev.fail("`attrs.exec_compatible_with()` cannot be used in nested attributes", &.{});
     return a.ty;
 }
 

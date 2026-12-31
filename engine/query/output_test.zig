@@ -219,7 +219,7 @@ test "output: dot and dot_compact, with the edges among the targets of the resul
 test "output: the attributes of a dot node, each displayed as Buck2 displays it, strings bare" {
     try expectOut("//app:bin", .{ .format = .dot, .attributes = &.{"^(name|srcs|labels|linkable|count|env|pair|flags|joined|broken|never|nothing)$"} },
         \\digraph result_graph {
-        \\  "root//app:bin" [style=filled,color="#DFECDF",buck_name=bin,buck_srcs="[\"root//app/main.c\"]",buck_labels="[prod, say \"hi\"]",buck_linkable=True,buck_count="-3",buck_env="{Z: z, K: v}",buck_pair="(1, None)",buck_flags="select({\"root//cfg:linux\": [-l], \"DEFAULT\": [-d]})",buck_joined="[-l]+[-d]",buck_broken="select_fail(\"no match\")",buck_never="select_incompatible(\"incompatible\")",buck_nothing=None];
+        \\  "root//app:bin" [style=filled,color="#DFECDF",buck_name=bin,buck_srcs="[\"root//app/main.c\"]",buck_labels="[prod, say \"hi\"]",buck_linkable=True,buck_count=-3,buck_env="{Z: z, K: v}",buck_pair="(1, None)",buck_flags="select({\"root//cfg:linux\": [-l], \"DEFAULT\": [-d]})",buck_joined="[-l]+[-d]",buck_broken="select_fail(\"no match\")",buck_never="select_incompatible(\"incompatible\")",buck_nothing=None];
         \\}
         \\
     );
@@ -240,10 +240,14 @@ test "output: escape_id leaves an identifier and Buck2's number form bare and qu
     try t.expectEqualStrings("\"1abc\"", try output.escape(a, "1abc"));
     try t.expectEqualStrings("\"\"", try output.escape(a, ""));
     try t.expectEqualStrings("\"a b\"", try output.escape(a, "a b"));
-    try t.expectEqualStrings("-x5 ", try output.escape(a, "-x5 "));
-    try t.expectEqualStrings(" 5.", try output.escape(a, " 5."));
-    try t.expectEqualStrings("\"12\"", try output.escape(a, "12"));
+    try t.expectEqualStrings("\"-x5 \"", try output.escape(a, "-x5 "));
+    try t.expectEqualStrings("\" 5.\"", try output.escape(a, " 5."));
+    try t.expectEqualStrings("\"-O2 \"", try output.escape(a, "-O2 "));
+    try t.expectEqualStrings("\"1.2.3\"", try output.escape(a, "1.2.3"));
+    for ([_][]const u8{ "12", "-3", "-7", "1.5", "5.", ".5" }) |n| try t.expectEqualStrings(n, try output.escape(a, n));
     try t.expectEqualStrings("\"say \\\"hi\\\"\"", try output.escape(a, "say \"hi\""));
+    try t.expectEqualStrings("\"C:\\\\dir\\\\\"", try output.escape(a, "C:\\dir\\"));
+    try t.expectEqualStrings("\"a\\\\\\\"b\"", try output.escape(a, "a\\\"b"));
 }
 
 test "output: the refusals, each with its message" {
@@ -315,7 +319,7 @@ test "output: each allocation failing in turn while writing dot and escaping giv
             break;
         }
     }
-    for ([_][]const u8{ "say \"hi\"", "-x5 ", "1abc" }) |s| {
+    for ([_][]const u8{ "say \"hi\"", "-x5 ", "1abc", "C:\\dir\\", "1.5" }) |s| {
         var i: usize = 0;
         while (true) : (i += 1) {
             var inner: std.heap.ArenaAllocator = .init(t.allocator);

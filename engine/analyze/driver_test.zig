@@ -469,7 +469,7 @@ test "analyze: a query attribute is resolved through the Queries the job gives, 
     f.options.queries = .{ .ctx = &one, .resolve = OneResult.resolve };
     const shown = try f.shown(try f.analyse("//:t"));
     try t.expect(std.mem.indexOf(u8, shown, "OutInfo(out=[\"made\"])") != null);
-    try t.expectEqualStrings("deps(:d)", one.asked.?);
+    try t.expectEqualStrings("deps(root//:d)", one.asked.?);
 }
 
 test "analyze: a query attribute with no Queries given fails naming the attribute and the target (defect: a crash or an empty result)" {

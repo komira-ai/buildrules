@@ -36,7 +36,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\        refs.mac[PlatformInfo].label == "root//cfg:macos_arm64",
         \\        type(platform) == "PlatformInfo" and platform.label == "root//cfg:linux_x86_64",
         \\        len(platform.configuration.constraints) == 2 and platform.configuration.values == {} and platform.configuration.root_values == {},
-        \\        attrs.n == 14 and attrs.flag == True and attrs.s == "x" and attrs.choice == "red" and attrs.cmd == "c" and attrs.q == "deps(:b)",
+        \\        attrs.n == 14 and attrs.flag == True and attrs.s == "x" and attrs.choice == "red" and attrs.cmd == "c" and attrs.q == "deps(root//pkg:b)",
         \\        attrs.names == ["a", "b"] and attrs.pair == ("p", 1) and attrs.env == {"k": "v"},
         \\        attrs.dep == "root//pkg:b" and attrs.td == "root//pkg:b" and attrs.lab == "root//pkg:b" and attrs.src_label == "root//pkg:b",
         \\        attrs.either == 3 and attrs.opt == None and attrs.missing == None,

@@ -6,7 +6,9 @@
 //! as `Inputs.promises`, and `finishHook` as `Inputs.finish`.
 //!
 //! **`anon_target(rule, attrs, *, exec_group = None)`.** `rule` a rule (`rule()` or `anon_rule()`), `attrs` a dict of strings, read as
-//! attr.zig says; `exec_group` must be None (the engine has no execution groups). Gives an `AnonTarget`: `.promise`, a promise of the
+//! attr.zig says; `exec_group` is None or `DefaultExecGroup`, the group of every anon target here: a named group is refused (``ctx.actions.
+//! anon_target: named execution groups are not supported by the engine yet``), and so is a `rule` that declares one (Buck2's ``Rule `<name>`
+//! declares execution groups, which anon targets do not have. ...``). Gives an `AnonTarget`: `.promise`, a promise of the
 //! anon target's providers; `.artifact(name)`, a promise artifact of the mapping `name` of an `anon_rule` (``artifact with name `<name>`
 //! was not found``); `.artifacts()`, a dict of each mapping's. Written `<anon target declared at <where>>`.
 //!
@@ -34,6 +36,7 @@ const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
 const labels = @import("labels");
 const analysis = @import("analysis");
+const attrs_mod = @import("attrs");
 const actions = @import("actions");
 const rule_mod = @import("rule");
 const attr = @import("attr.zig");
@@ -223,14 +226,21 @@ fn attrsOf(ev: *Eval, func: []const u8, param: []const u8, v: Value, whole: Valu
     return v.dict;
 }
 
-/// Refuses an `exec_group` other than None.
+/// Accepts an `exec_group` of None or `DefaultExecGroup` (the group of every anon target here) and refuses any other: a group no global
+/// names yet as not assigned (engine/attrs's `exec_group.ref`), a value that is not a group as a parameter of another type, a named group
+/// by the engine.
 fn noExecGroup(ev: *Eval, func: []const u8, v: ?Value) Error!void {
     const g = v orelse return;
-    if (g != .none) return eval.args.wrongType(ev, func, "exec_group", g, "None");
+    if (g == .none) return;
+    const group = (try attrs_mod.exec_group.ref(ev, g)) orelse return eval.args.wrongType(ev, func, "exec_group", g, "None");
+    if (group == .named) return ev.fail("ctx.actions.{}: named execution groups are not supported by the engine yet", &.{.{ .s = func }});
 }
 
 /// Asks for the anon target of `rule` with `attrs`: its entry in the cache, its promise pending, its mappings' promises recorded.
 fn ask(ev: *Eval, r: *Registry, rule: *const rule_mod.spec.Rule, attrs: *eval.value.Dict) Error!*Entry {
+    if (rule.exec_groups.len != 0) {
+        return ev.fail("Rule `{}` declares execution groups, which anon targets do not have. Use a rule without execution groups, and pass `exec_group` to `anon_target()` to run it on the platform of one of the caller's groups", &.{.{ .s = rule.name orelse "" }});
+    }
     const e = try r.cache.entry(ev, rule, try attr.coerceAll(ev, rule, attrs), r.exec);
     for (e.promises) |p| try r.promised.append(ev.arena, p);
     return e;
