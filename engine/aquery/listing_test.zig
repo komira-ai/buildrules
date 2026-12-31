@@ -186,9 +186,17 @@ fn listsRecords(a: Allocator) !void {
             .outputs = &.{output(out_dir)},
             .payload = .{ .copy = .{ .mode = .copy, .executable = null } },
         },
+        .{
+            .category = "link",
+            .identifier = null,
+            .inputs = &.{},
+            .outputs = &.{output(out_dir ++ "/a.out")},
+            .payload = .{ .run = .{ .arguments = &.{"ld"} } },
+            .exec_group = "Link",
+        },
     };
     const got = try listing.fromRecords(a, &records);
-    try t.expectEqual(@as(usize, 5), got.len);
+    try t.expectEqual(records.len, got.len);
     // An output that is a target's directory itself has nothing after it, and keeps its whole path.
     try t.expectEqualStrings(out_dir, got[4].outputs[0]);
     try t.expectEqualStrings("run", got[0].get("kind").?);
@@ -203,6 +211,9 @@ fn listsRecords(a: Allocator) !void {
     try t.expectEqual(@as(?[]const u8, null), got[3].get("cmd"));
     // An output outside any target's directory keeps its whole path.
     try t.expectEqualStrings("elsewhere/e", got[3].outputs[0]);
+    // A record's execution group is `buck.exec_group`; a record with none has none.
+    try t.expectEqualStrings("Link", got[5].get("buck.exec_group").?);
+    try t.expectEqual(@as(?[]const u8, null), got[0].get("buck.exec_group"));
 }
 
 test "listing: the engine's records give the kind, category, identifier, command line or contents, and outputs' short paths" {
@@ -408,6 +419,26 @@ fn namesActionsByTheirOutputs(a: Allocator) !void {
     const extra = try listing.compare(a, &.{act(&kind, &.{"c"})}, buck2_dir, &.{act(&named, &.{"c"})}, engine_dir);
     try t.expectEqual(@as(usize, 1), extra.len);
     try t.expectEqualStrings("action \"c\" identifier: Buck2 none, the engine \"i\"", extra[0]);
+}
+
+fn comparesExecGroups(a: Allocator) !void {
+    const copy = [_]listing.Attr{.{ .name = "kind", .value = "copy" }};
+    const link = [_]listing.Attr{ .{ .name = "buck.exec_group", .value = "Link" }, .{ .name = "kind", .value = "copy" } };
+    const default = [_]listing.Attr{ .{ .name = "buck.exec_group", .value = "DefaultExecGroup" }, .{ .name = "kind", .value = "copy" } };
+    // The same group on both sides, and none on both, match.
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&link, &.{"c"})}, buck2_dir, &.{act(&link, &.{"c"})}, engine_dir)).len);
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&copy, &.{"c"})}, buck2_dir, &.{act(&copy, &.{"c"})}, engine_dir)).len);
+    // Another group, and a group one side alone gives, differ.
+    const other = try listing.compare(a, &.{act(&link, &.{"c"})}, buck2_dir, &.{act(&default, &.{"c"})}, engine_dir);
+    try t.expectEqual(@as(usize, 1), other.len);
+    try t.expectEqualStrings("action \"c\" buck.exec_group: Buck2 \"Link\", the engine \"DefaultExecGroup\"", other[0]);
+    const lacking = try listing.compare(a, &.{act(&default, &.{"c"})}, buck2_dir, &.{act(&copy, &.{"c"})}, engine_dir);
+    try t.expectEqual(@as(usize, 1), lacking.len);
+    try t.expectEqualStrings("action \"c\" buck.exec_group: Buck2 \"DefaultExecGroup\", the engine none", lacking[0]);
+}
+
+test "listing: an action's execution group is compared: the same group, or none on both sides, matches; another, or one side's alone, differs" {
+    try sweep(comparesExecGroups);
 }
 
 test "listing: an action only one side has, or whose outputs differ, is named by its outputs" {

@@ -276,6 +276,8 @@ test "analyze: the result holds the providers, each action's record, each dynami
     try t.expectEqual(@as(usize, 2), r.actions.len);
     try t.expectEqual(@as(usize, 1), r.pending.len);
     try t.expectEqualStrings("exec", r.execution.?);
+    // A rule with no named group records no group.
+    try t.expect(r.actions[0].exec_group == null);
     // Each allocation refused in turn: an error, never another result.
     try kit.expectOutcome(&full, "//:t", .{}, try kit.outcome(a, &full, "//:t", .{}));
 }
@@ -592,4 +594,28 @@ test "analyze: an implementation's anon target is analysed in the same run, once
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/a.txt", .{dir}), r.actions[0].payload.write.content);
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/a.txt", .{dir}), r.actions[1].outputs[0].path);
     try t.expectEqual(@as(usize, 1), r.anon[0].actions.?.records.len);
+}
+
+/// A rule that declares the default group and `Link`, and runs one action in each.
+const grouped = kit.pkg(
+    \\Link = exec_group()
+    \\def _r(ctx):
+    \\    o = ctx.actions.declare_output("o")
+    \\    ctx.actions.run(["ld", o.as_output()], category = "link", exec_group = Link)
+    \\    ctx.actions.write("w", "x")
+    \\    return [DefaultInfo(default_outputs = [o])]
+    \\r = rule(impl = _r, attrs = {}, exec_groups = [DefaultExecGroup, Link])
+    \\
+, "r(name = \"t\")\n");
+
+test "analyze: an action of a rule with named execution groups is recorded in its group, each group having the platform the node chose for it (defect: the node's groups not given to ctx.actions)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &grouped, .{});
+    defer f.deinit();
+    const r = try f.analyse("//:t");
+    try t.expectEqual(@as(usize, 2), r.actions.len);
+    try t.expectEqualStrings("Link", r.actions[0].exec_group.?);
+    try t.expectEqualStrings("DefaultExecGroup", r.actions[1].exec_group.?);
 }
