@@ -212,6 +212,30 @@ test "json: buck.deps holds a transition dependency once per target and transiti
     try t.expect(std.mem.indexOf(u8, out.written(), "\"buck.deps\":[\"root//a:a\",\"root//a:a\"],") != null);
 }
 
+test "json: buck.deps tells transition objects apart by file and name, an unnamed one by itself, and one naming none is the target alone" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try handRule(a, "other//defs.bzl", &.{ "name", "w", "x", "y", "z", "v" });
+    // Only the file and the name of an object tell it apart: its function, session and module are not read.
+    const Transition = attrs.transition.Transition;
+    const named: Transition = .{ .path = "root//t.bzl", .name = "one", .impl = .none, .refs = &.{}, .attrs = null, .split = false, .module = undefined, .session = undefined };
+    const also_named: Transition = .{ .path = "root//t.bzl", .name = "one", .impl = .none, .refs = &.{}, .attrs = null, .split = false, .module = undefined, .session = undefined };
+    const unnamed: Transition = .{ .path = "root//t.bzl", .impl = .none, .refs = &.{}, .attrs = null, .split = false, .module = undefined, .session = undefined };
+    const given = try a.dupe(?NodeValue, &.{
+        .{ .string = "n" },
+        .{ .transition_dep = &.{ .target = dep_a, .object = &named } },
+        .{ .transition_dep = &.{ .target = dep_a, .object = &also_named } },
+        .{ .transition_dep = &.{ .target = dep_a, .object = &unnamed } },
+        .{ .transition_dep = &.{ .target = dep_a } },
+        .{ .transition_dep = &.{ .target = dep_a } },
+    });
+    const node: rule.Node = .{ .label = .{ .cell = "root", .package = "p", .name = "n" }, .text = "root//p:n", .rule = r, .given = given };
+    var out: std.Io.Writer.Allocating = .init(a);
+    try rule.json.writeTarget(a, &out.writer, &node);
+    try t.expect(std.mem.indexOf(u8, out.written(), "\"buck.deps\":[\"root//a:a\",\"root//a:a\",\"root//a:a\"],") != null);
+}
+
 test "json: the target of each macro of an arg is in buck.deps by the macro's kind, and a $(source) file in buck.inputs" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
