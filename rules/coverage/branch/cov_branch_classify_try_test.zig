@@ -1,5 +1,6 @@
-//! cov_branch_classify's `try:` cases on fixtures/try.ll and t.mojo, and on
-//! fixtures/g.ll and g.mojo (README.md#tests, "try"), numbered 12 to 12e.
+//! cov_branch_classify's `try:` cases on fixtures/try.ll and t.mojo, on
+//! fixtures/g.ll and g.mojo, and on fixtures/w.ll and w.mojo and u.ll and
+//! u.mojo (README.md#tests, "try"), numbered 12 to 12j.
 //! Each runs the shipped executable (cov_branch_classify_harness.zig) and
 //! says the defect it catches.
 
@@ -271,4 +272,156 @@ test "12e a br at the try call on no inlined call's flag: refused" {
     var x = try gVariant(&c, g_br, "  br i1 %900, label %56, label %97, !dbg !45573, !prof !67896");
     try x.insertAfter(g_flag, &.{"  %900 = xor i1 %48, true, !dbg !45608"});
     try gRefused(&c, try x.text());
+}
+
+// ---- w.ll and u.ll: two more shapes of Mojo 1.3.0's error check at a call --
+
+/// u.ll and w.ll name the standard library in the layout Mojo has since 1.1.
+const M13_FLAGS = h.IO ++ h.MAP ++ [_][]const u8{ "--stdlib", "Mojo/stdlib/", "--exclude", "Mojo/stdlib/", "--exclude-file", "<unknown>" };
+
+fn m13Classify(c: *h.Case, ir: []const u8) !h.Run {
+    try c.write("v.ll", ir);
+    return c.exec(&M13_FLAGS);
+}
+
+/// Refused at `where` (each br there once at least), nothing written.
+fn m13Refused(c: *h.Case, ir: []const u8, where: []const u8) !void {
+    const r = try m13Classify(c, ir);
+    try r.exits(1);
+    try r.says(where);
+    try r.nothing_written();
+}
+
+/// `fixture` with each line equal to `old` replaced by `new`.
+fn m13Variant(c: *h.Case, fixture: []const u8, old: []const u8, new: []const u8) !h.Ir {
+    var e = try h.Ir.of(c.a(), fixture);
+    try e.subExact(old, new);
+    return e;
+}
+
+const w_refusal = "src/pkg/w.mojo:55:26: a br at 'fire(' in a try body that is not a raising call's error flag";
+
+/// In w.ll: `ErasedHook.fire` (w.src 34, inlined at 55:26) calls the
+/// function pointer it loads; the br at 55:26 tests the `i1` that indirect
+/// call returns.
+const w_call = "  %178 = call i1 %176(ptr %177, i16 %169, ptr %21), !dbg !49350";
+const w_br = "  br i1 %178, label %180, label %185, !dbg !49193";
+
+// 12f. `_fire_idle_hook`'s `try:` body is `slot.fire(wid)` (55:26), and
+// `fire` is `@always_inline`: its call of the hook's function pointer, an
+// indirect `call i1 %f(...)` at 34:21 inlined at 55:26, returns the error
+// flag the br at 55:26 tests. That br is the `try` decision of 55:26, which
+// never ran in the test this IR is of (`-`); the `if` (48) and the `while`
+// (53) stay decisions, the String destructors at 59 compiler-made. Catches:
+// the indirect call's flag refused (as a br in a try body that is no error
+// flag), or taken as a decision of another kind.
+test "12f an inlined indirect call's i1 at the try call: w.ll gives w.golden.info byte for byte" {
+    var c = try h.Case.init("inlined indirect call golden");
+    defer c.deinit();
+    const r = try m13Classify(&c, h.w_ll);
+    try r.exits(0);
+    try r.golden(h.w_golden, "the output differs from fixtures/w.golden.info");
+    try r.says("1 measured file(s): 3 source decision(s) (if 1, elif 0, while 1, and 0, or 0, for-in 0, try 1; 0 right operand(s) derived, 0 and/or result(s) no test reads, 0 a second test of one decision), 12 compiler-made (String lifetime 12, + 0, call( 0, [ 0, // 0, % 0) not written; 4 branch(es) outside the measured sources");
+}
+
+// 12g. The br at 55:26 given counts, 3 taken (LLVM's true: the hook raised)
+// and 5 not: arm 0, returned, is 5, arm 1, raised, is 3. Catches: the arms
+// in LLVM's order (the flag read as true when the call returned).
+test "12g an inlined indirect call's i1: the arms are returned, then raised" {
+    var c = try h.Case.init("inlined indirect call arms");
+    defer c.deinit();
+    var e = try m13Variant(&c, h.w_ll, w_br, "  br i1 %178, label %180, label %185, !dbg !49193, !prof !900000");
+    try e.append(&.{"!900000 = !{!\"branch_weights\", i32 3, i32 5}"});
+    const r = try m13Classify(&c, try e.text());
+    try r.exits(0);
+    try r.has("BRDA:55,26:try:0/1,0,5", "55,26's arm 0 (returned) is not 5");
+    try r.has("BRDA:55,26:try:0/1,1,3", "55,26's arm 1 (raised) is not 3");
+}
+
+// 12h. The br at 55:26 on an `i1` that is not the indirect call's own
+// result, or of a call not in code inlined there, stays refused: the `i1` a
+// direct call returns (a function returning a user `Bool`, inlined there:
+// `ready()`), a user `Bool` loaded from memory (a struct's field), the
+// indirect call at the br's own location (no callee inlined there) or at a
+// location of the `while` (53:9, not inlined at 55:26), and the flag negated
+// (`xor ..., true`: true when the call returned, arms swapped). Catches: any
+// `i1` call inlined at the br taken, the inlined-at check dropped or widened,
+// or a value computed from the flag taken as the flag.
+test "12h a br at the try call on no inlined indirect call's i1: refused" {
+    var c = try h.Case.init("");
+    defer c.deinit();
+    c.name = "a direct call's Bool";
+    const direct = try m13Variant(&c, h.w_ll, w_call, "  %178 = call i1 @\"pkg::w::ready()\"(ptr %177, i16 %169), !dbg !49350");
+    try m13Refused(&c, try direct.text(), w_refusal);
+    c.name = "a loaded Bool";
+    const loaded = try m13Variant(&c, h.w_ll, w_call, "  %178 = load i1, ptr %177, align 1, !dbg !49350");
+    try m13Refused(&c, try loaded.text(), w_refusal);
+    for ([_][]const u8{ "!49193", "!49345" }) |loc| {
+        c.name = loc;
+        const e = try m13Variant(&c, h.w_ll, w_call, try std.fmt.allocPrint(c.a(), "  %178 = call i1 %176(ptr %177, i16 %169, ptr %21), !dbg {s}", .{loc}));
+        try m13Refused(&c, try e.text(), w_refusal);
+    }
+    c.name = "negated";
+    var x = try m13Variant(&c, h.w_ll, w_br, "  br i1 %900, label %180, label %185, !dbg !49193");
+    try x.insertAfter(w_call, &.{"  %900 = xor i1 %178, true, !dbg !49350"});
+    try m13Refused(&c, try x.text(), w_refusal);
+}
+
+const u_refusal = "src/pkg/u.mojo:14:34: a br at 'StringSlice(' in a try body that is not a raising call's error flag";
+
+/// In u.ll: `StringSlice(from_utf8=...)` (14:34) raises a typed error. Its
+/// result is `{ { i64, i64 }, i8 }`, the value or the error and an i8 that
+/// is 0 when it raised; both brs at 14:34 test that i8 against 0.
+const u_call = "  %314 = call { { i64, i64 }, i8 } @\"std::collections::string::string_span::StringSpan::__init__()\"({ ptr, i64 } %313), !dbg !59761";
+const u_field = "  %315 = extractvalue { { i64, i64 }, i8 } %314, 1, !dbg !59761";
+const u_test = "  %316 = icmp eq i8 %315, 0, !dbg !59761";
+
+// 12i. `hpack_octets_to_string`'s `try:` body returns
+// `String(StringSlice(from_utf8=Span(octets)))`: the br at 14:34 tests
+// `icmp eq i8 (extractvalue { { i64, i64 }, i8 } %c, 1), 0`, `%c` the
+// constructor's call at 14:34, true when it raised (the handler's path).
+// It is the `try` decision of 14:34, its arms returned 63 and raised 4
+// (LLVM's weights 4 true, 63 false); the second br on the same test after
+// the join is a second test of that decision, not another; the handler's
+// `for` (17:23) stays a decision. Catches: the typed raise's flag refused
+// (as a br in a try body that is no error flag), the arms in LLVM's order,
+// or the second br counted as a decision of its own.
+test "12i a typed raise's i8 tested at the try call: u.ll gives u.golden.info byte for byte" {
+    var c = try h.Case.init("typed raise golden");
+    defer c.deinit();
+    const r = try m13Classify(&c, h.u_ll);
+    try r.exits(0);
+    try r.golden(h.u_golden, "the output differs from fixtures/u.golden.info");
+    try r.says("1 measured file(s): 4 source decision(s) (if 0, elif 0, while 0, and 0, or 0, for-in 2, try 2; 0 right operand(s) derived, 0 and/or result(s) no test reads, 2 a second test of one decision), 4 compiler-made (String lifetime 4, + 0, call( 0, [ 0, // 0, % 0) not written; 31 branch(es) outside the measured sources");
+    try r.has("BRDA:14,34:try:0/1,0,63", "14,34's arm 0 (returned) is not 63 (arms in LLVM's order)");
+    try r.has("BRDA:14,34:try:0/1,1,4", "14,34's arm 1 (raised) is not 4");
+    try r.counts("BRDA:14,", 2, "14 does not hold the try's two arms alone");
+}
+
+// 12j. The br at 14:34 on an i8 that is not a typed raise's flag stays
+// refused: the i8 field of a user struct `{ i64, i8 }` a call returns (its
+// first field no aggregate), or of `{ { i64, i64 }, i8, i8 }` (more than the
+// payload and the flag), field 1 of a value no call returns (a load of such
+// a struct), the call at another location (14:22, `String(`), the i8
+// compared `ne` 0 (true when the call returned: arms swapped) or `eq` 1.
+// Catches: any i8 field of a call's result taken, the type, the call, its
+// location, the comparison or the constant not checked.
+test "12j a br at the try call on no typed raise's i8: refused" {
+    var c = try h.Case.init("");
+    defer c.deinit();
+    const Edit = struct { name: []const u8, old: []const u8, new: []const u8, also_old: ?[]const u8 = null, also_new: ?[]const u8 = null };
+    const edits = [_]Edit{
+        .{ .name = "a user struct { i64, i8 }", .old = u_call, .new = "  %314 = call { i64, i8 } @\"pkg::u::pair()\"({ ptr, i64 } %313), !dbg !59761", .also_old = u_field, .also_new = "  %315 = extractvalue { i64, i8 } %314, 1, !dbg !59761" },
+        .{ .name = "three fields", .old = u_call, .new = "  %314 = call { { i64, i64 }, i8, i8 } @\"pkg::u::triple()\"({ ptr, i64 } %313), !dbg !59761", .also_old = u_field, .also_new = "  %315 = extractvalue { { i64, i64 }, i8, i8 } %314, 1, !dbg !59761" },
+        .{ .name = "no call", .old = u_call, .new = "  %314 = load { { i64, i64 }, i8 }, ptr %272, align 8, !dbg !59761" },
+        .{ .name = "another location", .old = u_call, .new = "  %314 = call { { i64, i64 }, i8 } @\"std::collections::string::string_span::StringSpan::__init__()\"({ ptr, i64 } %313), !dbg !59769" },
+        .{ .name = "ne 0", .old = u_test, .new = "  %316 = icmp ne i8 %315, 0, !dbg !59761" },
+        .{ .name = "eq 1", .old = u_test, .new = "  %316 = icmp eq i8 %315, 1, !dbg !59761" },
+    };
+    for (edits) |ed| {
+        c.name = ed.name;
+        var e = try m13Variant(&c, h.u_ll, ed.old, ed.new);
+        if (ed.also_old) |o| try e.subExact(o, ed.also_new.?);
+        try m13Refused(&c, try e.text(), u_refusal);
+    }
 }
