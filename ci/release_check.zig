@@ -194,7 +194,7 @@ pub const cosign_release = "v3.1.7";
 /// The oldest cosign the release may install: the first whose `sign-blob` bundles sigstore-go v1.3.0, which takes the entry a Rekor v1 409
 /// (`createLogEntryConflict`, "an equivalent entry already exists") names instead of failing. Older releases fail the signature when Rekor recorded the first
 /// upload of the call but its answer was lost and sigstore-go's own HTTP retry posted the same entry again.
-pub const cosign_floor = [3]u32{ 3, 1, 5 };
+const cosign_floor = [3]u32{ 3, 1, 5 };
 /// The install of cosign as the workflow spells it: the pinned action and the version it is told.
 pub const cosign_step = "      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: '" ++ cosign_release ++ "'\n";
 const app_token_action = "actions/create-github-app-token";
