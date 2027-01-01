@@ -10,7 +10,7 @@ control's own error. ci/negative_check.zig holds the wiring of this file to the 
 load("//examples/mojo/sys_app:buildrules.mojo.lock.bzl", SYS_APP_GRAPH = "GRAPH")
 load("//examples/mojo/ws:buildrules.mojo.lock.bzl", WS_GRAPH = "GRAPH")
 load("//rules/mopm:pins.bzl", "MOPM_DEFAULT", "vname")
-load("//rules/blackbox:defs.bzl", "vm_booking_configured")
+load("//rules/blackbox:checks.bzl", "VM_PROPERTIES_KEY", "vm_compatible")
 load("//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST", rust_vname = "vname")
 load(":native_library.bzl", "native_library_problems", "native_link_cfg_problems")
 load(":native_macos.bzl", "native_macos_problems")
@@ -654,7 +654,7 @@ FAULTY = [
     ("//ci/faulty:no_typescript_site_files_remain_with_a_ts_file_under_site", "//ci:no_typescript_site_files_remain", "RED: site/tools/build.ts: a file of the TypeScript site under site/, which was deleted"),
 ]
 
-# Defects of a VM black-box test (rules/blackbox): a VM test is compatible only where a VM can be booked (`vm_booking_configured`, rules/blackbox/defs.bzl): in
+# Defects of a VM black-box test (rules/blackbox): a VM test is compatible only where a VM can be booked (`vm_booking_here`, the answer of `vm_booking_configured`, rules/blackbox/defs.bzl): in
 # local mode, and on a farm that sets `[buildrules_re] vm_properties`. On a farm that books no VM it is incompatible, as its control is (//ci:all names
 # the control only there, ci/BUCK `blackbox_vm_tests`), so the rows are held like those of FAULTY only where a VM can be booked; elsewhere they are not
 # built, and the check says so and why.
@@ -679,11 +679,17 @@ def on_a_farm():
     """True when the actions run on a farm (`[buildrules_re] mode`, remote by default, rules/platforms.bzl), where an action has only its declared inputs."""
     return read_root_config("buildrules_re", "mode", "remote").strip() == "remote"
 
+def vm_booking_here():
+    """Whether a VM test is compatible in this configuration (rules/blackbox/defs.bzl, `vm_booking_configured`): in local mode, or with `[buildrules_re]
+    vm_properties` set. Read here and not through `vm_booking_configured`, whose read of the worker property set BXL refuses; which set it is does not
+    matter to the answer, only whether the mode has one."""
+    return vm_compatible({} if on_a_farm() else None, read_root_config("buildrules_re", VM_PROPERTIES_KEY, None))
+
 def farm_only_note():
     """What the check did not build, and why: the rows of FAULTY_ON_A_FARM in local mode, and those of FAULTY_WITH_VM_BOOKING where no VM can be booked;
     empty when it built every row."""
     note = "" if on_a_farm() else "; not built in local mode, which runs actions in the checkout where an undeclared file is readable: {}".format(", ".join([r[0] for r in FAULTY_ON_A_FARM]))
-    if not vm_booking_configured():
+    if not vm_booking_here():
         note += "; not built on a farm that books no VM (`[buildrules_re] vm_properties` is unset), where a VM test is incompatible: {}".format(", ".join([r[0] for r in FAULTY_WITH_VM_BOOKING]))
     return note
 
@@ -769,7 +775,7 @@ def _failures(ctx, label):
 def faulty_rows(ctx, part = "all"):
     """The rows of FAULTY (and of FAULTY_ON_A_FARM on a farm, and of FAULTY_WITH_VM_BOOKING where a VM can be booked) that the part `part` of the check
     holds (ci/cli_rows.bzl)."""
-    rows = FAULTY + (FAULTY_ON_A_FARM if on_a_farm() else []) + (FAULTY_WITH_VM_BOOKING if vm_booking_configured() else [])
+    rows = FAULTY + (FAULTY_ON_A_FARM if on_a_farm() else []) + (FAULTY_WITH_VM_BOOKING if vm_booking_here() else [])
     return rows if part == "all" else rows_of_part(rows, slow_labels(ctx, rows), part)
 
 def faulty_problems(ctx, part = "all"):
