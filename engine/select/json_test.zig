@@ -166,6 +166,7 @@ test "each kind of value in JSON: scalars, escapes, containers, labels, sources,
         \\assert_eq(node_json(attrs.query(), "deps(:a)"), '"deps(root//foo:a)"')
         \\assert_eq(node_json(attrs.transition_dep(cfg = "//cfg:t"), ":a"), '"root//foo:a"')
         \\assert_eq(node_json(attrs.transition_dep(), (":a", "//cfg:t")), '[\n  "root//foo:a",\n  "root//cfg:t"\n]')
+        \\assert_eq(node_json(attrs.configured_dep(), (":a[s]", "//cfg:p")), '[\n  "root//foo:a[s]",\n  "root//cfg:p"\n]')
         \\assert_eq(node_json(attrs.string(), select({})), '{\n  "__type": "selector",\n  "entries": {}\n}')
     );
 }
@@ -195,6 +196,7 @@ test "a dict's key that gives no JSON string is refused with Buck2's message" {
     try kit.expectError("node_json(attrs.dict(attrs.tuple(attrs.string()), attrs.int()), {(\"a\",): 2})", message);
     try kit.expectError("node_json(attrs.dict(attrs.one_of(attrs.int(), attrs.string()), attrs.int()), {1: 2})", message);
     try kit.expectError("node_json(attrs.dict(attrs.transition_dep(), attrs.int()), {(\":a\", \"//cfg:t\"): 2})", message);
+    try kit.expectError("node_json(attrs.dict(attrs.configured_dep(), attrs.int()), {(\":a\", \"//cfg:p\"): 2})", message);
     try kit.expectError("node_json(attrs.list(attrs.dict(attrs.int(), attrs.int())), [{}, {1: 2}])", message);
 }
 
