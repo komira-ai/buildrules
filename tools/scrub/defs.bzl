@@ -13,10 +13,13 @@ _files = rule(
     attrs = {"srcs": attrs.list(attrs.source())},
 )
 
-def scrub_files(extra = []):
+def scrub_files(extra = [], exclude = []):
+    """`extra`: files the glob does not reach (a hidden file, or one under a hidden directory). `exclude`: files of the package's directory that no
+    commit holds, which a run writes there (the programs a workflow builds into the checkout with `--out`), so that what the package holds does not
+    depend on what ran before."""
     _files(
         name = "scrub_files",
-        srcs = extra + native.glob(["**"], exclude = ["buck2", "buck-out/**", "**/__pycache__/**", "**/node_modules/**", ".buckconfig.local", "**/.buckconfig.local"]),
+        srcs = extra + native.glob(["**"], exclude = ["buck2", "buck-out/**", "**/__pycache__/**", "**/node_modules/**", ".buckconfig.local", "**/.buckconfig.local"] + exclude),
         visibility = ["PUBLIC"],
     )
 

@@ -924,7 +924,8 @@ blackbox_test(
 
 # A VM test whose guest image's reference is not its manifest's: the reference of //rules/blackbox/tests:vm_image over another manifest (empty.txt).
 # Red by design when it is built: `check digest`, the one action of a VM test, finds the manifest's SHA-256 is not the reference's digest, and no VM is
-# booked. (Control: //rules/blackbox/tests:toy_vm, the same test over the manifest of its reference.)
+# booked. (Control: //rules/blackbox/tests:toy_vm, the same test over the manifest of its reference.) Both are compatible only where a VM can be booked (in local
+# mode, and on a farm that sets `[buildrules_re] vm_properties`), so //ci:completeness.bxl:check holds them there alone (ci/negative.bzl, FAULTY_WITH_VM_BOOKING).
 blackbox_vm_image(
     name = "vm_image_of_another_manifest",
     reference = "blackbox@sha256:2bbaeab740ac27ca4939a2a6feb25b5f599fed42c2097068dec1e9b479aa9273",

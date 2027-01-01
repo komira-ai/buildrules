@@ -224,7 +224,9 @@ export_file(
     visibility = ["//ci:", "//tools/buck2_cases:", "//tools/buck2_contract:"],
 )
 
-scrub_files(extra = [
+# `exclude`: the programs .github/workflows/ci.yml builds into the checkout with `--out` (and the packages one of them writes): no commit holds them, and
+# the engine-corpus check queries Buck2's targets before they are built and evaluates the packages after.
+scrub_files(exclude = ["ci-buildrules", "ci-channels", "ci-query-checks", "ci-debs/**"], extra = [
     ".buckconfig",
     ".buckconfig.local.example",
     ".gitignore",

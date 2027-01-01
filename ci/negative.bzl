@@ -10,6 +10,7 @@ control's own error. ci/negative_check.zig holds the wiring of this file to the 
 load("//examples/mojo/sys_app:buildrules.mojo.lock.bzl", SYS_APP_GRAPH = "GRAPH")
 load("//examples/mojo/ws:buildrules.mojo.lock.bzl", WS_GRAPH = "GRAPH")
 load("//rules/mopm:pins.bzl", "MOPM_DEFAULT", "vname")
+load("//rules/blackbox:defs.bzl", "vm_booking_configured")
 load("//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST", rust_vname = "vname")
 load(":native_library.bzl", "native_library_problems", "native_link_cfg_problems")
 load(":native_macos.bzl", "native_macos_problems")
@@ -513,8 +514,6 @@ FAULTY = [
     # The graph of a library (rules/graph): the driver refuses an indexer that read a file which is not a declared input of the action, and says which. The indexer of the fixture
     # (ci/faulty/undeclared_indexer.zig) prints that it read ci/faulty/undeclared_input.txt and writes otherwise valid outputs. The control is the same module with the default indexer.
     ("//ci/faulty:graph_reads_undeclared[graph]", "//ci/faulty:graph_reads_declared[graph]", "graph_index: the indexer read ci/faulty/undeclared_input.txt, which is not a declared input of this action"),
-    # A VM black-box test (rules/blackbox) whose guest image's reference names another digest than its manifest's: its `check digest` is red.
-    ("//ci/faulty:blackbox_vm_test_of_another_manifest", "//rules/blackbox/tests:toy_vm", "is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; expected 2bbaeab740ac27ca4939a2a6feb25b5f599fed42c2097068dec1e9b479aa9273"),
     ("//ci/faulty:host_run_of_a_failing_test", "//ci/faulty:host_run_of_a_passing_test", "FailsByDesign"),
     # A `zig_exe` is a copy, made behind its tests, of the file `[ungated]` names (rules/zig/zig.bzl): red when a test of its own, or of a module it imports, fails. The
     # control is the same target's `[ungated]`, which waits for neither.
@@ -649,6 +648,15 @@ FAULTY = [
     ("//ci/faulty:no_typescript_site_files_remain_with_a_ts_file_under_site", "//ci:no_typescript_site_files_remain", "RED: site/tools/build.ts: a file of the TypeScript site under site/, which was deleted"),
 ]
 
+# Defects of a VM black-box test (rules/blackbox): a VM test is compatible only where a VM can be booked (`vm_booking_configured`, rules/blackbox/defs.bzl): in
+# local mode, and on a farm that sets `[buildrules_re] vm_properties`. On a farm that books no VM it is incompatible, as its control is (//ci:all names
+# the control only there, ci/BUCK `blackbox_vm_tests`), so the rows are held like those of FAULTY only where a VM can be booked; elsewhere they are not
+# built, and the check says so and why.
+FAULTY_WITH_VM_BOOKING = [
+    # A VM black-box test (rules/blackbox) whose guest image's reference names another digest than its manifest's: its `check digest` is red.
+    ("//ci/faulty:blackbox_vm_test_of_another_manifest", "//rules/blackbox/tests:toy_vm", "is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; expected 2bbaeab740ac27ca4939a2a6feb25b5f599fed42c2097068dec1e9b479aa9273"),
+]
+
 # Defects only a farm shows. An action of local mode runs in the checkout (docs/contract.md, section 14), where a file a unit does not declare is there to
 # read anyway; on a farm an action has only its declared inputs. So a unit with a declared input left out is red on a farm and may be green in local mode.
 # The rows are held like those of FAULTY when the mode is remote (the default); in local mode they are not built, and the check says so and why.
@@ -666,10 +674,12 @@ def on_a_farm():
     return read_root_config("buildrules_re", "mode", "remote").strip() == "remote"
 
 def farm_only_note():
-    """What the check did not build in local mode, and why: empty on a farm."""
-    if on_a_farm():
-        return ""
-    return "; not built in local mode, which runs actions in the checkout where an undeclared file is readable: {}".format(", ".join([r[0] for r in FAULTY_ON_A_FARM]))
+    """What the check did not build, and why: the rows of FAULTY_ON_A_FARM in local mode, and those of FAULTY_WITH_VM_BOOKING where no VM can be booked;
+    empty when it built every row."""
+    note = "" if on_a_farm() else "; not built in local mode, which runs actions in the checkout where an undeclared file is readable: {}".format(", ".join([r[0] for r in FAULTY_ON_A_FARM]))
+    if not vm_booking_configured():
+        note += "; not built on a farm that books no VM (`[buildrules_re] vm_properties` is unset), where a VM test is incompatible: {}".format(", ".join([r[0] for r in FAULTY_WITH_VM_BOOKING]))
+    return note
 
 # Every action that unpacks an archive is the pinned `unpack` given the archive's sha256 and size, its format and a limit on its decompressed bytes
 # (rules/core/unpack.bzl). The rules are found by kind in the closure of what CI builds, their actions are read, and each must run the program pinned for the
@@ -751,8 +761,9 @@ def _failures(ctx, label):
     return text
 
 def faulty_rows(ctx, part = "all"):
-    """The rows of FAULTY (and of FAULTY_ON_A_FARM on a farm) that the part `part` of the check holds (ci/cli_rows.bzl)."""
-    rows = FAULTY + (FAULTY_ON_A_FARM if on_a_farm() else [])
+    """The rows of FAULTY (and of FAULTY_ON_A_FARM on a farm, and of FAULTY_WITH_VM_BOOKING where a VM can be booked) that the part `part` of the check
+    holds (ci/cli_rows.bzl)."""
+    rows = FAULTY + (FAULTY_ON_A_FARM if on_a_farm() else []) + (FAULTY_WITH_VM_BOOKING if vm_booking_configured() else [])
     return rows if part == "all" else rows_of_part(rows, slow_labels(ctx, rows), part)
 
 def faulty_problems(ctx, part = "all"):
