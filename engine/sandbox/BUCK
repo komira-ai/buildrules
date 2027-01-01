@@ -32,8 +32,12 @@ engine_module(
     coverage_whole = True,
     # The scratch directory, outside the checkout, of the outputs case with a link loop (tools/testkit/README.md).
     test_deps = ["//tools/testkit:outside_scratch"],
-    # The sandbox bridge of the `buildrules` command (cli/src/sandbox_bridge.zig) runs `run` actions in it.
-    visibility = ["//cli:"],
+    # The sandbox bridge of the `buildrules` command (cli/src/sandbox_bridge.zig) runs `run` actions in it; the harness's Linux sandbox
+    # (tools/buck2_cases/linux_sandbox.zig) runs a build case's actions in it.
+    visibility = [
+        "//cli:",
+        "//tools/buck2_cases:",
+    ],
 )
 
 # escape (fixture/escape.zig): a fixture of the isolation tests, built static so the sandbox needs nothing but it. It decides nothing (the

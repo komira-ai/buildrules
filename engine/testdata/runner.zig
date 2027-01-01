@@ -5,6 +5,9 @@
 //! - tables.zig: PINS.tsv, cases.tsv and exclusions.tsv;
 //! - buckconfig.zig: a data directory's `.buckconfig` as RULES.toml;
 //! - engine.zig: Buck2's command as the engine's, and the engine that runs it;
+//! - build.zig: Buck2's `build` as the harness runs it, each target built by the engine's target job;
+//! - sandboxes.zig: the fake sandbox a build's actions run in, and what it shares with the Linux one of tools/buck2_cases;
+//! - toolbox.zig: the programs of both sandboxes, standing in for the host's;
 //! - verdict.zig: whether a run is what its case expects, and Buck2's golden comparison.
 //!
 //! Every file is read through a `tree.Tree`: the program (tools/buck2_cases) opens the directories, the tests give trees in memory.
@@ -15,7 +18,8 @@
 //! directory's `.buckconfig`. The engine reads nothing else.
 //!
 //! The report, one line each, in this order: `pass ID (SOURCE)` or `fail ID (SOURCE): WHY` for each case, in the order of cases.tsv;
-//! `excluded ID (SOURCE): REASON: WHY` for each exclusion; `excluded as REASON: K` for each reason of the closed list with K > 0, in the
+//! `no Linux sandbox: WHY; ...` when the group has a build case and the machine no Linux sandbox (a build case runs in the fake sandbox,
+//! then in the Linux one); `excluded ID (SOURCE): REASON: WHY` for each exclusion; `excluded as REASON: K` for each reason of the closed list with K > 0, in the
 //! list's order; and `cases P/N excluded M`. The run passes when every case passes: a case the engine cannot run fails, with the reason,
 //! and nothing is left out without a row of exclusions.tsv. A group whose every test is excluded has no case, and passes.
 
@@ -27,6 +31,15 @@ pub const tables = @import("tables.zig");
 pub const buckconfig = @import("buckconfig.zig");
 pub const engine = @import("engine.zig");
 pub const verdict = @import("verdict.zig");
+pub const build = @import("build.zig");
+pub const sandboxes = @import("sandboxes.zig");
+pub const toolbox = @import("toolbox.zig");
+/// The executor's sandbox interface and the object store the Linux sandbox of tools/buck2_cases reads a build's inputs from.
+pub const executor = @import("job").executor;
+pub const ObjectStore = @import("buck2_graph").graph.ObjectStore;
+/// The store's records and an object store in memory, with which the tests of tools/buck2_cases hand the Linux sandbox its inputs.
+pub const store = @import("store");
+pub const MemoryStore = @import("query").write_graph.MemoryStore;
 
 /// Every case passed; the report is written to `--out`.
 pub const exit_pass: u8 = 0;
@@ -35,7 +48,7 @@ pub const exit_fail: u8 = 1;
 /// The command line, a table or the pinned files were refused, memory ran out, or the report could not be written to `--out`.
 pub const exit_error: u8 = 2;
 
-pub const usage_text = "usage: buck2_cases --vendored DIR --tables DIR --group NAME --out FILE\n";
+pub const usage_text = "usage: buck2_cases --vendored DIR --tables DIR --group NAME --out FILE --toolbox FILE --scratch DIR\n";
 
 /// What the program gives the runner of the machine it runs on.
 pub const Sys = struct {
@@ -43,6 +56,10 @@ pub const Sys = struct {
     /// The directory `path` as a tree, living as long as the program.
     openTree: *const fn (ctx: *anyopaque, a: Allocator, path: []const u8) anyerror!tree.Tree,
     writeFile: *const fn (ctx: *anyopaque, path: []const u8, bytes: []const u8) anyerror!void,
+    /// What opens the Linux sandbox of a build (engine.zig's `Command.linux`): the toolbox at `toolbox` its program, each run in a
+    /// directory of its own below `scratch`. `error.NoUserNamespaces` when the machine does not let an unprivileged process make the
+    /// user namespace the sandbox needs: the builds then run in the fake sandbox alone, and the report says so.
+    linux: *const fn (ctx: *anyopaque, a: Allocator, toolbox: []const u8, scratch: []const u8) anyerror!build.Opener,
 };
 
 pub const Options = struct {
@@ -54,15 +71,19 @@ pub const Options = struct {
     tables: tree.Tree,
     group: []const u8,
     engine: engine.Engine,
+    /// What opens the Linux sandbox of a build. Null when the machine has none (`no_linux` says why): each build case then runs in the
+    /// fake sandbox alone, and the report says so.
+    linux: ?build.Opener = null,
+    no_linux: []const u8 = "no Linux sandbox was given",
 };
 
 pub const Summary = struct { passed: usize, cases: usize, excluded: usize };
 
 pub const RunError = tables.Error || Writer.Error;
 
-const flags = [_][]const u8{ "--vendored", "--tables", "--group", "--out" };
+const flags = [_][]const u8{ "--vendored", "--tables", "--group", "--out", "--toolbox", "--scratch" };
 
-/// The program: `--vendored DIR --tables DIR --group NAME --out FILE`, each once. The report goes to FILE when every case passed (exit 0),
+/// The program: `--vendored DIR --tables DIR --group NAME --out FILE --toolbox FILE --scratch DIR`, each once. The report goes to FILE when every case passed (exit 0),
 /// else to `err` (exit 1); a refusal goes to `err` (exit 2).
 pub fn entry(a: Allocator, gpa: Allocator, argv: []const []const u8, sys: Sys, eng: engine.Engine, err: *Writer) u8 {
     var given: [flags.len]?[]const u8 = @splat(null);
@@ -79,9 +100,14 @@ pub fn entry(a: Allocator, gpa: Allocator, argv: []const []const u8, sys: Sys, e
     for (given, flags, 0..) |g, f, k| v[k] = g orelse return usage(err, "missing ", f);
     const vendored = sys.openTree(sys.ctx, a, v[0]) catch |e| return say(err, exit_error, .{ "cannot open ", v[0], ": ", @errorName(e) });
     const own = sys.openTree(sys.ctx, a, v[1]) catch |e| return say(err, exit_error, .{ "cannot open ", v[1], ": ", @errorName(e) });
+    const linux: ?build.Opener = sys.linux(sys.ctx, a, v[4], v[5]) catch |e| switch (e) {
+        error.NoUserNamespaces => null,
+        else => return say(err, exit_error, .{ "cannot use the toolbox ", v[4], ": ", @errorName(e) }),
+    };
     var report: Writer.Allocating = .init(a);
     var d: tables.Diag = .{ .a = a };
-    const summary = run(a, .{ .gpa = gpa, .vendored = vendored, .tables = own, .group = v[2], .engine = eng }, &report.writer, &d) catch |e| switch (e) {
+    const o: Options = .{ .gpa = gpa, .vendored = vendored, .tables = own, .group = v[2], .engine = eng, .linux = linux, .no_linux = no_user_namespaces };
+    const summary = run(a, o, &report.writer, &d) catch |e| switch (e) {
         error.Refused => return say(err, exit_error, .{ d.message, "", "", "" }),
         error.OutOfMemory, error.WriteFailed => return say(err, exit_error, .{ "out of memory", "", "", "" }),
     };
@@ -92,6 +118,9 @@ pub fn entry(a: Allocator, gpa: Allocator, argv: []const []const u8, sys: Sys, e
     sys.writeFile(sys.ctx, v[3], report.written()) catch |e| return say(err, exit_error, .{ "cannot write ", v[3], ": ", @errorName(e) });
     return exit_pass;
 }
+
+/// Why a machine has no Linux sandbox when `Sys.linux` answers `error.NoUserNamespaces`.
+pub const no_user_namespaces = "this machine does not let an unprivileged process make a user namespace, which the Linux sandbox needs";
 
 fn usage(err: *Writer, what: []const u8, arg: []const u8) u8 {
     _ = say(err, exit_error, .{ what, arg, "", "" });
@@ -211,6 +240,11 @@ pub fn run(a: Allocator, o: Options, report: *Writer, d: *tables.Diag) RunError!
             try report.print("pass {s} ({s})\n", .{ p.case.id, p.case.source });
         }
     }
+    if (o.linux == null) for (cases) |c| {
+        if (!std.mem.eql(u8, c.argv[0], "build")) continue;
+        try report.print("no Linux sandbox: {s}; each build case ran in the fake sandbox alone\n", .{o.no_linux});
+        break;
+    };
     var counts: [tables.Reason.all.len]usize = @splat(0);
     for (excluded) |x| {
         counts[x.reason.index()] += 1;
@@ -271,6 +305,18 @@ fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocat
         }
     }
     if (try put(a, &mem, "RULES.toml", translation.rules_toml)) |why| return why;
+    if (command.verb == .build) {
+        // A build is judged with its actions run in the fake sandbox, then in the Linux one (when the machine has one, else the report
+        // says it has none): each must be what the case expects.
+        const all = [_]engine.Sandbox{ .fake, .linux };
+        for (all[0..if (o.linux == null) 1 else 2]) |sandbox| {
+            var c = command;
+            c.sandbox = sandbox;
+            c.linux = o.linux;
+            if (try judged(a, o, p, mem.tree(), c)) |why| return try std.fmt.allocPrint(a, "in the {s} sandbox: {s}", .{ @tagName(sandbox), why });
+        }
+        return null;
+    }
     if (command.verb != .uquery) return judged(a, o, p, mem.tree(), command);
     // A uquery is judged over the graph in memory, then over the stored graph: each must be what the case expects.
     for ([_]engine.Over{ .memory, .stored }) |over| {
@@ -285,10 +331,13 @@ fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocat
 fn judged(a: Allocator, o: Options, p: Prepared, repo: tree.Tree, command: engine.Command) Allocator.Error!?[]const u8 {
     var out: Writer.Allocating = .init(a);
     var err: Writer.Allocating = .init(a);
-    const code = o.engine.run(o.gpa, repo, command, &out.writer, &err.writer);
-    // A build the engine would have to run an action for is not run: what it would have given is not known, whatever the case expects.
-    if (command.verb == .build and code == engine.exit_actions) return try std.fmt.allocPrint(a, "the build runs an action, which the engine does not run over a tree: {s}", .{std.mem.trimRight(u8, err.written(), "\n")});
-    return verdict.judge(a, p.case, .{ .exit = code, .stdout = out.written(), .stderr = err.written() }, p.golden);
+    var c = command;
+    var built: build.Built = .{ .a = a };
+    if (c.verb == .build) c.built = &built;
+    const code = o.engine.run(o.gpa, repo, c, &out.writer, &err.writer);
+    // A build that could not run gave no answer of the engine's, whatever the case expects.
+    if (c.verb == .build and code == engine.exit_error) return try std.fmt.allocPrint(a, "the build could not run: {s}", .{std.mem.trimRight(u8, err.written(), "\n")});
+    return verdict.judge(a, p.case, .{ .exit = code, .stdout = out.written(), .stderr = err.written(), .built = if (c.verb == .build) &built else null }, p.golden);
 }
 
 /// Adds the file `path` to the copy: null, or why it cannot be added (the copy has the path already).

@@ -12,12 +12,65 @@ load(":defs.bzl", "buck2_cases_run")
 _ZIG = "buildrules//rules/pins:zig_next"
 _ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
 
+# The machine's tests, the Linux sandbox's over a runner and a machine of their own: nothing forks, so they run under coverage.
 zig_test(
     name = "sys_unit",
+    exec_compatible_with = LINUX_X86_64,
     src = "sys_test.zig",
-    imports = ["sys.zig"],
-    deps = ["//engine/testdata:testdata"],
+    imports = [
+        "linux_sandbox.zig",
+        "sys.zig",
+    ],
+    deps = [
+        "//engine/sandbox:sandbox",
+        "//engine/testdata:testdata",
+        "//tools/testkit:outside_scratch",
+    ],
     zig = _ZIG,
+)
+
+# The Linux sandbox over the real machine: the toolbox (at BUILDRULES_TEST_WORK/toolbox) run in it. These tests fork into the sandbox, which under
+# kcov on the build farm does not always end (engine/sandbox/BUCK), so they are in the PR check but not in `zig_coverage`; sys_unit covers the
+# same code.
+zig_test(
+    name = "sys_integration",
+    exec_compatible_with = LINUX_X86_64,
+    src = "sys_integration_test.zig",
+    imports = [
+        "linux_sandbox.zig",
+        "sys.zig",
+    ],
+    data = {"toolbox": ":toolbox"},
+    deps = [
+        "//engine/sandbox:sandbox",
+        "//engine/testdata:testdata",
+    ],
+    zig = _ZIG,
+)
+
+# The toolbox's file system over the real files.
+zig_test(
+    name = "disk_fs_unit",
+    src = "disk_fs_test.zig",
+    imports = ["disk_fs.zig"],
+    deps = [
+        "//engine/testdata:testdata",
+        "//tools/testkit:outside_scratch",
+    ],
+    zig = _ZIG,
+)
+
+# The program of the Linux sandbox of the harness's builds (engine/testdata/toolbox.zig): static, as everything the sandbox runs must be,
+# for it has no library of the machine. It waits for the tests of its file system; the machine's tests run it.
+zig_exe(
+    name = "toolbox",
+    exec_compatible_with = LINUX_X86_64,
+    src = "toolbox_main.zig",
+    imports = ["disk_fs.zig"],
+    deps = ["//engine/testdata:testdata"],
+    unit_tests = [":disk_fs_unit"],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
 )
 
 zig_test(
@@ -92,19 +145,22 @@ zig_exe(
 group(
     name = "tests",
     deps = [
+        ":disk_fs_unit",
         ":pin_unit",
         ":prelude_actions_unit",
         ":prelude_prints_unit",
         ":prelude_rules_unit",
+        ":sys_integration",
         ":sys_unit",
     ],
     visibility = ["PUBLIC"],
 )
 
-# main.zig, prelude_rules_main.zig, prelude_actions_main.zig and prelude_prints_main.zig only forward their arguments and streams to `entry`,
-# and are compiled into no unit test.
+# main.zig, prelude_rules_main.zig, prelude_actions_main.zig, prelude_prints_main.zig and toolbox_main.zig only forward their arguments and
+# streams to `entry`, and are compiled into no unit test.
 zig_coverage(
     test_targets = [
+        ":disk_fs_unit",
         ":pin_unit",
         ":prelude_actions_unit",
         ":prelude_prints_unit",
@@ -113,6 +169,8 @@ zig_coverage(
     ],
     expect = [
         "tools/buck2_cases/buck2_run.zig",
+        "tools/buck2_cases/disk_fs.zig",
+        "tools/buck2_cases/linux_sandbox.zig",
         "tools/buck2_cases/prelude_actions.zig",
         "tools/buck2_cases/prelude_prints.zig",
         "tools/buck2_cases/prelude_rules.zig",
@@ -123,10 +181,21 @@ zig_coverage(
 # The program, built only when the unit tests passed.
 zig_exe(
     name = "buck2_cases",
+    exec_compatible_with = LINUX_X86_64,
     src = "main.zig",
-    imports = ["sys.zig"],
-    deps = ["//engine/testdata:testdata"],
-    unit_tests = [":sys_unit", _ZIG_VERSION],
+    imports = [
+        "linux_sandbox.zig",
+        "sys.zig",
+    ],
+    deps = [
+        "//engine/sandbox:sandbox",
+        "//engine/testdata:testdata",
+    ],
+    unit_tests = [
+        ":sys_integration",
+        ":sys_unit",
+        _ZIG_VERSION,
+    ],
     zig = _ZIG,
     visibility = ["PUBLIC"],
 )
@@ -148,13 +217,16 @@ zig_exe(
         "build",
         "cells",
         "cfg_constructor",
+        "clean",
         "configurations",
         "cquery",
         "ctargets_command",
         "external_cells",
         "incremental_api",
         "interpreter",
+        "invalidation",
         "query",
+        "run",
         "target_graph",
         "targets_command",
         "transition",

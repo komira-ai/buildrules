@@ -1,0 +1,8 @@
+# The tests of Buck2's tests/core/clean (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row each (one
+# row per assertion for a test split across the two tables), written by hand from the Rust test. The columns are those of
+# ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_clean::test_clean	test_clean.rs:65	later:build	it builds with a build report and runs `buck2 clean`, reading the paths clean prints and the files in buck-out: the engine's build takes no --build-report and has no clean command
+test_clean::test_clean_dry_run	test_clean.rs:87	later:build	it builds with --show-output and a build report, then runs `buck2 clean --dry-run`: the engine's build takes no --show-output or --build-report and has no clean command
+test_clean::test_isolation_dir_reserved_prefix_rejected	test_clean.rs:131	later:build	it builds under an isolation prefix (--isolation-dir) reserved for buck2: the engine has no isolation dir
+test_clean::test_clean_background	test_clean.rs:144	later:build	it builds with a build report, then runs `buck2 clean --background` and reads its trash messages: the engine has no clean command

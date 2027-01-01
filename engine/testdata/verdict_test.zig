@@ -237,3 +237,85 @@ test "a judgement answers OutOfMemory, never a wrong verdict, when an allocation
         }
     }
 }
+
+const build = @import("build.zig");
+
+test "output:LABEL and mode:LABEL read the one default output of a target the build made; a label with no cell is the root cell's" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: build.Built = .{ .a = a, .root = "root" };
+    try b.made.append(a, .{ .label = "root//p:t", .outputs = &.{.{ .path = "buck-out/t", .what = .{ .file = .{ .mode = 0o755, .bytes = "hi\n" } } }} });
+    const got: verdict.Outcome = .{ .exit = 0, .stdout = "", .stderr = "", .built = &b };
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .{ .output = "//p:t" }, .exact, "hi\n"), got, ""));
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .{ .output = "root//p:t" }, .contains, "hi"), got, ""));
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .{ .mode = "//p:t" }, .exact, "755"), got, ""));
+    try t.expectEqualStrings("the mode of the default output of //p:t differs from the expected text at byte 0", (try judged(a, case(.{ .code = 0 }, .{ .mode = "//p:t" }, .exact, "644"), got, "")).?);
+    try t.expectEqualStrings("the default output of //p:t differs from the expected text at byte 2", (try judged(a, case(.{ .code = 0 }, .{ .output = "//p:t" }, .exact, "hi"), got, "")).?);
+    // A mode below 0o100 keeps its three digits.
+    var low: build.Built = .{ .a = a, .root = "root" };
+    try low.made.append(a, .{ .label = "root//p:t", .outputs = &.{.{ .path = "t", .what = .{ .file = .{ .mode = 0o44, .bytes = "" } } }} });
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .{ .mode = "//p:t" }, .exact, "044"), .{ .exit = 0, .stdout = "", .stderr = "", .built = &low }, ""));
+}
+
+test "output:LABEL fails, saying why, with no build, no such target, not one default output, or one that is no file" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: build.Built = .{ .a = a, .root = "root" };
+    try b.made.append(a, .{ .label = "root//:none", .outputs = &.{} });
+    try b.made.append(a, .{ .label = "root//:dir", .outputs = &.{.{ .path = "d", .what = .directory }} });
+    try b.made.append(a, .{ .label = "root//:link", .outputs = &.{.{ .path = "l", .what = .{ .symlink = "x" } }} });
+    try b.made.append(a, .{ .label = "root//:part", .outputs = &.{.{ .path = "d/x", .what = .inside }} });
+    const got: verdict.Outcome = .{ .exit = 0, .stdout = "", .stderr = "", .built = &b };
+    const cases = [_]struct { label: []const u8, why: []const u8 }{
+        .{ .label = "//:other", .why = "the build made no target //:other" },
+        .{ .label = "//:none", .why = "//:none has 0 default outputs, not one" },
+        .{ .label = "//:dir", .why = "the default output of //:dir is a directory, not a file" },
+        .{ .label = "//:link", .why = "the default output of //:link is a symbolic link, not a file" },
+        .{ .label = "//:part", .why = "the default output of //:part is a path inside a directory output, which the harness does not read" },
+    };
+    for (cases) |c| {
+        try t.expectEqualStrings(c.why, (try judged(a, case(.{ .code = 0 }, .{ .output = c.label }, .exact, ""), got, "")).?);
+        try t.expectEqualStrings(c.why, (try judged(a, case(.{ .code = 0 }, .{ .mode = c.label }, .exact, ""), got, "")).?);
+    }
+    try t.expectEqualStrings("the command is no build: it made no outputs", (try judged(a, case(.{ .code = 0 }, .{ .output = "//:t" }, .exact, ""), .{ .exit = 0, .stdout = "", .stderr = "" }, "")).?);
+    // The exit is judged first: a failed build reads no output.
+    try t.expectEqualStrings("exit 1, want 0", (try judged(a, case(.{ .code = 0 }, .{ .output = "//:t" }, .exact, ""), .{ .exit = 1, .stdout = "", .stderr = "" }, "")).?);
+}
+
+test "output:LABEL and mode:LABEL: under each allocation's failure in turn a verdict is out of memory, and the first with memory enough is the whole one (defect: a failure taken for a verdict)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: build.Built = .{ .a = a, .root = "root" };
+    try b.made.append(a, .{ .label = "root//p:t", .outputs = &.{.{ .path = "t", .what = .{ .file = .{ .mode = 0o755, .bytes = "hi\n" } } }} });
+    try b.made.append(a, .{ .label = "root//:none", .outputs = &.{} });
+    try b.made.append(a, .{ .label = "root//:dir", .outputs = &.{.{ .path = "d", .what = .directory }} });
+    try b.made.append(a, .{ .label = "root//:link", .outputs = &.{.{ .path = "l", .what = .{ .symlink = "x" } }} });
+    try b.made.append(a, .{ .label = "root//:part", .outputs = &.{.{ .path = "d/x", .what = .inside }} });
+    const got: verdict.Outcome = .{ .exit = 0, .stdout = "", .stderr = "", .built = &b };
+    const cases = [_]tables.Case{
+        case(.{ .code = 0 }, .{ .output = "//p:t" }, .exact, "hi"),
+        case(.{ .code = 0 }, .{ .mode = "//p:t" }, .exact, "644"),
+        case(.{ .code = 0 }, .{ .mode = "//p:t" }, .exact, "755"),
+        case(.{ .code = 0 }, .{ .output = "//:other" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .output = "//:none" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .output = "//:dir" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .mode = "//:link" }, .exact, ""),
+        case(.{ .code = 0 }, .{ .output = "//:part" }, .exact, ""),
+    };
+    for (cases) |c| {
+        const want = try judged(a, c, got, "");
+        var fa = kit.Failing.init();
+        defer fa.deinit();
+        while (fa.i < 100_000) {
+            const v = judged(fa.allocator(), c, got, "") catch |e| {
+                try t.expectEqual(error.OutOfMemory, e);
+                continue;
+            };
+            if (want) |w| try t.expectEqualStrings(w, v.?) else try t.expectEqual(null, v);
+            break;
+        } else return error.TestNeverHadMemoryEnough;
+    }
+}

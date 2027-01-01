@@ -70,7 +70,8 @@ pub const Outcome = enum(u8) {
     pending = 5,
 };
 
-/// The job started: the target as the caller named it, the platform, the key the caller expects, and who runs it.
+/// The job started: the target as the caller named it, the platform (empty when the caller gave none), the key the caller expects, and
+/// who runs it.
 pub const JobStart = struct {
     target: []const u8,
     platform: []const u8,

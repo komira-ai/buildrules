@@ -12,9 +12,11 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tables = @import("tables.zig");
+const build = @import("build.zig");
 
-/// What one run of the engine gave.
-pub const Outcome = struct { exit: u8, stdout: []const u8, stderr: []const u8 };
+/// What one run of the engine gave: for a `build`, the default outputs of the targets it made too (`output:LABEL` and `mode:LABEL`
+/// read them).
+pub const Outcome = struct { exit: u8, stdout: []const u8, stderr: []const u8, built: ?*const build.Built = null };
 
 /// The header Buck2 writes at the top of every golden file. `@` is apart so that this file is not marked generated.
 pub const golden_header = "# This file is " ++ "@" ++ "generated, regenerate by re-running test with `-- --env BUCK2_UPDATE_GOLDEN=1` appended to the test command\n\n";
@@ -36,10 +38,18 @@ pub fn judge(a: Allocator, c: tables.Case, got: Outcome, golden: []const u8) All
     }
     // `exit` reads no stream (its stream is null): its arm below answers null whatever the stream holds.
     const stream = c.stream orelse .stdout;
-    const name = @tagName(stream);
+    const name = switch (stream) {
+        .stdout, .stderr => @tagName(stream),
+        .output => |l| try std.fmt.allocPrint(a, "the default output of {s}", .{l}),
+        .mode => |l| try std.fmt.allocPrint(a, "the mode of the default output of {s}", .{l}),
+    };
     const s = switch (stream) {
         .stdout => got.stdout,
         .stderr => got.stderr,
+        .output, .mode => |l| switch (try defaultOutput(a, got.built, l)) {
+            .file => |f| if (stream == .mode) try std.fmt.allocPrint(a, "{o:0>3}", .{f.mode}) else f.bytes,
+            .why => |why| return why,
+        },
     };
     return switch (c.match) {
         .contains => if (std.mem.indexOf(u8, s, c.text) == null) try std.fmt.allocPrint(a, "{s} does not contain `{s}`", .{ name, c.text }) else null,
@@ -53,6 +63,20 @@ pub fn judge(a: Allocator, c: tables.Case, got: Outcome, golden: []const u8) All
         .json => try jsonVerdict(a, name, s, c.text),
         .labels => try labelsVerdict(a, name, s, c.text),
         .exit => null,
+    };
+}
+
+/// The one default output of `label` that a build made, a file: its bytes and mode; or why there is none (Buck2's `output_for_target`
+/// fails a test the same way: no such target, not one output, an output that is no file).
+fn defaultOutput(a: Allocator, built: ?*const build.Built, label: []const u8) Allocator.Error!union(enum) { file: struct { bytes: []const u8, mode: u12 }, why: []const u8 } {
+    const b = built orelse return .{ .why = "the command is no build: it made no outputs" };
+    const m = try b.find(a, label) orelse return .{ .why = try std.fmt.allocPrint(a, "the build made no target {s}", .{label}) };
+    if (m.outputs.len != 1) return .{ .why = try std.fmt.allocPrint(a, "{s} has {d} default outputs, not one", .{ label, m.outputs.len }) };
+    return switch (m.outputs[0].what) {
+        .file => |f| .{ .file = .{ .bytes = f.bytes, .mode = f.mode } },
+        .directory => .{ .why = try std.fmt.allocPrint(a, "the default output of {s} is a directory, not a file", .{label}) },
+        .symlink => .{ .why = try std.fmt.allocPrint(a, "the default output of {s} is a symbolic link, not a file", .{label}) },
+        .inside => .{ .why = try std.fmt.allocPrint(a, "the default output of {s} is a path inside a directory output, which the harness does not read", .{label}) },
     };
 }
 
@@ -130,7 +154,7 @@ pub fn targetList(a: Allocator, s: []const u8) error{ OutOfMemory, NotTargets }!
     var objects: std.ArrayList(std.json.Value) = .empty;
     if (std.mem.startsWith(u8, std.mem.trimStart(u8, s, " \t\r\n"), "[")) {
         const whole = parseJson(a, s) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.NotTargets;
-        if (whole != .array) return error.NotTargets;
+        // A JSON text that starts with `[` and parses is an array.
         try objects.appendSlice(a, whole.array.items);
     } else {
         var lines = std.mem.splitScalar(u8, s, '\n');
@@ -160,14 +184,15 @@ fn lessThan(_: void, x: []const u8, y: []const u8) bool {
 /// digit or `_`, or any byte of a character beyond ASCII. One difference: Buck2's `\b` is Unicode's, under which a character beyond
 /// ASCII is a word character only when it is a letter, a mark, a digit or a connector.
 pub fn replaceHash(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
+    // What is written is never longer than `s`: `<HASH>` is six bytes for sixteen.
+    var out: std.ArrayList(u8) = try .initCapacity(a, s.len);
     var i: usize = 0;
     while (i < s.len) {
         if (isHashAt(s, i)) {
-            try out.appendSlice(a, "<HASH>");
+            out.appendSliceAssumeCapacity("<HASH>");
             i += 16;
         } else {
-            try out.append(a, s[i]);
+            out.appendAssumeCapacity(s[i]);
             i += 1;
         }
     }

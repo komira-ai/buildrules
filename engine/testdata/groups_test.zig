@@ -106,6 +106,11 @@ fn isUquery(c: runner.tables.Case) bool {
     return std.mem.eql(u8, c.argv[0], "uquery") or std.mem.eql(u8, c.argv[0], "query");
 }
 
+/// Whether `c` runs `build`: the runner runs it in the fake sandbox, then in the Linux one.
+fn isBuild(c: runner.tables.Case) bool {
+    return std.mem.eql(u8, c.argv[0], "build");
+}
+
 test "a stub engine that exits 1 passes no case of any group that wants exit 0" {
     var list_arena = std.heap.ArenaAllocator.init(t.allocator);
     defer list_arena.deinit();
@@ -125,18 +130,20 @@ test "a stub engine that exits 1 passes no case of any group that wants exit 0" 
                         want_failure += 1;
                         continue;
                     }
-                    // A uquery case's failure names the graph it ran over: the one in memory, first.
-                    const over = if (isUquery(c)) "over the graph memory: " else "";
+                    // A uquery case's failure names the graph it ran over, the one in memory first; a build's the sandbox, the fake one
+                    // first.
+                    const over = if (isUquery(c)) "over the graph memory: " else if (isBuild(c)) "in the fake sandbox: " else "";
                     const line = try std.fmt.allocPrint(a, "fail {s} ({s}): {s}exit 1, want {d}\n", .{ c.id, c.source, over, code });
                     try t.expect(std.mem.indexOf(u8, r.report, line) != null);
                 },
             }
         }
         try t.expect(r.summary.?.passed <= want_failure);
-        // Each case runs once, and a uquery case a second time, over the stored graph, when its first run is what it expects.
-        var uqueries: usize = 0;
-        for (s.cases) |c| uqueries += @intFromBool(isUquery(c));
-        try t.expect(stub.runs >= s.cases.len and stub.runs <= s.cases.len + uqueries);
+        // Each case runs once, a uquery case a second time, over the stored graph, and a build in the Linux sandbox, when its first run
+        // is what it expects.
+        var again: usize = 0;
+        for (s.cases) |c| again += @intFromBool(isUquery(c) or isBuild(c));
+        try t.expect(stub.runs >= s.cases.len and stub.runs <= s.cases.len + again);
     }
 }
 

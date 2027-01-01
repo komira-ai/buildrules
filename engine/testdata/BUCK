@@ -13,17 +13,27 @@ _ZIG = "buildrules//rules/pins:zig_next"
 # The library's sources beside its root, runner.zig.
 _SRCS = [
     "buckconfig.zig",
+    "build.zig",
     "engine.zig",
+    "sandboxes.zig",
     "tables.zig",
+    "toolbox.zig",
     "verdict.zig",
 ]
 
 _DEPS = [
+    "//engine/analysis:analysis",
     "//engine/analyze:analyze",
     "//engine/config:config",
     "//engine/cquery:cquery",
+    "//engine/job:job",
+    "//engine/labels:labels",
+    "//engine/query:query",
     "//engine/rule:rule",
+    "//engine/rules_toml:rules_toml",
+    "//engine/store:store",
     "//engine/tree:tree",
+    "//graphstore:buck2_graph",
 ]
 
 # The groups of Buck2's tests/core the harness runs: the tables of each are in the directory of its name, its data in buck2/<group>/.
@@ -33,13 +43,16 @@ _GROUPS = [
     "build",
     "cells",
     "cfg_constructor",
+    "clean",
     "configurations",
     "cquery",
     "ctargets_command",
     "external_cells",
     "incremental_api",
     "interpreter",
+    "invalidation",
     "query",
+    "run",
     "target_graph",
     "targets_command",
     "transition",
@@ -50,10 +63,13 @@ _GROUPS = [
 # One test target per part. Each is given the files of Buck2 and every group's tables at their paths below BUILDRULES_TEST_WORK.
 _TESTS = [
     "buckconfig",
+    "build",
     "engine",
     "groups",
     "runner",
+    "sandboxes",
     "tables",
+    "toolbox",
     "verdict",
 ]
 

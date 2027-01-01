@@ -27,6 +27,9 @@ The PR check builds each and prints it into its log. The second command builds t
 | `tables.zig` | how `PINS.tsv`, `cases.tsv` and `exclusions.tsv` are read |
 | `buckconfig.zig` | a data directory's `.buckconfig` as `RULES.toml` |
 | `engine.zig` | Buck2's command as the engine's command, and the engine that runs it |
+| `build.zig` | Buck2's `build`: target jobs that run every action through the executor, in a store in memory |
+| `sandboxes.zig` | what the two sandboxes of a build share, and the fake one, in memory |
+| `toolbox.zig` | the programs of both sandboxes: a launcher that lays out the declared inputs, and `cp`, `true`, `false` |
 | `verdict.zig` | whether a run is what its case expects; Buck2's golden comparison |
 
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
@@ -43,7 +46,7 @@ A few files are pinned and not copied (their rows have `-` for the file):
 - `test_load_toml_data/example.toml` holds a date, which the scrub (`//tools/scrub:scrub`) refuses.
 - Some golden files of the visibility, `within_view` and peak-allocation tests, the stderr goldens of `test_ctargets_json_report` and
   `test_ctargets_keep_going`, two stderr goldens of `test_audit_providers` (`filter`), and the golden of
-  `test_targets_error_categorization` (`build`), hold a log line with the address of a host of Buck2's maintainers, which the scrub
+  `test_targets_error_categorization` and of `test_dynamic_output_analysis_failure` (`build`), hold a log line with the address of a host of Buck2's maintainers, which the scrub
   refuses.
 - `bundled/nano_prelude/BUCK` would be a package of this repository, whose build files are named `BUCK`, and
   `bundled/nano_prelude/README.md` would be a page of engine/ that docs.toml must list. Neither is read by a case: the cell's build file
@@ -90,10 +93,14 @@ graph in memory, each package evaluated when the query first reads it, and over 
 the build graph tables of an object store in memory and the query evaluated again over engine/query's view of that store. A query that failed over the tree (a directory that is none, a build file that fails) keeps the first run's answer: the stored graph has no
 tree. The case
 passes only when both runs are what it expects; a failure names the graph (`over the graph stored: ...`). Buck2's `build ARGS` is the
-engine's `analyze --build ARGS` (engine/analyze's command.zig): each target of the patterns configured as `cquery` configures it and
-analysed after its dependencies, and no action run. A build whose analysis fails exits 1 with the failure on stderr; a build of targets
-that need no action (no output but source files, no validation that is not optional) exits 0; a build that would run an action exits 3,
-and the case fails with that reason whatever it expects (`nonzero` included): what the action would have given is not known. Buck2's
+harness's build (`build.zig`): each target of the patterns configured as `cquery` configures it, then built after its dependencies by
+engine/job's target job, which analyses it and runs every action through engine/job's executor into a store in memory. A command (a `run`
+action) runs in a sandbox that holds the action's declared inputs and the harness's toolbox, and nothing else of the machine (see "The
+sandboxes"). A build takes target patterns and `--target-platforms` and refuses every other flag. It exits 0 and prints nothing when every
+target was built; a failed analysis exits 1 with the job's message and the analysis's `error:` diagnostic; a command that did not exit 0
+exits 1 with `Action failed: <label> (<category> <identifier>)`, `Local command returned non-zero exit code <N>` and the command's
+output; each failure ends with `BUILD FAILED` and `Failed to build '<label>'`, Buck2's words. Each build case runs twice, once in each
+sandbox, and passes only when both runs are what it expects; a failure names the sandbox. Buck2's
 `audit providers ARGS` is the engine's `analyze ARGS`, which prints each target's providers in the engine's own form, not Buck2's. Any
 other command of Buck2 (`run`, `test`, `bxl`, another `audit`, ...) has no engine command over a tree yet. It is refused, and the case
 fails with that reason.
@@ -121,7 +128,9 @@ differ is reported), is exactly it once each configuration hash is `<HASH>` (`ha
 lowercase hex digits with no word character on either side; a byte of a character beyond ASCII counts as a word character, where Buck2's
 Unicode `\b` counts only a letter, mark, digit or connector), matches a golden file, is the JSON value of the text (`json`, Buck2's `assert_eq!` of parsed JSON: objects in any key
 order, numbers by value), or lists the targets of the text (`labels`: each JSON object's `buck.package:name`, sorted, from a JSON array or
-JSON lines; Buck2's `target_list()` and a plain `targets` label list). The `exit` match checks the exit status alone (a bare `.await?` or
+JSON lines; Buck2's `target_list()` and a plain `targets` label list). A build case can also read the one default output of a target the
+build made, as a test of Buck2 reads it from the build report (`output_for_target`): the stream `output:LABEL` is its bytes and
+`mode:LABEL` its permission bits as three octal digits (`755` for Buck2's `assert_executable`, `644` for `assert_not_executable`). The `exit` match checks the exit status alone (a bare `.await?` or
 `expect_failure()`). A golden is compared as Buck2's `golden()` compares one (tests/e2e_util/rust/src/golden.rs):
 the output gets Buck2's header, each line ends in `\n`, and the lines that are a CI label (`"ci:...",`) are dropped from both texts. There
 is one difference: before a CI label, only spaces and tabs are skipped. Buck2's pattern also skips the other Unicode spaces.
@@ -133,14 +142,14 @@ comment describes its columns. An error names the table and the line.
 
 - **cases.tsv**: id, data directory, Buck2's command (words separated by one space; `\s` in a word is a space of the word, as `cquery attrfilter(text,\shello,\sroot//:plain)` holds the one word `attrfilter(text, hello, root//:plain)`, and the escapes of the text column are read in a word too), setup (`-`, `PATH=TEXT` to write a file, or
   `PATH+=TEXT` to append to one, as the test does before its command), exit (a number, or `nonzero` for `expect_failure()`), stream
-  (`stdout`, `stderr`, or `-` for the `exit` match), match (`contains`, `lacks`, `exact`, `hashed`, `golden`, `json`, `labels`, `exit`), text (`\n`,
+  (`stdout`, `stderr`, `output:LABEL` or `mode:LABEL` of a build, or `-` for the `exit` match), match (`contains`, `lacks`, `exact`, `hashed`, `golden`, `json`, `labels`, `exit`), text (`\n`,
   `\t`, `\s` (a space) and `\\` are escapes, except in `json`, whose text is JSON as written; for `golden`, the golden file's path; for `labels`, the labels separated by spaces; `-` for `exit`), and source.
 - **exclusions.tsv**: id, source, reason, why. The reason is one of a closed list, and anything else is refused:
   - `daemon-only`: the test is about Buck2's daemon (cancellation, a restart, state kept between commands). The engine has no daemon.
   - `console-only`: the test is about Buck2's console output.
   - `rage/log-only`: the test reads Buck2's event log (`log show`, recorded events).
   - `later:WORK`: the first thing in the test that the engine cannot do yet is the later work WORK, one of `audit`, `buckconfig`, `build`,
-    `configurations`, `load-data`, `package-visibility`, `query`, `sub-packages` and `targets` (tables.zig's `Later` says what
+    `configurations`, `download`, `host-programs`, `load-data`, `package-visibility`, `query`, `sub-packages` and `targets` (tables.zig's `Later` says what
     each covers).
 
   The why says that first thing in words.
@@ -150,6 +159,23 @@ An id is `FILE::FUNCTION`. When one test gives more than one row (some of its ch
 
 A vendored file or an expectation is never edited to make a case pass. A test the engine cannot pass is listed in `exclusions.tsv` with the
 first thing in it that the engine cannot do. When the engine can do it, the test moves to `cases.tsv`.
+
+## The sandboxes
+
+Buck2 runs an action's command on the host, with every program of the machine on its `PATH`. The engine's sandbox has none: only the
+action's declared inputs. The harness gives the command one program, the toolbox (`toolbox.zig`), and builds each case in two sandboxes
+behind engine/job's `Sandbox`:
+
+- the fake sandbox (`sandboxes.zig`, `Fake`): a file system in memory, the toolbox run in-process. It runs on any machine.
+- the Linux sandbox (tools/buck2_cases, `linux_sandbox.zig`): engine/sandbox's `linux.run`, the toolbox a static executable at `/toolbox`,
+  each run in a directory of the target's own scratch output. It needs unprivileged user namespaces; on a machine without them the
+  report says `no Linux sandbox: ...` once and each build case runs in the fake sandbox alone.
+
+Both put each declared input at `/i/<path>` and run `toolbox --input PATH... --link PATH TEXT... --dir DIR... -- COMMAND` in the empty
+working directory `/project`. The launcher links each input into the working directory at its path, makes the directory of each output,
+runs the command, and removes its links, so that a file no flag names is not there and no input is read back as an output. The toolbox has `cp SRC DST`, `true` and `false`; any
+other program exits 127, `PROGRAM: not a program of the sandbox (it has cp, false and true)`. A test whose target runs another program
+(`fbpython`, `sh`, ...) is excluded as `later:host-programs`.
 
 ## Copying a group, re-pinning
 

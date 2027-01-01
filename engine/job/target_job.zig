@@ -6,7 +6,8 @@
 //!
 //! 1. **Probe.** The target result record `tr/<expected key>` is looked up (engine/store's `get_target_result`) in the namespaces who runs
 //!    the job reads. A hit is the answer: nothing of the tree is read (no RULES file is evaluated) and no action runs.
-//! 2. **Load.** On a miss, RULES.toml is read, the target's package evaluated and the target configured for the platform (engine/config).
+//! 2. **Load.** On a miss, RULES.toml is read, the target's package evaluated and the target configured for the platform (engine/config);
+//!    given no platform, as engine/config's `cquery` configures a target given no `--target-platforms`.
 //!    The tree may be the inputs of the target alone (`Reads`): a source another target of a build file names, or a branch of a `select()`
 //!    that was not chosen, may be missing from it. A source the configured target itself names must be there, else the job is refused
 //!    (`Refusal.graph`), naming it.
@@ -49,8 +50,8 @@
 //! ends in an error writes no finish. An error of the store while an event is written is the store's, as any other.
 //!
 //! **Errors.** What the job refuses is an outcome (`Outcome.refused`, its kind and a message naming the target and what was refused). An
-//! error of a sandbox is `error.SandboxFailed`; any other error but `error.OutOfMemory` is the store's, unchanged. `Failure.step` names
-//! the step an error happened in.
+//! error of a sandbox is `error.SandboxFailed`, the sandbox's own error in `Failure.sandbox` and the action in `Failure.action`; any other
+//! error but `error.OutOfMemory` is the store's, unchanged. `Failure.step` names the step an error happened in.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -59,6 +60,7 @@ const ObjectStore = graph.ObjectStore;
 const tree = @import("tree");
 const labels = @import("labels");
 const rules_toml = @import("rules_toml");
+const rule = @import("rule");
 const config = @import("config");
 const analysis = @import("analysis");
 const actions = @import("actions");
@@ -115,8 +117,10 @@ pub const Inputs = struct {
     store: ObjectStore,
     /// The target's label, `cell//package:name` (a cell name may be left out for the root cell).
     target: []const u8,
-    /// The label of the platform it is configured for.
-    platform: []const u8,
+    /// The label of the platform it is configured for; null configures it as engine/config's `cquery` configures a target given no
+    /// `--target-platforms`: for its `default_target_platform` (or RULES.toml's), else `<unspecified>`, then as the root package's
+    /// modifiers say.
+    platform: ?[]const u8,
     who: Who,
     /// The final key the caller made for the target.
     expected: Digest,
@@ -231,7 +235,12 @@ pub const Refusal = enum {
     dynamic_rounds,
 };
 
-pub const Refused = struct { kind: Refusal, message: []const u8 };
+pub const Refused = struct {
+    kind: Refusal,
+    message: []const u8,
+    /// Of a refused analysis of the target: its diagnostic as Buck2 prints one (`error: ...` and the call stack); else empty.
+    rendered: []const u8 = "",
+};
 
 pub const Outcome = union(enum) {
     hit: Hit,
@@ -241,10 +250,12 @@ pub const Outcome = union(enum) {
     refused: Refused,
 };
 
-/// The step an error happened in, and for `error.SandboxFailed` the action.
+/// The step an error happened in, and for `error.SandboxFailed` the action and the sandbox's own error.
 pub const Failure = struct {
     step: []const u8 = "",
     action: []const u8 = "",
+    /// For `error.SandboxFailed`: the error the sandbox answered.
+    sandbox: ?anyerror = null,
 };
 
 /// Runs the job (the file comment). Everything is made in `a`, which must be an arena that outlives the outcome: the packages the job
@@ -254,7 +265,7 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) anyerror!Outcome {
     failure.* = .{ .step = "probe" };
     try emit(a, in.events, .{ .job_start = .{
         .target = in.target,
-        .platform = in.platform,
+        .platform = in.platform orelse "",
         .key = in.expected,
         .principal = in.who.principal.name,
         .trusted = in.who.class == .trusted,
@@ -426,7 +437,10 @@ const Job = struct {
             .limits = j.in.limits,
         }, &af) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.AnalysisFailed => return j.refuse(.analysis, "{s}", .{af.message}),
+            error.AnalysisFailed => {
+                j.refused = .{ .kind = .analysis, .message = af.message, .rendered = af.rendered };
+                return error.JobRefused;
+            },
         };
 
         j.failure.step = "key";
@@ -662,17 +676,26 @@ const Job = struct {
             error.InvalidLabel => return j.refuse(.rules, "RULES.toml: {s}", .{lf.message}),
         };
         const target = try j.label(j.in.target);
-        const platform = try j.label(j.in.platform);
+        const platform = if (j.in.platform) |p| try j.label(p) else null;
         const g = try a.create(config.Graph);
         g.* = config.Graph.init(a, .{ .gpa = a, .rules = j.rules, .resolver = j.resolver, .repository = j.in.tree, .natives = try analyze.natives(a), .missing_sources = j.missing_sources });
         j.graph = g;
         const targets = try a.create(config.configured.Targets);
         targets.* = config.configured.Targets.init(g);
-        const cfg = try a.create(config.Configuration);
-        cfg.* = config.platform.configurationOf(g, platform) catch |e| return j.graphError(e, g);
         const n = g.node(target) catch |e| return j.graphError(e, g);
+        const cfg = try a.create(config.Configuration);
+        cfg.* = j.configuration(g, n, platform) catch |e| return j.graphError(e, g);
         // `.named` refuses an incompatible target rather than giving null.
         return (targets.requested(n, cfg, .named) catch |e| return j.graphError(e, g)).?;
+    }
+
+    /// The configuration of `n`: that of `platform`, or with none, as engine/config's `cquery` configures a target given no
+    /// `--target-platforms` (`Inputs.platform`).
+    fn configuration(_: *Job, g: *config.Graph, n: *const rule.Node, platform: ?labels.Label) config.graph.Error!config.Configuration {
+        if (platform) |p| return config.platform.configurationOf(g, p);
+        const own = try g.a.create(config.Configuration);
+        own.* = try config.platform.targetConfiguration(g, n, null);
+        return (try config.modifier.targetConfiguration(g, n, own)).*;
     }
 
     /// Refuses the job when the tree lacks a source the values of `node` name.
@@ -772,8 +795,9 @@ const Job = struct {
             if (e == error.OutOfMemory) return e;
             // The event of the action's start was not written: the store's error, unchanged.
             if (sandbox.event_failed) return e;
-            if (sandbox.err != null) {
+            if (sandbox.err) |cause| {
                 j.failure.action = ef.action;
+                j.failure.sandbox = cause;
                 return error.SandboxFailed;
             }
             if (s.err != null) return e;

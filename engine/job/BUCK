@@ -20,6 +20,7 @@ engine_module(
         "//engine/key:key",
         "//engine/labels:labels",
         "//engine/npm_lock:npm_lock",
+        "//engine/rule:rule",
         "//engine/rules_toml:rules_toml",
         "//engine/store:store",
         "//engine/tree:tree",

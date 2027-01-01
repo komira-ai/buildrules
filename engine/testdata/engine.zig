@@ -9,14 +9,16 @@
 //! query expression (or have `--target-universe` or `--json`), else engine/config's, which takes target patterns. `ctargets ARGS` is the
 //! engine's `ctargets ARGS` (engine/config's text form of Buck2's `ctargets`), the arguments as written. `uquery ARGS` and `query ARGS` (Buck2's
 //! name for the same command) are engine/cquery's `uquery ARGS`, the arguments as written, run over the graph a `Command` says (`over`):
-//! the runner runs such a case twice, over the graph in memory and over the stored graph. `build ARGS` is engine/analyze's `analyze --build
-//! ARGS`, the analysis half of a build: every target analysed, and a build that would run an action refused with `exit_actions`, which
-//! the runner judges a failure of the case whatever it expects (no action runs over a tree). `audit providers ARGS` is engine/analyze's
+//! the runner runs such a case twice, over the graph in memory and over the stored graph. `build ARGS` is the harness's build of
+//! ARGS with the patterns' targets and their dependencies each built by the engine's target job (build.zig), its actions run by the
+//! engine's executor in the sandbox a `Command` says (`sandbox`): the fake one (sandboxes.zig) or the Linux one the program gives (`linux`);
+//! the runner runs such a case in both. A build that could not run (`build.exit_error`: an error of the sandbox or the store) the
+//! runner judges a failure of the case whatever it expects. `audit providers ARGS` is engine/analyze's
 //! `analyze ARGS`, which prints the providers in the engine's own form. Any other command of Buck2 (`run`, another `audit`, ...) has no
 //! command of the engine over a tree yet: it is refused, and the case fails with that reason.
 //!
 //! `targets`, `cquery`, `ctargets` and `uquery` give the build files the globals of engine/config (the configuration rules and providers,
-//! `providers.natives`); `analyze` those of engine/analyze, which can run a rule's implementation.
+//! `providers.natives`); `build` and `analyze` those of engine/analyze, which can run a rule's implementation.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -26,13 +28,21 @@ const rule = @import("rule");
 const config = @import("config");
 const cquery = @import("cquery");
 const analyze = @import("analyze");
+const graph = @import("buck2_graph").graph;
+const job = @import("job");
+const build = @import("build.zig");
+const sandboxes = @import("sandboxes.zig");
 
 /// The commands of the engine the harness runs.
-/// `build` is engine/analyze's `analyze --build`, `analyze` its `analyze`.
+/// `build` is the harness's build (build.zig), `analyze` engine/analyze's `analyze`.
 pub const Verb = enum { targets, cquery, ctargets, uquery, build, analyze };
 
-/// The exit status of `build` (`analyze --build`) when the build would run an action: never what a case expects.
-pub const exit_actions = analyze.command.exit_actions;
+/// The exit status of `build` when it could not run (an error of the sandbox or the store): never what a case expects.
+pub const exit_error = build.exit_error;
+
+/// The sandbox a `build` runs its actions in: the fake one (sandboxes.zig, in memory) or the Linux one (engine/sandbox, which the program
+/// gives: `Command.linux`).
+pub const Sandbox = enum { fake, linux };
 
 /// How a `uquery` reads its graph (engine/cquery's uquery.zig).
 pub const Over = cquery.uquery.Over;
@@ -43,6 +53,12 @@ pub const Command = struct {
     args: []const []const u8,
     /// For `uquery`: the graph it reads.
     over: Over = .memory,
+    /// For `build`: the sandbox its actions run in.
+    sandbox: Sandbox = .fake,
+    /// For `build`: where the default outputs of the targets of its patterns are kept.
+    built: ?*build.Built = null,
+    /// For `build` in the Linux sandbox: what opens it (the program's, tools/buck2_cases); with none such a build cannot run.
+    linux: ?build.Opener = null,
 };
 
 /// A command of Buck2 as the engine's command, or why the engine cannot run it.
@@ -85,11 +101,27 @@ pub const Engine = struct {
 
 var no_state: u8 = 0;
 
-/// The engine itself: `targets` is engine/rule's `buildrules targets --json`, and `cquery` is engine/cquery's for an expression and engine/config's for
-/// target patterns, `ctargets` is engine/config's, `uquery` engine/cquery's over the graph the command says, and `build` and `analyze`
-/// engine/analyze's `analyze --build` and `analyze`, over the tree.
+/// The engine itself: `targets` is engine/rule's `buildrules targets --json`, and `cquery` is engine/cquery's for an expression and
+/// engine/config's for target patterns, `ctargets` is engine/config's, `uquery` engine/cquery's over the graph the command says, `build`
+/// the harness's build in the sandbox the command says, and `analyze` engine/analyze's `analyze`, over the tree.
 pub fn real() Engine {
     return .{ .ctx = &no_state, .runFn = runReal };
+}
+
+/// Opens the fake sandbox over a build's store.
+pub const fake_opener: build.Opener = .{ .ctx = &no_state, .open = openFake };
+
+fn openFake(_: *anyopaque, a: Allocator, s: graph.ObjectStore) anyerror!job.executor.Sandbox {
+    const f = try a.create(sandboxes.Fake);
+    f.* = .{ .store = s };
+    return f.sandbox();
+}
+
+/// The opener of a build in the Linux sandbox when the command has none: refuses to open one.
+const no_opener: build.Opener = .{ .ctx = &no_state, .open = openNone };
+
+fn openNone(_: *anyopaque, _: Allocator, _: graph.ObjectStore) anyerror!job.executor.Sandbox {
+    return error.NoLinuxSandbox;
 }
 
 fn runReal(_: *anyopaque, gpa: Allocator, repo: tree.Tree, command: Command, out: *Writer, err: *Writer) u8 {
@@ -100,7 +132,17 @@ fn runReal(_: *anyopaque, gpa: Allocator, repo: tree.Tree, command: Command, out
             return config.cquery.run(io, command.args);
         },
         .ctargets => return config.cquery.runCtargets(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
-        .build => return analyze.command.runBuild(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
+        .build => return build.run(.{
+            .gpa = gpa,
+            .out = out,
+            .err = err,
+            .tree = repo,
+            .sandbox = switch (command.sandbox) {
+                .fake => fake_opener,
+                .linux => command.linux orelse no_opener,
+            },
+            .built = command.built,
+        }, command.args),
         .analyze => return analyze.command.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
         .uquery => return cquery.uquery.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args, command.over),
         .targets => {

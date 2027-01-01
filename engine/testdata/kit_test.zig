@@ -61,6 +61,10 @@ pub const Scripted = struct {
     out: []const u8 = "",
     stored_out: ?[]const u8 = null,
     overs: [4]engine.Over = undefined,
+    /// The sandbox of each of its first runs.
+    sandboxes: [4]engine.Sandbox = undefined,
+    /// When set, each build writes this as the one default output of `//:t`.
+    output: ?runner.build.Output = null,
     err: []const u8 = "",
     probe: []const u8 = "RULES.toml",
     runs: usize = 0,
@@ -76,7 +80,14 @@ pub const Scripted = struct {
 
     fn run(ctx: *anyopaque, _: Allocator, repo: tree.Tree, command: engine.Command, out: *Writer, err: *Writer) u8 {
         const s: *Scripted = @ptrCast(@alignCast(ctx));
-        if (s.runs < s.overs.len) s.overs[s.runs] = command.over;
+        if (s.runs < s.overs.len) {
+            s.overs[s.runs] = command.over;
+            s.sandboxes[s.runs] = command.sandbox;
+        }
+        if (s.output) |o| if (command.built) |b| {
+            b.root = "root";
+            b.made.append(b.a, .{ .label = "root//:t", .outputs = b.a.dupe(runner.build.Output, &.{o}) catch &.{} }) catch {};
+        };
         s.runs += 1;
         s.args = command.args;
         var tf: tree.Failure = .{};
@@ -98,11 +109,25 @@ pub const FakeSys = struct {
     paths: []const []const u8,
     trees: []const tree.Tree,
     fail_write: bool = false,
+    /// What `linux` answers instead of an opener.
+    linux_error: ?anyerror = null,
     written_path: []const u8 = "",
     written: []const u8 = "",
+    /// What `linux` was given.
+    toolbox: []const u8 = "",
+    scratch: []const u8 = "",
 
     pub fn sys(f: *FakeSys) runner.Sys {
-        return .{ .ctx = f, .openTree = openTree, .writeFile = writeFile };
+        return .{ .ctx = f, .openTree = openTree, .writeFile = writeFile, .linux = linux };
+    }
+
+    /// The fake sandbox stands in for the Linux one: a test of the runner judges a build twice without a kernel.
+    fn linux(ctx: *anyopaque, _: Allocator, toolbox: []const u8, scratch: []const u8) anyerror!runner.build.Opener {
+        const f: *FakeSys = @ptrCast(@alignCast(ctx));
+        if (f.linux_error) |e| return e;
+        f.toolbox = try f.a.dupe(u8, toolbox);
+        f.scratch = try f.a.dupe(u8, scratch);
+        return engine.fake_opener;
     }
 
     fn openTree(ctx: *anyopaque, _: Allocator, path: []const u8) anyerror!tree.Tree {
@@ -126,9 +151,14 @@ pub const Ran = struct { summary: ?runner.Summary, report: []const u8, refusal: 
 
 /// Runs the group `g` of `vendored_tree` with the tables of `tables_tree` on `eng`.
 pub fn runGroup(a: Allocator, vendored_tree: tree.Tree, tables_tree: tree.Tree, eng: engine.Engine) !Ran {
+    return runGroupWith(a, vendored_tree, tables_tree, eng, engine.fake_opener);
+}
+
+/// `runGroup` with `linux` opening the Linux sandbox of a build.
+pub fn runGroupWith(a: Allocator, vendored_tree: tree.Tree, tables_tree: tree.Tree, eng: engine.Engine, linux: ?runner.build.Opener) !Ran {
     var report: Writer.Allocating = .init(a);
     var d: runner.tables.Diag = .{ .a = a };
-    const o: runner.Options = .{ .gpa = t.allocator, .vendored = vendored_tree, .tables = tables_tree, .group = "g", .engine = eng };
+    const o: runner.Options = .{ .gpa = t.allocator, .vendored = vendored_tree, .tables = tables_tree, .group = "g", .engine = eng, .linux = linux };
     const s = runner.run(a, o, &report.writer, &d) catch |e| switch (e) {
         error.Refused => return .{ .summary = null, .report = report.written(), .refusal = d.message },
         else => return e,
@@ -136,29 +166,99 @@ pub fn runGroup(a: Allocator, vendored_tree: tree.Tree, tables_tree: tree.Tree, 
     return .{ .summary = s, .report = report.written(), .refusal = "" };
 }
 
-/// An allocator that fails its `i`-th allocation and refuses every resize (so a list that grows allocates, and that allocation can fail), over an arena of its own; each `allocator()` call moves to the next index. A test calls the code under
-/// test with `allocator()` for i = 0, 1, ... until a call no longer fails for want of memory, so every allocation's failure is taken once.
+/// An allocator for a sweep over every allocation's failure, over an arena of its own; each `allocator()` call starts the next run. A
+/// run refuses one allocation and every one after it, and every resize (so a list that grows allocates, and that allocation can fail):
+/// the first allocation, at or after the one the last run refused, made from a call stack no earlier run refused (as engine/job's
+/// sweep does: the return addresses on the stack, by its frame pointers, hashed). A run that meets no new stack refuses nothing. A test
+/// calls the code under test with `allocator()` until a call no longer fails for want of memory: each place an allocation is made from,
+/// by each path, failed once, at the cost of one run each rather than one per allocation. Before each run the coverage counters of the
+/// last are saturated (`saturateCounters`), so a block a sweep runs 256 times is not read as one that never ran.
 pub const Failing = struct {
     arena: std.heap.ArenaAllocator,
-    failing: std.testing.FailingAllocator,
+    /// The stack hash of each allocation, by its index in a run, as far as a run has reached; the runs make the same allocations.
+    stacks: std.ArrayList(u64) = .empty,
+    /// The stacks some run refused.
+    refused: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    /// The index this run's search for a stack to refuse starts at.
+    from: usize = 0,
+    /// The allocations this run made, and whether it refuses every one from now on.
+    count: usize = 0,
+    refusing: bool = false,
+    /// The runs started.
     i: usize = 0,
 
     pub fn init() Failing {
-        return .{ .arena = std.heap.ArenaAllocator.init(t.allocator), .failing = undefined };
+        return .{ .arena = std.heap.ArenaAllocator.init(t.allocator) };
     }
 
     pub fn deinit(f: *Failing) void {
+        f.stacks.deinit(t.allocator);
+        f.refused.deinit(t.allocator);
         f.arena.deinit();
     }
 
-    /// The allocator failing at the current index, over a fresh arena.
+    /// The allocator of the next run, over a fresh arena.
     pub fn allocator(f: *Failing) Allocator {
+        saturateCounters();
         _ = f.arena.reset(.free_all);
-        f.failing = std.testing.FailingAllocator.init(f.arena.allocator(), .{ .fail_index = f.i, .resize_fail_index = 0 });
+        f.count = 0;
+        f.refusing = false;
         f.i += 1;
-        return f.failing.allocator();
+        return .{ .ptr = f, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ptr: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const f: *Failing = @ptrCast(@alignCast(ptr));
+        if (f.refusing) return null;
+        const k = f.count;
+        f.count += 1;
+        if (k == f.stacks.items.len) f.stacks.append(t.allocator, stackHash()) catch @panic("the sweep's own memory ran out");
+        if (k >= f.from) {
+            const got = f.refused.getOrPut(t.allocator, f.stacks.items[k]) catch @panic("the sweep's own memory ran out");
+            if (!got.found_existing) {
+                f.from = k + 1;
+                f.refusing = true;
+                return null;
+            }
+        }
+        return f.arena.allocator().rawAlloc(len, alignment, ret);
+    }
+
+    fn resize(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) bool {
+        return false;
+    }
+
+    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
+        return null;
+    }
+
+    fn free(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const f: *Failing = @ptrCast(@alignCast(ptr));
+        f.arena.allocator().rawFree(memory, alignment, ret);
     }
 };
+
+/// A hash of the return addresses of the calls on the stack, by its frame pointers (the tests are built in Debug, which keeps them).
+fn stackHash() u64 {
+    var h = std.hash.Wyhash.init(0);
+    var it = std.debug.StackIterator.init(null, null);
+    defer it.deinit();
+    while (it.next()) |address| h.update(std.mem.asBytes(&address));
+    return h.final();
+}
+
+/// A coverage build counts how often each block ran in one byte that wraps, so a block a sweep runs 256 times reads as one that did not
+/// run. A counter that is not zero is set to one here, before each run of a sweep (as engine/job's kit does). In a build without the
+/// counters this does nothing.
+pub fn saturateCounters() void {
+    @disableInstrumentation();
+    if (!@import("builtin").fuzz) return;
+    const cs = @extern([*]u8, .{ .name = "__start___sancov_cntrs", .linkage = .weak }) orelse return;
+    const ce = @extern([*]u8, .{ .name = "__stop___sancov_cntrs", .linkage = .weak }) orelse return;
+    for (cs[0 .. ce - cs]) |*b| {
+        if (b.* != 0) b.* = 1;
+    }
+}
 
 /// A tree that answers as `inner` but fails a read or a listing of the path `broken` (`unreadable`, "cannot be read").
 pub const Broken = struct {
