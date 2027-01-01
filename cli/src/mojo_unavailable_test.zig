@@ -160,21 +160,82 @@ test "sync: any other failure of mopm for a subdir still stops the sync and writ
         // linux-64 refused that way: its graph is the one every table holds (GRAPH).
         .{ .subdir = null, .code = 4, .stderr = "error: example/crypto is not in mopm.lock for linux-64\n" },
     };
-    for (cases) |c| {
-        const h = try refusing(&.{c});
-        defer h.destroy();
-        const r = h.run(&.{ "mojo", "sync", "--buck2", "./buck2" });
-        try t.expectEqual(@as(u8, 1), r.code);
-        const asked = if (c.subdir) |s| try std.fmt.allocPrint(h.a(), " --subdir {s}` exited {d}", .{ s, c.code }) else try std.fmt.allocPrint(h.a(), "--mojo 1.0.0` exited {d}", .{c.code});
-        if (!kit.contains(r.err, asked)) std.debug.panic("sync did not say `{s}`; it said:\n{s}", .{ asked, r.err });
-        try t.expect(!h.has(base.lock_path));
-        try t.expect(!h.has("pkgs/base/buildrules.mojo.bzl"));
-        // mopm's own words are still shown, before buildrules' line, as when its standard error was not captured.
-        if (c.stderr.len > 0) {
-            const at = std.mem.indexOf(u8, r.err, c.stderr) orelse std.debug.panic("sync did not show mopm's `{s}`; it said:\n{s}", .{ c.stderr, r.err });
-            try t.expect(at < std.mem.indexOf(u8, r.err, asked).?);
-        }
+    for (cases) |c| try expectStops(c);
+}
+
+/// `c` alone makes `mojo sync` fail, saying which run of mopm exited how, after mopm's own words, and write nothing.
+fn expectStops(c: Refusal) !void {
+    const h = try refusing(&.{c});
+    defer h.destroy();
+    const r = h.run(&.{ "mojo", "sync", "--buck2", "./buck2" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    const asked = if (c.subdir) |s| try std.fmt.allocPrint(h.a(), " --subdir {s}` exited {d}", .{ s, c.code }) else try std.fmt.allocPrint(h.a(), "--mojo 1.0.0` exited {d}", .{c.code});
+    if (!kit.contains(r.err, asked)) std.debug.panic("sync did not say `{s}`; it said:\n{s}", .{ asked, r.err });
+    try t.expect(!h.has(base.lock_path));
+    try t.expect(!h.has("pkgs/base/buildrules.mojo.bzl"));
+    // mopm's own words are still shown, before buildrules' line, as when its standard error was not captured.
+    if (c.stderr.len > 0) {
+        const at = std.mem.indexOf(u8, r.err, c.stderr) orelse std.debug.panic("sync did not show mopm's `{s}`; it said:\n{s}", .{ c.stderr, r.err });
+        try t.expect(at < std.mem.indexOf(u8, r.err, asked).?);
     }
+}
+
+/// mopm's refusal of a subdir whose lock does not lock a registry package a path dependency needs: exit 4, and its message on standard error.
+const dep_not_locked_aarch64 = "error: example/objects needs example/crypto, which mopm.lock does not lock for linux-aarch64\n";
+
+test "sync: a subdir mopm refuses because a path dependency needs a registry package the lock does not lock for it is recorded as unavailable with mopm's reason, and the other subdirs get their graphs" {
+    const h = try refusing(&.{.{ .subdir = "linux-aarch64", .code = 4, .stderr = "warning: something first\n" ++ dep_not_locked_aarch64 }});
+    defer h.destroy();
+    const r = h.run(&.{ "mojo", "sync", "--buck2", "./buck2" });
+    // What mopm said besides the refusal is passed on; the refusal itself is the table's, and the note's.
+    try t.expectEqualStrings("warning: something first\n", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expectEqual(@as(usize, 1), base.called("--subdir linux-aarch64"));
+    try t.expectEqual(@as(usize, 1), base.called("--subdir osx-arm64"));
+    const lock = h.read(base.lock_path);
+    try t.expect(kit.contains(lock, "GRAPH_JSON = r'''" ++ base.fx.graph ++ "'''\nGRAPH = json.decode(GRAPH_JSON)\nGRAPH_JSON_OSX_ARM64 = r'''{"));
+    try t.expect(!kit.contains(lock, "GRAPH_JSON_LINUX_AARCH64"));
+    try t.expect(std.mem.endsWith(u8, lock, "'''\nGRAPHS = {\n    \"linux-64\": GRAPH,\n    \"osx-arm64\": json.decode(GRAPH_JSON_OSX_ARM64),\n}\n" ++
+        "UNAVAILABLE = {\n    \"linux-aarch64\": \"example/objects needs example/crypto, which mopm.lock does not lock for linux-aarch64\",\n}\n"));
+    try t.expectEqualStrings(glue_graphs_unavailable, h.read("pkgs/base/buildrules.mojo.bzl"));
+    try t.expect(!kit.contains(h.read("toolchains/mojo_pins.bzl"), "linux-aarch64"));
+    try t.expect(kit.contains(r.out, "pkgs/base: mopm cannot plan linux-aarch64: example/objects needs example/crypto, which mopm.lock does not lock for linux-aarch64"));
+    try t.expect(kit.contains(r.out, "a build for linux-aarch64 fails at analysis with this reason"));
+    const checked = h.run(&.{ "mojo", "check" });
+    try t.expectEqualStrings("", checked.err);
+    try t.expectEqual(@as(u8, 0), checked.code);
+    try t.expectEqual(@as(u8, 0), h.run(&.{ "mojo", "sync", "--check", "--buck2", "./buck2" }).code);
+}
+
+test "sync: subdirs refused in each of mopm's words for a dependency the lock does not lock for them are each recorded with their own reason" {
+    const h = try refusing(&.{
+        .{ .subdir = "linux-aarch64", .code = 4, .stderr = dep_not_locked_aarch64 },
+        .{ .subdir = "osx-arm64", .code = 4, .stderr = "error: example/tls is not in mopm.lock for osx-arm64\n" },
+    });
+    defer h.destroy();
+    const r = h.run(&.{ "mojo", "sync", "--buck2", "./buck2" });
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expect(std.mem.endsWith(u8, h.read(base.lock_path), "'''\nGRAPH = json.decode(GRAPH_JSON)\nUNAVAILABLE = {\n" ++
+        "    \"linux-aarch64\": \"example/objects needs example/crypto, which mopm.lock does not lock for linux-aarch64\",\n" ++
+        "    \"osx-arm64\": \"example/tls is not in mopm.lock for osx-arm64\",\n}\n"));
+}
+
+test "sync: mopm's words for a registry package of a path dependency the lock does not lock, naming another subdir, with another exit code or for linux-64, and other refusals of the graph, still stop the sync" {
+    const cases = [_]Refusal{
+        // The subdir named is not the one asked for, or only starts with it.
+        .{ .subdir = "linux-aarch64", .code = 4, .stderr = "error: example/objects needs example/crypto, which mopm.lock does not lock for osx-arm64\n" },
+        .{ .subdir = "linux-aarch64", .code = 4, .stderr = "error: example/objects needs example/crypto, which mopm.lock does not lock for linux-aarch64x\n" },
+        // The same words with another exit code.
+        .{ .subdir = "linux-aarch64", .code = 3, .stderr = dep_not_locked_aarch64 },
+        .{ .subdir = "linux-aarch64", .code = 1, .stderr = dep_not_locked_aarch64 },
+        // linux-64 refused that way: its graph is the one every table holds (GRAPH).
+        .{ .subdir = null, .code = 4, .stderr = "error: example/objects needs example/crypto, which mopm.lock does not lock for linux-64\n" },
+        // Other refusals of the unit graph (exit 4) that name the subdir or say `needs ..., which`: not a dependency the lock does not lock.
+        .{ .subdir = "linux-aarch64", .code = 4, .stderr = "error: mopm.lock has no system library libssl for linux-aarch64; run 'mopm lock'\n" },
+        .{ .subdir = "linux-aarch64", .code = 4, .stderr = "error: example/objects: native library libcrypto.so.3 of example/crypto needs libz.so.1, which no package in its dependency closure ships\n" },
+    };
+    for (cases) |c| try expectStops(c);
 }
 
 test "sync: mopm's standard error that does not end in a newline is shown on a line of its own before the failure" {
@@ -256,6 +317,30 @@ test "notInLock: mopm's line for a dependency missing from the lock of the subdi
         "error: two words is not in mopm.lock for linux-aarch64",
         "error: mopm has no pinned toolchain for mojo 1.0.0 on linux-aarch64",
         "linux-aarch64",
+    }) |text| {
+        if (plan.notInLock(text, sd)) |got| std.debug.panic("`{s}` was read as the refusal `{s}`", .{ text, got });
+    }
+}
+
+test "notInLock: mopm's line for a path dependency whose registry dependency the lock does not lock for the subdir asked for, and nothing for any other line" {
+    const sd = "linux-aarch64";
+    try t.expectEqualStrings("example/objects needs example/crypto, which mopm.lock does not lock for linux-aarch64", plan.notInLock(dep_not_locked_aarch64, sd).?);
+    // Without mopm's prefix, among other lines, with the spaces and carriage return of a line around it.
+    try t.expectEqualStrings("objects needs crypto, which mopm.lock does not lock for linux-aarch64", plan.notInLock("note: first\n  objects needs crypto, which mopm.lock does not lock for linux-aarch64 \r\nlast", sd).?);
+    for ([_][]const u8{
+        "error: example/objects needs example/crypto, which mopm.lock does not lock for osx-arm64",
+        "error: example/objects needs example/crypto, which mopm.lock does not lock for linux-aarch64x",
+        "error: example/objects needs example/crypto, which mopm.lock does not lock for xlinux-aarch64",
+        "error: example/objects needs example/crypto, which mopm.lock does not lock for ",
+        "error:  needs example/crypto, which mopm.lock does not lock for linux-aarch64",
+        "error: example/objects needs , which mopm.lock does not lock for linux-aarch64",
+        "error: example/objects needs example/crypto which mopm.lock does not lock for linux-aarch64",
+        "error: example/objects example/crypto, which mopm.lock does not lock for linux-aarch64",
+        "error: , which mopm.lock does not lock for linux-aarch64",
+        "error: two words needs example/crypto, which mopm.lock does not lock for linux-aarch64",
+        "error: example/objects needs two words, which mopm.lock does not lock for linux-aarch64",
+        "error: example/objects needs a needs b, which mopm.lock does not lock for linux-aarch64",
+        "error: mopm.lock has no system library libssl for linux-aarch64; run 'mopm lock'",
     }) |text| {
         if (plan.notInLock(text, sd)) |got| std.debug.panic("`{s}` was read as the refusal `{s}`", .{ text, got });
     }
