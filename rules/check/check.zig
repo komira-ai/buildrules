@@ -67,11 +67,13 @@ fn dispatch(a: Alloc, io: Io, args: []const []const u8) Oom!u8 {
 
 /// The program with its inputs given: the allocator, the command line after the program's name, the environment and the two output streams
 /// as files. `main` passes the process's own; the tests pass files of their own. Returns the exit status; a failed flush of stdout is 1.
+/// Both are written where the file is now, never at an offset of their own: a program a command starts writes to the same files, and where
+/// they are regular files (a build action's stdout and stderr on a remote worker) a write at offset 0 would land on what that program wrote.
 pub fn run(a: Alloc, args: []const []const u8, environ: []const []const u8, stdout: std.fs.File, stderr: std.fs.File) u8 {
     var out_buf: [4096]u8 = undefined;
-    var out = stdout.writer(&out_buf);
+    var out = stdout.writerStreaming(&out_buf);
     var err_buf: [0]u8 = undefined;
-    var err = stderr.writer(&err_buf);
+    var err = stderr.writerStreaming(&err_buf);
     const io = Io{ .a = a, .out = &out.interface, .err = &err.interface, .cwd = std.fs.cwd(), .environ = environ };
     const status = entry(a, io, args);
     io.out.flush() catch return 1;
