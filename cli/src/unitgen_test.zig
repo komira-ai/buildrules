@@ -1318,6 +1318,16 @@ test "generate: test-timeouts is baked into the member's row, sorted, only when 
     try t.expectEqualStrings(base.text, (try GenerateOk.run(&e, repo, lock_with_itoa, json)).text);
 }
 
+/// `generate` over `json` refuses with exactly the one message `expect`. The allocation failures of these refusals are swept on the row builder itself
+/// (unitgen_oom_test.zig), not over the whole table, which `generateRefused` does for the refusals of the graph.
+fn timeoutsGenerateRefused(e: *Env, repo: Repo, lock: []const u8, json: []const u8, expect: []const u8) !void {
+    var d = Diag.init(e.a());
+    const gs = [_]unitgen.GraphIn{.{ .scope = "app", .verb = "build", .json = json }};
+    try t.expectError(error.Refused, unitgen.generate(e.a(), &d, repo.input(e, lock, &gs)));
+    try t.expectEqual(@as(usize, 1), d.msgs.items.len);
+    try t.expectEqualStrings(expect, d.msgs.items[0]);
+}
+
 test "generate: test-timeouts refuses a target the package has no test for, naming it and the package's test targets, and a workspace's" {
     // Catches: a limit for a misspelt or removed test accepted and never applied; a library that is built but not tested taken for a
     // test; a workspace-wide table, whose names are no one package's, accepted.
@@ -1327,18 +1337,18 @@ test "generate: test-timeouts refuses a target the package has no test for, nami
     defer repo.tmp.cleanup();
     const json = try repo.graph(&e, graph_app_tests);
     try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\nrow = 7200\nrows = 60\n" });
-    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: crates/app/Cargo.toml: test-timeouts names 'rows', which is not a test target of app (its test targets: ['app', 'row'])");
+    try timeoutsGenerateRefused(&e, repo, lock_with_itoa, json, "unitgen: crates/app/Cargo.toml: test-timeouts names 'rows', which is not a test target of app (its test targets: ['app', 'row'])");
     // itoa is a unit of the graph but no test of app; the graph of a build has no test at all.
     try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\nitoa = 60\n" });
-    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: crates/app/Cargo.toml: test-timeouts names 'itoa', which is not a test target of app (its test targets: ['app', 'row'])");
+    try timeoutsGenerateRefused(&e, repo, lock_with_itoa, json, "unitgen: crates/app/Cargo.toml: test-timeouts names 'itoa', which is not a test target of app (its test targets: ['app', 'row'])");
     try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\napp = 60\n" });
-    try generateRefused(&e, repo, lock_with_itoa, try repo.graph(&e, graph_app), "unitgen: crates/app/Cargo.toml: test-timeouts names 'app', which is not a test target of app (its test targets: [])");
+    try timeoutsGenerateRefused(&e, repo, lock_with_itoa, try repo.graph(&e, graph_app), "unitgen: crates/app/Cargo.toml: test-timeouts names 'app', which is not a test target of app (its test targets: [])");
     // A form the package's own table refuses is a refusal of the sync.
     try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\nrow = 0\n" });
-    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: [package.metadata] of crates/app/Cargo.toml: test-timeouts 'row' is 0, not a whole number of seconds from 1 to 4294967295");
+    try timeoutsGenerateRefused(&e, repo, lock_with_itoa, json, "unitgen: [package.metadata] of crates/app/Cargo.toml: test-timeouts 'row' is 0, not a whole number of seconds from 1 to 4294967295");
     try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest });
     try repo.tmp.dir.writeFile(.{ .sub_path = "Cargo.toml", .data = ws_manifest ++ "[workspace.metadata.buildrules.test-timeouts]\nrow = 7200\n" });
-    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: [workspace.metadata]: test-timeouts names the test targets of one package; set it in the [package.metadata.buildrules] of that package");
+    try timeoutsGenerateRefused(&e, repo, lock_with_itoa, json, "unitgen: [workspace.metadata]: test-timeouts names the test targets of one package; set it in the [package.metadata.buildrules] of that package");
 }
 
 test "test-timeouts: only the member's own test units name targets; a registry crate of the same name, a build unit and another crate do not" {
