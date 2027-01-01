@@ -1,0 +1,13 @@
+# A Conan profile of a clang build over the C/C++ toolchain: a wrapper script for each tool, and the file of the profile.
+load("@prelude//toolchains/conan:defs.bzl", "conan_profile")
+
+conan_profile(
+    name = "p",
+    arch = "x86_64",
+    build_type = "Release",
+    compiler = "clang",
+    compiler_libcxx = "libc++",
+    compiler_version = "15",
+    os = "Linux",
+    visibility = ["PUBLIC"],
+)

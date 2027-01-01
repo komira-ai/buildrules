@@ -26,7 +26,8 @@ packages N, nodes N, differences D (listed L, unlisted U, stale S)
 
 The job's summary is the page of its check. It shows the same counts, and a table with a row for each difference: the repository, the
 package, the target, the kind, the attribute, the two texts, and whether the page of listed differences lists the difference. A difference
-the page does not list fails the job. So does a row of the page that no difference matches.
+the page does not list fails the job. So does a row of the page that no difference matches, and a query that names no target (nothing
+was compared; the summary says so after the counts).
 
 The workflow runs every day on main in this repository, and when it is started by hand. The pull request check of this repository runs the
 same comparison, in the `cli_checks` job of ci.yml, with the command line that job builds.

@@ -21,9 +21,13 @@ pub const Exec = struct {
     env: []const [2][]const u8 = &.{},
     /// Capture the child's standard output into `ExecResult.stdout` (otherwise it is inherited).
     capture: bool = false,
+    /// Capture the child's standard error into `ExecResult.stderr` as well (otherwise it is inherited): its standard output is then captured too, the two
+    /// read together so that neither can fill its pipe while the other is read.
+    capture_stderr: bool = false,
 };
 
-pub const ExecResult = struct { code: u8, stdout: []const u8 = "" };
+/// What a child printed when it was captured, and its exit code.
+pub const ExecResult = struct { code: u8, stdout: []const u8 = "", stderr: []const u8 = "" };
 
 pub const Execer = *const fn (ctx: *Ctx, spec: Exec) anyerror!ExecResult;
 
@@ -111,11 +115,15 @@ fn started(child: *std.process.Child) !void {
     };
 }
 
-/// Closes the child's captured output, if there is one, so that it cannot block on a full pipe, and waits for it to end: its status.
+/// Closes the child's captured outputs, if there are any, so that it cannot block on a full pipe, and waits for it to end: its status.
 fn reap(child: *std.process.Child) u32 {
     if (child.stdout) |*f| {
         f.close();
         child.stdout = null;
+    }
+    if (child.stderr) |*f| {
+        f.close();
+        child.stderr = null;
     }
     return std.posix.waitpid(child.id, 0).status;
 }
@@ -125,7 +133,7 @@ fn exitCode(status: u32) u8 {
     return if (std.posix.W.IFEXITED(status)) std.posix.W.EXITSTATUS(status) else 1;
 }
 
-/// Runs the spec with the context's directory as the working directory. Standard error is inherited;
+/// Runs the spec with the context's directory as the working directory. Standard error is inherited unless `capture_stderr`;
 /// the exit code is 1 when the child was killed.
 pub fn execReal(ctx: *Ctx, spec: Exec) anyerror!ExecResult {
     ctx.out.flush() catch {};
@@ -135,8 +143,19 @@ pub fn execReal(ctx: *Ctx, spec: Exec) anyerror!ExecResult {
     var child = std.process.Child.init(spec.argv, ctx.a);
     child.cwd_dir = ctx.dir;
     child.env_map = &env;
-    child.stdout_behavior = if (spec.capture) .Pipe else .Inherit;
+    child.stdout_behavior = if (spec.capture or spec.capture_stderr) .Pipe else .Inherit;
+    child.stderr_behavior = if (spec.capture_stderr) .Pipe else .Inherit;
     try started(&child);
+    if (spec.capture_stderr) {
+        var out = std.ArrayList(u8).empty;
+        var err = std.ArrayList(u8).empty;
+        child.collectOutput(ctx.a, &out, &err, std.math.maxInt(usize)) catch |e| {
+            // The child is waited for all the same: no child is left.
+            _ = reap(&child);
+            return e;
+        };
+        return .{ .code = exitCode(reap(&child)), .stdout = out.items, .stderr = err.items };
+    }
     var captured: []u8 = &.{};
     if (spec.capture) {
         var buf: [4096]u8 = undefined;

@@ -1,4 +1,4 @@
-//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...
+//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
 //! [--summary FILE [--name NAME]]` (the engine's `check_corpus` module, engine/check_corpus/command.zig): this file opens the directories
 //! and reads the files the arguments name (a relative path is under the context's directory) and hands them to the command, with the
 //! machine this program was built for. The summary file is opened to append, created when it does not exist (`$GITHUB_STEP_SUMMARY` is
@@ -86,6 +86,7 @@ fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
         .config = args.config,
         .summary = summary,
         .machine = this_machine,
+        .allow_empty = args.allow_empty,
     });
 }
 

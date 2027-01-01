@@ -19,11 +19,21 @@ fn checkout(h: *kit.Harness) !void {
     try h.tmp.dir.writeFile(.{ .sub_path = "p.md", .data = page });
 }
 
-test "check_corpus_cmd: a checkout whose targets equal Buck2's output gives the counts and exits 0" {
+test "check_corpus_cmd: a checkout whose targets equal Buck2's output but that compares no node is refused with the counts, and exits 1" {
     const h = try kit.Harness.create();
     defer h.destroy();
     try checkout(h);
     const r = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--listed", "p.md", "--config", "buildrules_re.mode=local" });
+    try t.expectEqualStrings("buildrules: check-corpus: the run compared no node (packages 1, nodes 0, differences 0): Buck2's output names no target; give --allow-empty when the checkout is meant to have none\n", r.err);
+    try t.expectEqualStrings("packages 1, nodes 0, differences 0 (listed 0, unlisted 0, stale 0)\n", r.out);
+    try t.expectEqual(@as(u8, 1), r.code);
+}
+
+test "check_corpus_cmd: --allow-empty is handed to the command: a checkout meant to have no target gives the counts and exits 0" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try checkout(h);
+    const r = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--listed", "p.md", "--config", "buildrules_re.mode=local", "--allow-empty" });
     try t.expectEqualStrings("", r.err);
     try t.expectEqualStrings("packages 1, nodes 0, differences 0 (listed 0, unlisted 0, stale 0)\n", r.out);
     try t.expectEqual(@as(u8, 0), r.code);
@@ -86,7 +96,8 @@ test "check_corpus_cmd: a summary file that does not exist is created, and witho
     const h = try kit.Harness.create();
     defer h.destroy();
     try checkout(h);
-    const r = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--summary", "new.md" });
+    // The checkout has no target: --allow-empty lets the run that compares none pass.
+    const r = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--summary", "new.md", "--allow-empty" });
     try t.expectEqual(@as(u8, 0), r.code);
     const got = try h.tmp.dir.readFileAlloc(t.allocator, "new.md", 1 << 20);
     defer t.allocator.free(got);
@@ -116,7 +127,7 @@ test "check_corpus_cmd: --help prints the command's usage" {
     defer h.destroy();
     const r = h.run(&.{ "check-corpus", "--help" });
     try t.expectEqual(@as(u8, 0), r.code);
-    try t.expect(std.mem.startsWith(u8, r.out, "usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE]"));
+    try t.expect(std.mem.startsWith(u8, r.out, "usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]\n"));
 }
 
 /// An allocator over `under` that keeps the bytes it holds and the most it held at once.
@@ -162,8 +173,8 @@ const Peak = struct {
     }
 };
 
-/// The most bytes `sessions` holds at once while the command runs over the checkout of `checkout` with `extra` more packages; every byte
-/// is given back by the end.
+/// The most bytes `sessions` holds at once while the command runs over the checkout of `checkout` with `extra` more packages (none declares
+/// a target, so the run says `--allow-empty`); every byte is given back by the end.
 fn sessionsPeak(extra: usize) !usize {
     const h = try kit.Harness.create();
     defer h.destroy();
@@ -181,7 +192,7 @@ fn sessionsPeak(extra: usize) !usize {
     defer out.deinit();
     var err: std.Io.Writer.Allocating = .init(t.allocator);
     defer err.deinit();
-    const code = check_corpus_cmd.run(.{ .gpa = t.allocator, .dir = h.tmp.dir, .out = &out.writer, .err = &err.writer, .sessions = peak.allocator() }, &.{ "--repo", "repo", "--against", "q.json" });
+    const code = check_corpus_cmd.run(.{ .gpa = t.allocator, .dir = h.tmp.dir, .out = &out.writer, .err = &err.writer, .sessions = peak.allocator() }, &.{ "--repo", "repo", "--against", "q.json", "--allow-empty" });
     try t.expectEqualStrings("", err.written());
     try t.expectEqual(@as(u8, 0), code);
     try t.expectEqual(@as(usize, 0), peak.live);

@@ -1,0 +1,7 @@
+# An alias of a C/C++ toolchain, as the Android rules name theirs: it gives the providers of that toolchain.
+load("@prelude//toolchains:demo.bzl", "android_hack_alias")
+
+android_hack_alias(
+    name = "t",
+    actual = "toolchains//:cxx",
+)

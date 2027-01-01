@@ -1,0 +1,8 @@
+# The constraint the prelude's js_library selects its asset destination resolver on (`asset_dest_path_resolver[generic]` and the like): no
+# platform of the project sets it, so it stays at its default `unset`.
+constraint(
+    name = "asset_dest_path_resolver",
+    default = "unset",
+    values = ["android", "generic", "unset"],
+    visibility = ["PUBLIC"],
+)

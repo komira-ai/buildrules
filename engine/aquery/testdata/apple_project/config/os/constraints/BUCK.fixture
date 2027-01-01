@@ -1,4 +1,7 @@
-# The prelude's OS constraint and its values, as `config//os/constraints`.
+# The prelude's OS constraint and its values, as `config//os/constraints`, and the Apple TV value the prelude's JS rules select on, which the
+# prelude does not hold.
+load("//:defs.bzl", "settings")
+
 [
     configuration_alias(
         name = n,
@@ -7,3 +10,5 @@
     )
     for n in ["android", "freebsd", "iphoneos", "linux", "macos", "none", "os", "wasi", "watchos", "windows"]
 ]
+
+settings([("_appletvos", ["appletvos"])])

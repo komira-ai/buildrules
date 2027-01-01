@@ -1,0 +1,6 @@
+# An Erlang Common Test suite over an application.
+erlang_test(
+    name = "fx_SUITE",
+    suite = "fx_SUITE.erl",
+    deps = ["//erlang_app:a"],
+)

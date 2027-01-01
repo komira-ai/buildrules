@@ -1,0 +1,7 @@
+# A Lua extension of one C source: the prelude's rule registers no action.
+cxx_lua_extension(
+    name = "e",
+    srcs = ["ext.c"],
+    base_module = "foo.bar",
+    visibility = ["PUBLIC"],
+)

@@ -1,0 +1,17 @@
+# A Zig distribution of a directory of the project (no download): its compiler is a link to the `zig` under the prefix.
+load("@prelude//toolchains/cxx/zig:defs.bzl", "zig_distribution")
+
+filegroup(
+    name = "dist",
+    srcs = ["zig.txt"],
+)
+
+zig_distribution(
+    name = "d",
+    arch = "x86_64",
+    dist = ":dist",
+    os = "linux",
+    prefix = "zig-linux-x86_64-0.9.1",
+    version = "0.9.1",
+    visibility = ["PUBLIC"],
+)

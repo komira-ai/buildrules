@@ -134,6 +134,7 @@ _TESTS = [
     "mojo_lock",
     "mojo_lock_oom",
     "mojo_subdir",
+    "mojo_unavailable",
     "mojo_versions",
     "mojo_toolchains",
     "mopm_pins",

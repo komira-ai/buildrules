@@ -1,0 +1,20 @@
+# A C# library of two files for .NET 4.6, with a prebuilt assembly and a system assembly as dependencies, two compiler flags in a fixed
+# order and one the target platform's OS selects.
+csharp_library(
+    name = "l",
+    srcs = [
+        "Hello.cs",
+        "Greeting.cs",
+    ],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--csharp-linux"],
+        "config//os:macos": ["--csharp-macos"],
+    }),
+    deps = [
+        "//prebuilt_dotnet_library:p",
+        "System.dll",
+    ],
+    dll_name = "Greet.dll",
+    framework_ver = "net46",
+    visibility = ["PUBLIC"],
+)

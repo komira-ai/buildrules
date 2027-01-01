@@ -2,7 +2,8 @@
 # `buildrules check-corpus` (docs/corpus-differences.md), its targets compared with what Buck2's `uquery //... --output-all-attributes --json`
 # printed for the same checkout. The log ends with `packages N, nodes N, differences D`; the job's summary, the page of its check, gives the
 # same counts and a row per difference with the repository, the package, the target and the attribute. The job fails on a difference the
-# repository's docs/corpus-differences.md does not list, and on a row of that page that no difference matches.
+# repository's docs/corpus-differences.md does not list, on a row of that page that no difference matches, and on a query that names no
+# target.
 #
 # It runs every day on main and by hand here, and is called by each repository that runs the two build systems side by side. OWNER is the
 # owner of https://github.com/komira-ai/buildrules and <full commit> a commit of it:

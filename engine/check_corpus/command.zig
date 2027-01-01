@@ -1,4 +1,4 @@
-//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...
+//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
 //! [--summary FILE [--name NAME]]`: every
 //! package of a checkout evaluated through the engine (evaluate.zig), and its targets compared with those `buck2 uquery //...
 //! --output-all-attributes --json` printed for the same checkout (compare.zig), each difference looked up in the page of listed differences
@@ -13,6 +13,8 @@
 //! - `--cell-dir CELL=DIR`: DIR holds the tree of the external cell CELL of RULES.toml, checked against its pin.
 //! - `--summary FILE`: the report is also written to FILE, appended, as Markdown for the page of a CI check (summary.zig).
 //! - `--name NAME`: the repository the summary names; without it, the `--repo` DIR as written.
+//! - `--allow-empty`: a run that compares no node passes. Without it such a run fails: Buck2's output names no target, so nothing was
+//!   compared, as when the query ran over the wrong directory or printed `{}`.
 //!
 //! The report: one line per difference, `listed: ROW` or `unlisted: ROW` (ROW is the row of the page that lists it, without its question:
 //! listed.zig's `row`), then `stale: ROW` for each row of the page that lists no difference (ROW as the page has it), then the summary:
@@ -22,9 +24,16 @@
 //! packages 12, nodes 40, differences 1 (listed 0, unlisted 1, stale 0)
 //! ```
 //!
-//! `nodes` counts the targets Buck2 printed; `packages` the packages the engine evaluated. Exit codes: 0 every difference is listed and no
-//! row is stale; 1 a difference is not listed, a row is stale, or the checkout, the query's output or the page was refused (the reason on
-//! the error stream); 2 usage. A report or a summary that cannot be written does not change the code: it is the outcome of the comparison.
+//! `nodes` counts the targets Buck2 printed; `packages` the packages the engine evaluated. A run with `nodes 0` and no `--allow-empty` adds,
+//! after the report, a line on the error stream that names the counts:
+//!
+//! ```
+//! buildrules: check-corpus: the run compared no node (packages 1, nodes 0, differences 0): Buck2's output names no target; give --allow-empty when the checkout is meant to have none
+//! ```
+//!
+//! Exit codes: 0 every difference is listed, no row is stale and a node was compared (or `--allow-empty` was given); 1 a difference is not
+//! listed, a row is stale, no node was compared without `--allow-empty`, or the checkout, the query's output or the page was refused (the
+//! reason on the error stream); 2 usage. A report or a summary that cannot be written does not change the code: it is the outcome of the comparison.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -43,7 +52,7 @@ pub const exit_fail: u8 = 1;
 pub const exit_usage: u8 = 2;
 
 pub const usage_text =
-    \\usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...
+    \\usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
     \\                               [--summary FILE [--name NAME]]
     \\
     \\Evaluates every BUCK file of the checkout DIR (RULES.toml at its root) through the build engine and compares its
@@ -52,8 +61,8 @@ pub const usage_text =
     \\could not evaluate), each `listed` when the page of listed differences (--listed) has its row, then the counts.
     \\--config gives each -c the query was run with; --cell-dir the tree of an external cell. --summary appends the
     \\report to FILE as Markdown, a table with the repository (--name, else DIR), the package, the target and the
-    \\attribute of each difference. Exit 0 when every difference is listed and every row of the page lists one, 1
-    \\otherwise.
+    \\attribute of each difference. Exit 0 when every difference is listed, every row of the page lists one and FILE
+    \\names a target, 1 otherwise; --allow-empty lets a FILE that names no target pass.
     \\
 ;
 
@@ -69,6 +78,8 @@ pub const Args = struct {
     cell_dirs: []const CellDir = &.{},
     summary: ?[]const u8 = null,
     name: ?[]const u8 = null,
+    /// `--allow-empty`: a run that compares no node passes.
+    allow_empty: bool = false,
 };
 
 pub const Parsed = union(enum) { args: Args, usage: []const u8 };
@@ -82,9 +93,15 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
     var name: ?[]const u8 = null;
     var settings: std.ArrayList(rule.buck2_config.Setting) = .empty;
     var cells: std.ArrayList(CellDir) = .empty;
+    var allow_empty = false;
     var i: usize = 0;
     while (i < argv.len) : (i += 1) {
         const flag = argv[i];
+        if (std.mem.eql(u8, flag, "--allow-empty")) {
+            if (allow_empty) return .{ .usage = "--allow-empty given twice" };
+            allow_empty = true;
+            continue;
+        }
         // The flags given once each hold their value in a slot; `--config` and `--cell-dir` are given as often as needed.
         const slots = [_]struct { []const u8, *?[]const u8 }{ .{ "--repo", &repo }, .{ "--against", &against }, .{ "--listed", &page }, .{ "--summary", &to }, .{ "--name", &name } };
         var slot: ?*?[]const u8 = null;
@@ -125,6 +142,7 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
         .cell_dirs = cells.items,
         .summary = to,
         .name = name,
+        .allow_empty = allow_empty,
     } };
 }
 
@@ -155,6 +173,8 @@ pub const Io = struct {
     summary: ?Summary = null,
     /// The machine `host_info()` describes: the command line's own.
     machine: rule.load_natives.Machine = .{},
+    /// `--allow-empty`.
+    allow_empty: bool = false,
 };
 
 /// Runs the comparison and writes its report; answers the exit code.
@@ -225,7 +245,11 @@ pub fn runIn(a: Allocator, io: Io) Allocator.Error!u8 {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => return fail(io.err, &.{why}),
     };
-    return report(a, io.out, io.summary, got.packages, result, rows);
+    const no_node = result.nodes == 0 and !io.allow_empty;
+    const code = try report(a, io.out, io.summary, no_node, got.packages, result, rows);
+    if (!no_node) return code;
+    const named = try std.fmt.allocPrint(a, "packages {d}, nodes 0, differences {d}", .{ got.packages, result.differences.len });
+    return fail(io.err, &.{ "the run compared no node (", named, "): Buck2's output names no target; give --allow-empty when the checkout is meant to have none" });
 }
 
 /// `w.print(fmt, args)`; a line that cannot be written is dropped: the exit code says the outcome of the comparison either way.
@@ -233,8 +257,9 @@ fn line(w: *Writer, comptime fmt: []const u8, args: anytype) void {
     w.print(fmt, args) catch return;
 }
 
-/// Writes the report the file comment shows, and the summary when `to` is given; answers the exit code.
-fn report(a: Allocator, w: *Writer, to: ?Summary, packages: usize, result: compare.Result, rows: []const listed.Row) Allocator.Error!u8 {
+/// Writes the report the file comment shows, and the summary when `to` is given (`no_node`: the run compared no node and fails for it);
+/// answers the exit code of the comparison.
+fn report(a: Allocator, w: *Writer, to: ?Summary, no_node: bool, packages: usize, result: compare.Result, rows: []const listed.Row) Allocator.Error!u8 {
     const used = try a.alloc(bool, rows.len);
     @memset(used, false);
     // The rows of the summary: each difference, then each stale row of the page, in the report's order.
@@ -257,7 +282,7 @@ fn report(a: Allocator, w: *Writer, to: ?Summary, packages: usize, result: compa
     const counts = try std.fmt.allocPrint(a, "packages {d}, nodes {d}, differences {d} (listed {d}, unlisted {d}, stale {d})", .{ packages, result.nodes, n, n - unlisted, unlisted, stale });
     line(w, "{s}\n", .{counts});
     w.flush() catch {};
-    if (to) |s| summary.write(a, s.writer, s.name, counts, lines[0 .. n + stale]) catch |e| switch (e) {
+    if (to) |s| summary.write(a, s.writer, s.name, counts, no_node, lines[0 .. n + stale]) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         // A summary that cannot be written is dropped, as a line of the report is.
         error.WriteFailed => {},

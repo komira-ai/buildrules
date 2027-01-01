@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const command = @import("command.zig");
 const evaluate = @import("evaluate.zig");
+const summary = @import("summary.zig");
 const tree = @import("tree");
 const kit = @import("kit_test.zig");
 const t = std.testing;
@@ -215,6 +216,117 @@ test "check_corpus command: a package the engine cannot evaluate is reported wit
     try t.expectEqual(command.exit_fail, r.code);
 }
 
+/// The command run over a checkout of `repo_files` against `against`, without a page, with `--allow-empty` when `allow_empty`.
+fn runEmpty(a: Allocator, gpa: Allocator, repo_files: []const [2][]const u8, against: []const u8, allow_empty: bool) !Run {
+    var f: kit.Fixture = undefined;
+    try f.init(a, repo_files);
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    const code = command.run(.{
+        .gpa = gpa,
+        .out = &out.writer,
+        .err = &err.writer,
+        .repo = f.repo.tree(),
+        .against = against,
+        .cells = &.{.{ .cell = "ext", .tree = f.ext.tree() }},
+        .allow_empty = allow_empty,
+    });
+    return .{ .code = code, .out = out.written(), .err = err.written() };
+}
+
+/// The checkout of no package: its one build file is in the cell `lib`, which check-corpus does not evaluate.
+const no_package = [_][2][]const u8{.{ "lib/BUCK", "fail(\"another cell\")\n" }};
+/// The checkout of one package that declares no target.
+const no_target = [_][2][]const u8{.{ "BUCK", "x = 1\n" }};
+
+fn refusedEmpty(comptime counts: []const u8) []const u8 {
+    return "buildrules: check-corpus: the run compared no node (" ++ counts ++ "): Buck2's output names no target; give --allow-empty when the checkout is meant to have none\n";
+}
+
+test "check_corpus command: a run that compares no node is refused with its counts and exits 1, and passes with --allow-empty" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // No package and an empty query output: the report, then the refusal.
+    const none = try runEmpty(a, t.allocator, &no_package, "{}", false);
+    try t.expectEqualStrings("packages 0, nodes 0, differences 0 (listed 0, unlisted 0, stale 0)\n", none.out);
+    try t.expectEqualStrings(refusedEmpty("packages 0, nodes 0, differences 0"), none.err);
+    try t.expectEqual(command.exit_fail, none.code);
+    const none_ok = try runEmpty(a, t.allocator, &no_package, "{}", true);
+    try t.expectEqualStrings("packages 0, nodes 0, differences 0 (listed 0, unlisted 0, stale 0)\n", none_ok.out);
+    try t.expectEqualStrings("", none_ok.err);
+    try t.expectEqual(command.exit_ok, none_ok.code);
+    // A package with no target: evaluated, and still nothing compared.
+    const empty = try runEmpty(a, t.allocator, &no_target, "{}", false);
+    try t.expectEqualStrings("packages 1, nodes 0, differences 0 (listed 0, unlisted 0, stale 0)\n", empty.out);
+    try t.expectEqualStrings(refusedEmpty("packages 1, nodes 0, differences 0"), empty.err);
+    try t.expectEqual(command.exit_fail, empty.code);
+    const empty_ok = try runEmpty(a, t.allocator, &no_target, "{}", true);
+    try t.expectEqualStrings("", empty_ok.err);
+    try t.expectEqual(command.exit_ok, empty_ok.code);
+}
+
+test "check_corpus command: a run that compares no node says so on its summary, and with --allow-empty it does not" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const heading = "### Target nodes of `owner/repo`: the build engine against Buck2\n\npackages 1, nodes 0, differences 0 (listed 0, unlisted 0, stale 0)\n\n";
+    for ([_]bool{ false, true }) |allow_empty| {
+        var f: kit.Fixture = undefined;
+        try f.init(a, &no_target);
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        var sum: std.Io.Writer.Allocating = .init(a);
+        const code = command.run(.{
+            .gpa = t.allocator,
+            .out = &out.writer,
+            .err = &err.writer,
+            .repo = f.repo.tree(),
+            .against = "{}",
+            .summary = .{ .writer = &sum.writer, .name = "owner/repo" },
+            .allow_empty = allow_empty,
+        });
+        if (allow_empty) {
+            try t.expectEqual(command.exit_ok, code);
+            try t.expectEqualStrings("", err.written());
+            try t.expectEqualStrings(heading ++ "No differences.\n\n", sum.written());
+        } else {
+            try t.expectEqual(command.exit_fail, code);
+            try t.expectEqualStrings(refusedEmpty("packages 1, nodes 0, differences 0"), err.written());
+            try t.expectEqualStrings(heading ++ summary.no_node_line ++ "\n\nNo differences.\n\n", sum.written());
+        }
+    }
+}
+
+test "check_corpus command: an empty query output over a checkout with targets is refused by its counts, and --allow-empty does not pass its extra nodes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const report =
+        \\unlisted: | extra node | `root//:a` |  | `absent` | `present` |
+        \\unlisted: | extra node | `root//pkg:b` |  | `absent` | `present` |
+        \\packages 2, nodes 0, differences 2 (listed 0, unlisted 2, stale 0)
+        \\
+    ;
+    const r = try runEmpty(a, t.allocator, &kit.files, "{}", false);
+    try t.expectEqualStrings(report, r.out);
+    try t.expectEqualStrings(refusedEmpty("packages 2, nodes 0, differences 2"), r.err);
+    try t.expectEqual(command.exit_fail, r.code);
+    const ok = try runEmpty(a, t.allocator, &kit.files, "{}", true);
+    try t.expectEqualStrings(report, ok.out);
+    try t.expectEqualStrings("", ok.err);
+    try t.expectEqual(command.exit_fail, ok.code);
+    // One node compared: no refusal, whatever the flag.
+    const one = try runEmpty(a, t.allocator, &no_target, "{\"root//:gone\": {}}", false);
+    try t.expectEqualStrings("unlisted: | missing node | `root//:gone` |  | `present` | `absent` |\npackages 1, nodes 1, differences 1 (listed 0, unlisted 1, stale 0)\n", one.out);
+    try t.expectEqualStrings("", one.err);
+    try t.expectEqual(command.exit_fail, one.code);
+    const one_flag = try runEmpty(a, t.allocator, &no_target, "{\"root//:gone\": {}}", true);
+    try t.expectEqualStrings(one.out, one_flag.out);
+    try t.expectEqualStrings("", one_flag.err);
+    try t.expectEqual(command.exit_fail, one_flag.code);
+}
+
 /// The refusal the command gives over the fixture's files with RULES.toml `rules_text` (null: none), against `against`, the page `page`.
 fn refusal(a: Allocator, rules_text: ?[]const u8, against: []const u8, page: ?[]const u8, cell: []const u8, broken: bool) ![]const u8 {
     var f: kit.Fixture = undefined;
@@ -309,6 +421,7 @@ fn parsed(a: Allocator, argv: []const []const u8) ![]const u8 {
             if (x.name) |n| try out.writer.print("name {s}\n", .{n});
             for (x.config) |c| try out.writer.print("config {s} {s} {s}\n", .{ c.section, c.key, c.value });
             for (x.cell_dirs) |c| try out.writer.print("cell {s} {s}\n", .{ c.cell, c.dir });
+            if (x.allow_empty) try out.writer.print("allow-empty\n", .{});
             return out.written();
         },
     }
@@ -330,6 +443,9 @@ test "check_corpus command: the arguments are read in any order, --config and --
     , try parsed(a, &.{ "--config", "buildrules_re.mode=local", "--against", "q.json", "--cell-dir", "prelude=/x/prelude", "--repo", "r", "--listed", "p.md", "--config", "a.b.c=d=e", "--cell-dir", "ext=d=e" }));
     try t.expectEqualStrings("repo r\nagainst q\nlisted -\nconfig s k \n", try parsed(a, &.{ "--repo", "r", "--against", "q", "--config", "s.k=" }));
     try t.expectEqualStrings("repo r\nagainst q\nlisted -\nsummary s.md\nname owner/repo\n", try parsed(a, &.{ "--name", "owner/repo", "--repo", "r", "--summary", "s.md", "--against", "q" }));
+    // --allow-empty takes no value: the argument after it is read as a flag of its own.
+    try t.expectEqualStrings("repo r\nagainst q\nlisted -\nallow-empty\n", try parsed(a, &.{ "--allow-empty", "--repo", "r", "--against", "q" }));
+    try t.expectEqualStrings("repo r\nagainst q\nlisted -\nallow-empty\n", try parsed(a, &.{ "--repo", "r", "--against", "q", "--allow-empty" }));
 }
 
 test "check_corpus command: an unknown argument, a flag without its value, a malformed --config or --cell-dir, a flag twice, or a missing one is a usage error" {
@@ -353,6 +469,8 @@ test "check_corpus command: an unknown argument, a flag without its value, a mal
     try t.expectEqualStrings("usage: --name given twice", try parsed(a, &.{ "--name", "r", "--name", "s" }));
     try t.expectEqualStrings("usage: --summary needs a value", try parsed(a, &.{"--summary"}));
     try t.expectEqualStrings("usage: --cell-dir needs a value", try parsed(a, &.{"--cell-dir"}));
+    try t.expectEqualStrings("usage: --allow-empty given twice", try parsed(a, &.{ "--allow-empty", "--repo", "r", "--allow-empty" }));
+    try t.expectEqualStrings("usage: unknown argument --allow-empty=yes", try parsed(a, &.{ "--allow-empty=yes", "--repo", "r" }));
     try t.expectEqualStrings("usage: give the checkout: --repo DIR", try parsed(a, &.{ "--against", "q" }));
     try t.expectEqualStrings("usage: give what Buck2's query printed: --against FILE", try parsed(a, &.{ "--repo", "r" }));
 }
@@ -449,6 +567,20 @@ const SweptParse = struct {
         try t.expectEqualStrings("usage: --repo given twice", try parsed(a, &.{ "--repo", "r", "--repo", "s" }));
     }
 };
+
+const SweptEmpty = struct {
+    fn run(_: void, a: Allocator, refused: bool) !void {
+        const r = try runEmpty(a, a, &no_target, "{}", false);
+        // Out of memory, the command says so, or a refusal it could not write: exit 1 either way.
+        try t.expectEqual(command.exit_fail, r.code);
+        if (refused) return;
+        try t.expectEqualStrings(refusedEmpty("packages 1, nodes 0, differences 0"), r.err);
+    }
+};
+
+test "check_corpus command: with each allocation refused in turn, a run that compares no node runs out of memory or is refused" {
+    try kit.sweep({}, SweptEmpty.run);
+}
 
 test "check_corpus command: with each allocation refused in turn, reading the arguments runs out of memory or gives them" {
     try kit.sweep({}, SweptParse.run);

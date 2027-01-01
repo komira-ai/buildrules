@@ -1,4 +1,7 @@
-# The build mode constraint of the defaults of the prelude's Apple attributes.
+# The build mode constraints of the defaults of the prelude's Apple attributes.
 load("//:defs.bzl", "constraints")
 
-constraints([("arvr_mode", ["enabled"])])
+constraints([
+    ("arvr_mode", ["enabled"]),
+    ("optimization", ["opt"]),
+])

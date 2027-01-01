@@ -14,8 +14,8 @@
 //! | `owner/repo` | `root//pkg` | `root//pkg:a` | attribute | `out` | `"x"` | `"y"` | unlisted |
 //! ```
 //!
-//! With no row, the line `No differences.` stands in place of the table. Each name and text is a code span as the page writes it
-//! (listed.zig's `span`).
+//! With no row, the line `No differences.` stands in place of the table. A run that compared no node and fails for it (no `--allow-empty`)
+//! has the line `no_node` says after its counts. Each name and text is a code span as the page writes it (listed.zig's `span`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -31,10 +31,15 @@ pub const Row = struct { difference: compare.Difference, status: Status };
 
 pub const head = "| repo | package | node | kind | attribute | Buck2 | engine | status |\n|---|---|---|---|---|---|---|---|\n";
 
-/// Writes the summary of the repository `name`, whose report ended with `counts` (without its newline), and flushes `w`.
-pub fn write(a: Allocator, w: *Writer, name: []const u8, counts: []const u8, rows: []const Row) (Allocator.Error || Writer.Error)!void {
+/// The line of a run that compared no node and fails for it.
+pub const no_node_line = "**Failed: no node was compared.** Buck2's output names no target; give `--allow-empty` when the checkout is meant to have none.";
+
+/// Writes the summary of the repository `name`, whose report ended with `counts` (without its newline), and flushes `w`. `no_node`: the
+/// run compared no node and fails for it, said by `no_node_line` after the counts.
+pub fn write(a: Allocator, w: *Writer, name: []const u8, counts: []const u8, no_node: bool, rows: []const Row) (Allocator.Error || Writer.Error)!void {
     const repo = try listed.span(a, name);
     try w.print("### Target nodes of {s}: the build engine against Buck2\n\n{s}\n\n", .{ repo, counts });
+    if (no_node) try w.writeAll(no_node_line ++ "\n\n");
     if (rows.len == 0) {
         try w.writeAll("No differences.\n\n");
         return w.flush();
