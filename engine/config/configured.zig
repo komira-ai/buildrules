@@ -9,7 +9,8 @@
 //!    `compatible_with` not satisfied, makes it incompatible, by its own cause (`Reason`);
 //! 2. its dependencies read from the resolved values, in the rule's order of attributes: each `attrs.dep`, built for `cfg`; each
 //!    `attrs.exec_dep`, built for the configuration of the target's execution platform; each `attrs.toolchain_dep`, the toolchain built
-//!    for `cfg` with the target's execution platform; the target of each macro of an `attrs.arg` as a dependency of the macro's kind
+//!    for `cfg` with the target's execution platform; the dependency of each `attrs.configured_dep`, a plain `dep` built for the
+//!    configuration of the platform it names (below); the target of each macro of an `attrs.arg` as a dependency of the macro's kind
 //!    (`$(location t)` a `dep`, `$(exe t)` an `exec_dep`, `$(location_toolchain t)` a `toolchain_dep`: attrs' macros.zig), its label in
 //!    the value then configured; the target an `attrs.source` value names when it is a label (Buck2's `SourceLabel`), a plain `dep`
 //!    built for `cfg`, its label in the value then configured; each target literal of an `attrs.query` and of a query macro (attrs'
@@ -39,6 +40,12 @@
 //! transition to one is needed in this context``, and the other way round ``Transition object is declared non-split, but split
 //! transition is needed in this context``, Buck2's words. A `transition_dep` whose `cfg` is a label keeps its value: the transition is the `TransitionInfo` of that target,
 //! which an analysis gives, and the engine runs none.
+//!
+//! **Configured dependencies.** The dependency of an `attrs.configured_dep` value `(dep, platform)` is built for the configuration of
+//! the platform it names, read as a platform of `--target-platforms` is (platform.zig's `configurationOf`: a target that gives no
+//! `PlatformInfo` is refused, ``Expected `<platform>` to be a `platform()` target, but it had no `PlatformInfo` provider.``), not for
+//! `cfg` and with no transition; the value becomes an `attrs.dep` value of that configured label, as in Buck2, so the analysis reads it
+//! as a `Dependency`. The dependency is checked as an `attrs.dep` is (a toolchain rule is refused, its `visibility` is checked).
 //!
 //! A rule's incoming transition (`rule(cfg = ...)`, Buck2's `compute_configured_forward_target_node`): the target's attributes are
 //! resolved for `cfg`, and the transition applied to `cfg` with them. When it gives `cfg` again the target is configured as any other.
@@ -442,7 +449,7 @@ pub const Targets = struct {
         const applied = try transition.apply(g, tr, cfg, try valuesFor(a, owner.*, tr));
         if (!d.split) {
             const to = try one(g, applied);
-            return switch (try ts.depIn(d, to, deps)) {
+            return switch (try ts.depIn(d.target, d.providers, to, deps)) {
                 .value => |x| .{ .value = x },
                 .incompatible => |r| .{ .incompatible = r },
             };
@@ -452,25 +459,35 @@ pub const Targets = struct {
             .one => return g.refuse("{s}", &.{single_where_split}),
         };
         const out = try a.alloc(attrs.node_value.Entry, all.len);
-        for (all, out) |s, *o| switch (try ts.depIn(d, s.cfg, deps)) {
+        for (all, out) |s, *o| switch (try ts.depIn(d.target, d.providers, s.cfg, deps)) {
             .value => |x| o.* = .{ .key = .{ .string = s.key }, .value = x },
             .incompatible => |r| return .{ .incompatible = r },
         };
         return .{ .value = .{ .dict = out } };
     }
 
-    /// The dependency of `d` configured for `to`, as a value holding its configured label, added to `deps` once.
-    fn depIn(ts: *Targets, d: *const attrs.node_value.TransitionDep, to: *const data.Configuration, deps: *Deps) Error!Rewritten {
+    /// The dependency `target` configured for `to`, as a value of the kind `dep` holding its configured label and requiring
+    /// `providers`, added to `deps` once.
+    fn depIn(ts: *Targets, target: attrs.node_value.LabelValue, providers: []const attrs.types.ProviderId, to: *const data.Configuration, deps: *Deps) Error!Rewritten {
         const a = ts.g.a;
-        _ = try ts.g.node(d.target.label);
-        const node = switch (try ts.configure(d.target.label, to, null)) {
+        _ = try ts.g.node(target.label);
+        const node = switch (try ts.configure(target.label, to, null)) {
             .node => |x| x,
             .incompatible => |r| return .{ .incompatible = r },
         };
         try deps.add(a, node, .dep);
         const held = try a.create(Dep);
-        held.* = .{ .target = .{ .label = d.target.label, .text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = node.label.cfg }).text(a) }, .kind = .dep, .providers = d.providers };
+        held.* = .{ .target = .{ .label = target.label, .text = try (labels.ConfiguredLabel{ .label = target.label, .cfg = node.label.cfg }).text(a) }, .kind = .dep, .providers = providers };
         return .{ .value = .{ .dep = held } };
+    }
+
+    /// The value `d` of an `attrs.configured_dep`: its dependency configured for the configuration of the platform it names, and no
+    /// other (Buck2's `platform_cfg`), as a value of the kind `dep` holding its configured label, added to `deps` once; or the reason
+    /// it is incompatible.
+    fn configuredDep(ts: *Targets, d: *const attrs.node_value.ConfiguredDep, deps: *Deps) Error!Rewritten {
+        const to = try ts.g.a.create(data.Configuration);
+        to.* = try platform.configurationOf(ts.g, d.platform.label);
+        return ts.depIn(d.target, d.providers, to, deps);
     }
 
     /// The dependency `l` of the kind `kind` configured (the file comment says for which configuration), added to `deps` once: its label
@@ -520,6 +537,7 @@ pub const Targets = struct {
         const exec = execs[groups.index(owner.node.rule, groups.of(ty))];
         switch (v) {
             .transition_dep => |d| return ts.transitioned(d, owner, cfg, deps),
+            .configured_dep => |d| return ts.configuredDep(d, deps),
             .dep => |d| {
                 const target = switch (try ts.dependency(d.target.label, d.kind, cfg, exec, deps)) {
                     .label => |l| l,
@@ -701,6 +719,7 @@ fn collect(g: *Graph, found: []Found, r: *const rule.Rule, ty: *const AttrType, 
     const f = &found[groups.index(r, groups.of(ty))];
     switch (v) {
         .dep => |d| try add(g, f, d.target.label, d.kind),
+        .configured_dep => |d| try add(g, f, d.target.label, .dep),
         .query => |q| for (q.literals) |l| try add(g, f, l.target.label, .dep),
         .arg => |x| for (x.parts) |p| switch (p) {
             .literal => {},

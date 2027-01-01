@@ -19,9 +19,9 @@ const defs =
     \\def _impl(ctx):
     \\    return [DefaultInfo()]
     \\cd_user = rule(impl = _impl, attrs = {
-    \\    "c": attrs.option(attrs.configured_dep(), default = None),
-    \\    "cs": attrs.list(attrs.configured_dep(), default = []),
-    \\    "d": attrs.option(attrs.dep(), default = None),
+    \\    "one": attrs.option(attrs.configured_dep(), default = None),
+    \\    "many": attrs.list(attrs.configured_dep(), default = []),
+    \\    "plain": attrs.option(attrs.dep(), default = None),
     \\})
     \\
 ;
@@ -33,13 +33,13 @@ const build =
     \\stub(name = "b")
     \\stub(name = "arm_only", target_compatible_with = ["//cfg:is_linux_arm64"])
     \\toolchain_rule(name = "tc")
-    \\cd_user(name = "u", c = (":b", "//cfg:macos_arm64"), cs = [(":b[sub]", "//cfg:linux_arm64")], d = ":b")
-    \\cd_user(name = "s", c = select({"//cfg:is_linux": (":b", "//cfg:macos_arm64"), "DEFAULT": (":b", "//cfg:linux_arm64")}))
-    \\cd_user(name = "ok", c = (":arm_only", "//cfg:linux_arm64"))
-    \\cd_user(name = "bad", c = (":arm_only", "//cfg:macos_arm64"))
-    \\cd_user(name = "not_platform", c = (":b", "//cfg:is_linux"))
-    \\cd_user(name = "toolchain", c = (":tc", "//cfg:macos_arm64"))
-    \\cd_user(name = "hidden", c = ("//lib:private", "//cfg:macos_arm64"))
+    \\cd_user(name = "u", one = (":b", "//cfg:macos_arm64"), many = [(":b[sub]", "//cfg:linux_arm64")], plain = ":b")
+    \\cd_user(name = "s", one = select({"//cfg:is_linux": (":b", "//cfg:macos_arm64"), "DEFAULT": (":b", "//cfg:linux_arm64")}))
+    \\cd_user(name = "ok", one = (":arm_only", "//cfg:linux_arm64"))
+    \\cd_user(name = "bad", one = (":arm_only", "//cfg:macos_arm64"))
+    \\cd_user(name = "not_platform", one = (":b", "//cfg:is_linux"))
+    \\cd_user(name = "toolchain", one = (":tc", "//cfg:macos_arm64"))
+    \\cd_user(name = "hidden", one = ("//lib:private", "//cfg:macos_arm64"))
     \\
 ;
 
@@ -72,11 +72,11 @@ test "configured_dep: the dependency is built for the configuration of the platf
         \\out:
         \\{
         \\  "root//pkg:u ({C})": {
-        \\    "c": "root//pkg:b ({M})",
-        \\    "cs": [
+        \\    "many": [
         \\      "root//pkg:b[sub] ({A})"
         \\    ],
-        \\    "d": "root//pkg:b ({C})"
+        \\    "one": "root//pkg:b ({M})",
+        \\    "plain": "root//pkg:b ({C})"
         \\  }
         \\}
         \\err:
@@ -85,8 +85,8 @@ test "configured_dep: the dependency is built for the configuration of the platf
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try expectRun(&.{ "//pkg:u", on_linux, "-a", "c", "-a", "cs", "-a", "d" }, try std.mem.replaceOwned(u8, a, want, "{C}", "{L}"));
-    try expectRun(&.{ "//pkg:u", on_mac, "-a", "c", "-a", "cs", "-a", "d" }, try std.mem.replaceOwned(u8, a, want, "{C}", "{M}"));
+    try expectRun(&.{ "//pkg:u", on_linux, "-a", "one", "-a", "many", "-a", "plain" }, try std.mem.replaceOwned(u8, a, want, "{C}", "{L}"));
+    try expectRun(&.{ "//pkg:u", on_mac, "-a", "one", "-a", "many", "-a", "plain" }, try std.mem.replaceOwned(u8, a, want, "{C}", "{M}"));
 }
 
 test "configured_dep: the node's edges are to the dependency in each platform's configuration and in the target's, each a dep" {
@@ -100,7 +100,8 @@ test "configured_dep: the node's edges are to the dependency in each platform's 
     const linux = try a.create(config.Configuration);
     linux.* = try config.platform.configurationOf(&g, try kit.label(&repo, a, "//cfg:linux_x86_64"));
     const u = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:u")), linux, .pattern)).?;
-    const want = [_][]const u8{ "root//pkg:b ({M})", "root//pkg:b ({A})", "root//pkg:b ({L})" };
+    // In the rule's order of attributes, by name: `many`, `one`, `plain`.
+    const want = [_][]const u8{ "root//pkg:b ({A})", "root//pkg:b ({M})", "root//pkg:b ({L})" };
     try t.expectEqual(want.len, u.deps.len);
     for (want, u.deps) |w, d| try t.expectEqualStrings(try fill(a, w), try d.label.text(a));
     try t.expectEqualSlices(attrs.types.DepKind, &.{ .dep, .dep, .dep }, u.dep_kinds);
@@ -108,16 +109,16 @@ test "configured_dep: the node's edges are to the dependency in each platform's 
     const mac = try a.create(config.Configuration);
     mac.* = try config.platform.configurationOf(&g, try kit.label(&repo, a, "//cfg:macos_arm64"));
     const b_mac = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:b")), mac, .pattern)).?;
-    try t.expectEqual(b_mac, u.deps[0]);
+    try t.expectEqual(b_mac, u.deps[1]);
 }
 
 test "configured_dep: a select picks the value for the target's configuration, and the dependency is built for the platform that value names" {
-    try expectRun(&.{ "//pkg:s", on_linux, "-a", "c" }, "exit 0\nout:\n{\n  \"root//pkg:s ({L})\": {\n    \"c\": \"root//pkg:b ({M})\"\n  }\n}\nerr:\n");
-    try expectRun(&.{ "//pkg:s", on_mac, "-a", "c" }, "exit 0\nout:\n{\n  \"root//pkg:s ({M})\": {\n    \"c\": \"root//pkg:b ({A})\"\n  }\n}\nerr:\n");
+    try expectRun(&.{ "//pkg:s", on_linux, "-a", "one" }, "exit 0\nout:\n{\n  \"root//pkg:s ({L})\": {\n    \"one\": \"root//pkg:b ({M})\"\n  }\n}\nerr:\n");
+    try expectRun(&.{ "//pkg:s", on_mac, "-a", "one" }, "exit 0\nout:\n{\n  \"root//pkg:s ({M})\": {\n    \"one\": \"root//pkg:b ({A})\"\n  }\n}\nerr:\n");
 }
 
 test "configured_dep: a dependency the platform's configuration takes is built on any target platform, and one it makes incompatible makes the target refused" {
-    try expectRun(&.{ "//pkg:ok", on_mac, "-a", "c" }, "exit 0\nout:\n{\n  \"root//pkg:ok ({M})\": {\n    \"c\": \"root//pkg:arm_only ({A})\"\n  }\n}\nerr:\n");
+    try expectRun(&.{ "//pkg:ok", on_mac, "-a", "one" }, "exit 0\nout:\n{\n  \"root//pkg:ok ({M})\": {\n    \"one\": \"root//pkg:arm_only ({A})\"\n  }\n}\nerr:\n");
     try expectRefusal("//pkg:bad", "root//pkg:bad ({L}) does not pass compatibility check (will be error in future) because its transitive dep root//pkg:arm_only\n    is incompatible with {M} (root//cfg:is_linux_arm64 unsatisfied), check the target's compatibility attributes");
 }
 

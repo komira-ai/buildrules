@@ -393,13 +393,14 @@ test "uquery: the files of a multi-query merged, each once in the order met; a s
     try expectSwept(&more_files, &.{ "//sel:d + //sel:e", "-a", "buck.configuration_deps" }, "exit 0\nout:\n{\n  \"root//sel:d\": {\n    \"buck.configuration_deps\": [\n      \"root//cfg:is_linux\",\n      \"root//cfg:linux_os\"\n    ]\n  },\n  \"root//sel:e\": {\n    \"buck.configuration_deps\": [\n      \"root//cfg:is_macos\"\n    ]\n  }\n}\nerr:\n");
 }
 
-/// A rule `cd` of an `attrs.configured_dep`: `//pkg:u` names `:b` built for the macOS platform, and depends on `:a`.
+/// A rule `cd` of an `attrs.configured_dep`: `//pkg:u` names `:b` built for the macOS platform, depends on `:a`, and names `:a` for the
+/// Linux platform through a `one_of`.
 const configured_dep_files = [_][2][]const u8{
-    .{ "pkg/defs.bzl", "def _impl(ctx):\n    return [DefaultInfo()]\ncd = rule(impl = _impl, attrs = {\"c\": attrs.configured_dep(), \"d\": attrs.list(attrs.dep(), default = [])})\n" },
-    .{ "pkg/RULES", "load(\":defs.bzl\", \"cd\")\nnode(name = \"a\")\nnode(name = \"b\")\ncd(name = \"u\", c = (\":b\", \"//cfg:macos\"), d = [\":a\"])\n" },
+    .{ "pkg/defs.bzl", "def _impl(ctx):\n    return [DefaultInfo()]\ncd = rule(impl = _impl, attrs = {\"c\": attrs.configured_dep(), \"d\": attrs.list(attrs.dep(), default = []), \"o\": attrs.one_of(attrs.configured_dep(), attrs.string(), default = \"\")})\n" },
+    .{ "pkg/RULES", "load(\":defs.bzl\", \"cd\")\nnode(name = \"a\")\nnode(name = \"b\")\ncd(name = \"u\", c = (\":b\", \"//cfg:macos\"), d = [\":a\"], o = (\":a\", \"//cfg:linux\"))\n" },
 };
 
-test "uquery: a configured_dep's target is a dependency and its platform a configuration dependency; its value is the pair, as Buck2 writes it" {
+test "uquery: a configured_dep's target is a dependency and its platform a configuration dependency, in a one_of too; its value is the pair, as Buck2 writes it" {
     try expectSwept(&configured_dep_files, &.{ "//pkg:u", "-a", "c", "-a", "buck.deps", "-a", "buck.configuration_deps" },
         \\exit 0
         \\out:
@@ -414,7 +415,8 @@ test "uquery: a configured_dep's target is a dependency and its platform a confi
         \\      "root//pkg:a"
         \\    ],
         \\    "buck.configuration_deps": [
-        \\      "root//cfg:macos"
+        \\      "root//cfg:macos",
+        \\      "root//cfg:linux"
         \\    ]
         \\  }
         \\}
@@ -422,7 +424,7 @@ test "uquery: a configured_dep's target is a dependency and its platform a confi
         \\
     );
     try expectMembers(&configured_dep_files, &.{"deps(//pkg:u, 1)"}, "root//pkg:a\nroot//pkg:b\nroot//pkg:u\n");
-    try expectMembers(&configured_dep_files, &.{"deps(//pkg:u, 1, configuration_deps())"}, "root//cfg:macos\nroot//pkg:u\n");
+    try expectMembers(&configured_dep_files, &.{"deps(//pkg:u, 1, configuration_deps())"}, "root//cfg:linux\nroot//cfg:macos\nroot//pkg:u\n");
 }
 
 test "uquery: each allocation of each flag, refusal, multi-query and read of the tree can be refused, and the run is OutOfMemory or what it answers" {

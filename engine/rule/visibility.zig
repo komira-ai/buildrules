@@ -13,7 +13,8 @@
 //! - A target's own dependencies (`outsideView`, read by package.zig when the target is declared, as Buck2's `check_within_view` is):
 //!   each dependency an attribute the target gave names must be in the target's package, in the attribute's default, or held by the
 //!   target's `within_view`. The dependencies are those Buck2's traversal reaches: `dep`, `exec_dep` and `toolchain_dep` values, a
-//!   `transition_dep` (the label of its transition, its own or its attribute's `cfg`, first, then its target), the label of a `source`,
+//!   `transition_dep` (the label of its transition, its own or its attribute's `cfg`, first, then its target), a `configured_dep` (its
+//!   target, then the target of its platform), the label of a `source`,
 //!   a `plugin_dep`, the target of each macro of an `arg` that names one (`$(location t)`, `$(exe t)`, `$(<name> t)`, ...: attrs'
 //!   macros.zig), inside lists, tuples, dicts (keys and values), `one_of`, the values of a `select()` (not its keys) and a `+` of them.
 //!   A `label` is not a dependency; a `query` is held as text (attrs) and is not read here.
@@ -171,6 +172,7 @@ fn find(v: NodeValue, ty: ?*const AttrType, x: Hit) ?labels.Label {
             if (tr) |l| if (first(l, x)) |dep| return dep;
             return first(d.target.label, x);
         },
+        .configured_dep => |d| first(d.target.label, x) orelse first(d.platform.label, x),
         .source_label, .plugin_dep => |l| first(l.label, x),
         .arg => |arg| for (arg.parts) |p| switch (p) {
             .literal => {},
