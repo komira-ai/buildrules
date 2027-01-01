@@ -21,5 +21,6 @@ test {
     _ = @import("paths_test.zig");
     _ = @import("produce_test.zig");
     _ = @import("reconfigure_test.zig");
+    _ = @import("sources_test.zig");
     _ = @import("sweep_test.zig");
 }

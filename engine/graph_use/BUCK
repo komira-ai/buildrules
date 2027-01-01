@@ -42,6 +42,7 @@ engine_module(
         "paths_test.zig",
         "produce_test.zig",
         "reconfigure_test.zig",
+        "sources_test.zig",
         "sweep_test.zig",
     ],
     data = {

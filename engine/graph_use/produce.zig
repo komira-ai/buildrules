@@ -8,7 +8,8 @@
 //!
 //! A package that evaluates gives:
 //! - its targets: each one's `targets` row and `attrs` node row (engine/query's `write_graph.nodeOf` over engine/cquery's unconfigured node,
-//!   the kinds of its dependencies kept) and the package's `attrs` row;
+//!   the kinds of its dependencies kept; the row's `srcs` the source files its attributes name, a directory as itself, as graphstore's
+//!   producer reads them of Buck2's output: `sourcesOf`) and the package's `attrs` row;
 //! - its `validity` row: whether it holds a target of a rule of kind configuration, every call its evaluation made of the tree (its operation,
 //!   its path and what it saw) and every edge of its loads, in the order they were made;
 //! - its load edges, which make table `loads`.
@@ -205,7 +206,9 @@ pub fn evaluateIn(pa: Allocator, a: Allocator, o: Options, globals: rule.package
     for (p.nodes, converted, nodes) |*n, *c, *out| {
         configuration = configuration or n.rule.kind == .configuration;
         c.* = try cquery.unconfigured.convert(pa, p, n);
-        out.* = try keep(a, try write_graph.nodeOf(pa, c.*, o.resolver, .kept));
+        var node = try write_graph.nodeOf(pa, c.*, o.resolver, .kept);
+        node.target.srcs = try sourcesOf(pa, c.*);
+        out.* = try keep(a, node);
     }
     const made = try pa.alloc(vt.Call, p.validity.len);
     for (p.validity, made) |r, *c| c.* = calls.callOf(r);
@@ -243,6 +246,38 @@ fn validityRow(a: Allocator, package: []const u8, build_file: []const u8, outcom
 }
 
 /// `n` with every string copied into `a`.
+/// The `srcs` of the `targets` row of `n`, in `a`: each string of its attributes (keys of a dict and conditions of a select included) that
+/// is a source file of its package as Buck2 prints one (graphstore's `from_buck2.sourcePath`), as graphstore's producer reads them of
+/// Buck2's output, so a directory is its own path and not its files (which `inputs`, Buck2's `buck.inputs`, lists); the visibility patterns
+/// are not sources. `from_buck2.rows` sorts them and drops repeats.
+pub fn sourcesOf(a: Allocator, n: query.graph.Node) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (n.attrs) |x| {
+        if (std.mem.eql(u8, x.name, "visibility") or std.mem.eql(u8, x.name, "within_view")) continue;
+        try sourcesIn(a, &out, n.label, x.value);
+    }
+    return out.items;
+}
+
+fn sourcesIn(a: Allocator, out: *std.ArrayList([]const u8), l: labels.Label, v: query.graph.Value) Allocator.Error!void {
+    switch (v) {
+        .none, .bool, .int => {},
+        .string, .text, .select_fail, .select_incompatible => |s| if (fb.sourcePath(l.cell, l.package, s)) |p| try out.append(a, p),
+        .list, .tuple, .concat => |xs| for (xs) |x| try sourcesIn(a, out, l, x),
+        .dict => |es| for (es) |e| {
+            try sourcesIn(a, out, l, e.key);
+            try sourcesIn(a, out, l, e.value);
+        },
+        .select => |sel| {
+            for (sel.entries) |e| {
+                if (fb.sourcePath(l.cell, l.package, e.key)) |p| try out.append(a, p);
+                try sourcesIn(a, out, l, e.value);
+            }
+            if (sel.default) |d| try sourcesIn(a, out, l, d.*);
+        },
+    }
+}
+
 fn keep(a: Allocator, n: fb.Node) Allocator.Error!fb.Node {
     return .{
         .target = .{
