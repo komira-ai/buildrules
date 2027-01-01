@@ -49,9 +49,11 @@ engine_module(
         "RULES.toml": "//:RULES.toml",
         "buck2": ":buck2",
     },
-    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) read the config keys RULES.toml declares.
+    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) read the config keys RULES.toml declares;
+    # `buildrules convert-config` (cli/convert_config) loads the RULES.toml it writes.
     visibility = [
         "//cli/build:",
+        "//cli/convert_config:",
         "//farmrunner:",
     ],
 )

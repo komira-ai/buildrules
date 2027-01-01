@@ -1,0 +1,69 @@
+# `buildrules convert-config` (convert_config.zig says what it does): the RULES.toml of a repository from its .buckconfig and the
+# read_config calls of its build files. A Zig module the CLI (cli/BUCK) imports as `convert_config`, tested on trees held in memory,
+# its coverage held to coverage_floor.txt.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Zig 0.15, as the CLI and the engine modules it imports.
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "buckconfig.zig",
+    "chain.zig",
+    "keys.zig",
+    "map.zig",
+    "scan.zig",
+]
+
+# The engine's TOML tree and writer (the result), its reader of RULES.toml (which judges each ignore entry, and which the tests load each result with), its Tree (the
+# files the scan reads) and the matcher of `ignore` (labels.glob), and the Starlark parser the scan reads each file with.
+_DEPS = [
+    "//engine/labels:labels",
+    "//engine/rules_toml:rules_toml",
+    "//engine/toml:toml",
+    "//engine/tree:tree",
+    "//starlark/syntax:starlark_syntax",
+]
+
+# One test file per subject; convert_config_test.zig imports them all, and kit_test.zig holds the harness they share. buckconfig.fixture is
+# this repository's .buckconfig, copied byte for byte, which repo_test.zig converts.
+_TEST_SRCS = [
+    "buckconfig.fixture",
+    "buckconfig_test.zig",
+    "cmd_test.zig",
+    "keys_test.zig",
+    "kit_test.zig",
+    "map_test.zig",
+    "repo_test.zig",
+    "scan_test.zig",
+]
+
+zig_module(
+    name = "convert_config",
+    src = "convert_config.zig",
+    imports = _SRCS,
+    deps = _DEPS,
+    unit_tests = [":unit"],
+    visibility = ["//cli:"],
+)
+
+zig_test(
+    name = "unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "convert_config_test.zig",
+    imports = ["convert_config.zig"] + _SRCS + _TEST_SRCS,
+    deps = _DEPS,
+    # This repository's RULES.toml, whose cells, aliases, external cell, ignored paths and globals repo_test.zig holds the conversion of
+    # buckconfig.fixture to.
+    data = {"RULES.toml": "//:RULES.toml"},
+    zig = _ZIG,
+)
+
+zig_coverage(
+    test_targets = [":unit"],
+    expect = ["cli/convert_config/" + f for f in glob(["*.zig"], exclude = ["*_test.zig"])],
+)
+
+scrub_files()
