@@ -7,7 +7,7 @@
 # exists, two channels follow it (the jobs `tap` and `apt-*` below): the Homebrew formula, as a pull request in the tap, and the Debian packages, in the apt
 # repository the products of the organisation share.
 #
-#   gate       the PR gate, the whole CI (ci.yml, called as a workflow): //ci:all and the completeness check, in local mode on the runner.
+#   gate       the PR gate, the whole CI (ci.yml, called as a workflow): //ci:all and the completeness check, built on the farm (each job of ci.yml joins it).
 #   tool       builds the release tool (tools/release, Zig), the stage tool (tools/stage) and the tools of the channels (tools/channels: the .deb and the formula;
 #              tools/deploy: the tap pull request and the apt publish) before any job holds a token, and hands the binaries on.
 #   plan       read-only: decides whether this commit is released (docs and CI alone are not; a RELEASE_FREEZE of `true` stops every release, and only this
@@ -74,9 +74,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ci.yml's jobs build on the farm: the farm-connect action in each of them joins the farm's network with the OIDC token this call hands on.
   gate:
     permissions:
       contents: read
+      id-token: write
     uses: ./.github/workflows/ci.yml
 
   tool:

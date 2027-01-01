@@ -166,3 +166,41 @@ test "marker --hang-limit-s stops a program that cannot finish: status 125, no f
     try expectRun(try run(&c, &.{ "marker", "--out", "m", "--hang-limit-s", "1800", "--hang-label", "//pkg:t", "--", tb, "true" }, &.{}), 0, "");
     try t.expectEqualStrings("passed\n", try c.read("m"));
 }
+
+// A test's stderr that is a regular file, as a build action's is on a remote worker: the failing test's own output stays, and `TEST FAILED` follows it. The
+// executable is started with both streams on files of the case (not pipes), the way the worker starts it. The failing program is check itself refusing an
+// unknown command, a program that writes where the file is now, as a Zig test runner does. Catches check writing its line at offset 0 of the file, on top of
+// the test's output.
+test "marker with its stderr a regular file: the failing test's output, then TEST FAILED after it" {
+    var c = try kit.Case.init();
+    defer c.deinit();
+    const a = c.alloc();
+    const exe = try tool(a, "CHECK");
+    // what the failing program writes to stderr on its own
+    const alone = try std.process.Child.run(.{ .allocator = a, .argv = &.{ exe, "nope" }, .cwd_dir = c.tmp.dir });
+    try t.expect(alone.term.Exited == 2);
+    try t.expect(alone.stderr.len > 0);
+    const err_file = try c.tmp.dir.createFile("stderr", .{ .read = true });
+    defer err_file.close();
+    const out_file = try c.tmp.dir.createFile("stdout", .{ .read = true });
+    defer out_file.close();
+    const exe_z = try a.dupeZ(u8, exe);
+    const argv = [_:null]?[*:0]const u8{ exe_z.ptr, "marker", "--out", "m", "--", exe_z.ptr, "nope" };
+    const envp = [_:null]?[*:0]const u8{};
+    const cwd = try c.path(".");
+    const pid = try std.posix.fork();
+    if (pid == 0) {
+        std.posix.chdir(cwd) catch std.posix.exit(120);
+        std.posix.dup2(out_file.handle, 1) catch std.posix.exit(121);
+        std.posix.dup2(err_file.handle, 2) catch std.posix.exit(122);
+        std.posix.execveZ(argv[0].?, &argv, &envp) catch {};
+        std.posix.exit(123);
+    }
+    const status = std.posix.waitpid(pid, 0).status;
+    try t.expect(std.posix.W.IFEXITED(status));
+    try t.expectEqual(@as(u32, 2), std.posix.W.EXITSTATUS(status));
+    const want = try std.fmt.allocPrint(a, "{s}check marker: TEST FAILED: {s}\n", .{ alone.stderr, exe });
+    try t.expectEqualStrings(want, try c.read("stderr"));
+    try t.expectEqualStrings("", try c.read("stdout"));
+    try t.expect(!c.exists("m"));
+}

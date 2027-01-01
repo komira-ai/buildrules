@@ -1,13 +1,13 @@
 //! The release workflow (.github/workflows/release.yml) is what RELEASING.md says it is. A pure function of the text, so each rule is tested
 //! against faulty text as well as against the real files (the zig_test's `data`, under BUILDRULES_TEST_WORK). The rules that release.yml
-//! shares with ci.yml (actions pinned by commit, local mode on every buck2 command, the pinned buck2 install) are the ones in
+//! shares with ci.yml (actions pinned by commit, a mode on every buck2 command, local here where ci.yml's is remote, the pinned buck2 install) are the ones in
 //! workflow_check.zig; what is here is what only the release has:
 //!
 //!  - the triggers: a push to main and nothing else (no pull request, no dispatch, no schedule, no workflow_run): a pull request runs ci.yml alone (build and
 //!    unit tests), and the beta, the gamma, the signing, the attestation and the verification are this workflow's, after the merge; the workflow-level
 //!    concurrency is one group for every push, which never cancels a run;
 //!  - the token: `permissions: {}` at the top, every job states its own, and a write scope only where it belongs: `contents: write` in the job
-//!    `publish` (and nowhere else; `tag` holds `contents: read` and writes with the release bot's token, minted by one step with exact inputs and used by the tag step alone), `id-token: write` and `attestations: write` in `attest` (and `id-token` in `gamma`, in the calls of `beta` and `blackbox`, for the farm, and in the `apt-deploy-*` jobs, for the cloud role), each of
+//!    `publish` (and nowhere else; `tag` holds `contents: read` and writes with the release bot's token, minted by one step with exact inputs and used by the tag step alone), `id-token: write` and `attestations: write` in `attest` (and `id-token` in `gamma`, in the calls of `gate`, `beta` and `blackbox`, for the farm, and in the `apt-deploy-*` jobs, for the cloud role), each of
 //!    `attest`, `verify`, `tag`, `publish` and `bump` under its exact `if:` (a push to main, not a fork, a commit the plan released) so that no pull request signs, attests, tags or publishes, and every `: write` of the file accounted for by a job's permissions block;
 //!  - the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, with `blackbox` after the plan and the archive waiting
 //!    for it, and with no job before the tag (`blackbox` among them) waiting for the tag or the publish (a failure before the tag leaves no tag behind), a release
@@ -420,11 +420,11 @@ pub fn permLevel(j: *const Job, scope: []const u8) ?[]const u8 {
 }
 
 /// Whether a job may hold `scope: write`: `contents` in publish (tag, bump and tap write with the release bot's token, not their own); `id-token` in attest (the
-/// signature and the attestation), in gamma (the farm's network), in beta and blackbox (the calls of beta.yml and blackbox.yml, whose farm jobs join the farm's
-/// network) and in the apt-deploy jobs (the OIDC exchange for the publish role); `attestations` in attest.
+/// signature and the attestation), in gamma (the farm's network), in gate, beta and blackbox (the calls of ci.yml, beta.yml and blackbox.yml, whose farm jobs join
+/// the farm's network) and in the apt-deploy jobs (the OIDC exchange for the publish role); `attestations` in attest.
 fn writeAllowed(job: []const u8, scope: []const u8) bool {
     if (std.mem.eql(u8, scope, "contents")) return std.mem.eql(u8, job, "publish");
-    if (std.mem.eql(u8, scope, "id-token")) return std.mem.eql(u8, job, "attest") or std.mem.eql(u8, job, "gamma") or std.mem.eql(u8, job, "beta") or std.mem.eql(u8, job, "blackbox") or isAptDeploy(job);
+    if (std.mem.eql(u8, scope, "id-token")) return std.mem.eql(u8, job, "attest") or std.mem.eql(u8, job, "gamma") or std.mem.eql(u8, job, "gate") or std.mem.eql(u8, job, "beta") or std.mem.eql(u8, job, "blackbox") or isAptDeploy(job);
     if (std.mem.eql(u8, scope, "attestations")) return std.mem.eql(u8, job, "attest");
     return false;
 }
@@ -440,7 +440,7 @@ fn isAptIndex(job: []const u8) bool {
 
 fn writeOwners(scope: []const u8) []const u8 {
     if (std.mem.eql(u8, scope, "contents")) return "publish";
-    if (std.mem.eql(u8, scope, "id-token")) return "attest, gamma, beta, blackbox and the apt-deploy jobs";
+    if (std.mem.eql(u8, scope, "id-token")) return "attest, gamma, gate, beta, blackbox and the apt-deploy jobs";
     if (std.mem.eql(u8, scope, "attestations")) return "attest";
     return "no job";
 }
@@ -1061,8 +1061,9 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     }
     if (jobNamed(jobs, "gate")) |j| {
         if (j.uses == null or !std.mem.eql(u8, j.uses.?, ci_call)) try add(a, &f, "the job `gate` does not call {s}", .{ci_call});
-        if (j.perms.items.len != 1 or !std.mem.eql(u8, j.perms.items[0].scope, "contents") or !std.mem.eql(u8, j.perms.items[0].level, "read"))
-            try add(a, &f, "the job `gate` is not `contents: read` alone", .{});
+        // read access, and the OIDC token the farm-connect action of each job of ci.yml joins the farm's network with
+        if (j.perms.items.len != 2 or permLevel(j, "contents") == null or !std.mem.eql(u8, permLevel(j, "contents").?, "read") or permLevel(j, "id-token") == null or !std.mem.eql(u8, permLevel(j, "id-token").?, "write"))
+            try add(a, &f, "the job `gate` is not `contents: read` and `id-token: write` alone", .{});
     }
     // beta: the call of beta.yml with the command line build-cli built, with read access and the farm leg's token only.
     if (jobNamed(jobs, "beta")) |j| {
@@ -1284,6 +1285,7 @@ const fixture_wf =
     \\  gate:
     \\    permissions:
     \\      contents: read
+    \\      id-token: write
     \\    uses: ./.github/workflows/ci.yml
     \\
     \\  tool:
@@ -2672,9 +2674,11 @@ test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> a
         const want = try std.fmt.allocPrint(a, "`{s}` does not pass `--sha", .{name});
         try expectFinding(a, r, try mutateIn(a, r.wf, name, "--sha \"$CANDIDATE\" ", ""), want);
     }
-    // gate is a call of ci.yml, with read access only
+    // gate is a call of ci.yml, with read access and the farm's token only (ci.yml's jobs build on the farm), and not without that token
     try expectFinding(a, r, try mutate(a, r.wf, "    uses: ./.github/workflows/ci.yml\n", "    runs-on: ubuntu-latest\n"), "`gate` does not call");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "gate", "      contents: read\n", "      contents: read\n      packages: read\n"), "`gate` is not `contents: read` alone");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "gate", "      contents: read\n", "      contents: read\n      packages: read\n"), "`gate` is not `contents: read` and `id-token: write` alone");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "gate", "      id-token: write\n", ""), "`gate` is not `contents: read` and `id-token: write` alone");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "gate", "      id-token: write\n", "      id-token: read\n"), "`gate` is not `contents: read` and `id-token: write` alone");
     // gate and tool are never skipped (a skipped need skips the plan, and a release would silently not happen)
     try expectFinding(a, r, try mutateIn(a, r.wf, "gate", "    permissions:\n", "    if: ${{ github.event_name == 'push' }}\n    permissions:\n"), "`gate` has an `if:`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "tool", "    runs-on: ubuntu-latest\n", "    if: ${{ vars.SKIP != 'true' }}\n    runs-on: ubuntu-latest\n"), "`tool` has an `if:`");

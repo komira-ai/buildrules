@@ -220,10 +220,11 @@ by every machine and every CI job.
 
 ### 1.7 Adding it to CI
 
-On a GitHub-hosted Ubuntu runner, local mode works with no farm. The buildrules repository's own
-`.github/workflows/ci.yml` is a working example: it installs the pinned Buck2, verifies its sha256, and
-runs every `buck2` command with `-c buildrules_re.mode=local`. Run `buildrules check` as a separate,
-cheap step that needs no build.
+On a GitHub-hosted Ubuntu runner, local mode works with no farm: install the pinned Buck2, verify its
+sha256, and run every `buck2` command with `-c buildrules_re.mode=local`. The buildrules repository's
+`.github/workflows/release.yml` and `beta.yml` build that way; its own pull-request check,
+`.github/workflows/ci.yml`, joins its farm first and builds in remote mode instead. Run `buildrules check`
+as a separate, cheap step that needs no build.
 
 ## 2. Configuration
 

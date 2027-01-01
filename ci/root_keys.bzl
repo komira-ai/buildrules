@@ -9,7 +9,7 @@ evaluated in another cell. It holds, per state:
        `linux_arm64_gate`) answer from the root cell's values.
   off  the root cell sets the macOS arm64 and linux x86_64 sets and leaves the switch off: macOS arm64 is registered and ready, linux aarch64 is neither (and its gate is on).
 
-  local  (the public CI) `mode = local` and the root cell's switch `true`, nothing else: the probe of the cell reports the switch on, and the platform of the machine running buck2 ready.
+  local  (the public CI, before its job joins the farm) `mode = local` and the root cell's switch `true`, nothing else: the probe of the cell reports the switch on, and the platform of the machine running buck2 ready.
 
 Evaluated from a cell that reads its own configuration, the platforms fail to load ("`[buildrules_re] linux_x86_64_properties` is not set") before anything is compared.
 """
@@ -30,7 +30,7 @@ def _attrs(ctx):
     return node.resolved_attrs_eager(ctx)
 
 def _local_problems(ctx):
-    """State `local` (what the public CI runs: `-c buildrules_re.mode=local`, and `linux_arm64_enabled = true` for the root cell only). Local mode registers the platform of
+    """State `local` (what the public CI runs before its job joins the farm: `-c buildrules_re.mode=local`, and `linux_arm64_enabled = true` for the root cell only). Local mode registers the platform of
     the machine running buck2 and refuses the property sets, so what is held is the switch: the cell with no section sees the root cell's `true`."""
     problems = []
     attrs = _attrs(ctx)

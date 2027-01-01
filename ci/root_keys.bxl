@@ -8,7 +8,7 @@
 #     -c buildrules//buildrules_re.macos_aarch64_properties=OSFamily=macOS,ISA=aarch64,pool=analysis-only \
 #     //ci:root_keys.bxl:check
 #
-# The public CI runs the `local` state, where the root cell alone turns the linux arm64 switch on:
+# The public CI runs the `local` state, in its `completeness` job before the job joins the farm, where the root cell alone turns the linux arm64 switch on:
 #
 #   buck2 bxl -c buildrules_re.mode=local -c buildrules//buildrules_re.linux_arm64_enabled=true //ci:root_keys.bxl:check -- --state local
 #

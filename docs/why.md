@@ -408,8 +408,8 @@ execution platform that carries an Arm level, and an Arm test finds no platform 
   that has a farm cannot slip into running locally.
 
 Local mode is hermetic in *what* it runs, not *where*: the machine still supplies Buck2, its kernel
-and its CPU. Action cache keys do not depend on the mode. The public CI uses local mode on GitHub's
-hosted Ubuntu runners.
+and its CPU. Action cache keys do not depend on the mode. The public CI starts on GitHub's hosted
+Ubuntu runners and builds in remote mode, on the farm.
 
 No endpoint, account or worker property appears in any rule, generated file or committed
 configuration.
@@ -478,7 +478,7 @@ described in `RELEASING.md`) runs these stages in order, each only if the previo
 
 | stage | what |
 |---|---|
-| gate | the whole tree (`//ci:all`) and the completeness check, in local mode on a runner |
+| gate | the whole tree (`//ci:all`) and the completeness check, built on the farm from a runner |
 | plan | decides whether this commit is released and the version; creates nothing; the one place a repository variable can freeze every release |
 | build-cli | builds the command line for the three release targets from the tested commit with the planned version stamped in, and packages the three tarballs and, from the two Linux binaries, the two Debian packages, and the docs tools beside them as bare executables with their pins file |
 | beta | hello-world repositories per language, consuming the candidate commit as a user would and run with the linux x86_64 command line that build-cli built, each built twice in two directories |

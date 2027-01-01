@@ -7,8 +7,8 @@
 #   buck2 bxl -c buildrules_re.mode=local --config-file ci/tool_exec/local_mac_mixed.buckconfig //ci:tool_exec.bxl:check -- --state local_mac_mixed
 #   buck2 bxl -c buildrules_re.mode=local --config-file ci/tool_exec/local_mac_sentinel.buckconfig //ci:tool_exec.bxl:check -- --state local_mac_sentinel
 #
-# The two states of a farm's configuration (remote mode, property sets of placeholders) cannot be run by a public runner, which builds in local mode; they are run by
-# hand, with no endpoint configured (the placeholders name no worker):
+# The two states of a farm's configuration (remote mode, property sets of placeholders) are run by hand, with no endpoint configured (the placeholders name no
+# worker):
 #
 #   buck2 bxl --config-file ci/exec_select.buckconfig //ci:tool_exec.bxl:check -- --state farm
 #   buck2 bxl --config-file ci/tool_exec/sentinel_on_farm.buckconfig //ci:tool_exec.bxl:check -- --state sentinel_on_farm
