@@ -523,6 +523,7 @@ pub fn starlark(g: *Graph, ev: *Eval, v: NodeValue) EvalError!Value {
         .one_of => |o| starlark(g, ev, o.value.*),
         .dep => |d| .{ .string = d.target.text },
         .transition_dep => |d| .{ .string = d.target.text },
+        .configured_dep => |d| .{ .string = d.target.text },
         .label, .source_label, .plugin_dep => |l| .{ .string = l.text },
         .source_file => |f| ev.fail("Source path `{}` cannot be used in attributes referenced in transition", &.{.{ .s = f.path }}),
     };
