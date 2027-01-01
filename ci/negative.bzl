@@ -85,7 +85,12 @@ CASES = [
     # at analysis, naming the target.
     ("//ci/faulty:zig_dist_of_a_short_sha256", "buildrules//platforms:linux_x86_64", "`sha256` must be the archive's 64 lower-case hex digits"),
     ("//ci/faulty:zig_dist_of_a_zero_max_output", "buildrules//platforms:linux_x86_64", "`max_output` must be a positive number of decompressed bytes"),
+    # `build_script_files` is for the run of a build script alone (rules/rust/cargo_unit.bzl).
+    ("//ci/faulty:build_script_files_of_a_test_unit", "buildrules//platforms:linux_x86_64", "build_script_files_of_a_test_unit__bin: build_script_files is for a unit in mode run-custom-build (the run of a build script), not mode test"),
     # A crate unit's extra source must be the file of the tree, at the path a `#[path]` or `include_str!` names, and not a copy (rules/rust/cargo_unit.bzl).
+    ("//ci/faulty:build_script_run_with_a_rule_output_in_extra_srcs", "buildrules//platforms:linux_x86_64", "build_script_run_with_a_rule_output_in_extra_srcs: extra_srcs names hello_static, a copy made by a rule and not a file of the tree"),
+    # `rust_binary(target_libc = "musl")` with a toolchain whose version pins no musl standard library (rules/rust/rust.bzl).
+    ("//ci/faulty:musl_binary_with_a_toolchain_without_musl", "buildrules//platforms:linux_x86_64", "target_libc = \"musl\" compiles for x86_64-unknown-linux-musl, and rustc " + RUST_DEFAULT + " has no musl standard library for x86_64: its row in rules/rust/pins.bzl has no `rust_std_musl` for x86_64"),
     ("//ci/faulty:rust_unit_with_a_copied_extra_source", "buildrules//platforms:linux_x86_64", "a copy made by a rule and not a file of the tree: a source or a build script reads it at its own path. Export it with `export_file("),
     # `:fmt` (rules/rust/fmt.bzl) refuses by name: a toolchain that pins no rustfmt, and a member or workspace whose rustfmt config it would not read as cargo fmt does.
     ("//ci/faulty:fmt_with_a_toolchain_without_rustfmt", "buildrules//platforms:linux_x86_64", "has no pinned rustfmt (a version pinned in buildrules-pins.toml pins none)"),
@@ -509,6 +514,7 @@ FAULTY = [
     ("//ci/faulty:table_of_other_bytes_says_stale_only", "//ci/faulty:table_in_sync", "check digest: STALE TABLE ONLY: the files above changed since `buildrules sync` wrote the table"),
     ("//ci/faulty:rust_toolchain_of_other_version", "toolchains//:rust", "rust_toolchain: expected output starting with 'rustc 0.0.0 (' but"),
     ("//ci/faulty:fails", "//examples/hello:hello_lib_test", "this test fails by design"),
+    ("//ci/faulty:static_program_for_glibc", "//examples/musl:hello_static", "rustc_launch: a static link (-static-pie, which rustc passes for -C target-feature=+crt-static) for the glibc target x86_64-linux-gnu.2.34 is refused"),
     ("//ci/faulty:binary_with_crt_static", "//examples/hello:hello", "rustc_launch: a static link (-static-pie, which rustc passes for -C target-feature=+crt-static) for the glibc target x86_64-linux-gnu.2.34 is refused"),
     # The graph of a library (rules/graph): the driver refuses an indexer that read a file which is not a declared input of the action, and says which. The indexer of the fixture
     # (ci/faulty/undeclared_indexer.zig) prints that it read ci/faulty/undeclared_input.txt and writes otherwise valid outputs. The control is the same module with the default indexer.
