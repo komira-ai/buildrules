@@ -1,5 +1,6 @@
 //! `buildrules mojo sync` and `check` for a package whose mopm.lock records the toolchain of a subdir that mopm still cannot plan, because a dependency is
-//! not in the lock for that subdir (mopm exits 4 with "error: <package> is not in mopm.lock for <subdir>"). The table holds the graph of every other subdir
+//! not in the lock for that subdir (mopm exits 4 with "error: <package> is not in mopm.lock for <subdir>", or, for a dependency of a path dependency, with
+//! "error: <package> needs <dependency>, which mopm.lock does not lock for <subdir>"). The table holds the graph of every other subdir
 //! and records the refused one as unavailable with mopm's reason (`UNAVAILABLE`); any other failure of mopm still stops the sync. The fake mopm answers
 //! `plan --subdir <s>` with the fixture graph made the graph of `<s>`, and answers the subdirs of `refusals` with their exit code and standard error.
 

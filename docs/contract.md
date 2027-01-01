@@ -758,7 +758,8 @@ GRAPHS = {"linux-64": GRAPH, "linux-aarch64": json.decode(GRAPH_JSON_LINUX_AARCH
 `CLOSURE_SHA256` stays the one of the linux-64 graph; `buildrules.mojo.bzl` loads and passes `GRAPHS` only for such a table (a table with `GRAPH` alone has the glue it always had).
 
 **A subdir mopm cannot plan.** The lock may record the toolchain of a subdir for which a dependency has no build: mopm then refuses that subdir's graph with exit 4 and
-`error: <package> is not in mopm.lock for <subdir>` on standard error. `sync` writes the graph of every subdir it can plan and records each such subdir, with mopm's
+`error: <package> is not in mopm.lock for <subdir>` on standard error, or, when the package without a build is a registry dependency of a path dependency,
+`error: <package> needs <dependency>, which mopm.lock does not lock for <subdir>`. `sync` writes the graph of every subdir it can plan and records each such subdir, with mopm's
 message (without its `error: `), after `GRAPHS` (or after `GRAPH` when no other subdir has a graph):
 
 ```text
@@ -767,8 +768,8 @@ UNAVAILABLE = {
 }
 ```
 
-and says so on standard output (`<pkg>: mopm cannot plan linux-aarch64: example/crypto is not in mopm.lock for linux-aarch64. ...`); the sync succeeds. Only that refusal is
-recorded: exit 4 with any other message, a message naming another subdir, the same message with another exit code (a stale or unreadable lock is 3, an unknown flag 2) and a
+and says so on standard output (`<pkg>: mopm cannot plan linux-aarch64: example/crypto is not in mopm.lock for linux-aarch64. ...`); the sync succeeds. Only those two refusals
+are recorded: exit 4 with any other message, a message naming another subdir, the same message with another exit code (a stale or unreadable lock is 3, an unknown flag 2) and a
 refusal of linux-64 (whose graph is `GRAPH`, which every table holds) still stop the sync, with mopm's standard error shown before buildrules' line. The lock is never edited,
 and a subdir the lock records is never left out without an entry. A reason is one line of printable ASCII: any other byte is written `?`, and `\` and `"` are escaped. In a
 package of several Mojo versions, a subdir mopm cannot plan for any version is unavailable for all of them (the rules build every version for the same subdirs): no version
