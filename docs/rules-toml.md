@@ -381,6 +381,9 @@ platform = "linux-x86_64"
 
 ## Sections of .buckconfig that are gone
 
+`buildrules convert-config` prints the RULES.toml a `.buckconfig` maps to, and lists each section and key that did not map
+(cli/convert_config/README.md).
+
 Some sections of `.buckconfig` have no equivalent in `RULES.toml`. The engine refuses them, and the error tells why:
 
 | section | why it is gone |

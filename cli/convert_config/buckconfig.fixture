@@ -1,0 +1,55 @@
+# buildrules v0: Rust, Node, Zig, C/C++ and Mojo on linux-x86_64 only.
+# Where actions run is NOT here: a remote-execution endpoint lives in
+# .buckconfig.local (gitignored); see .buckconfig.local.example.
+
+[cells]
+  buildrules = .
+  # A workspace with crates.io dependencies, as a repository of its own: its generated glue is exactly what `buildrules sync` writes.
+  crates = examples/crates
+  # A workspace whose dependency is a git repository pinned by commit, built from GitHub's archive of the commit.
+  gitcrates = examples/gitcrates
+  # A repository that consumes the docs tools of a release, as a cell of its own with its own target platform (tests/docs_consumer/README.md).
+  docs_consumer = tests/docs_consumer
+  # A cell inside the repository whose own configuration has no [buildrules_re] keys (ci/root_keys.bxl).
+  rootcell = ci/rootcell
+  prelude = prelude
+  # The prelude's convention: the `toolchains` cell belongs to the repository at the
+  # project root. Here it is the directory toolchains/, one macro call.
+  toolchains = toolchains
+  none = none
+
+[cell_aliases]
+  config = prelude
+  ovr_config = prelude
+  fbcode = none
+  fbsource = none
+  fbcode_macros = none
+  buck = none
+
+[external_cells]
+  prelude = bundled
+
+[buildfile]
+  name = BUCK
+
+[parser]
+  target_platform_detector_spec = target:buildrules//...->buildrules//platforms:linux_x86_64 target:toolchains//...->buildrules//platforms:linux_x86_64 target:crates//...->buildrules//platforms:linux_x86_64 target:gitcrates//...->buildrules//platforms:linux_x86_64 target:docs_consumer//...->docs_consumer//platforms:host
+
+[build]
+  execution_platforms = buildrules//platforms/exec:exec
+
+[buck2_re_client]
+  max_total_batch_size = 1048576
+
+[buck2]
+  materializations = deferred
+  sqlite_materializer_state = true
+  defer_write_actions = true
+
+[http]
+  connect_timeout_ms = 30000
+  read_timeout_ms = 120000
+
+[project]
+  # tests/external_cell is a Buck2 project of its own too, with outputs of its own when it is built in place.
+  ignore = .git, .zig-cache, buck-out, tests/external_cell/.zig-cache, tests/external_cell/buck-out
