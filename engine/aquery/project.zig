@@ -167,7 +167,8 @@ pub const Project = struct {
         return out;
     }
 
-    /// The outputs of each action the record `r` of an analysed target reads an output of, each once, in the order they are met: for
+    /// The outputs of each action the record `r` of an analysed target reads an output of, each once, in the order of the record's inputs
+    /// (a run action's are sorted by path, engine/analysis/render.zig): for
     /// an input that is an output of an analysed target's action, every output of that action (as Buck2's `aquery` deps of an action
     /// are the actions that produce its inputs); for one whose action is not among the analysed targets' (an anon target's, a dynamic
     /// step's), the input's own path. Sources are not among them: no action produces one. Each a path below the project's root.

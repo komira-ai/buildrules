@@ -345,12 +345,13 @@ fn expectReads(target: []const u8, platform: ?[]const u8, config: ?[]const rule.
 test "project: an action reads every output of each action whose output it reads, hidden ones too; a dynamic step's and an anon target's output by its own path; no source" {
     // `rd` reads `x.txt` of `tw`, whose one action also writes `y.txt`; `a.txt` is a source; `d.txt` a dynamic step's; the anon target's `a.txt`.
     try expectReads("root//pkg:rd", "linux", null, &.{
+        // In the order of the run action's inputs, which are sorted by path.
         "root//pkg:rd (root//cfg:linux#",
-        ")\nreads out/root/pkg/tw__",
+        ")\nreads out/anon/an__",
+        "/a.txt out/root/pkg/rd__",
+        "/d.txt out/root/pkg/tw__",
         "/x.txt out/root/pkg/tw__",
-        "/y.txt out/root/pkg/rd__",
-        "/d.txt out/anon/an__",
-        "/a.txt\n",
+        "/y.txt\n",
     });
 }
 
