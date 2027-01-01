@@ -18,6 +18,13 @@ pinned_file(
     size_bytes = _SIZE,
 )
 
+# This file as text: ci/compare_nodes_check.zig holds the archive .github/workflows/compare-nodes.yml downloads to the url and the sha256 above.
+export_file(
+    name = "archive_pin",
+    src = "BUCK",
+    visibility = ["//ci:"],
+)
+
 unpacked_archive(
     name = "buck2",
     archive = ":buck2.tar.gz",

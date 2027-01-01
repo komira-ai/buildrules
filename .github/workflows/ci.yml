@@ -227,7 +227,9 @@ jobs:
 
       # engine-corpus (docs/corpus-differences.md): every BUCK file of this checkout evaluated through the build engine, its targets compared
       # with Buck2's for the same checkout. The prelude's tree is the archive of the commit RULES.toml pins (engine/rules_toml/BUCK). The
-      # last step prints a line per difference and `packages N, nodes N, differences D`, and fails on a difference the page does not list.
+      # last step prints a line per difference and `packages N, nodes N, differences D`, and fails on a difference the page does not list; the
+      # job's summary gives the same counts and a row per difference (docs/side-by-side.md). .github/workflows/compare-nodes.yml runs the same
+      # comparison every day on main, and in the repositories that call it.
       - name: "engine-corpus: the tree of Buck2's prelude at the commit RULES.toml pins"
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out "$RUNNER_TEMP/buck2-source" //engine/rules_toml:buck2
 
@@ -235,7 +237,7 @@ jobs:
         run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
 
       - name: "engine-corpus: the engine's targets of this checkout against Buck2's"
-        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude"
+        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
 
       - name: Buck2's graph of the packages the query checks read
         run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"

@@ -1,6 +1,6 @@
 //! check_corpus_cmd: `buildrules check-corpus` (check_corpus_cmd.zig) opens the directories and reads the files its arguments name and hands
 //! them to the engine's command (engine/check_corpus/command.zig, whose own tests hold its report); here the command line is run on a
-//! checkout in a scratch directory.
+//! checkout in a scratch directory, and the summary file of `--summary` read back from it.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -63,6 +63,44 @@ test "check_corpus_cmd: a directory that cannot be opened or a file that cannot 
     const listed = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--listed", "missing.md" });
     try t.expectEqualStrings(p ++ "cannot read missing.md: FileNotFound\n", listed.err);
     try t.expectEqual(@as(u8, 1), listed.code);
+}
+
+test "check_corpus_cmd: --summary appends the summary to its file, naming the repository --name gives" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try checkout(h);
+    try h.tmp.dir.writeFile(.{ .sub_path = "q.json", .data = "{\"root//pkg:a\": {}}\n" });
+    try h.tmp.dir.writeFile(.{ .sub_path = "s.md", .data = "what a step before wrote\n" });
+    const r = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--summary", "s.md", "--name", "owner/repo" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("unlisted: | missing node | `root//pkg:a` |  | `present` | `absent` |\npackages 1, nodes 1, differences 1 (listed 0, unlisted 1, stale 0)\n", r.out);
+    const got = try h.tmp.dir.readFileAlloc(t.allocator, "s.md", 1 << 20);
+    defer t.allocator.free(got);
+    try t.expectEqualStrings("what a step before wrote\n### Target nodes of `owner/repo`: the build engine against Buck2\n\n" ++
+        "packages 1, nodes 1, differences 1 (listed 0, unlisted 1, stale 0)\n\n" ++
+        "| repo | package | node | kind | attribute | Buck2 | engine | status |\n|---|---|---|---|---|---|---|---|\n" ++
+        "| `owner/repo` | `root//pkg` | `root//pkg:a` | missing node |  | `present` | `absent` | unlisted |\n\n", got);
+}
+
+test "check_corpus_cmd: a summary file that does not exist is created, and without --name names the --repo directory" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try checkout(h);
+    const r = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--summary", "new.md" });
+    try t.expectEqual(@as(u8, 0), r.code);
+    const got = try h.tmp.dir.readFileAlloc(t.allocator, "new.md", 1 << 20);
+    defer t.allocator.free(got);
+    try t.expectEqualStrings("### Target nodes of `repo`: the build engine against Buck2\n\npackages 1, nodes 0, differences 0 (listed 0, unlisted 0, stale 0)\n\nNo differences.\n\n", got);
+}
+
+test "check_corpus_cmd: a summary file that cannot be opened is refused by name, and nothing is compared" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try checkout(h);
+    const r = h.run(&.{ "check-corpus", "--repo", "repo", "--against", "q.json", "--summary", "nodir/s.md" });
+    try t.expectEqualStrings("buildrules: check-corpus: cannot open nodir/s.md: FileNotFound\n", r.err);
+    try t.expectEqualStrings("", r.out);
+    try t.expectEqual(@as(u8, 1), r.code);
 }
 
 test "check_corpus_cmd: an argument the command does not take is a usage error, and exits 2" {

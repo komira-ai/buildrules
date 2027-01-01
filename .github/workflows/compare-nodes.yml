@@ -1,0 +1,115 @@
+# The target nodes of a repository, the build engine's against Buck2's (docs/side-by-side.md): every BUCK file of the checkout evaluated by
+# `buildrules check-corpus` (docs/corpus-differences.md), its targets compared with what Buck2's `uquery //... --output-all-attributes --json`
+# printed for the same checkout. The log ends with `packages N, nodes N, differences D`; the job's summary, the page of its check, gives the
+# same counts and a row per difference with the repository, the package, the target and the attribute. The job fails on a difference the
+# repository's docs/corpus-differences.md does not list, and on a row of that page that no difference matches.
+#
+# It runs every day on main and by hand here, and is called by each repository that runs the two build systems side by side (OWNER is the
+# owner of https://github.com/komira-ai/buildrules):
+#
+#     jobs:
+#       nodes:
+#         uses: OWNER/buildrules/.github/workflows/compare-nodes.yml@<full commit>
+#         with:
+#           buildrules-version: <MAJOR.MINOR.PATCH>
+#           buildrules-sha256: <sha256 of that release's buildrules-cli-<version>-linux-x86_64.tar.gz>
+#
+# Here, with no version given, the command line is built from the checkout under test, as the cli_checks job of ci.yml builds it; a caller's
+# run downloads the release it names and refuses it unless its sha256 is the one given. Buck2 is the release tools/buck2 pins, written over any
+# `./buck2` of the job's checkout, and the prelude it bundles is the `prelude/` of Buck2's source at that release's commit: the archive
+# engine/rules_toml/BUCK pins, downloaded and checked by its sha256, given to the engine as the external cell `prelude` of RULES.toml. The query
+# and the evaluation build nothing and run no action, so the job needs no farm: it runs on a hosted runner, its one build (the command line,
+# here) in local mode. ci/compare_nodes_check.zig (`//ci:compare_nodes_check`) holds this file to all of that.
+name: compare-nodes
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      buildrules-version:
+        description: the buildrules release (MAJOR.MINOR.PATCH) whose command line compares the nodes; empty in buildrules itself, which builds its own
+        type: string
+        required: false
+        default: ""
+      buildrules-sha256:
+        description: the sha256 of that release's buildrules-cli-<version>-linux-x86_64.tar.gz
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  nodes:
+    runs-on: ubuntu-latest
+    # The command line built cold takes most of two hours (ci.yml, cli_checks); the query and the comparison take minutes.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      BUILDRULES_VERSION: ${{ inputs.buildrules-version }}
+      BUILDRULES_SHA256: ${{ inputs.buildrules-sha256 }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release pinned in tools/buck2 (the digest is the sha256 of the .zst); ci/compare_nodes_check.zig compares both. One command a step:
+      # download, check, decompress over any `./buck2` of the checkout, make executable.
+      - name: Download buck2
+        run: curl --fail --silent --show-error --location --retry 3 --output buck2.zst https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-gnu.zst
+      - name: buck2 is the pinned release
+        run: test "$(sha256sum buck2.zst)" = "51d209f834c3509bc83024bf4ede62cd907135e7b289b29ed69d763dcde67b04  buck2.zst"
+      - name: Decompress buck2
+        run: zstd --decompress --quiet --force buck2.zst -o buck2
+      - name: Make buck2 executable
+        run: chmod +x buck2
+
+      # The command line. Here: this checkout's, built on the runner from the outputs a shard of ci.yml saved, as cli_checks builds it.
+      - name: Restore the buck2 output cache
+        if: ${{ inputs.buildrules-version == '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: buck-out
+          key: buck-out-${{ runner.os }}-cli-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock', '**/*.lock.bzl', 'rules/**/pins.bzl', 'toolchains/*.bzl', 'rust-toolchain.toml') }}
+          restore-keys: |
+            buck-out-${{ runner.os }}-
+      - name: The command line of this checkout
+        if: ${{ inputs.buildrules-version == '' }}
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out "$RUNNER_TEMP/buildrules" //cli:buildrules_linux_x86_64
+
+      # In a repository that calls this workflow: the release it names, refused unless its sha256 is the one it gives.
+      - name: Download the release of buildrules the caller names
+        if: ${{ inputs.buildrules-version != '' }}
+        run: curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/buildrules-cli.tar.gz" "https://github.com/komira-ai/buildrules/releases/download/v$BUILDRULES_VERSION/buildrules-cli-$BUILDRULES_VERSION-linux-x86_64.tar.gz"
+      - name: The release is the one its sha256 names
+        if: ${{ inputs.buildrules-version != '' }}
+        run: test "$(sha256sum "$RUNNER_TEMP/buildrules-cli.tar.gz")" = "$BUILDRULES_SHA256  $RUNNER_TEMP/buildrules-cli.tar.gz"
+      - name: Unpack its command line
+        if: ${{ inputs.buildrules-version != '' }}
+        run: tar --extract --gzip --file "$RUNNER_TEMP/buildrules-cli.tar.gz" --directory "$RUNNER_TEMP" --strip-components 1 "buildrules-cli-$BUILDRULES_VERSION-linux-x86_64/buildrules"
+
+      - run: chmod +x "$RUNNER_TEMP/buildrules"
+
+      # The prelude Buck2 bundles: Buck2's source at the commit of the release above, the archive engine/rules_toml/BUCK pins.
+      - name: Download Buck2's source at the commit of its bundled prelude
+        run: curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/buck2-source.tar.gz" https://github.com/facebook/buck2/archive/5b3b13d3eacefe325bf971369197e33c5f4b3968.tar.gz
+      - name: The source is the archive engine/rules_toml pins
+        run: test "$(sha256sum "$RUNNER_TEMP/buck2-source.tar.gz")" = "393ba6feec4698c664dbabb798693450a3a8c943631e2ce32a9a62a356d2214a  $RUNNER_TEMP/buck2-source.tar.gz"
+      - name: Unpack its prelude
+        run: tar --extract --gzip --file "$RUNNER_TEMP/buck2-source.tar.gz" --directory "$RUNNER_TEMP" buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude
+
+      - name: Buck2's targets of this checkout
+        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/nodes.json"
+
+      # The count is the last line of the log and the head of the summary; each difference is a line of the log and a row of the summary.
+      - name: The engine's targets of this checkout against Buck2's
+        run: '"$RUNNER_TEMP/buildrules" check-corpus --repo . --against "$RUNNER_TEMP/nodes.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$REPOSITORY"'
+
+      - name: Stop buck2
+        if: always()
+        run: ./buck2 kill
