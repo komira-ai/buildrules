@@ -4,6 +4,8 @@
 //!    manifest for a later trunk; then the manifest and the head.
 //!  - `check` runs the whole of it on a checkout: Buck2's version, the uquery, the base set, then Buck2's `deps`, `rdeps` and `owner` answers for
 //!    a fixed sample, compared with reads of the tables (verify.zig). It writes Buck2's outputs beside the tables and exits 1 on any difference.
+//!  - `diff` compares tables `targets`, `edges` and `files` of two spaces of a directory store (graph_diff.zig): the engine's graph (`graph build`)
+//!    with Buck2's (`graph from-buck2`), each difference listed or not by a page (docs/graph-differences.md).
 //!  - `compact` merges one level of a table name into the next in a directory store and writes the replacement manifest and the result
 //!    object (compact.zig, docs/compaction.md). It is the command the compaction job runs; it deletes nothing and does not move the head.
 //!
@@ -17,6 +19,7 @@ const mf = @import("manifest.zig");
 const R = @import("reader.zig");
 const gt = @import("graph_tables.zig");
 const fb = @import("from_buck2.zig");
+const gd = @import("graph_diff.zig");
 const vf = @import("verify.zig");
 const Bulk = @import("bulk.zig").Bulk;
 
@@ -27,6 +30,7 @@ pub const exit_usage: u8 = 2;
 pub const usage_text =
     \\usage: buildrules graph from-buck2 --uquery FILE --cell CELL --trunk N --out DIR [--base DIGEST] [--repo DIR] [--space SPACE]
     \\       buildrules graph check --buck2 BUCK2 --cell CELL --out DIR [--repo DIR] [--space SPACE] [--trunk N] [--sample N] [--buck2-config KEY=VALUE]...
+    \\       buildrules graph diff --store DIR --space SPACE --against SPACE [--listed FILE]
     \\       buildrules graph compact --store DIR --level L [--space SPACE] [--at DIGEST] [--table NAME] [--retain DIGEST]...
     \\                                [--l0-tables N] [--level-bytes N] [--level-ratio N] [--table-bytes N]
     \\
@@ -39,6 +43,11 @@ pub const usage_text =
     \\            to DIR, and compares deps, rdeps and owner read from the tables with BUCK2's answers for the first
     \\            --sample (default 200) targets and paths; exit 1 on any difference. Each --buck2-config is passed
     \\            to every BUCK2 command as -c KEY=VALUE.
+    \\diff        compares the graph tables targets, edges and files of two spaces of the directory store DIR, each at its
+    \\            head: SPACE (the engine's graph, from `graph build`) and --against (Buck2's, from `graph from-buck2`).
+    \\            One line per difference, `listed` when the page --listed (docs/graph-differences.md) has its row and
+    \\            `unlisted` when it does not, then `stale` for each row of the page no difference matches, then the
+    \\            counts. Exit 0 when every difference is listed and no row is stale, 1 otherwise.
     \\compact     for the compaction job: merges the tables of level L of one table name in the directory store DIR
     \\            into level L + 1, and writes the merged tables, a replacement manifest for the same trunk and the
     \\            result object of the job, each create-only. It deletes nothing and does not move the head.
@@ -103,6 +112,7 @@ pub fn run(io: Io, argv: []const []const u8) u8 {
     }
     if (std.mem.eql(u8, cmd, "from-buck2")) return fromBuck2(io, argv[1..]);
     if (std.mem.eql(u8, cmd, "check")) return check(io, argv[1..]);
+    if (std.mem.eql(u8, cmd, "diff")) return diff(io, argv[1..]);
     if (std.mem.eql(u8, cmd, "compact")) return compact(io, argv[1..]);
     return io.usage("unknown subcommand {s}", .{cmd});
 }
@@ -329,6 +339,41 @@ fn check(io: Io, argv: []const []const u8) u8 {
     io.say("verified: deps {d}/{d} and rdeps {d}/{d} targets, owner {d}/{d} paths", .{ rep.deps_equal, rep.targets, rep.rdeps_equal, rep.targets, rep.owners_equal, rep.paths });
     if (rep.mismatches() != 0) return io.fail("{d} answers of the tables differ from Buck2's", .{rep.mismatches()});
     return exit_ok;
+}
+
+fn diff(io: Io, argv: []const []const u8) u8 {
+    const names = [_][]const u8{ "--store", "--space", "--against", "--listed" };
+    var vals: [names.len]?[]const u8 = @splat(null);
+    var none: std.ArrayList([]const u8) = .empty;
+    if (parseFlags(io, argv, &names, &vals, null, &none)) |code| return code;
+    const store_path = switch (required(io, vals[0], names[0])) {
+        .ok => |x| x,
+        .code => |c| return c,
+    };
+    const space = switch (required(io, vals[1], names[1])) {
+        .ok => |x| x,
+        .code => |c| return c,
+    };
+    const against = switch (required(io, vals[2], names[2])) {
+        .ok => |x| x,
+        .code => |c| return c,
+    };
+    if (!mf.validName(space)) return io.usage("--space {s} is not a name", .{space});
+    if (!mf.validName(against)) return io.usage("--against {s} is not a name", .{against});
+    if (std.mem.eql(u8, space, against)) return io.usage("--space and --against name one space, {s}", .{space});
+
+    var page: ?gd.Page = null;
+    defer if (page) |p| io.gpa.free(p.text);
+    if (vals[3]) |path| {
+        const text = io.dir.readFileAlloc(io.gpa, path, std.math.maxInt(usize)) catch |e| return io.fail("cannot read {s}: {s}", .{ path, @errorName(e) });
+        page = .{ .name = path, .text = text };
+    }
+    var dir = io.dir.openDir(store_path, .{}) catch |e| return io.fail("cannot open {s}: {s}", .{ store_path, @errorName(e) });
+    defer dir.close();
+    var ds = os.DirStore.init(io.gpa, dir);
+    var arena = std.heap.ArenaAllocator.init(io.gpa);
+    defer arena.deinit();
+    return gd.run(arena.allocator(), .{ .store = ds.store(), .space = space, .against = against, .page = page }, io.out, io.err) catch |e| io.fail("{s}", .{@errorName(e)});
 }
 
 /// A flag's number that must fit in 32 bits.

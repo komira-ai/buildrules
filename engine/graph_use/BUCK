@@ -2,4 +2,50 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = [
+        "//engine/analyze:analyze",
+        "//engine/check_corpus:check_corpus",
+        "//engine/config:config",
+        "//engine/cquery:cquery",
+        "//engine/key:key",
+        "//engine/labels:labels",
+        "//engine/query:query",
+        "//engine/rule:rule",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+        "//graphstore:buck2_graph",
+    ],
+    srcs = [
+        "base.zig",
+        "calls.zig",
+        "command.zig",
+        "configured.zig",
+        "delta.zig",
+        "edits.zig",
+        "paths.zig",
+        "produce.zig",
+        "reconfigure.zig",
+    ],
+    test_srcs = [
+        "base_test.zig",
+        "calls_test.zig",
+        "command_test.zig",
+        "configured_test.zig",
+        "delta_equals_full_rebuild_test.zig",
+        "delta_test.zig",
+        "deterministic_test.zig",
+        "edits_test.zig",
+        "failed_package_test.zig",
+        "kit_test.zig",
+        "paths_test.zig",
+        "produce_test.zig",
+        "reconfigure_test.zig",
+        "sweep_test.zig",
+    ],
+    # The `buildrules` command line runs `graph build` (cli/), and the farm runner makes its graphs by the same producer (farmrunner/).
+    visibility = [
+        "//cli:",
+        "//farmrunner:",
+    ],
+)

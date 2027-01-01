@@ -1,6 +1,6 @@
 //! `load` (module.zig, loader.zig): the host's loader reads each file the module strings name, and nothing else; the session evaluates
-//! each module once and freezes it; `load` binds the names it exports; each way a load fails, with upstream's message; and the injected
-//! globals of each type of file.
+//! each module once and freezes it; `load` binds the names it exports; each way a load fails, with upstream's message; the edges the
+//! session writes down for the loads that ran (`Session.loads`); and the injected globals of each type of file.
 
 const std = @import("std");
 const t = std.testing;
@@ -351,4 +351,143 @@ test "a name a file defines or loads shadows an injected global of the same name
     try kit.expectRunsWith("injected = 'mine'\nassert_eq(injected, 'mine')", .{ .kinds = kinds });
     try kit.expectRunsWith("load('lib.star', injected = 'exported_value')\nassert_eq(injected, 42)", .{ .kinds = kinds, .modules = &.{.{ "lib.star", lib }} });
     try kit.expectErrorWith("x = injected\ninjected = 1", "global variable injected referenced before assignment", .{ .kinds = kinds });
+}
+
+fn expectLoads(want: []const [2][]const u8, got: []const [2][]const u8) !void {
+    try t.expectEqual(want.len, got.len);
+    for (want, got) |w, g| {
+        try t.expectEqualStrings(w[0], g[0]);
+        try t.expectEqualStrings(w[1], g[1]);
+    }
+}
+
+test "loads: a module two modules load gives each of them its edge, and a load of a module held before is recorded too" {
+    var x = try ran(
+        \\load("a.star", "a")
+        \\load("b.star", "b")
+        \\load("shared.star", "v")
+        \\load("a.star", again = "a")
+    , .{ .modules = &.{
+        .{ "a.star", "load('shared.star', 'v')\na = v" },
+        .{ "b.star", "load('shared.star', 'v')\nb = v" },
+        .{ "shared.star", "v = 1" },
+    } });
+    defer x.arena.deinit();
+    try t.expectEqual(@as(?kit.eval.interp.Error, null), x.r.err);
+    try expectLoads(&.{
+        .{ "main.star", "a.star" },
+        .{ "a.star", "shared.star" },
+        .{ "main.star", "b.star" },
+        .{ "b.star", "shared.star" },
+        .{ "main.star", "shared.star" },
+        .{ "main.star", "a.star" },
+    }, x.r.loads);
+    // Only the loader's files were read: a hit of the table of modules asks it for nothing.
+    try expectRead(&.{ "a.star", "shared.star", "b.star" }, x.r.read);
+}
+
+test "loads: nested loads are written in the order the load statements ran, a module's own loads after the edge that names it" {
+    var x = try ran(
+        \\load("pkg/a.bzl", "a")
+        \\load("@other//lib:d.bzl", "d")
+    , .{ .modules = &.{
+        .{ "pkg/a.bzl", "load(':b.bzl', 'b')\nload('//top:c.bzl', 'c')\na = 1" },
+        .{ "pkg/b.bzl", "load('//top:c.bzl', 'c')\nb = 1" },
+        .{ "top/c.bzl", "c = 1" },
+        .{ "other//lib/d.bzl", "d = 1" },
+    } });
+    defer x.arena.deinit();
+    try t.expectEqual(@as(?kit.eval.interp.Error, null), x.r.err);
+    try expectLoads(&.{
+        .{ "main.star", "pkg/a.bzl" },
+        .{ "pkg/a.bzl", "pkg/b.bzl" },
+        .{ "pkg/b.bzl", "top/c.bzl" },
+        .{ "pkg/a.bzl", "top/c.bzl" },
+        .{ "main.star", "other//lib/d.bzl" },
+    }, x.r.loads);
+}
+
+test "loads: a load that fails leaves no edge, and the edges of the loads before it stay" {
+    const ok: [2][]const u8 = .{ "ok.star", "x = 1" };
+    // The file is not there.
+    var missing = try ran("load('ok.star', 'x')\nload('missing.star', 'y')", .{ .modules = &.{ok} });
+    defer missing.arena.deinit();
+    try t.expectEqualStrings("cannot load missing.star: file missing.star not found", missing.r.message);
+    try expectLoads(&.{.{ "main.star", "ok.star" }}, missing.r.loads);
+    // The module string is refused.
+    var refused = try ran("load('ok.star', 'x')\nload('../a.bzl', 'y')", .{ .modules = &.{ok} });
+    defer refused.arena.deinit();
+    try expectLoads(&.{.{ "main.star", "ok.star" }}, refused.r.loads);
+    // The session loads no modules.
+    var none = try ran("load('ok.star', 'x')", .{});
+    defer none.arena.deinit();
+    try expectLoads(&.{}, none.r.loads);
+    // The module's evaluation fails: its edge and the edges of the loads it made are taken back.
+    var failing = try ran("load('ok.star', 'x')\nload('bad.star', 'y')", .{ .modules = &.{ ok, .{ "bad.star", "load('ok.star', 'x')\ny = 1 // 0" } } });
+    defer failing.arena.deinit();
+    try t.expectEqualStrings("floored division by zero", failing.r.message);
+    try expectLoads(&.{.{ "main.star", "ok.star" }}, failing.r.loads);
+    // A load of a module whose evaluation has not ended is a cycle.
+    var cycle = try ran("load('a.star', 'a')", .{ .modules = &.{
+        .{ "a.star", "load('b.star', 'b')\na = 1" },
+        .{ "b.star", "load('a.star', 'a')\nb = 1" },
+    } });
+    defer cycle.arena.deinit();
+    try expectLoads(&.{}, cycle.r.loads);
+    // A load nested deeper than the limit.
+    var deep = try ran("load('a.star', 'a')", .{ .limits = .{ .max_depth = 1 }, .modules = &.{
+        .{ "a.star", "load('b.star', 'b')\na = 1" },
+        .{ "b.star", "load('c.star', 'c')\nb = 1" },
+        .{ "c.star", "c = 1" },
+    } });
+    defer deep.arena.deinit();
+    try t.expectEqualStrings("load: more than 1 nested loads", deep.r.message);
+    try expectLoads(&.{}, deep.r.loads);
+}
+
+test "loads: a name a load does not find leaves the edge, the module having loaded" {
+    var x = try ran("load('lib.star', 'nothing_like_it')", .{ .modules = &.{.{ "lib.star", lib }} });
+    defer x.arena.deinit();
+    try t.expectEqualStrings("load: name nothing_like_it not found in module lib.star", x.r.message);
+    try expectLoads(&.{.{ "main.star", "lib.star" }}, x.r.loads);
+}
+
+test "loads: a failed module is not kept, so a later run that loads it again records the edges of that run" {
+    var modules: Table = .{ .files = &.{.{ "bad.star", "x = 1 // 0" }} };
+    var session: eval.module.Session = undefined;
+    session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe), .loader = modules.loader() });
+    defer session.deinit();
+    try t.expectError(error.Starlark, session.run(.{ .path = "one.star", .text = "load('bad.star', 'x')" }));
+    try t.expectEqual(@as(usize, 0), session.loads.items.len);
+    modules.files = &.{.{ "bad.star", "x = 1" }};
+    _ = try session.run(.{ .path = "two.star", .text = "load('bad.star', 'x')" });
+    try t.expectEqual(@as(usize, 1), session.loads.items.len);
+    try t.expectEqualStrings("two.star", session.loads.items[0].from);
+    try t.expectEqualStrings("bad.star", session.loads.items[0].to);
+}
+
+test "loads: a module the host names at another place is recorded under that place, whichever place the load named" {
+    var x = try ran(
+        \\load("@o//lib.star", x = "x")
+        \\load("@o//lib.star", y = "x")
+        \\load("@c//lib.star", z = "x")
+    , .{ .places = &.{.{ "o//lib.star", "c//lib.star" }}, .modules = &.{.{ "c//lib.star", "x = 1" }} });
+    defer x.arena.deinit();
+    try t.expectEqual(@as(?kit.eval.interp.Error, null), x.r.err);
+    try expectLoads(&.{
+        .{ "main.star", "c//lib.star" },
+        .{ "main.star", "c//lib.star" },
+        .{ "main.star", "c//lib.star" },
+    }, x.r.loads);
+}
+
+test "loads: a file the host runs in a place gives its loads from that place" {
+    var modules: Table = .{ .files = &.{.{ "c//lib.bzl", "v = 7" }} };
+    var session: eval.module.Session = undefined;
+    session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe), .loader = modules.loader() });
+    defer session.deinit();
+    _ = try session.run(.{ .path = "main.bzl", .at = .{ .cell = "c", .path = "main.bzl" }, .text = "load(':lib.bzl', 'v')" });
+    try t.expectEqual(@as(usize, 1), session.loads.items.len);
+    try t.expectEqualStrings("c//main.bzl", session.loads.items[0].from);
+    try t.expectEqualStrings("c//lib.bzl", session.loads.items[0].to);
 }

@@ -237,6 +237,18 @@ jobs:
       - name: "engine-corpus: the engine's targets of this checkout against Buck2's"
         run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude"
 
+      # graph-compare (docs/graph-differences.md): the graph tables the engine makes of this checkout (`graph build`) beside the tables of Buck2's
+      # targets of it (`graph from-buck2`, over the query above), in two spaces of one store. The last step prints a line per difference and
+      # `targets N, edges N, files N, differences D`, and fails on a difference the page does not list.
+      - name: "graph-compare: Buck2's targets of this checkout as graph tables"
+        run: ./ci-buildrules graph from-buck2 --uquery "$RUNNER_TEMP/corpus_buildrules.json" --cell buildrules --trunk 1 --out "$RUNNER_TEMP/graph_compare" --space buck2
+
+      - name: "graph-compare: the engine's graph tables of this checkout"
+        run: ./ci-buildrules graph build --tree . --trunk 1 --out "$RUNNER_TEMP/graph_compare" --space engine --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude"
+
+      - name: "graph-compare: the engine's tables against Buck2's"
+        run: ./ci-buildrules graph diff --store "$RUNNER_TEMP/graph_compare" --space engine --against buck2 --listed docs/graph-differences.md
+
       - name: Buck2's graph of the packages the query checks read
         run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
 

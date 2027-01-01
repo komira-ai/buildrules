@@ -32,4 +32,6 @@ engine_module(
     test_deps = [
         "//engine/attrs:attrs",
     ],
+    # The end-to-end test of the predicted key (farmrunner/graph_key_equals_gather_test.zig) configures targets with the natives of an analysed build.
+    visibility = ["//farmrunner:"],
 )

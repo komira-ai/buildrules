@@ -9,10 +9,11 @@ newest first, a head pointer that names the newest trunk, and a reader that answ
 ([docs/manifest-and-head.md](docs/manifest-and-head.md)). Leveled compaction merges the tables of one level into the next and writes a
 manifest for the same trunk that names them, deleting nothing ([docs/compaction.md](docs/compaction.md)).
 
-A repository's build graph is kept in it as five tables, `attrs`, `targets`, `edges`, `edges_rev` and `files`, whose first producer reads Buck2's graph
-of one commit and whose verifier compares them with Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)). Two
-more are optional: `loads`, which files load which rule files, and `configured`, what each configured target's predicted key is made from,
-written by a producer that configures the targets (none in this repository does yet).
+A repository's build graph is kept in it as five tables, `attrs`, `targets`, `edges`, `edges_rev` and `files`, made by one builder of rows that two
+producers use, one that reads Buck2's graph of one commit and one that evaluates a checkout with the engine, and whose verifier compares them with
+Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)). Three more are optional: `loads`, which files load which rule
+files, `configured`, what each configured target's predicted key is made from, and `validity`, what the evaluation of each package depended on,
+written by a producer that records them.
 
 The modules are `//graphstore:table` (`table.zig`), `//graphstore:graph` (`graph.zig`, which re-exports `table`) and
 `//graphstore:buck2_graph` (`buck2_graph.zig`, the build graph tables and the `buildrules graph` command, which re-exports `graph`); they
@@ -34,9 +35,11 @@ A program in another language, such as Mojo, reads and writes a graph through th
 | `graph_tables.zig` | the build graph tables' keys and value bytes: `edgeKey`, `encodeTarget`/`decodeTarget`, `encodeEdge`/`decodeEdge`, `encodeFile`/`decodeFile`, the extension-to-language table, `dump` |
 | `attrs_table.zig` | the `attrs` table's rows: `key`, `encodeNode`/`decodeNode` (a target's build file, dependencies, tests, inputs, oncall, tree modifiers and attributes) and `encodePackage`/`decodePackage` (a package's target names), the tagged `Value` tree, `max_depth` |
 | `configured_table.zig` | the `configured` table's rows: `key`, `encodeNode`/`decodeNode` (the parts of a configured target's predicted key and the configured labels of its dependencies) and `encodeTarget`/`decodeTarget` (the configured node a target's build builds) |
-| `from_buck2.zig` | the producer: `build` (a uquery output and a checkout to sorted rows; `HashCollision` on two names with one h64), `writeBase`, `writeDelta` (changed rows and tombstones on a base manifest) |
+| `validity_table.zig` | the `validity` table's rows: `key`, and `encodePackage`/`decodePackage` (a package's build file and the calls and `load()` edges its evaluation made, or the message of its failure) |
+| `from_buck2.zig` | the producers: `rows` (the one builder of the rows of every table, from targets, packages, path states, loads, validity and configured rows; `HashCollision` on two names with one h64, `DuplicateRow` on a package with two validity rows), `build` (a uquery output and a checkout to `rows`), `writeBase`, `writeDelta` (changed rows and tombstones on a base manifest, for the optional tables too) |
 | `verify.zig` | the verifier: Buck2's multi-query answers (`parseAnswers`) against deps, rdeps and owner read from the tables (`verify`), on a fixed `sample` |
-| `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
+| `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, `graph diff` (`graph_diff.zig`) and `graph compact` (`compact.zig` over a directory store) |
+| `graph_diff.zig` | the comparison of two spaces' tables `targets`, `edges` and `files` (`compare`), the page of listed differences (`parse`, `row`, `find`: docs/graph-differences.md) and the report (`run`) |
 | `bulk.zig` | `Bulk`: an arena that hands every allocation to its child (so a test that fails the child's n-th allocation fails the code's n-th) |
 | `capi.zig` | the C ABI (`graphstore.h`): store opens, `gs_open_head`, `gs_open_at_digest`, `gs_get`, `gs_scan`, `gs_scan_next`; the table and manifest builders (`gs_table_*`, `gs_manifest_*`); `gs_close`; codes with fixed numbers; views owned by handles |
 | `fake_s3_front.zig` | the S3 front the HTTP store's tests talk to, on loopback; the module `fake_s3_front`, for the tests of a program that opens an HTTP store (`cli/`) |
@@ -121,9 +124,15 @@ builds it only as the coverage (`COVERAGE_ONLY` in `ci/all.bzl`, held by `ci/cov
 | `:attrs_table_rows` | the exact bytes of a node row and a package row, every tag of a value, zigzag integers; every cut, tag, flag, count, version and depth refusal by name; an allocation failure at each allocation of a decode |
 | `:configured_table_rows` | the exact bytes of a node row and a target row; every cut, read kind, flag, count and version refusal by name; an allocation failure at each allocation of a decode and an encode |
 | `:configured_listed_in_base_and_delta` | a graph with table `configured` lists it at version 1 and reads its other tables as one without; a delta writes its changed rows and tombstones, and a tombstone for each row when the new graph lists none; a base with another version is `BaseSchema` |
+| `:validity_table_rows` | the exact bytes of an evaluated row and a failed row; every cut, operation, kind of what was seen, outcome, flag, count and version refusal by name; an allocation failure at each allocation of a decode and an encode |
+| `:loads_and_validity_listed_in_base_and_delta` | a graph with table `loads` or `validity` lists it at version 1 in its sorted place and reads its other tables as one without; a delta writes its changed rows and tombstones, and a tombstone for each row when the new graph lists none; a base with another version is `BaseSchema`; an edge given twice is one row, a package given twice is `DuplicateRow`, and two loaded files, loaders or packages with one h64 are `HashCollision` |
+| `:rows_from_nodes` | `rows` over the nodes of a uquery output gives the bytes `build` gives, whatever the order and the repeats of a target's deps and sources; with no checkout every path is a file with no digest; a failed read of a path's state is that error; the loads, validity and configured rows come out sorted and copied; an allocation failure at each allocation |
 | `:attrs_from_uquery` | the `attrs` rows built from uquery JSON: selects, concatenations and select failures, objects that only look like them, numbers, labels of `tests`, oncall, tree modifiers, build file, dependencies in order, inputs, package rows |
 | `:graph_command` | the command's output, usage errors and failures, a fake Buck2 for `check`, and the real runner against busybox |
 | `:graph_compact_command` | `graph compact`'s output for a compaction that runs, one reused and one with no trigger; the head as the default manifest; every usage error by name; a library failure by its name |
+| `:graph_diff_command` | `graph diff` over a directory store: its output with no page, with a page that lists the difference and with one that lists another; every usage error by name; a store, a page and a space that cannot be read by name; the same exit code when no stream can be written; an allocation refused in turn is a failure that names it |
+| `:graph_diff_page` | the rows of a page of listed differences read with their lines, the table ending at the first line that is not a row; a row written by `row` read back as the difference it was made of, whatever the text; every refusal by name; a difference found by each of its five parts; an allocation failure at each allocation |
+| `:graph_diff_report` | every kind of difference between two spaces, each in the order of the tables and their keys, with the counts; a page that lists some, all or none, and a stale row; a space with no head, a manifest with no table, a row that does not decode and an edge key of another length, by name; a store whose every call fails in turn; an allocation failure at each allocation |
 | `:buck2_graph_errors_propagate` | an allocation, store or writer failure at each point of the producer and the verifier reaches the caller as that error |
 
 The compaction's tests (building `//graphstore:graph` runs them too) are listed, with what each proves, in

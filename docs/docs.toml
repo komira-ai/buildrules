@@ -52,6 +52,12 @@ pages = ["docs/prelude-stubs.md"]
 name = "Corpus differences"
 pages = ["docs/corpus-differences.md"]
 
+# The differences between the graph tables Buck2's graph gives and the build engine's for the same checkout that are listed with their cause;
+# `buildrules graph diff --listed` reads the table.
+[[section]]
+name = "Graph differences"
+pages = ["docs/graph-differences.md"]
+
 # What the rules cost on a farm, measured: each page names its runs, its commands and what the numbers do not show.
 [[section]]
 name = "Measurements"

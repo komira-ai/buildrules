@@ -35,6 +35,7 @@ engine_module(
         "json_test.zig",
         "kit_test.zig",
         "load_natives_test.zig",
+        "loads_test.zig",
         "modules_test.zig",
         "natives_test.zig",
         "npm_test.zig",

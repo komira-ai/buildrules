@@ -43,13 +43,15 @@ pub const Options = struct {
 };
 
 /// How one evaluation ended: its error (null when it evaluated), the error as `render` writes it, the failure's message, what `print`
-/// printed, the places the loader was asked for (in order), the steps it took and the budget it ended with.
+/// printed, the places the loader was asked for (in order), the `load` edges the session recorded (`Session.loads`, each the place of the
+/// loading module and of the loaded one), the steps it took and the budget it ended with.
 pub const Ran = struct {
     err: ?Error,
     read: []const []const u8,
     rendered: []const u8,
     message: []const u8,
     out: []const u8,
+    loads: []const [2][]const u8,
     steps: u64,
     refused: ?usize,
     /// Whether the countdown of `fail_after` ran out: an allocation was refused.
@@ -141,8 +143,10 @@ pub fn runOnce(a: Allocator, src: []const u8, o: Options) !Ran {
         try session.render(&rendered.writer, e);
         if (e == error.Starlark) message = try a.dupe(u8, session.failure().message);
     }
+    const loads = try a.alloc([2][]const u8, session.loads.items.len);
+    for (loads, session.loads.items) |*edge, l| edge.* = .{ try a.dupe(u8, l.from), try a.dupe(u8, l.to) };
     betweenRuns();
-    return .{ .err = err, .read = modules.read.items, .rendered = rendered.written(), .message = message, .out = out.written(), .steps = session.ev.steps, .refused = session.budget.refused, .induced = session.budget.exhausted };
+    return .{ .err = err, .read = modules.read.items, .rendered = rendered.written(), .message = message, .out = out.written(), .loads = loads, .steps = session.ev.steps, .refused = session.budget.refused, .induced = session.budget.exhausted };
 }
 
 /// Evaluates `src`, and (unless `o.sweep` is false) sweeps it, refusing each of its allocations in turn; returns the run with none refused.

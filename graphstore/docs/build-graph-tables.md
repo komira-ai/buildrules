@@ -1,11 +1,14 @@
 # The build graph tables
 
 A repository's build graph as five graph tables ([table-format.md](table-format.md)) in a space of an object store
-([manifest-and-head.md](manifest-and-head.md)): `attrs`, `targets`, `edges`, `edges_rev` and `files`. Their first producer reads Buck2's graph of one
-commit (`from_buck2.zig`); `buildrules graph` writes them and checks them against Buck2 (`graph_cmd.zig`). The layouts are in
-`graph_tables.zig`, `attrs_table.zig` and `configured_table.zig`, the verifier in `verify.zig`. A sixth table, `loads`, holds which files load which rule files; only
-a producer that records loads writes it (see `loads` below). A seventh, `configured`, holds what each configured target's predicted key is
-made from; only a producer that configures the targets writes it, and none in this repository does yet (see `configured` below).
+([manifest-and-head.md](manifest-and-head.md)): `attrs`, `targets`, `edges`, `edges_rev` and `files`. There are two producers. `buildrules graph
+from-buck2` reads Buck2's graph of one commit (`build` in `from_buck2.zig`); `buildrules graph build` evaluates the packages of a checkout with the
+engine (`engine/graph_use`). Both give their targets, packages and path states to one builder of the rows, `rows` of `from_buck2.zig`, and write
+what it makes with `writeBase` and `writeDelta`; `buildrules graph check` checks the tables against Buck2 (`graph_cmd.zig`). The layouts are in
+`graph_tables.zig`, `attrs_table.zig`, `configured_table.zig` and `validity_table.zig`, the verifier in `verify.zig`. Three more tables are
+optional, each listed in the manifest's schema only by a producer that records it: `loads`, which files load which rule files (see `loads`
+below), `configured`, what each configured target's predicted key is made from (see `configured` below) and `validity`, what the evaluation of
+each package depended on (see `validity` below). `graph from-buck2` writes none of the three.
 
 ## Where the rows come from
 
@@ -184,9 +187,11 @@ thing, and no table is written.
 ### loads
 
 The loads of the build files and rule files: one row for each file and each rule file its `load()` statements name. Buck2's uquery output
-does not record loads, so the producer of this document writes no `loads` table and does not list it in the schema; a producer that records
-loads lists `loads` at version 1 in its manifest's schema, with or without rows. A reader tells the two apart by the schema: a manifest that
-does not list `loads` says nothing about which files load which.
+does not record loads, so `graph from-buck2` writes no `loads` table and does not list it in the schema. `graph build` records them: each
+`load()` edge an evaluation followed, and an edge from each build file to the file RULES.toml's `globals` names.
+A producer that records loads gives them to `rows` (`Input.loads`: the loader and the loaded file of each, each once in the table whatever
+the repeats), and `writeBase` and `writeDelta` list `loads` at version 1 in the manifest's schema, with or without rows. A reader tells the
+two apart by the schema: a manifest that does not list `loads` says nothing about which files load which.
 
 | | bytes | from |
 |---|---|---|
@@ -202,10 +207,10 @@ files.
 
 What engine/key makes a target's predicted key of (engine/key/docs/target-key.md), for each configured target: a reader of the graph makes
 that key again from the store alone, with no repository and no evaluation. Buck2's uquery output holds no configured target, so the producer
-of this document writes no `configured` table and does not list it in the schema. A producer that configures its targets gives the rows to
-`writeBase` and `writeDelta` (`Graph.configured` of `from_buck2.zig`), which list `configured` at version 1, with or without rows; no
-producer in this repository does yet. The layout is in `configured_table.zig`; the farm runner's `fr_graph_predicted_key` reads it
-(`farmrunner/keys.zig`).
+of `graph from-buck2` writes no `configured` table and does not list it in the schema. A producer that configures its targets gives the rows
+to `rows` (`Input.configured`, which sorts them) or sets `Graph.configured`, and `writeBase` and `writeDelta` list `configured` at version 1,
+with or without rows; `graph build --configure` is that producer. The layout is in `configured_table.zig`; the farm runner's
+`fr_graph_predicted_key` reads it (`farmrunner/keys.zig`).
 
 Two kinds of row, told apart by the first byte of the key:
 
@@ -242,6 +247,43 @@ knows `configured` and opens a manifest that does not list it (one written befor
 records none) answers that the graph records no configured target, and makes no key; one that lists it at another version than 1 is
 refused by name.
 
+### validity
+
+What the evaluation of each package depended on, so that a producer that reads the graph of an earlier trunk tells which packages an edit left
+as they were: it evaluates again only the packages whose dependencies no longer hold at the new tree. One row for each package the producer
+evaluated, written by `graph build`; `graph from-buck2` writes no `validity` table and does not list
+it. A producer that records it gives the rows to `rows` (`Input.validity`) or sets `Graph.validity`, and `writeBase` and `writeDelta` list
+`validity` at version 1, with or without rows. The layout is in `validity_table.zig`.
+
+| | bytes | from |
+|---|---|---|
+| key | `0x01` (1) ‖ `h64("cell//dir")` (8) | the package, `cell//dir` (`cell//` for the root package) |
+| value | `0x00` | |
+| | package (string) | `cell//dir` |
+| | build file (string) | `cell//dir/BUCK`, the build file the package was evaluated from |
+| | outcome (1 byte) | `0x00` the evaluation finished, `0x01` it failed |
+
+A failed package's value goes on with the message the evaluation failed with (string). An evaluated package's goes on with:
+
+| bytes | from |
+|---|---|
+| configuration (1 byte) | `0x01` when the package holds a target of a rule of kind configuration (a platform, a constraint, a config_setting), else `0x00` |
+| calls (count, then each call) | every call the evaluation made of the tree, in the order it made them |
+| loads (count, then each load) | every `load()` edge the evaluation followed, in the order it followed them |
+
+A call is its operation (1 byte: `0x01` a read of a file, `0x02` a listing of a directory, `0x03` a stat of a path, `0x04` a digest of a path), its
+path from the root of the repository (string) and what it saw: `0x01` and a digest (32), the digest of the file, of the listing or of the stat the
+call answered; `0x02`, nothing was recorded of the answer; or `0x03` and the name of the class of the failure (string, engine/tree's `Class`). The
+operation and the kinds of what was seen are those of a call record of engine/store (`engine/store/docs/store-layout.md`, "calls"). A load is the
+file whose `load()` it is and the file it names, two strings, each `cell//path`.
+
+A row is the package's dependencies and nothing else: a producer asks whether each call, made again at the new tree, sees what it saw. Any other
+byte in an operation, a kind of what was seen, an outcome or the configuration flag, a count above the bytes left, and a value that ends inside a
+field are `error.BadRow`; another version byte is `error.UnknownRowVersion`. Bytes after the fields are ignored.
+
+Two packages with one h64, whether in `validity`, `attrs` or both, are refused (`error.HashCollision`), and so is a package given two `validity`
+rows (`error.DuplicateRow`, naming it). The two loaded files, or the loader and the loaded file, of `loads` with one h64 are refused likewise.
+
 ## The manifest
 
 The five tables of a trunk are written as one manifest ([manifest-and-head.md](manifest-and-head.md)) with the schema
@@ -250,16 +292,17 @@ The five tables of a trunk are written as one manifest ([manifest-and-head.md](m
 {"attrs":1,"edges":1,"edges_rev":1,"files":1,"targets":1}
 ```
 
-A producer that writes `configured` adds `"configured":1` to the schema, and one that records loads adds `"loads":1`.
+A producer that writes `configured` adds `"configured":1` to the schema, one that records loads adds `"loads":1`, and one that records validity
+adds `"validity":1`; the schema stays sorted by name (`attrs`, `configured`, `edges`, `edges_rev`, `files`, `loads`, `targets`, `validity`).
 
 A table is stored under `cas/l/<sha256 of its bytes>`, written create-only (a table already there has these bytes). A table that would have
 no row is not written, and the manifest's list of tables does not name it; the schema still lists it.
 
-- **Base** (`from-buck2` without `--base`): each table at level 1, kind `base`; the manifest has no parent.
-- **Delta** (`--base DIGEST`): the graph the base manifest reads (its own deltas included) is compared with the new one, table by table, in
+- **Base** (a graph written with no base manifest): each table at level 1, kind `base`; the manifest has no parent.
+- **Delta** (a graph written on a base manifest, `--base DIGEST`): the graph the base manifest reads (its own deltas included) is compared with the new one, table by table, in
   key order. A row whose key is new or whose value changed is written; a key that is gone gets a tombstone. Each table with a change gets one
   delta at level 0; the manifest lists the deltas, then every table of the base, and names the base and its trunk as its parent. The delta's
-  trunk must be the one after the base's (`error.TrunkOrder`: the head moves one trunk at a time, so the base is the head) and the base must list the four tables other than `attrs` at version 1, and `attrs` at version 1 when it lists it (`error.BaseSchema`). A base written before `attrs` was added does not list it: the delta then holds every `attrs` row as new, and the later manifest lists `attrs` with that delta alone. `configured` is the same: listed in the new manifest when the base or the new graph lists it, at version 1 in a base that lists it (`error.BaseSchema` otherwise); a new graph with no `configured` rows over a base with some gets a tombstone for each.
+  trunk must be the one after the base's (`error.TrunkOrder`: the head moves one trunk at a time, so the base is the head) and the base must list the four tables other than `attrs` at version 1, and `attrs` at version 1 when it lists it (`error.BaseSchema`). A base written before `attrs` was added does not list it: the delta then holds every `attrs` row as new, and the later manifest lists `attrs` with that delta alone. `configured`, `loads` and `validity` are the same: each is listed in the new manifest when the base or the new graph lists it, at version 1 in a base that lists it (`error.BaseSchema` otherwise); a new graph with no rows of one over a base with some gets a tombstone for each.
 
 Then the head of the space moves to the manifest (`head.advance`: one trunk forward, or the same manifest again).
 
@@ -282,15 +325,35 @@ error (`{"$error": ...}`) fails the check. Every difference is one line on stand
 exits 1 when there is any. Buck2's outputs are written beside the tables, to `DIR/buck2/` (`uquery.json`, `deps.json`, `rdeps.json`,
 `owner.json`).
 
+## Comparing two producers
+
+`buildrules graph from-buck2` and `buildrules graph build` write the tables of one checkout to two spaces of one store. `buildrules graph diff`
+reads the head of each space and compares the tables `targets`, `edges` and `files` row by row, in key order (`graph_diff.zig`):
+
+```
+buildrules graph diff --store DIR --space SPACE --against SPACE [--listed FILE]
+```
+
+`--space` is the engine's graph and `--against` Buck2's. A key only one graph has is a difference of the field `row`. A key both have is
+compared field by field: `kind`, `deps` and `srcs` of a target, `owners`, `language`, `state` and `sha256` of a file. An edge's key names both
+ends and its value is the label of one, so two edges of one key are one edge; its source is named by its `targets` row in either graph, or
+by the hex digits of its h64 when neither has one. The symbol count of a `files` row is not compared. Each difference is one line, a row of
+the table of the page of listed differences (`docs/graph-differences.md`, which says how the values are
+written), `listed` when the page (`--listed`) has the row and `unlisted` when it does not; a row of the page that matches no difference is
+`stale`; then the counts of the rows of `--space`. Exit 0 when every difference is listed and no row is stale, 1 otherwise and when a space, a
+table or a row cannot be read or a row of the page is malformed (named on standard error), 2 on a usage error. The CI of this repository
+writes both graphs of its own checkout and runs it.
+
 ## The command
 
 ```
 buildrules graph from-buck2 --uquery FILE --cell CELL --trunk N --out DIR [--base DIGEST] [--repo DIR] [--space SPACE]
 buildrules graph check --buck2 BUCK2 --cell CELL --out DIR [--repo DIR] [--space SPACE] [--trunk N] [--sample N] [--buck2-config KEY=VALUE]...
+buildrules graph diff --store DIR --space SPACE --against SPACE [--listed FILE]
 ```
 
 `DIR` is a directory store (`DirStore`); `--repo` is the checkout the digests are read from (default `.`); `--space` the graph's name
-(default `main`). `from-buck2` prints the manifest's digest, the trunk, the size of the graph and the rows and tombstones of each table
+(default `main`; `diff` names both of its spaces). `from-buck2` prints the manifest's digest, the trunk, the size of the graph and the rows and tombstones of each table
 written. Exit codes: 0 ok, 1 failed, 2 usage.
 
 The same command's `compact` merges one level of the tables into the next; it is described in [compaction.md](compaction.md#the-command).
