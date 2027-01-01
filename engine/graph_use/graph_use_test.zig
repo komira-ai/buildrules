@@ -17,6 +17,7 @@ test {
     _ = @import("deterministic_test.zig");
     _ = @import("edits_test.zig");
     _ = @import("failed_package_test.zig");
+    _ = @import("page_test.zig");
     _ = @import("paths_test.zig");
     _ = @import("produce_test.zig");
     _ = @import("reconfigure_test.zig");

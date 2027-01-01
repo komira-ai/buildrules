@@ -20,11 +20,9 @@ targets 12, edges 30, files 40, differences 1 (listed 0, unlisted 1, stale 0)
 A difference is a row of the page's table: `| table | node | field | against | space |`, then the cause when it is listed. The node is the
 label of a target, `SRC -> DST` (the labels of the two ends) of an edge, or the path of a file. The field is one of these:
 
-| table | fields |
-|---|---|
-| `targets` | `row`, `kind`, `deps`, `srcs` |
-| `edges` | `row` |
-| `files` | `row`, `owners`, `language`, `state`, `sha256` |
+- `targets`: `row`, `kind`, `deps`, `srcs`
+- `edges`: `row`
+- `files`: `row`, `owners`, `language`, `state`, `sha256`
 
 - `row`: the row is in one graph and not in the other. Its two values are the words `absent` and `present`: `against` is `present` and `space`
   `absent` for a row only Buck2's graph has.
@@ -38,7 +36,7 @@ neither has one. The symbol count of a `files` row is not compared.
 The CI of this repository runs the command over this checkout, after the engine wrote the tables with `graph build` and Buck2's uquery
 output was written with `graph from-buck2` to the same store. The command fails on a difference this page does not list, and on a row of
 this page that no difference matches. A difference whose cause is in the engine is fixed in the engine. A difference that comes from a
-behaviour of Buck2 is listed here: one row, the line the command printed for it, followed by its cause.
+behaviour of Buck2 is listed here: one row, the line the command printed for it, followed by its cause. The command reads the first table of this page, the one below, so no other table comes before it.
 
 | table | node | field | against | space | cause |
 |---|---|---|---|---|---|

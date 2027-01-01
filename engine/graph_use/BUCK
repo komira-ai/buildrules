@@ -38,11 +38,16 @@ engine_module(
         "edits_test.zig",
         "failed_package_test.zig",
         "kit_test.zig",
+        "page_test.zig",
         "paths_test.zig",
         "produce_test.zig",
         "reconfigure_test.zig",
         "sweep_test.zig",
     ],
+    data = {
+        # The page of listed differences, which page_test.zig reads as `graph diff --listed` reads it.
+        "graph-differences.md": "//:graph-differences.md",
+    },
     # The `buildrules` command line runs `graph build` (cli/), and the farm runner makes its graphs by the same producer (farmrunner/).
     visibility = [
         "//cli:",

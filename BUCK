@@ -26,6 +26,14 @@ export_file(
     visibility = ["//engine/check_corpus:"],
 )
 
+# The differences between Buck2's graph tables and the engine's that are listed with their cause: `buildrules graph diff --listed` reads
+# it, and engine/graph_use's tests read it as the command does.
+export_file(
+    name = "graph-differences.md",
+    src = "docs/graph-differences.md",
+    visibility = ["//engine/graph_use:"],
+)
+
 # The natives the engine gives Buck2's prelude as stubs: engine/check_load's tests hold the table to engine/rule/stubs.zig.
 export_file(
     name = "prelude-stubs.md",
