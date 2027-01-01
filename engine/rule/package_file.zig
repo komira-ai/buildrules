@@ -1,4 +1,4 @@
-//! Package files: `RULES.defaults` (and `PACKAGE`, Buck2's name, also read) and `package()`, as Buck2 has them at the commit attrs.zig
+//! Package files: `RULES.defaults` (or `PACKAGE`, Buck2's name) and `package()`, as Buck2 has them at the commit attrs.zig
 //! names (app/buck2_interpreter_for_build/src/super_package and interpreter/package_file_calculation.rs), with Buck2's texts.
 //!
 //! Before its build file runs, a package is given its super package (`Super`): the `visibility` and `within_view` a target of it takes
@@ -8,8 +8,9 @@
 //! package file goes through the package's recording of the tree, the files that are not there included, so that the whole chain is in
 //! the package's validity set: a package file added, changed or removed above a package changes the package.
 //!
-//! A directory may have `RULES.defaults` or `PACKAGE`; one with both is refused, ``the directory `cell//a` has both `RULES.defaults`
-//! and `PACKAGE`: keep one``. A package file is evaluated in the package's session as a file of the `package` type: it sees the natives
+//! The package file of a directory is named as its build file is (RULES.toml's `build_file_name`, `nameOf`): `RULES.defaults` beside
+//! `RULES`, `PACKAGE` beside `BUCK`. The file of the other name is not read, so a directory may hold both while Buck2 and the engine run
+//! side by side (`buildrules convert --check` holds the two equal). A package file is evaluated in the package's session as a file of the `package` type: it sees the natives
 //! every file sees and not RULES.toml's `globals`, and a `.bzl` file it loads is a `.bzl` file (Buck2's context `Bzl`).
 //!
 //! The natives of this file, with Buck2's parameters and texts:
@@ -38,6 +39,7 @@ const eval = @import("starlark_eval");
 const labels = @import("labels");
 const tree = @import("tree");
 const package = @import("package.zig");
+const rules_toml = @import("rules_toml");
 const spec = @import("spec.zig");
 const vis = @import("visibility.zig");
 const Value = eval.value.Value;
@@ -47,8 +49,13 @@ const Error = eval.interp.Error;
 const Host = package.Host;
 const Spec = vis.Spec;
 
-/// The names of a directory's package file, in the order they are read.
-pub const names = [_][]const u8{ "RULES.defaults", "PACKAGE" };
+/// The name of a directory's package file when its build file is named `build_file`.
+pub fn nameOf(build_file: rules_toml.BuildFileName) []const u8 {
+    return switch (build_file) {
+        .RULES => "RULES.defaults",
+        .BUCK => "PACKAGE",
+    };
+}
 
 /// A package value: its key (`a.b`) and its value, frozen in the package's session.
 pub const Entry = struct {
@@ -148,22 +155,15 @@ pub fn chain(h: *Host, failure: *package.Failure) package.EvalError!Super {
 fn evalDir(h: *Host, root: []const u8, dir: []const u8, parent: Super, failure: *package.Failure) package.EvalError!Super {
     const a = h.a;
     const cell = h.package.cell;
-    var found: ?struct { name: []const u8, text: []const u8 } = null;
-    for (names) |name| {
-        const in_cell = try package.join(a, dir, name);
-        var tf: tree.Failure = .{};
-        const text = h.recording.tree().read(a, try package.join(a, root, in_cell), &tf) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.TreeFailed => {
-                if (tf.class == .not_found) continue;
-                return package.refuse(a, failure, try std.fmt.allocPrint(a, "cannot read the package file `{s}//{s}`: {s}", .{ cell, in_cell, tf.message }));
-            },
-        };
-        if (found) |f| return package.refuse(a, failure, try std.fmt.allocPrint(a, "the directory `{s}//{s}` has both `{s}` and `{s}`: keep one", .{ cell, dir, f.name, name }));
-        found = .{ .name = name, .text = text };
-    }
-    const f = found orelse return parent;
-    const in_cell = try package.join(a, dir, f.name);
+    const in_cell = try package.join(a, dir, nameOf(h.rules.build_file_name));
+    var tf: tree.Failure = .{};
+    const source = h.recording.tree().read(a, try package.join(a, root, in_cell), &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => {
+            if (tf.class == .not_found) return parent;
+            return package.refuse(a, failure, try std.fmt.allocPrint(a, "cannot read the package file `{s}//{s}`: {s}", .{ cell, in_cell, tf.message }));
+        },
+    };
     const text = try std.fmt.allocPrint(a, "{s}//{s}", .{ cell, in_cell });
     var file: File = .{ .dir = dir, .parent = parent };
     h.file = .package;
@@ -172,7 +172,7 @@ fn evalDir(h: *Host, root: []const u8, dir: []const u8, parent: Super, failure: 
         h.file = .none;
         h.package_file = null;
     }
-    const m = h.session.run(.{ .path = text, .text = f.text, .file_type = .package, .at = .{ .cell = cell, .path = in_cell } }) catch |e| return h.failed(failure, e);
+    const m = h.session.run(.{ .path = text, .text = source, .file_type = .package, .at = .{ .cell = cell, .path = in_cell } }) catch |e| return h.failed(failure, e);
     try h.package_files.append(a, text);
     // The values are frozen with the file (Buck2 freezes them with the module, as its extra): a value no global of the file holds is
     // not frozen by the module's freeze.

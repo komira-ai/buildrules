@@ -4,7 +4,7 @@
 `buck2 uquery //... --output-all-attributes --json` prints for the same checkout:
 
 ```text
-buildrules check-corpus --repo DIR --against FILE --listed docs/corpus-differences.md [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...
+buildrules check-corpus --repo DIR --against FILE --listed docs/corpus-differences.md [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
 ```
 
 It prints one line per difference, then the counts:
@@ -13,6 +13,9 @@ It prints one line per difference, then the counts:
 unlisted: | attribute | `root//pkg:a` | `out` | `"x"` | `"y"` |
 packages 12, nodes 40, differences 1 (listed 0, unlisted 1, stale 0)
 ```
+
+`nodes` counts the targets Buck2 printed. A run with `nodes 0` compared nothing (the query ran over another directory, or printed `{}`):
+it fails, and the error stream names its counts, unless `--allow-empty` says the checkout is meant to have no target.
 
 A difference is of one of these kinds:
 
@@ -26,6 +29,18 @@ A difference is of one of these kinds:
 Values are compared as JSON values. Lists keep their order, except where Buck2 documents an attribute as a set (`attrs.set`,
 `attrs.named_set`): there the members of the list are compared in any order, and so are those of each branch of a `select` and each part
 of a concatenation in it.
+
+Any checkout can be compared, with the `buildrules` of the release the repository pins; nothing in the command is particular to this
+one. The repository keeps, at its root, a RULES.toml that mirrors the cells, aliases and ignored directories of its `.buckconfig` (as this
+one does), and its own page of listed differences, in the form of this page. Its CI then runs, from its root:
+
+```text
+buck2 uquery --output-all-attributes --json '//...' > FILE
+buildrules check-corpus --repo . --against FILE --listed PAGE [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...
+```
+
+with a `--config` for each `-c` the query was given and a `--cell-dir` for each external cell its packages load. `--repo` and every other
+path are relative to the directory the command runs in.
 
 The CI of this repository runs the command over this checkout. `--config buildrules_re.mode=local` is the `-c` its query was run with, and
 `--cell-dir` gives the tree of the prelude. The command fails on a difference this page does not list, and on a row of this page that no

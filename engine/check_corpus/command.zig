@@ -1,4 +1,4 @@
-//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...`: every
+//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]`: every
 //! package of a checkout evaluated through the engine (evaluate.zig), and its targets compared with those `buck2 uquery //...
 //! --output-all-attributes --json` printed for the same checkout (compare.zig), each difference looked up in the page of listed differences
 //! (listed.zig). The command line opens what the arguments name (`parse` reads them); `run` is handed what it opened.
@@ -10,6 +10,8 @@
 //! - `--config SECTION.KEY=VALUE`: a `-c` the query was run with; `read_config` answers these, and the default of any other key
 //!   (engine/rule's buck2_config.zig). RULES.toml's `[config]` is not read.
 //! - `--cell-dir CELL=DIR`: DIR holds the tree of the external cell CELL of RULES.toml, checked against its pin.
+//! - `--allow-empty`: a run that compares no node passes. Without it such a run fails: Buck2's output names no target, so nothing was
+//!   compared, as when the query ran over the wrong directory or printed `{}`.
 //!
 //! The report: one line per difference, `listed: ROW` or `unlisted: ROW` (ROW is the row of the page that lists it, without its question:
 //! listed.zig's `row`), then `stale: ROW` for each row of the page that lists no difference (ROW as the page has it), then the summary:
@@ -19,9 +21,16 @@
 //! packages 12, nodes 40, differences 1 (listed 0, unlisted 1, stale 0)
 //! ```
 //!
-//! `nodes` counts the targets Buck2 printed; `packages` the packages the engine evaluated. Exit codes: 0 every difference is listed and no
-//! row is stale; 1 a difference is not listed, a row is stale, or the checkout, the query's output or the page was refused (the reason on
-//! the error stream); 2 usage. A report that cannot be written does not change the code: it is the outcome of the comparison.
+//! `nodes` counts the targets Buck2 printed; `packages` the packages the engine evaluated. A run with `nodes 0` and no `--allow-empty` adds,
+//! after the report, a line on the error stream that names the counts:
+//!
+//! ```
+//! buildrules: check-corpus: the run compared no node (packages 1, nodes 0, differences 0): Buck2's output names no target; give --allow-empty when the checkout is meant to have none
+//! ```
+//!
+//! Exit codes: 0 every difference is listed, no row is stale and a node was compared (or `--allow-empty` was given); 1 a difference is not
+//! listed, a row is stale, no node was compared without `--allow-empty`, or the checkout, the query's output or the page was refused (the
+//! reason on the error stream); 2 usage. A report that cannot be written does not change the code: it is the outcome of the comparison.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -39,14 +48,15 @@ pub const exit_fail: u8 = 1;
 pub const exit_usage: u8 = 2;
 
 pub const usage_text =
-    \\usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...
+    \\usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
     \\
     \\Evaluates every BUCK file of the checkout DIR (RULES.toml at its root) through the build engine and compares its
     \\targets with FILE, what `buck2 uquery //... --output-all-attributes --json` printed for the same checkout: one
     \\line per difference (an extra target, a missing target, an attribute whose values differ, a package the engine
     \\could not evaluate), each `listed` when the page of listed differences (--listed) has its row, then the counts.
     \\--config gives each -c the query was run with; --cell-dir the tree of an external cell. Exit 0 when every
-    \\difference is listed and every row of the page lists one, 1 otherwise.
+    \\difference is listed, every row of the page lists one and FILE names a target, 1 otherwise; --allow-empty lets a
+    \\FILE that names no target pass.
     \\
 ;
 
@@ -60,6 +70,8 @@ pub const Args = struct {
     listed: ?[]const u8 = null,
     config: []const rule.buck2_config.Setting = &.{},
     cell_dirs: []const CellDir = &.{},
+    /// `--allow-empty`: a run that compares no node passes.
+    allow_empty: bool = false,
 };
 
 pub const Parsed = union(enum) { args: Args, usage: []const u8 };
@@ -71,9 +83,15 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
     var page: ?[]const u8 = null;
     var settings: std.ArrayList(rule.buck2_config.Setting) = .empty;
     var cells: std.ArrayList(CellDir) = .empty;
+    var allow_empty = false;
     var i: usize = 0;
     while (i < argv.len) : (i += 1) {
         const flag = argv[i];
+        if (std.mem.eql(u8, flag, "--allow-empty")) {
+            if (allow_empty) return .{ .usage = "--allow-empty given twice" };
+            allow_empty = true;
+            continue;
+        }
         const known = [_][]const u8{ "--repo", "--against", "--listed", "--config", "--cell-dir" };
         for (known) |k| {
             if (std.mem.eql(u8, flag, k)) break;
@@ -108,6 +126,7 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
         .listed = page,
         .config = settings.items,
         .cell_dirs = cells.items,
+        .allow_empty = allow_empty,
     } };
 }
 
@@ -133,6 +152,8 @@ pub const Io = struct {
     config: []const rule.buck2_config.Setting = &.{},
     /// The machine `host_info()` describes: the command line's own.
     machine: rule.load_natives.Machine = .{},
+    /// `--allow-empty`.
+    allow_empty: bool = false,
 };
 
 /// Runs the comparison and writes its report; answers the exit code.
@@ -203,7 +224,10 @@ pub fn runIn(a: Allocator, io: Io) Allocator.Error!u8 {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => return fail(io.err, &.{why}),
     };
-    return report(a, io.out, got.packages, result, rows);
+    const code = try report(a, io.out, got.packages, result, rows);
+    if (result.nodes != 0 or io.allow_empty) return code;
+    const named = try std.fmt.allocPrint(a, "packages {d}, nodes 0, differences {d}", .{ got.packages, result.differences.len });
+    return fail(io.err, &.{ "the run compared no node (", named, "): Buck2's output names no target; give --allow-empty when the checkout is meant to have none" });
 }
 
 /// `w.print(fmt, args)`; a line that cannot be written is dropped: the exit code says the outcome of the comparison either way.
