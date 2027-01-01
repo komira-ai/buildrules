@@ -14,7 +14,6 @@ const Error = eval.interp.Error;
 /// The stubs that are globals, sorted by name.
 pub const names = [_][]const u8{
     "TransitionInfo",
-    "call_stack",
 };
 
 /// Every stub as docs/prelude-stubs.md names it.

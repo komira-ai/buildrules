@@ -126,6 +126,6 @@ pub fn supportsConcat(ty: *const AttrType) bool {
         .one_of => |alternatives| for (alternatives) |a| {
             if (supportsConcat(a)) break true;
         } else false,
-        .bool, .int, .tuple, .enumeration, .dep, .transition_dep, .source, .label, .query, .plugin_dep => false,
+        .bool, .int, .tuple, .enumeration, .dep, .transition_dep, .configured_dep, .source, .label, .query, .plugin_dep => false,
     };
 }

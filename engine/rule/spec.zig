@@ -373,7 +373,7 @@ fn anonCheck(ev: *Eval, ty: *const AttrType) Error!void {
             try anonCheck(ev, d.value);
         },
         .tuple, .one_of => |xs| for (xs) |x| try anonCheck(ev, x),
-        .transition_dep, .query, .plugin_dep => return ev.fail("Attr type `{}` is not supported for anon rules", &.{.{ .s = try std.fmt.allocPrint(ev.arena, "{f}", .{ty.*}) }}),
+        .transition_dep, .configured_dep, .query, .plugin_dep => return ev.fail("Attr type `{}` is not supported for anon rules", &.{.{ .s = try std.fmt.allocPrint(ev.arena, "{f}", .{ty.*}) }}),
     }
 }
 

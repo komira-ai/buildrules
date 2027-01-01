@@ -4,12 +4,12 @@
 //!
 //! - The rule type is the rule's name (`buck.type`, which `kind()` matches): the global the rule was assigned to.
 //! - The dependencies are those `buck.deps` prints (engine/rule's `json.collect`): the `dep`s and source labels, then the transition,
-//!   execution, toolchain and plugin dependencies, each in the order first met over every attribute (defaults included) and every branch
+//!   execution, toolchain and plugin dependencies (the target of an `attrs.configured_dep` a `dep`, its platform not one), each in the order first met over every attribute (defaults included) and every branch
 //!   of a select. `target_deps` are the `dep`s and transition dependencies, `exec_deps` and `toolchain_deps` their kinds.
 //! - The configuration dependencies (`buck.configuration_deps`) are, in the rule's order of attributes, the labels of the configuration
 //!   attributes (`default_target_platform`, `target_compatible_with`, `compatible_with`, `exec_compatible_with`, `incoming_transition`)
-//!   and the condition of each branch of a select, a select that is a value of a dict too (`lang_compiler_flags` of a `cxx_library`), each
-//!   once in the order first met (Buck2's `CoercedDepsCollector`).
+//!   and the condition of each branch of a select, a select that is a value of a dict too (`lang_compiler_flags` of a `cxx_library`), and
+//!   the platform of each `attrs.configured_dep` value of any attribute, each once in the order first met (Buck2's `CoercedDepsCollector`).
 //! - The tests are the targets of the `tests` attribute; the inputs the source files `buck.inputs` prints.
 //! - The tree modifiers are the package's configuration modifiers (`set_modifiers` of its package files), null when it has none.
 //! - The attributes are every attribute of the rule, defaults included, in the rule's order, each as engine/cquery's nodes.zig reads a
@@ -83,7 +83,10 @@ const Config = struct {
     fn walk(c: *Config, v: NodeValue, labels_count: bool) Allocator.Error!void {
         switch (v) {
             .label => |l| if (labels_count) try c.out.put(c.a, l.text, .{ .label = l.label }),
+            // The platform of a configured dependency, of any attribute (Buck2's `ConfiguredDepPlatform`).
+            .configured_dep => |d| try c.out.put(c.a, d.platform.text, .{ .label = d.platform.label }),
             .list, .tuple, .concat => |xs| for (xs) |x| try c.walk(x, labels_count),
+            .one_of => |o| try c.walk(o.value.*, labels_count),
             // The values alone: a key is never a select (a select has no hash, engine/select's `selector_kind`), and no configuration
             // attribute is a dict, so a key adds nothing.
             .dict => |es| for (es) |e| try c.walk(e.value, labels_count),

@@ -6,7 +6,7 @@
 //! - namespace.zig: the `attrs` namespace a `.bzl` file sees (`predeclared`), and its constructors.
 //! - coerce.zig: `coerce`, a Starlark value to a node value of a type, and `coerceAttribute`, a target's value for one attribute; a
 //!   refusal as the chain of Buck2's messages.
-//! - deps.zig: the coercion of the dependency kinds (`dep`, `exec_dep`, `toolchain_dep`, `transition_dep`, `source`, `label`, `arg`,
+//! - deps.zig: the coercion of the dependency kinds (`dep`, `exec_dep`, `toolchain_dep`, `transition_dep`, `configured_dep`, `source`, `label`, `arg`,
 //!   `query`, `plugin_dep`): a label parsed by engine/labels where the value is read (`Labels`), a source checked against the package's
 //!   tree (`Package`), each path the check reads read once and through that tree, and a query parsed (engine/query_syntax) with its target
 //!   literals read as labels.

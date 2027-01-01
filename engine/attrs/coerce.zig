@@ -22,7 +22,7 @@
 //! about every value it meets: the value of an attribute, an element of a list or a tuple, a value of a dict; not a value inside an
 //! `attrs.any`, as in Buck2. With no `selector` such a value is refused as any value of the wrong type.
 //!
-//! The dependency kinds (`dep`, `transition_dep`, `source`, `label`, `query`, `plugin_dep`) are coerced by deps.zig, and `arg` by
+//! The dependency kinds (`dep`, `transition_dep`, `configured_dep`, `source`, `label`, `query`, `plugin_dep`) are coerced by deps.zig, and `arg` by
 //! macros.zig, with the context's `labels`: where the value is read (its cell, and for a build file its package and the tree of the
 //! package's files). A `query` is parsed, and its target literals read as labels there too.
 
@@ -175,6 +175,7 @@ fn coerceItem(ctx: *Ctx, ty: *const AttrType, v: Value) Error!NodeValue {
         .one_of => |alternatives| oneOf(ctx, alternatives, v),
         .dep => |d| deps.dep(ctx, d, v),
         .transition_dep => |d| deps.transitionDep(ctx, d, v),
+        .configured_dep => |d| deps.configuredDep(ctx, d, v),
         .source => |s| deps.source(ctx, s.allow_directory, v),
         .label => .{ .label = try deps.labelValue(ctx, try deps.str(ctx, v)) },
         .plugin_dep => .{ .plugin_dep = try deps.targetLabel(ctx, try deps.str(ctx, v)) },

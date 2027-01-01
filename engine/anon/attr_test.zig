@@ -122,6 +122,19 @@ test "anon attr: a type an anon rule cannot have, given through rule(), is refus
     , "Error coercing attribute `v`\n\nCaused by:\n    Attr value of type `attrs.query()` not supported");
 }
 
+test "anon attr: a configured_dep, given through rule(), is refused by its type's name, as Buck2 refuses it" {
+    try kit.expectBodyRefused(
+        \\def _c_impl(ctx):
+        \\    return [DefaultInfo()]
+        \\
+        \\c = rule(impl = _c_impl, attrs = {"v": attrs.configured_dep()})
+        \\
+    ,
+        \\    ctx.actions.anon_target(c, {"v": ("//:t", "//:t")})
+        \\    return [DefaultInfo()]
+    , "Error coercing attribute `v`\n\nCaused by:\n    Attr value of type `attrs.configured_dep()` not supported");
+}
+
 test "anon attr: defaults of plain types are the anon target's values (defect: a default not given)" {
     try kit.expectBody(
         \\def _d_impl(ctx):
