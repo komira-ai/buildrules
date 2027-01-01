@@ -12,6 +12,7 @@
 //! - npm.zig: `npm_lock(path)`, the entries of a package's package-lock.json, and `npm_script(path, script)`, the commands of a script of its
 //!   package.json read without a shell, each read through the package's recording of the tree with engine/npm_lock;
 //! - modules.zig: `evalModules`, `.bzl` files loaded one after another in one session, each file's result and the rules they defined;
+//! - call_stack.zig: `call_stack()`, the calls being run as text, as Buck2 gives it;
 //! - load_natives.zig: the natives Buck2 registers for every file (`sha256`, `regex`, `warning`, `bxl`, ..., and `host_info`, which describes the machine `Options.machine` names);
 //! - buck2_config.zig: Buck2's configuration, which `read_config` reads in place of RULES.toml's when a package is evaluated as Buck2 evaluates one;
 //! - stubs.zig: the natives of Buck2 the engine does not implement yet, each a global that fails when called (docs/prelude-stubs.md);
@@ -33,6 +34,7 @@ pub const transition = @import("transition.zig");
 pub const plugins = @import("plugins.zig");
 pub const modules = @import("modules.zig");
 pub const stubs = @import("stubs.zig");
+pub const call_stack = @import("call_stack.zig");
 pub const load_natives = @import("load_natives.zig");
 pub const buck2_config = @import("buck2_config.zig");
 
