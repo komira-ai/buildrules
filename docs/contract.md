@@ -191,7 +191,8 @@ MANIFEST_SHA256 = {
 root `Cargo.toml`, `rust-toolchain.toml`, `buildrules-pins.toml` (when there is one) and every member's `Cargo.toml`. Then: `TOOLCHAIN` (section 6), `WORKSPACE` (resolved
 policy, `clippy_conf`), `PACKAGES` (one row per member: `path`, `version`, `check_cfg`, `lints.rust`,
 `lints.clippy`, `actions`, `deny_warnings`, `default_action`, and `postgres` = `{"url_env": NAME}` only in the row of a member that has
-the fixture, section 5; `WORKSPACE` has it only when the workspace declares it), `GRAPHS` (whole-workspace graphs; empty from
+the fixture, section 5; `WORKSPACE` has it only when the workspace declares it; and `test_timeouts` = `{<test target>: <seconds>}`, sorted,
+only in the row of a member that names a test target in `test-timeouts`, section 5), `GRAPHS` (whole-workspace graphs; empty from
 the CLI), `MEMBERS` (per member and verb `build|test|release`: `roots`, `units`, `graph_units`) and
 `UNITS` (one entry per distinct unit: `crate`, `version`, `source` = `path|registry|git`, `target_kind`,
 `crate_types`, `target_name`, `mode`, `side`, `edition`, `crate_root`, `features`, `cfgs`, `profile`,
@@ -266,7 +267,8 @@ upgraded), and downloads the sources into `buck-out/buildrules/cargo-home`. The 
 
 Policy only. Profiles, lints, features and dependencies stay in cargo's own tables; the generator reads
 them from there. Allowed in `[workspace.metadata.buildrules]` and, overriding it per key, in
-`[package.metadata.buildrules]`; any other key is refused by `sync`, naming the key and the file.
+`[package.metadata.buildrules]`; any other key is refused by `sync`, naming the key and the file. `test-timeouts` is a package's own: it
+names the test targets of one package, and `sync` refuses it in `[workspace.metadata.buildrules]`.
 
 | key | type | meaning |
 |---|---|---|
@@ -274,6 +276,7 @@ them from there. Allowed in `[workspace.metadata.buildrules]` and, overriding it
 | `actions` | table: name -> non-empty list of steps | `ci = ["fmt", "lint", "test"]`; a name may not be a step name |
 | `lint.deny-warnings` | bool | clippy `-D warnings` for `:lint` |
 | `postgres` | table `{ url-env = "NAME" }` | every test of the package runs with a private Postgres, its URL in `NAME` (below); a package's replaces the workspace's as a whole |
+| `test-timeouts` | table: test target -> seconds | `test-timeouts = { row = 7200 }`: the run of the test target `row` has an explicit time limit (below); `[package.metadata.buildrules]` only |
 
 Steps: `fmt`, `lint`, `typecheck`, `debug`, `test`, `release`, `coverage` (`coverage` is the measurement; the floor is `:coverage_floor`, which a step does not name).
 
@@ -312,6 +315,21 @@ test fails the run with a `pg_run:` line that says so. `sync` refuses: a `postgr
 non-string `url-env`, a value that is not an environment variable name, and a name the test run sets itself (`PATH`, `HOME`, `TMPDIR`,
 `TEST_TMPDIR`, `LD_LIBRARY_PATH`, `CARGO_*`, `BUILDRULES_*`). A test that needs the server and runs without the fixture finds `NAME` unset; it is the
 test's own business to fail saying so (examples/crates/crates/pgdemo does, and ci/faulty holds that it does).
+
+**A test's time limit.** `test-timeouts = { <test target> = <seconds>, ... }` in `[package.metadata.buildrules]` gives the run of each test
+target it names an explicit time limit: the action that runs the test (`:test`, test_run.bzl) and the one that runs its twin built with
+coverage counters (`:coverage`, `cov_run`) each pass it as the `timeout_seconds` of `ctx.actions.run`, which Buck2 sends to remote
+execution as the action's own timeout (REAPI `Action.timeout`), in place of the executor's default. A test target is named as cargo names
+it: the file stem of `tests/<name>.rs` (or the `name` of its `[[test]]`), the library's name for the test of the library, a binary's name for
+the test of a binary; a name that is both the library's and a binary's is the limit of both. A test the package names no limit for passes
+none, and its action is what it was before the key existed; a package that declares no `test-timeouts`, or an empty one, has the same table
+as without it. The derived form (`cargo_units = dynamic`) runs every test of a member in one action, whose limit is the sum of the limits
+the package names for the tests it runs (none when it names none). The limit is a time limit only: it does not change where a test runs, the
+hang limit of a welded Mojo run (section 12.8), or the default of any other action. `sync` refuses: a `test-timeouts` that is not a table,
+a value that is not a whole number of seconds from 1 to 4294967295 (the most a Buck2 action's `timeout_seconds` holds; this repository
+documents no other maximum of a farm's), naming the target and what the value is, a name that is not a test target of the package, listing
+the package's test targets, and a `test-timeouts` in `[workspace.metadata.buildrules]`. examples/crates/crates/pgdemo names its integration
+test (`test-timeouts = { row = 900 }`).
 
 `init` writes this root manifest **[chosen]** (a virtual workspace: v0 refuses a root `[package]`):
 

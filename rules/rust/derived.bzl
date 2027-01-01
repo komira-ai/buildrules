@@ -17,7 +17,9 @@ in the member's package:
                A binary that fails fails the target, and the report names it; when all pass, `test/` holds the report (`report.txt`) and
                what each wrote (`<name>.passed`). Each binary is started as the table form's `test_run` starts it: `check run` with the
                test unit's options and environment, under `pg_run` for a member whose row declares `postgres`, on an execution platform
-               of the ISA level it was built for. One target, and no target per test binary (question 5 (a)).
+               of the ISA level it was built for. One target, and no target per test binary (question 5 (a)). The one command runs the
+               binaries in turn, so when the member's row names a time limit for some of them (`test_timeouts`), its action's
+               `timeout_seconds` is the sum of those limits; with none named it has none.
     :lint      clippy over every unit of the member `cargo clippy -p <member> --all-targets` checks, in `lint/`
     :typecheck the pinned rustc over the same units to metadata only, as `cargo check -p <member> --all-targets`, in `typecheck/`
     :flycheck  the runs of `:lint` as diagnostics, one `<unit>_flycheck.json` each, in `flycheck/`
@@ -69,7 +71,7 @@ load(":providers.bzl", "ExecIsaInfo", "RustCovRunInfo", "RustToolchainInfo", "Te
 load(":refusal.bzl", "recording")
 load(":select.bzl", "llvm_tools_for", "toolchain_for")
 load(":test_run.bzl", "cov_run")
-load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "join", "member_dir", "run_data_globs", "unit_name")
+load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "join", "member_dir", "run_data_globs", "test_timeout", "unit_name")
 
 # The values of `cargo_units`.
 FORMS = ["table", "dynamic"]
@@ -248,10 +250,11 @@ def _test_name(u):
     gives no two targets of one kind in a package one name, so no two test binaries of a member have one name."""
     return u["target_kind"][0] + "-" + u["target_name"]
 
-def _run_test(ctx, out, names, results, postgres):
+def _run_test(ctx, out, names, results, postgres, timeout_seconds):
     """The one test command of `:test`: `rust_tests` (rust_tests.zig) runs the test binary of each of `results` (the compiled test units'
     providers), reported as `names` says, as the table form's `test_run` runs it: `check run` with the unit's options and its environment,
-    under `pg_run` when the member's row declares `postgres` (rules/postgres/README.md)."""
+    under `pg_run` when the member's row declares `postgres` (rules/postgres/README.md), its action's time limit `timeout_seconds` (None:
+    none)."""
     a = ctx.attrs
     fixture = []
     if postgres:
@@ -263,7 +266,15 @@ def _run_test(ctx, out, names, results, postgres):
         for k in sorted(info.env):
             cmd.add("--env", cmd_args(k, "=", info.env[k], delimiter = ""))
         cmd.add("--", info.exe, cmd_args(hidden = info.hidden))
-    ctx.actions.run(cmd, category = "rust_test", identifier = ctx.label.name)
+    ctx.actions.run(cmd, category = "rust_test", identifier = ctx.label.name, timeout_seconds = timeout_seconds)
+
+def _sum_of_limits(limits):
+    """The time limit of one action that runs tests with the limits `limits` in turn: the sum of those that are named, or None when none is."""
+    total = None
+    for n in limits:
+        if n != None:
+            total = n if total == None else total + n
+    return total
 
 def _measure(ctx, outputs, j, name, roots, made):
     """The rest of `:coverage`'s step, once its units are asked for (`made`): one `cov_run` per test of `roots` (named `<unit>_cov`, as the
@@ -301,6 +312,7 @@ def _measure(ctx, outputs, j, name, roots, made):
             "name": "//:" + unit_name(r) + "_cov",
             "postgres_url_env": postgres["url_env"] if postgres else None,
             "required_isa": a.required_isa,
+            "timeout_seconds": test_timeout(j["packages"][name], j["units"][r]),
             "unit": made[r],
             "_check_exe": a._check,
             "_exec_isa": a._exec_isa,
@@ -471,7 +483,8 @@ def _build(ctx, artifacts, outputs):
     out = outputs.values()[0]
     if a.step == "test" and roots:
         postgres = j["packages"][name].get("postgres")
-        _when_built([made[r] for r in roots], lambda results: _run_test(ctx, out, [_test_name(units[r]) for r in roots], results, postgres))
+        limit = _sum_of_limits([test_timeout(j["packages"][name], units[r]) for r in roots])
+        _when_built([made[r] for r in roots], lambda results: _run_test(ctx, out, [_test_name(units[r]) for r in roots], results, postgres, limit))
     else:
         _fill_dir(ctx, out, [(made[r], None) for r in roots], lambda _n, o: o.basename)
     return None

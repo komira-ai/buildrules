@@ -119,7 +119,8 @@ member's `[lints]`, `clippy.toml`, `-D warnings` by policy), `:typecheck` (the p
 as a validation: a Cargo.toml, Cargo.lock or rust-toolchain.toml that differs from what the table was made from is red, and no compile
 action takes a Cargo.toml as an input. Doctests are out of v0. A package that declares `postgres = { url-env = "NAME" }` in the same tables runs
 each of its tests with a private Postgres (rules/postgres: the pinned Postgres 17 from conda-forge, started on a Unix socket for that one run, its URL
-in `NAME`, stopped after it; examples/crates/crates/pgdemo).
+in `NAME`, stopped after it; examples/crates/crates/pgdemo). A package that names a test target in `test-timeouts = { <target> = <seconds> }`
+gives that test's run an explicit time limit, its action's own timeout.
 
 ## The contract
 

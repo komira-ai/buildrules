@@ -30,6 +30,7 @@ Targets of a member package (all always present but `:coverage_floor`):
     :test      every cargo test target: the lib test binary, each tests/*.rs, each bin test; one `.passed` marker each
                Each is also a `buck2 test` target (label `test`): the same pinned binary, environment and working directory.
                A package that declares `postgres = { url-env = "NAME" }` runs each with a private Postgres, its URL in NAME.
+               A test whose target the package names in `test-timeouts = { <target> = <seconds> }` has that time limit on its run's action.
     :lint      clippy over every unit `cargo clippy -p --all-targets` checks, `[lints]` as flags, `clippy.toml` as an input
     :typecheck the pinned rustc over the same units to metadata only, as `cargo check -p --all-targets`: no clippy and no `-D warnings`,
                so a type error is red and a clippy warning is not (the member's `[lints.rust]` levels apply, as under cargo)
@@ -43,6 +44,7 @@ Targets of a member package (all always present but `:coverage_floor`):
 
 Actions (policy only, resolved at sync):  `actions = { ci = ["fmt", "typecheck", "test"] }`; an action may not take a step's name.
 The Postgres fixture (resolved at sync, the package's over the workspace's): `postgres = { url-env = "NAME" }` (rules/postgres/README.md).
+Test time limits (resolved at sync, a package's own): `test-timeouts = { <test target> = <seconds> }` (docs/contract.md section 5).
 Doctests are out of v0: `:test` runs what `cargo test` runs minus them (a recorded gap).
 
 The workspace root package also has `:rust_analyzer_inputs` (rules/rust/rust_analyzer.bzl): what rust-analyzer needs that only a build
@@ -67,7 +69,7 @@ load(":refusal.bzl", "recording")
 load(":rust_analyzer.bzl", "rust_analyzer_inputs")
 load(":select.bzl", "llvm_tools_for", "rust_version_for", "toolchain_for")
 load(":sync.bzl", "cargo_sync")
-load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", _join = "join", _member_dir = "member_dir", _tname = "unit_name")
+load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "test_timeout", _join = "join", _member_dir = "member_dir", _tname = "unit_name")
 load(":units.bzl", "cargo_units_targets")
 
 def _member_of(table, d):
@@ -189,6 +191,7 @@ def _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc
                 kw["run_data"] = native.glob(run_data_globs(mine))
                 if pg:
                     kw["postgres_url_env"] = pg["url_env"]
+                kw["timeout_seconds"] = test_timeout(row, u)
             kw["coverage"] = True
             if not branches:
                 kw["coverage_branches"] = False
@@ -320,6 +323,10 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
             kw["run_data"] = native.glob(run_data_globs(mine))
             if pg:
                 kw["postgres_url_env"] = pg["url_env"]
+
+            # `test-timeouts = { <target> = <seconds> }` (resolved by sync, absent from the rows of packages that name none): the time limit of
+            # the run of a test whose target the package names, the action's own timeout; None for every other test.
+            kw["timeout_seconds"] = test_timeout(row, u)
         if u["mode"] == "run-custom-build":
             if stamp_env:
                 kw["stamp_env"] = dict(stamp_env)

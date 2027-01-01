@@ -10,8 +10,12 @@ A run given `postgres_url_env` (a cargo package that declares `postgres = { url-
 a private Postgres from the pinned tree (`buildrules//rules/postgres:prefix`), listening only on a Unix socket in the action's TMPDIR (or /tmp, for a TMPDIR too long for a socket path), runs the `check`
 command below with NAME set to the server's URL, and stops the server after it. A run without it is the command it always was.
 
+A run given `timeout_seconds` (a cargo package that names the test target in `test-timeouts = { <target> = <seconds> }`, docs/contract.md
+section 5) passes it as the `timeout_seconds` of its action, the action's own time limit, which remote execution sends as the action's timeout; a
+run without it passes none, and its executor's default applies, as before the attribute existed.
+
 `cov_run` is the run of a test built with coverage counters (cargo_unit.bzl, `coverage = True`; a member's `:coverage`, coverage.bzl): the same
-command, the fixture included, with the profiles it writes kept as a second output.
+command, the fixture and the time limit included, with the profiles it writes kept as a second output.
 """
 
 load("//rules:isa.bzl", "isa_satisfies")
@@ -37,6 +41,7 @@ def _impl(ctx):
         category = "rust_test",
         identifier = ctx.label.name,
         env = info.env,
+        timeout_seconds = ctx.attrs.timeout_seconds,
     )
     out = [
         DefaultInfo(default_output = marker, sub_targets = {"bin": [DefaultInfo(default_output = info.exe)]}),
@@ -63,6 +68,8 @@ _ATTRS = {
     # The variable the test reads the URL of its private Postgres from (rules/postgres/README.md); None: no server.
     "postgres_url_env": attrs.option(attrs.string(), default = None),
     "required_isa": attrs.string(default = ""),
+    # The time limit of the run's action in seconds (`test-timeouts`, docs/contract.md section 5); None: the executor's default.
+    "timeout_seconds": attrs.option(attrs.int(), default = None),
     "unit": attrs.dep(providers = [TestUnitInfo]),
     "_check_exe": attrs.exec_dep(default = "buildrules//rules/check:check", providers = [RunInfo]),
     "_exec_isa": attrs.exec_dep(default = "buildrules//rules/rust:exec_isa", providers = [ExecIsaInfo]),
@@ -108,7 +115,7 @@ def _cov_impl(ctx):
         info.exe,
         hidden = info.hidden,
     )
-    ctx.actions.run(cmd, category = "rust_cov_test", identifier = ctx.label.name, env = info.env)
+    ctx.actions.run(cmd, category = "rust_cov_test", identifier = ctx.label.name, env = info.env, timeout_seconds = ctx.attrs.timeout_seconds)
     return [
         DefaultInfo(default_output = marker, other_outputs = [profiles], sub_targets = {"bin": [DefaultInfo(default_output = info.exe)], "profiles": [DefaultInfo(default_output = profiles)]}),
         RustCovRunInfo(profiles = profiles, objects = [info.exe] + list(info.bins), marker = marker),
