@@ -9,10 +9,10 @@ def check_test_targets(who, test_targets, refuse = fail):
     if not test_targets:
         refuse("{}: test_targets is empty: a package with no test has no coverage to measure".format(who))
 
-def check_limit(who, limit_s, refuse = fail):
-    """`limit_s`, the time limit of a run under kcov, is a whole number of seconds above 0."""
-    if type(limit_s) != "int" or limit_s <= 0:
-        refuse("{}: limit_s {} is not a whole number of seconds above 0 (set it to a few times the longest run; never lower it to make a run pass)".format(who, repr(limit_s)))
+def check_limit(who, timeout_seconds, refuse = fail):
+    """`timeout_seconds`, the time limit of a run under kcov, is a whole number of seconds above 0."""
+    if type(timeout_seconds) != "int" or timeout_seconds <= 0:
+        refuse("{}: timeout_seconds {} is not a whole number of seconds above 0 (set it to a few times the longest run; never lower it to make a run pass)".format(who, repr(timeout_seconds)))
 
 def check_not_under_kcov(who, not_under_kcov, test_names, blocks, refuse = fail):
     """`not_under_kcov = {"<test target name>": {"<case name>": "<reason>"}}`: each key names a target of `test_targets`, each case has a name and a

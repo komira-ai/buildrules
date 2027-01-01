@@ -227,7 +227,7 @@ zig_coverage(
     # :all_unit's run under kcov is long on the build farm: its whole action (the instrumented compile and the run) took 1554 s there
     # (ActionExecution wall_time of zig_cover all_unit in a farm build of this change), so the default limit (600 s) would stop it. A hang still
     # ends here, with the report, before the executor's own limit (3000 s).
-    limit_s = 2100,
+    timeout_seconds = 2100,
     not_under_kcov = {"all_unit": {name: _SANDBOX_NOT_UNDER_KCOV for name in _REAL_SANDBOX_CASES}},
     expect = ["cli/" + f for f in glob(["src/*.zig"], exclude = ["src/*_test.zig", "src/testkit.zig", "src/contract.zig"])],
 )

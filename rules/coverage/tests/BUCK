@@ -17,11 +17,11 @@ _ALL.append(accepts("zig_coverage_with_a_test_is_accepted", check_test_targets, 
 # The time limit of a run under kcov: a whole number of seconds above 0.
 _ALL.append(accepts("zig_coverage_limit_one_second_is_accepted", check_limit, ["//rules/pkg:coverage", 1]))
 
-_ALL.append(refuses("zig_coverage_limit_zero_is_refused", check_limit, ["//rules/pkg:coverage", 0], ["//rules/pkg:coverage", "limit_s 0 is not a whole number of seconds above 0", "never lower it to make a run pass"]))
+_ALL.append(refuses("zig_coverage_limit_zero_is_refused", check_limit, ["//rules/pkg:coverage", 0], ["//rules/pkg:coverage", "timeout_seconds 0 is not a whole number of seconds above 0", "never lower it to make a run pass"]))
 
-_ALL.append(refuses("zig_coverage_limit_negative_is_refused", check_limit, ["//rules/pkg:coverage", -5], ["limit_s -5 is not a whole number"]))
+_ALL.append(refuses("zig_coverage_limit_negative_is_refused", check_limit, ["//rules/pkg:coverage", -5], ["timeout_seconds -5 is not a whole number"]))
 
-_ALL.append(refuses("zig_coverage_limit_text_is_refused", check_limit, ["//rules/pkg:coverage", "600"], ["limit_s \"600\" is not a whole number"]))
+_ALL.append(refuses("zig_coverage_limit_text_is_refused", check_limit, ["//rules/pkg:coverage", "600"], ["timeout_seconds \"600\" is not a whole number"]))
 
 # The cases that cannot run under kcov: each under a target of test_targets, with a name and a reason, in a build with block counters.
 _ALL.append(accepts("not_under_kcov_empty_is_accepted", check_not_under_kcov, ["//rules/pkg:coverage", {}, ["a_unit"], False]))

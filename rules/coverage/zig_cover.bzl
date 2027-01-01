@@ -6,7 +6,7 @@ per file of its `split`), and folds the reports of all of them into `coverage.tx
 package's own sources. `<name>_floor` holds that text to the package's `coverage_floor.txt` (tools/cov_floor.zig): a fall below the floor fails; at or above it
 passes, and above it the check says the floor may be raised.
 
-Each run under kcov has a time limit, `limit_s` (default `LIMIT_S`): a run that has not ended by then hung, since a test never waits on time, and
+Each run under kcov has a time limit, `timeout_seconds` (default `TIMEOUT_SECONDS`): a run that has not ended by then hung, since a test never waits on time, and
 zig_cover stops it, prints the test that was running and every process of the run with its state, tracer and wchan, and fails the action
 (tools/hang_report.zig). It ends a hang in minutes with the place it hung, where the executor's own limit would end it in an hour and say nothing.
 Set it, per package, to a few times the longest run the package's coverage takes; never lower it to make a run pass.
@@ -22,8 +22,8 @@ load("@buildrules//rules/zig:zig.bzl", "ZigTestInfo")
 load(":checks.bzl", "check_limit", "check_not_under_kcov", "check_skips_given", "check_test_targets")
 
 # The default time limit, in seconds, of one run under kcov: a few times the longest a package's run took on the farm (164 s). A package whose
-# run is longer sets `limit_s`.
-LIMIT_S = 600
+# run is longer sets `timeout_seconds`.
+TIMEOUT_SECONDS = 600
 
 def _file(dep):
     return dep[DefaultInfo].default_outputs[0]
@@ -73,7 +73,7 @@ def _cover(ctx, info, part, skips, reports, blocks, stamps):
         "--must-contain",
         part.src,
         "--limit-s",
-        str(ctx.attrs.limit_s),
+        str(ctx.attrs.timeout_seconds),
         "--label",
         "{} ({})".format(ctx.label.raw_target(), name),
     )
@@ -95,7 +95,7 @@ def _cover(ctx, info, part, skips, reports, blocks, stamps):
 
 def _impl(ctx):
     who = ctx.label.raw_target()
-    check_limit(who, ctx.attrs.limit_s)
+    check_limit(who, ctx.attrs.timeout_seconds)
     check_not_under_kcov(who, ctx.attrs.not_under_kcov, [t.label.name for t in ctx.attrs.test_targets], ctx.attrs.blocks)
     reports = []
     blocks = []
@@ -132,8 +132,9 @@ zig_coverage_rule = rule(
         # Build with block counters (zig 0.15) and report them; false for tests built by the 0.12 zig, which has none: their report is lines only.
         "blocks": attrs.bool(default = True),
         "expect": attrs.list(attrs.string()),
-        # The time limit of each run under kcov, in seconds (file comment).
-        "limit_s": attrs.int(default = LIMIT_S),
+        # The time limit of each run under kcov, in seconds (file comment). Named as a test action's timeout is elsewhere (`timeout_seconds`),
+        # so a general way for a package to name it can set this attribute.
+        "timeout_seconds": attrs.int(default = TIMEOUT_SECONDS),
         # The cases that cannot run under kcov, each with the reason: {"<name of a target of test_targets>": {"<case name, as the runner prints it>":
         # "<reason>"}}. They are not run in the coverage run (the runner prints NOT UNDER KCOV for each, and fails when a name is no case of the
         # program), and they still run in the ordinary test action of their target. Every other case is measured.
