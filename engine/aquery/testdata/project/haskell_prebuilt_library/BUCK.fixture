@@ -1,0 +1,8 @@
+# A prebuilt Haskell library: a package database file, a static and a shared library, which registers no action.
+haskell_prebuilt_library(
+    name = "p",
+    db = "db.conf",
+    shared_libs = {"libp.so": "libp.so"},
+    static_libs = ["libp.a"],
+    visibility = ["PUBLIC"],
+)

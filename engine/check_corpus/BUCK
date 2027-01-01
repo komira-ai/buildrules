@@ -18,6 +18,7 @@ engine_module(
         "compare.zig",
         "evaluate.zig",
         "listed.zig",
+        "summary.zig",
     ],
     test_srcs = [
         "command_test.zig",
@@ -26,6 +27,7 @@ engine_module(
         "kit_test.zig",
         "listed_test.zig",
         "page_test.zig",
+        "summary_test.zig",
     ],
     data = {
         # The page of listed differences, which page_test.zig reads as the command reads it.

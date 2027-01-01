@@ -7,7 +7,8 @@
 //!   `ConfigurationInfo` whose `constraints` map each setting's label to its `ConstraintValueInfo(setting = ConstraintSettingInfo(label),
 //!   label)`, `values` and `root_values` empty. A built-in configuration has no data: ``Attempted to access the configuration data for
 //!   the <unspecified> platform. ...``, Buck2's words;
-//! - `refs`: a struct of the providers of each target `refs` names (`refs.cpu[ConstraintSettingInfo]`): a `constraint_setting`'s
+//! - `refs` (not for a transition a target defines, whose `impl` takes no `refs`: Buck2 passes it only to a transition object): a struct
+//!   of the providers of each target `refs` names (`refs.cpu[ConstraintSettingInfo]`): a `constraint_setting`'s
 //!   `ConstraintSettingInfo`, a `constraint_value`'s `ConstraintValueInfo` and `ConfigurationInfo`, a `config_setting`'s
 //!   `ConfigurationInfo`, a `platform`'s `PlatformInfo`; the providers of another target come from an analysis, which the engine does
 //!   not run, and are refused;
@@ -29,9 +30,12 @@
 //! When the host's own providers are in the files' globals (engine/analysis's natives replace providers.zig's), the `platform` given
 //! is still providers.zig's instance, which that module's `PlatformInfo` annotation admits, and a provider of that module indexes a
 //! target's providers by the type it names; what `impl` returns made by that module's `PlatformInfo(...)` is read as providers.zig's
-//! (`adopt`: a `PlatformInfo`, `ConfigurationInfo`, `ConstraintSettingInfo` or `ConstraintValueInfo` of another module, and the values
-//! of a dict, are made again as providers.zig's, each dict and instance once however many times it is reached; one that lacks a field of
-//! its provider is refused, ``The `<provider>` another module made has no field `<field>` ``).
+//! (`adopt`: a `PlatformInfo`, `ConfigurationInfo`, `ConstraintSettingInfo` or `ConstraintValueInfo` of another module, and the keys
+//! and values of a dict, are made again as providers.zig's, each dict and instance once however many times it is reached; one that
+//! lacks a field of its provider is refused, ``The `<provider>` another module made has no field `<field>` ``). A `TargetLabel` or a
+//! `ProvidersLabel` another module made (the labels of the providers a transition target's analysis gives, which the `impl` of its
+//! `TransitionInfo` holds) is read as this module's label of its `cell`, `package`, `name` and `sub_target`; inside the `impl`, the
+//! evaluator already takes it for this module's label of the same text as a key of a dict, as Buck2 has one `TargetLabel`.
 //!
 //! A transition that is not split is applied again to what it returned, and must return the same configuration (Buck2's check that it
 //! is idempotent): else ``transition applied again to transition output did not produce identical `PlatformInfo`, the diff:``, then
@@ -97,9 +101,9 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
     };
     var c: Call = .{ .g = g, .tr = tr, .header = header, .session = tr.session };
     const ev = c.session.host(@constCast(tr.module)) catch |e| return c.lift(e);
-    const refs = c.refsValue(ev) catch |e| return c.lift(e);
+    const refs: ?Value = if (tr.target == null) (c.refsValue(ev) catch |e| return c.lift(e)) else null;
     const attrs_value: ?Value = if (tr.attrs) |names| (c.attrsValue(ev, names, values) catch |e| return c.lift(e)) else null;
-    const first = adopt(ev, try c.call(bound, refs, attrs_value, "")) catch |e| return c.lift(e);
+    const first = adopt(g, ev, try c.call(bound, refs, attrs_value, "")) catch |e| return c.lift(e);
     if (tr.split) {
         const d = if (first == .dict) first.dict else return g.refuse("{s}\n{s}", &.{ header, "transition function marked `split` must return a dict of `str` to `PlatformInfo`" });
         const out = try a.alloc(Split, d.map.count());
@@ -115,7 +119,7 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
     if (providers.Instance.of(first, providers.named("PlatformInfo")) == null) return g.refuse("{s}\n{s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
     const new = try a.create(data.Configuration);
     new.* = try platformConfiguration(g, header, first);
-    const again = adopt(ev, try c.call(new, refs, attrs_value, "applying transition again on transition output: ")) catch |e| return c.liftWith(e, "applying transition again on transition output: ");
+    const again = adopt(g, ev, try c.call(new, refs, attrs_value, "applying transition again on transition output: ")) catch |e| return c.liftWith(e, "applying transition again on transition output: ");
     if (providers.Instance.of(again, providers.named("PlatformInfo")) == null) return g.refuse("{s}\napplying transition again on transition output: {s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
     const second = try platformConfiguration(g, header, again);
     if (!new.eql(second)) {
@@ -128,14 +132,15 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
 const adoptable = [_]*const providers.Provider{ providers.named("ConfigurationInfo"), providers.named("ConstraintSettingInfo"), providers.named("ConstraintValueInfo"), providers.named("PlatformInfo") };
 
 /// `v`, with each instance of a provider of `adoptable` that another module made (engine/analysis's: a host value whose type is named
-/// as the provider and whose attributes are its fields) made again as providers.zig's instance of it, so that what an `impl` returns
-/// is read the one way whichever module's `PlatformInfo(...)` it called; the values of a dict are adopted, to `max_nesting` levels,
-/// and any other value is `v`. A dict or instance reached again (a dict whose entries share a child, or one that holds itself) is adopted
-/// once (`Adopted`), so the walk reads each value `v` holds once. An instance of another module that lacks a field of its provider
-/// is refused.
-fn adopt(ev: *Eval, v: Value) EvalError!Value {
+/// as the provider and whose attributes are its fields) made again as providers.zig's instance of it, and each label another module made
+/// (`foreignLabel`) this module's label of the graph `g` (`labelValue`), so that what an `impl` returns is read the one way whichever
+/// module's `PlatformInfo(...)` it called and whichever module's labels it holds; the keys and values of a dict are adopted, to
+/// `max_nesting` levels, and any other value is `v`. A dict or instance reached again (a dict whose entries share a child, or one that
+/// holds itself) is adopted once (`Adopted`), so the walk reads each value `v` holds once. An instance of another module that lacks a
+/// field of its provider is refused.
+fn adopt(g: *Graph, ev: *Eval, v: Value) EvalError!Value {
     var seen: Adopted = .{};
-    return adoptIn(ev, &seen, v, 0);
+    return adoptIn(g, ev, &seen, v, 0);
 }
 
 /// What `adopt` made of each dict and instance of another module it reached, by the address of the value it read (and, for an
@@ -146,25 +151,26 @@ const Adopted = std.AutoHashMapUnmanaged(AdoptKey, Value);
 /// The address of a dict and 0, or of an instance and of its kind.
 const AdoptKey = struct { usize, usize };
 
-fn adoptIn(ev: *Eval, seen: *Adopted, v: Value, depth: usize) EvalError!Value {
+fn adoptIn(g: *Graph, ev: *Eval, seen: *Adopted, v: Value, depth: usize) EvalError!Value {
     if (depth == eval.value.max_nesting) return v;
+    if (try foreignLabel(g, ev, v)) |l| return labelValue(g, l);
     const p = foreignProvider(v);
     if (v != .dict and p == null) return v;
     const key: AdoptKey = if (p == null) .{ @intFromPtr(v.dict), 0 } else .{ @intFromPtr(v.host.ptr), @intFromPtr(v.host.kind) };
     if (seen.get(key)) |known| return known;
-    if (p) |provider| return adoptInstance(ev, seen, key, v, provider, depth);
-    return adoptDict(ev, seen, key, v.dict, depth);
+    if (p) |provider| return adoptInstance(g, ev, seen, key, v, provider, depth);
+    return adoptDict(g, ev, seen, key, v.dict, depth);
 }
 
-fn adoptDict(ev: *Eval, seen: *Adopted, key: AdoptKey, d: *eval.value.Dict, depth: usize) EvalError!Value {
+fn adoptDict(g: *Graph, ev: *Eval, seen: *Adopted, key: AdoptKey, d: *eval.value.Dict, depth: usize) EvalError!Value {
     const out = try emptyDict(ev);
     try seen.put(ev.arena, key, out);
-    for (d.map.keys(), d.map.values()) |k, x| try out.dict.put(ev, k.value, try adoptIn(ev, seen, x, depth + 1));
+    for (d.map.keys(), d.map.values()) |k, x| try out.dict.put(ev, try adoptIn(g, ev, seen, k.value, depth + 1), try adoptIn(g, ev, seen, x, depth + 1));
     return out;
 }
 
 /// providers.zig's instance of `p` made from `v`, another module's: its fields read by name, adopted in turn.
-fn adoptInstance(ev: *Eval, seen: *Adopted, key: AdoptKey, v: Value, p: *const providers.Provider, depth: usize) EvalError!Value {
+fn adoptInstance(g: *Graph, ev: *Eval, seen: *Adopted, key: AdoptKey, v: Value, p: *const providers.Provider, depth: usize) EvalError!Value {
     const names = providers.fieldNames(p);
     const values = try ev.arena.alloc(Value, names.len);
     const i = try ev.arena.create(providers.Instance);
@@ -173,9 +179,36 @@ fn adoptInstance(ev: *Eval, seen: *Adopted, key: AdoptKey, v: Value, p: *const p
     for (names, values) |n, *o| {
         const field = (try v.host.kind.attr.?(ev, v.host.ptr, n)) orelse
             return ev.fail("The `{}` another module made has no field `{}`", &.{ .{ .s = p.name }, .{ .s = n } });
-        o.* = try adoptIn(ev, seen, field, depth + 1);
+        o.* = try adoptIn(g, ev, seen, field, depth + 1);
     }
     return i.toValue();
+}
+
+/// The label `v` is when another module made it: a host value of a kind named `TargetLabel` or `ProvidersLabel` that is not this
+/// module's, whose attributes `cell`, `package` and `name` are strings and whose `sub_target`, if it has one, is None or a list of
+/// strings; else null.
+fn foreignLabel(g: *Graph, ev: *Eval, v: Value) EvalError!?labels.Label {
+    if (v != .host or v.host.kind == &label_kind) return null;
+    const k = v.host.kind;
+    const attr = k.attr orelse return null;
+    if (!std.mem.eql(u8, k.name, "TargetLabel") and !std.mem.eql(u8, k.name, "ProvidersLabel")) return null;
+    var parts: [3][]const u8 = undefined;
+    for ([_][]const u8{ "cell", "package", "name" }, &parts) |name, *o| {
+        const x = (try attr(ev, v.host.ptr, name)) orelse return null;
+        if (x != .string) return null;
+        o.* = x.string;
+    }
+    var sub: []const []const u8 = &.{};
+    if (try attr(ev, v.host.ptr, "sub_target")) |x| switch (x) {
+        .none => {},
+        .list => |l| {
+            const names = try g.a.alloc([]const u8, l.items.items.len);
+            for (l.items.items, names) |y, *o| o.* = if (y == .string) y.string else return null;
+            sub = names;
+        },
+        else => return null,
+    };
+    return .{ .cell = parts[0], .package = parts[1], .name = parts[2], .sub = sub };
 }
 
 /// The provider of `adoptable` that `v` is an instance of when another module made it, else null.
@@ -207,15 +240,16 @@ const Call = struct {
         return liftError(c.g, c.session, c.header, e, context);
     }
 
-    /// Calls the `impl` with `cfg` as its `platform`; what it returns.
-    fn call(c: *Call, cfg: *const data.Configuration, refs: Value, attrs_value: ?Value, context: []const u8) Error!Value {
+    /// Calls the `impl` with `cfg` as its `platform`, and `refs` and `attrs` when given; what it returns.
+    fn call(c: *Call, cfg: *const data.Configuration, refs: ?Value, attrs_value: ?Value, context: []const u8) Error!Value {
         const ev = c.session.host(@constCast(c.tr.module)) catch |e| return c.liftWith(e, context);
         const platform = platformValue(c.g, ev, cfg) catch |e| return c.liftWith(e, context);
-        var named: [3]eval.value.Named = .{ .{ .name = "platform", .value = platform }, .{ .name = "refs", .value = refs }, undefined };
-        var n: usize = 2;
-        if (attrs_value) |v| {
-            named[2] = .{ .name = "attrs", .value = v };
-            n = 3;
+        var named: [3]eval.value.Named = undefined;
+        named[0] = .{ .name = "platform", .value = platform };
+        var n: usize = 1;
+        for ([_]?eval.value.Named{ if (refs) |v| .{ .name = "refs", .value = v } else null, if (attrs_value) |v| .{ .name = "attrs", .value = v } else null }) |x| {
+            named[n] = x orelse continue;
+            n += 1;
         }
         c.g.impl_calls += 1;
         // What the call makes lives in the session's arena, as what `host` made does, until the session ends.
@@ -523,6 +557,7 @@ pub fn starlark(g: *Graph, ev: *Eval, v: NodeValue) EvalError!Value {
         .one_of => |o| starlark(g, ev, o.value.*),
         .dep => |d| .{ .string = d.target.text },
         .transition_dep => |d| .{ .string = d.target.text },
+        .configured_dep => |d| .{ .string = d.target.text },
         .label, .source_label, .plugin_dep => |l| .{ .string = l.text },
         .source_file => |f| ev.fail("Source path `{}` cannot be used in attributes referenced in transition", &.{.{ .s = f.path }}),
     };

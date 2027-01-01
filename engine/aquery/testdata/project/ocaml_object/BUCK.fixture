@@ -1,0 +1,7 @@
+# An OCaml object: one module linked into a single complete object file, over an OCaml library.
+ocaml_object(
+    name = "o",
+    srcs = ["obj.ml"],
+    deps = ["//ocaml_library:l"],
+    visibility = ["PUBLIC"],
+)

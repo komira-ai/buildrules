@@ -21,6 +21,7 @@ const dynamic = @import("dynamic");
 pub const command = @import("command.zig");
 pub const driver = @import("driver.zig");
 pub const limits = @import("limits.zig");
+pub const transitions = @import("transitions.zig");
 pub const validity = @import("validity.zig");
 
 pub const analyze = driver.analyze;

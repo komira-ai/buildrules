@@ -8,6 +8,7 @@
 //! | `ConstraintValueInfo` | `setting`, `label` |
 //! | `ConfigurationInfo` | `constraints`, `values`, `root_values={}` |
 //! | `PlatformInfo` | `label`, `configuration` |
+//! | `TransitionInfo` | `impl`, `attrs=None` |
 //! | `ExecutionPlatformInfo` | `label`, `configuration`, `executor_config` |
 //! | `ExecutionPlatformRegistrationInfo` | `platforms`, `fallback=None`, `exec_marker_constraint=None` |
 //! | `DefaultInfo` | `default_output`, `default_outputs`, `other_outputs`, `sub_targets`, each optional |
@@ -22,7 +23,8 @@
 //! gives a struct of its fields, each argument as it was given and, for one not given, `None` (Buck2's other defaults are not kept)
 //! or, for `root_values`, an empty dict: the engine runs no rule's implementation yet, so nothing reads them, and the fields are not
 //! checked for their types. A configuration target's providers are computed by the engine itself
-//! (rules.zig), as Buck2's prelude computes them.
+//! (rules.zig), as Buck2's prelude computes them. A host that runs rules' implementations gives engine/analysis's providers in their
+//! place, `TransitionInfo` among them, with Buck2's checks; this one is what a file naming it loads with in a host that runs none.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -76,6 +78,7 @@ pub const all = [_]Provider{
     .{ .name = "ExecutionPlatformInfo", .params = &.{ .{ .name = "label" }, .{ .name = "configuration" }, .{ .name = "executor_config" } } },
     .{ .name = "ExecutionPlatformRegistrationInfo", .params = &.{ .{ .name = "platforms" }, .{ .name = "fallback", .default = none }, .{ .name = "exec_marker_constraint", .default = none } } },
     .{ .name = "PlatformInfo", .params = &.{ .{ .name = "label" }, .{ .name = "configuration" } } },
+    .{ .name = "TransitionInfo", .params = &.{ .{ .name = "impl" }, .{ .name = "attrs", .default = none } } },
 };
 
 /// `CommandExecutorConfig`'s two required parameters. Buck2's optional parameters are not listed: many are settings of the remote build

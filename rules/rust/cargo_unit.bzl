@@ -47,6 +47,7 @@ The build-script contract (decision.md 6.1) is implemented by `bs_runner.zig`; t
   refused   rustc-link-arg*, rustc-cdylib-link-arg and any other rustc-* key (the run fails), so nothing is dropped.
   links     `links` on the run unit sets CARGO_MANIFEST_LINKS; `link_deps` are the run units of dependencies that have it.
   stamp     `stamp_env` / `stamp_rustc_env`: a file's text fed to the script's environment, or into a rustc-env value.
+  files     `build_script_files`: a rule's output (a program a rule built) given to the run as an input, its absolute path in the named variable.
   inputs    a registry script: the unpacked crate. A git script: the whole unpacked repository (`src_dir` is the package in it).
             A first-party script: the whole package directory but BUCK, Cargo.toml and target/ (generated
             `srcs`), compiled and run, and the package's `extra_srcs` (files a unit does not see by itself, which must be files of the tree).
@@ -484,6 +485,11 @@ def _run_impl(ctx):
     for name, f in a.stamp_rustc_env.items():
         cmd.add("--stamp-rustc-env", cmd_args(name, "=", _file(f), delimiter = ""))
         hidden.append(_file(f))
+    # A rule's output the script reads (a program it embeds): an input of the run, its absolute path in the variable (bs_runner `--file`).
+    for name in sorted(a.build_script_files):
+        f = _file(a.build_script_files[name])
+        cmd.add("--file", cmd_args(name, "=", f, delimiter = ""))
+        hidden.append(f)
     cmd.add(cmd_args(hidden = hidden))
     ctx.actions.run(cmd, category = "build_script", identifier = ctx.label.name, env = {"BUILDRULES_NONCE": _NONCE})
     return [
@@ -530,6 +536,8 @@ def _check_coverage(ctx):
 def _impl(ctx):
     if ctx.attrs.postgres_url_env != None:
         fail("{}: postgres_url_env is for a unit in mode test (the run of a test), not mode {}".format(ctx.label.raw_target(), ctx.attrs.mode))
+    if ctx.attrs.build_script_files and ctx.attrs.mode != "run-custom-build":
+        fail("{}: build_script_files is for a unit in mode run-custom-build (the run of a build script), not mode {}".format(ctx.label.raw_target(), ctx.attrs.mode))
     _check_coverage(ctx)
     _check_extra_srcs(ctx)
     if ctx.attrs.mode == "lint":
@@ -548,6 +556,9 @@ def _impl(ctx):
 _cargo_unit = rule(
     impl = _impl,
     attrs = dict({
+        # mode "run-custom-build": variable name -> a target whose default output the build script reads, which may be a rule's output (unlike
+        # `extra_srcs`, files of the tree): an input of the run, and its absolute path is the variable's value.
+        "build_script_files": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "build_script_name": attrs.option(attrs.string(), default = None),
         "cap_lints": attrs.bool(default = False),
         "cfgs": attrs.list(attrs.string(), default = []),

@@ -1,0 +1,7 @@
+# A Conan user home made by the Conan tool of the toolchain (two flags in a fixed order and one the target platform's OS selects): one action.
+load("@prelude//toolchains/conan:defs.bzl", "conan_init")
+
+conan_init(
+    name = "i",
+    profile = "//conan_profile:p",
+)

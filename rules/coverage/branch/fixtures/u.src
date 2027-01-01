@@ -1,0 +1,19 @@
+# =============================================================================
+# u.src, staged as u.mojo for cov_branch_classify's cases: fixtures/u.ll is one function of what Mojo 1.3.0 made of a test of it
+# =============================================================================
+#
+# The octets of a decoded HPACK string literal as a String. `StringSlice`'s
+# `from_utf8` constructor raises a typed error: Mojo returns its result as
+# `{ payload, i8 }`, and the `try` tests the i8, 0 when it raised.
+
+
+def hpack_octets_to_string(octets: List[UInt8]) -> String:
+    """The String `octets` become: the octets when they are well-formed UTF-8,
+    else one code point per octet, U+0000..U+00FF."""
+    try:
+        return String(StringSlice(from_utf8=Span(octets)))
+    except:
+        var s = String()
+        for i in range(len(octets)):
+            s += chr(Int(octets[i]))
+        return s^

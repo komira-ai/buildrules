@@ -1,0 +1,7 @@
+# An Erlang escript over an application; the toolchain's emulator flags are two flags in a fixed order and one the target platform's OS selects.
+erlang_escript(
+    name = "e",
+    emu_args = ["+sbtu"],
+    main_module = "fx_app",
+    deps = ["//erlang_app:a"],
+)

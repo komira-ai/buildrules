@@ -9,7 +9,8 @@
 //!    `compatible_with` not satisfied, makes it incompatible, by its own cause (`Reason`);
 //! 2. its dependencies read from the resolved values, in the rule's order of attributes: each `attrs.dep`, built for `cfg`; each
 //!    `attrs.exec_dep`, built for the configuration of the target's execution platform; each `attrs.toolchain_dep`, the toolchain built
-//!    for `cfg` with the target's execution platform; the target of each macro of an `attrs.arg` as a dependency of the macro's kind
+//!    for `cfg` with the target's execution platform; the dependency of each `attrs.configured_dep`, a plain `dep` built for the
+//!    configuration of the platform it names (below); the target of each macro of an `attrs.arg` as a dependency of the macro's kind
 //!    (`$(location t)` a `dep`, `$(exe t)` an `exec_dep`, `$(location_toolchain t)` a `toolchain_dep`: attrs' macros.zig), its label in
 //!    the value then configured; the target an `attrs.source` value names when it is a label (Buck2's `SourceLabel`), a plain `dep`
 //!    built for `cfg`, its label in the value then configured; each target literal of an `attrs.query` and of a query macro (attrs'
@@ -37,8 +38,25 @@
 //! configuration its split transition gives, its value a dict of each key to the dependency built for it. A split transition where one
 //! that is not split is taken (a rule's `cfg`, an `attrs.transition_dep`) is refused, ``Transition object is declared split, but
 //! transition to one is needed in this context``, and the other way round ``Transition object is declared non-split, but split
-//! transition is needed in this context``, Buck2's words. A `transition_dep` whose `cfg` is a label keeps its value: the transition is the `TransitionInfo` of that target,
-//! which an analysis gives, and the engine runs none.
+//! transition is needed in this context``, Buck2's words.
+//!
+//! **A transition a target defines** (Buck2's `TransitionId::Target`) is the `TransitionInfo` the target's analysis gives (of its
+//! sub-target, when the label names one): the transition of an `attrs.transition_dep` whose `cfg` is that target's label, or of one
+//! that names none whose value is the pair `(dep, <label>)`; and a rule's incoming transition when the rule has
+//! `supports_incoming_transition = True` and the target's `incoming_transition` names one. engine/config runs no analysis: the host
+//! that does gives it (`Targets.transition_targets`, `TransitionTargets`), from the target configured for `<unbound>` (Buck2 analyses a
+//! transition target in no configuration), once per graph for each label. The transition takes no `refs` and is not split
+//! (transition.zig applies it as any other). A target whose analysis gives no `TransitionInfo` is refused, ``Expected `<label>` to be
+//! a transition target, but it had no `TransitionInfo` provider.``, Buck2's words; one incompatible with `<unbound>` is refused with its
+//! reason. With no host that analyses (`transition_targets` null: a job's graph, whose dependencies' providers come from the store, and
+//! the queries), a `transition_dep` keeps its value, which an analysis refuses by name, and a target whose `incoming_transition` names
+//! one is refused, ``The transition `<label>` is the `TransitionInfo` of that target's analysis, which this command does not run``.
+//!
+//! **Configured dependencies.** The dependency of an `attrs.configured_dep` value `(dep, platform)` is built for the configuration of
+//! the platform it names, read as a platform of `--target-platforms` is (platform.zig's `configurationOf`: a target that gives no
+//! `PlatformInfo` is refused, ``Expected `<platform>` to be a `platform()` target, but it had no `PlatformInfo` provider.``), not for
+//! `cfg` and with no transition; the value becomes an `attrs.dep` value of that configured label, as in Buck2, so the analysis reads it
+//! as a `Dependency`. The dependency is checked as an `attrs.dep` is (a toolchain rule is refused, its `visibility` is checked).
 //!
 //! A rule's incoming transition (`rule(cfg = ...)`, Buck2's `compute_configured_forward_target_node`): the target's attributes are
 //! resolved for `cfg`, and the transition applied to `cfg` with them. When it gives `cfg` again the target is configured as any other.
@@ -205,9 +223,21 @@ pub const Outcome = union(enum) {
 /// How a command asked for a target (the file comment says what each does with an incompatible target).
 pub const Asked = enum { named, pattern };
 
+/// What gives the transition a target defines (the file comment): the host that analyses. `get` gives the transition the
+/// `TransitionInfo` of `node` gives, `node` the target configured for `<unbound>`, the providers of its sub-target `sub` read (none:
+/// the target's own); null when they hold none. A refusal says why in the graph's message.
+pub const TransitionTargets = struct {
+    ctx: *anyopaque,
+    get: *const fn (ctx: *anyopaque, node: *const Node, sub: []const []const u8) Error!?*const attrs.transition.Transition,
+};
+
 /// The targets of one graph configured so far, each once per key.
 pub const Targets = struct {
     g: *Graph,
+    /// What gives the transitions targets define; null: nothing here analyses (the file comment).
+    transition_targets: ?TransitionTargets = null,
+    /// The transition each target defines, by the text of its label, once it gave one.
+    defined: std.StringHashMapUnmanaged(*const attrs.transition.Transition) = .empty,
     done: std.StringHashMapUnmanaged(Outcome) = .empty,
     /// The keys of the targets being configured, outermost first: one met again is a cycle.
     stack: std.ArrayList([]const u8) = .empty,
@@ -248,9 +278,40 @@ pub const Targets = struct {
         // Each caller has read the node already (`requested` was given it, `Found.collect` and `rewrite` read each dependency's):
         // its package is held and has the target.
         const n = ts.g.node(bare) catch unreachable;
-        const o = if (n.rule.cfg) |tr| try ts.incoming(n, tr, cfg) else try ts.compute(n, cfg, exec);
+        const tr = n.rule.cfg orelse try ts.incomingDefined(n);
+        const o = if (tr) |x| try ts.incoming(n, x, cfg) else try ts.compute(n, cfg, exec);
         try ts.done.put(a, key, o);
         return o;
+    }
+
+    /// The incoming transition of `n` that a target defines: the one its `incoming_transition` names when its rule has
+    /// `supports_incoming_transition = True`; null for none.
+    fn incomingDefined(ts: *Targets, n: *const rule.Node) Error!?*const attrs.transition.Transition {
+        if (!n.rule.supports_incoming_transition) return null;
+        const l = switch (n.get(rule.spec.incoming_transition.name).?) {
+            .label => |x| x.label,
+            else => return null,
+        };
+        if (ts.transition_targets == null) return ts.g.refuse("The transition `{s}` is the `TransitionInfo` of that target's analysis, which this command does not run", &.{try l.text(ts.g.a)});
+        return try ts.definedBy(l);
+    }
+
+    /// The transition the target `l` defines (the file comment), once per graph for each label; `transition_targets` is set.
+    fn definedBy(ts: *Targets, l: labels.Label) Error!*const attrs.transition.Transition {
+        const g = ts.g;
+        const a = g.a;
+        const key = try l.text(a);
+        if (ts.defined.get(key)) |tr| return tr;
+        const source = ts.transition_targets.?;
+        _ = try g.node(.{ .cell = l.cell, .package = l.package, .name = l.name });
+        const node = switch (try ts.configure(l, &unbound, null)) {
+            .node => |x| x,
+            .incompatible => |r| return g.refuse("{s}", &.{try r.text(a)}),
+        };
+        const tr = (try source.get(source.ctx, node, l.sub)) orelse
+            return g.refuse("Expected `{s}` to be a transition target, but it had no `TransitionInfo` provider.", &.{key});
+        try ts.defined.put(a, key, tr);
+        return tr;
     }
 
     fn cycle(ts: *Targets, from: usize) Error {
@@ -431,18 +492,23 @@ pub const Targets = struct {
         return null;
     }
 
-    /// The value `d` of an `attrs.transition_dep` or an `attrs.split_transition_dep` of the target `owner`, configured for `cfg`: when
-    /// the attribute names a transition object, the dependency configured for the configuration the transition gives (each, split:
-    /// a dict of each key to its dependency), each added to `deps` once; else `d` as it is (a transition a target gives through
-    /// `TransitionInfo` comes from an analysis, which the engine does not run).
+    /// The value `d` of an `attrs.transition_dep` or an `attrs.split_transition_dep` of the target `owner`, configured for `cfg`: the
+    /// dependency configured for the configuration its transition gives (each, split: a dict of each key to its dependency), each added
+    /// to `deps` once. Its transition is the object the attribute names, else the one the target its `cfg` or its value names defines
+    /// (the file comment); with no host that analyses, `d` as it is.
     fn transitioned(ts: *Targets, d: *const attrs.node_value.TransitionDep, owner: *const resolve.Configured, cfg: *const data.Configuration, deps: *Deps) Error!Rewritten {
         const g = ts.g;
         const a = g.a;
-        const tr = d.object orelse return .{ .value = .{ .transition_dep = d } };
+        const tr = d.object orelse blk: {
+            // A value of an attribute that names no transition is a pair, whose second label names one.
+            const l = d.cfg orelse d.transition.?.label;
+            if (ts.transition_targets == null) return .{ .value = .{ .transition_dep = d } };
+            break :blk try ts.definedBy(l);
+        };
         const applied = try transition.apply(g, tr, cfg, try valuesFor(a, owner.*, tr));
         if (!d.split) {
             const to = try one(g, applied);
-            return switch (try ts.depIn(d, to, deps)) {
+            return switch (try ts.depIn(d.target, d.providers, to, deps)) {
                 .value => |x| .{ .value = x },
                 .incompatible => |r| .{ .incompatible = r },
             };
@@ -452,25 +518,35 @@ pub const Targets = struct {
             .one => return g.refuse("{s}", &.{single_where_split}),
         };
         const out = try a.alloc(attrs.node_value.Entry, all.len);
-        for (all, out) |s, *o| switch (try ts.depIn(d, s.cfg, deps)) {
+        for (all, out) |s, *o| switch (try ts.depIn(d.target, d.providers, s.cfg, deps)) {
             .value => |x| o.* = .{ .key = .{ .string = s.key }, .value = x },
             .incompatible => |r| return .{ .incompatible = r },
         };
         return .{ .value = .{ .dict = out } };
     }
 
-    /// The dependency of `d` configured for `to`, as a value holding its configured label, added to `deps` once.
-    fn depIn(ts: *Targets, d: *const attrs.node_value.TransitionDep, to: *const data.Configuration, deps: *Deps) Error!Rewritten {
+    /// The dependency `target` configured for `to`, as a value of the kind `dep` holding its configured label and requiring
+    /// `providers`, added to `deps` once.
+    fn depIn(ts: *Targets, target: attrs.node_value.LabelValue, providers: []const attrs.types.ProviderId, to: *const data.Configuration, deps: *Deps) Error!Rewritten {
         const a = ts.g.a;
-        _ = try ts.g.node(d.target.label);
-        const node = switch (try ts.configure(d.target.label, to, null)) {
+        _ = try ts.g.node(target.label);
+        const node = switch (try ts.configure(target.label, to, null)) {
             .node => |x| x,
             .incompatible => |r| return .{ .incompatible = r },
         };
         try deps.add(a, node, .dep);
         const held = try a.create(Dep);
-        held.* = .{ .target = .{ .label = d.target.label, .text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = node.label.cfg }).text(a) }, .kind = .dep, .providers = d.providers };
+        held.* = .{ .target = .{ .label = target.label, .text = try (labels.ConfiguredLabel{ .label = target.label, .cfg = node.label.cfg }).text(a) }, .kind = .dep, .providers = providers };
         return .{ .value = .{ .dep = held } };
+    }
+
+    /// The value `d` of an `attrs.configured_dep`: its dependency configured for the configuration of the platform it names, and no
+    /// other (Buck2's `platform_cfg`), as a value of the kind `dep` holding its configured label, added to `deps` once; or the reason
+    /// it is incompatible.
+    fn configuredDep(ts: *Targets, d: *const attrs.node_value.ConfiguredDep, deps: *Deps) Error!Rewritten {
+        const to = try ts.g.a.create(data.Configuration);
+        to.* = try platform.configurationOf(ts.g, d.platform.label);
+        return ts.depIn(d.target, d.providers, to, deps);
     }
 
     /// The dependency `l` of the kind `kind` configured (the file comment says for which configuration), added to `deps` once: its label
@@ -520,6 +596,7 @@ pub const Targets = struct {
         const exec = execs[groups.index(owner.node.rule, groups.of(ty))];
         switch (v) {
             .transition_dep => |d| return ts.transitioned(d, owner, cfg, deps),
+            .configured_dep => |d| return ts.configuredDep(d, deps),
             .dep => |d| {
                 const target = switch (try ts.dependency(d.target.label, d.kind, cfg, exec, deps)) {
                     .label => |l| l,
@@ -599,6 +676,9 @@ pub const Targets = struct {
         }
     }
 };
+
+/// The configuration a transition target is analysed in (Buck2's `get_configuration_analysis_result`).
+const unbound: data.Configuration = .{ .builtin = .unbound };
 
 /// Buck2's refusals of a split transition where one that is not split is needed, and the other way round (`TransitionAppliedError`).
 const split_where_single = "Transition object is declared split, but transition to one is needed in this context";
@@ -701,6 +781,7 @@ fn collect(g: *Graph, found: []Found, r: *const rule.Rule, ty: *const AttrType, 
     const f = &found[groups.index(r, groups.of(ty))];
     switch (v) {
         .dep => |d| try add(g, f, d.target.label, d.kind),
+        .configured_dep => |d| try add(g, f, d.target.label, .dep),
         .query => |q| for (q.literals) |l| try add(g, f, l.target.label, .dep),
         .arg => |x| for (x.parts) |p| switch (p) {
             .literal => {},

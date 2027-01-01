@@ -1,4 +1,5 @@
-//! The coercion of a value of the dependency kinds (Buck2's `coerce_item` of `DepAttrType`, `TransitionDepAttrType`, `SourceAttrType`,
+//! The coercion of a value of the dependency kinds (Buck2's `coerce_item` of `DepAttrType`, `TransitionDepAttrType`,
+//! `ExplicitConfiguredDepAttrType`, `SourceAttrType`,
 //! `LabelAttrType`, `ArgAttrType`, `QueryAttrType` and `PluginDepAttrType`, and the `BuildAttrCoercionContext` they read, in
 //! app/buck2_interpreter_for_build/src/attrs/coerce at the commit attrs.zig names), with Buck2's texts.
 //!
@@ -10,6 +11,8 @@
 //!
 //! - `dep`, `exec_dep`, `toolchain_dep`: a label; the value keeps the attribute's kind and the providers it requires.
 //! - `transition_dep`: a label; with no `cfg` on the attribute, a pair `(dep, transition)` of two labels.
+//! - `configured_dep`: a tuple of two strings (a list is not one: ``Expected `(str, str)`, but got ...``), the label of the dependency and
+//!   the label of the target of its platform, which names no sub-target (``Expected target label without name. Got `<text>` ``).
 //! - `label`: a label. `plugin_dep`: a label with no sub-target (``Expected target label without name. Got `<text>` ``).
 //! - `arg`: the string read into its literals and macros, each label or path of a macro read as here (macros.zig).
 //! - `query` (and the query of a macro): the string is parsed as Buck2's `QueryAttrType::coerce` parses it, and each target literal of it
@@ -104,12 +107,23 @@ pub fn dep(ctx: *Ctx, d: AttrType.Dep, v: Value) Error!NodeValue {
 pub fn transitionDep(ctx: *Ctx, d: AttrType.TransitionDep, v: Value) Error!NodeValue {
     const out = try ctx.arena.create(node_value.TransitionDep);
     if (d.named()) {
-        out.* = .{ .target = try parse(ctx, try str(ctx, v)), .providers = d.providers, .object = d.transition, .split = d.split };
+        out.* = .{ .target = try parse(ctx, try str(ctx, v)), .providers = d.providers, .object = d.transition, .split = d.split, .cfg = d.cfg };
         return .{ .transition_dep = out };
     }
     const pair = if (v == .tuple and v.tuple.len == 2 and v.tuple[0] == .string and v.tuple[1] == .string) v.tuple else return coerce.expected(ctx, "(str, str)", v);
     out.* = .{ .target = try parse(ctx, pair[0].string), .transition = try parse(ctx, pair[1].string), .providers = d.providers };
     return .{ .transition_dep = out };
+}
+
+/// A value of `attrs.configured_dep`: a tuple of the dependency's label (Buck2's `coerce_providers_label`) and the label of its platform's
+/// target (`coerce_target_label`).
+pub fn configuredDep(ctx: *Ctx, d: AttrType.ConfiguredDep, v: Value) Error!NodeValue {
+    const pair = if (v == .tuple and v.tuple.len == 2 and v.tuple[0] == .string and v.tuple[1] == .string) v.tuple else return coerce.expected(ctx, "(str, str)", v);
+    const target = try parse(ctx, pair[0].string);
+    const platform = try targetLabel(ctx, pair[1].string);
+    const out = try ctx.arena.create(node_value.ConfiguredDep);
+    out.* = .{ .target = target, .platform = platform.*, .providers = d.providers };
+    return .{ .configured_dep = out };
 }
 
 /// A value of `attrs.label`.

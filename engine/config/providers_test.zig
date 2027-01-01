@@ -36,6 +36,7 @@ test "providers: each is a global, called with named parameters, its fields read
     try t.expectEqualStrings("\"True\"", try out(a, "str(CommandExecutorConfig(local_enabled = True, remote_enabled = False).local_enabled)"));
     // The engine runs no analysis: a DefaultInfo field not given is None.
     try t.expectEqualStrings("\"None\"", try out(a, "str(DefaultInfo().other_outputs)"));
+    try t.expectEqualStrings("\"None\"", try out(a, "str(TransitionInfo(impl = len).attrs)"));
     for (config.providers.all) |p| {
         try t.expectEqualStrings(try std.fmt.allocPrint(a, "\"{s}\"", .{p.name}), try out(a, try std.fmt.allocPrint(a, "repr({s})", .{p.name})));
         try t.expectEqualStrings("\"Provider\"", try out(a, try std.fmt.allocPrint(a, "type({s})", .{p.name})));

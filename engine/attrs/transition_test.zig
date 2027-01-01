@@ -81,3 +81,17 @@ test "transition: its id is written whole into a writer that holds it, and refus
     try kit.to_transition.format(&w);
     try t.expectEqualStrings(want, w.buffered());
 }
+
+test "transition: the id of a transition a target defines is the target's label, with its sub-targets, whatever its file and name" {
+    const sub = [_][]const u8{ "a", "b" };
+    const tr: Transition = .{ .path = "", .impl = .none, .refs = &.{}, .attrs = null, .split = false, .module = undefined, .session = undefined, .target = .{ .cell = "root", .package = "pkg", .name = "t", .sub = &sub } };
+    const want = "root//pkg:t[a][b]";
+    var buf: [want.len]u8 = undefined;
+    for (0..want.len) |n| {
+        var w: std.Io.Writer = .fixed(buf[0..n]);
+        try t.expectError(error.WriteFailed, tr.format(&w));
+    }
+    var w: std.Io.Writer = .fixed(&buf);
+    try w.print("{f}", .{&tr});
+    try t.expectEqualStrings(want, w.buffered());
+}

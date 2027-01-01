@@ -17,6 +17,11 @@
 //! exactly one share. A share that holds no case fails the run. `zig_test` runs a file of its `shards` so (rules/zig/zig.bzl), in a build
 //! without the instrumentation, where the runner is zig's own and this flag.
 //!
+//! `--skip=<name>` (any number) does not run the case of that exact name: it is a case the coverage rule lists as one that cannot run under kcov
+//! (zig_cover.bzl, `not_under_kcov`, which says why). The runner prints `NOT UNDER KCOV` for it where a case's verdict goes, counts it apart from the
+//! cases that passed or were skipped, and fails the run (exit 2) when a `--skip` names no case of the program, so an entry cannot outlive its case
+//! under another name. The case still runs in the ordinary test action of its target, which no tracer runs.
+//!
 //! The position of a block is that of the instruction after its counter's increment (`afterCounter`), not that of the block's address. The compiler
 //! puts the increment at the start of the block, before the block's first statement, and the increment (with any register it reloads first) carries
 //! the source position of the code compiled just before it: for the error arm of `try f()` on one line, the `return g()` of the next line, which
@@ -100,6 +105,18 @@ pub const Shard = struct {
     }
 };
 
+/// The index in `skips` of the one that is exactly `name`, or null: the case of that name is not run under kcov (`--skip`).
+pub fn skipIndex(skips: []const []const u8, name: []const u8) ?usize {
+    @disableInstrumentation();
+    for (skips, 0..) |s, i| {
+        if (std.mem.eql(u8, s, name)) return i;
+    }
+    return null;
+}
+
+/// The most `--skip` options a run takes.
+pub const max_skips = 256;
+
 /// `<k>/<n>`, two decimal numbers with 1 <= k <= n; null for any other text.
 pub fn parseShard(text: []const u8) ?Shard {
     @disableInstrumentation();
@@ -114,11 +131,21 @@ pub fn main() void {
     @disableInstrumentation();
     var out_path: ?[]const u8 = null;
     var shard: Shard = .{ .k = 1, .n = 1 };
+    var skip_buf: [max_skips][]const u8 = undefined;
+    var skip_used = [_]bool{false} ** max_skips;
+    var n_skips: usize = 0;
     var args = std.process.args();
     _ = args.skip();
     while (args.next()) |a| {
         if (std.mem.startsWith(u8, a, "--cov-out=")) {
             out_path = a["--cov-out=".len..];
+        } else if (std.mem.startsWith(u8, a, "--skip=")) {
+            if (n_skips == max_skips or a.len == "--skip=".len) {
+                std.debug.print("zig_cov_runner: {s}: an empty name, or more than {d} --skip\n", .{ a, max_skips });
+                std.process.exit(2);
+            }
+            skip_buf[n_skips] = a["--skip=".len..];
+            n_skips += 1;
         } else if (std.mem.startsWith(u8, a, "--shard=")) {
             shard = parseShard(a["--shard=".len..]) orelse {
                 std.debug.print("zig_cov_runner: {s} is not --shard=<k>/<n> with 1 <= k <= n\n", .{a});
@@ -140,8 +167,26 @@ pub fn main() void {
     var skipped: usize = 0;
     var failed: usize = 0;
     var leaks: usize = 0;
+    var not_run: usize = 0;
+    const skips = skip_buf[0..n_skips];
+    // Before any case runs. A case of another share is still a case of the program.
+    for (builtin.test_functions) |test_fn| {
+        if (skipIndex(skips, test_fn.name)) |k| skip_used[k] = true;
+    }
+    var stale = false;
+    for (skips, 0..) |name, k| {
+        if (skip_used[k]) continue;
+        std.debug.print("zig_cov_runner: --skip={s} names no case of this program: correct or remove the entry of not_under_kcov\n", .{name});
+        stale = true;
+    }
+    if (stale) std.process.exit(2);
     for (builtin.test_functions, 0..) |test_fn, i| {
         if (!shard.holds(i)) continue;
+        if (skipIndex(skips, test_fn.name) != null) {
+            not_run += 1;
+            std.debug.print("{d}/{d} {s}...NOT UNDER KCOV\n", .{ i + 1, builtin.test_functions.len, test_fn.name });
+            continue;
+        }
         testing.allocator_instance = .{};
         testing.log_level = .warn;
         std.debug.print("{d}/{d} {s}...", .{ i + 1, builtin.test_functions.len, test_fn.name });
@@ -167,6 +212,7 @@ pub fn main() void {
     } else {
         std.debug.print("{d} passed; {d} skipped; {d} failed.\n", .{ passed, skipped, failed });
     }
+    if (not_run != 0) std.debug.print("{d} not run under kcov (the coverage rule's not_under_kcov says why).\n", .{not_run});
     if (log_err_count != 0) std.debug.print("{d} errors were logged.\n", .{log_err_count});
     if (leaks != 0) std.debug.print("{d} tests leaked memory.\n", .{leaks});
     // The report is written even when a test failed: the caller decides what a failed run is worth (it refuses it).

@@ -1,0 +1,10 @@
+# A Haskell library of one module, two compiler flags in a fixed order and one the target platform's OS selects.
+haskell_library(
+    name = "l",
+    srcs = ["Greet.hs"],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--haskell-linux"],
+        "config//os:macos": ["--haskell-macos"],
+    }),
+    visibility = ["PUBLIC"],
+)

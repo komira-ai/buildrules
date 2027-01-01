@@ -1,0 +1,10 @@
+# The target statistics tools, each the shell binary of the project.
+load("@prelude//target_stats:target_stats_tools.bzl", "target_stats_tools")
+
+target_stats_tools(
+    name = "t",
+    extract_target_data = "//sh_binary:s",
+    file_cycles = "//sh_binary:s",
+    file_stats = "//sh_binary:s",
+    package_cycles = "//sh_binary:s",
+)

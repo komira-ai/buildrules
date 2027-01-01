@@ -139,6 +139,70 @@ rust_binary(
     rustc_flags = ["-C", "target-feature=+crt-static"],
 )
 
+# A binary that depends on the library of examples/musl (compiled for glibc here), built for glibc with the static link asked for: the linker refuses it
+# with the text of the glibc refusal (rules/rust/rustc_launch.zig), as zig cc cannot link glibc statically. (Control: //examples/musl:hello_static, the
+# static program with the same library, for musl.)
+rust_binary(
+    name = "static_program_for_glibc",
+    srcs = ["crt_static.rs"],
+    crate_root = "crt_static.rs",
+    rustc_flags = ["-C", "target-feature=+crt-static"],
+    target_libc = "gnu",
+    deps = ["//examples/musl:greeting"],
+)
+
+# A musl binary built with a toolchain whose version pins no musl standard library (`rust_toolchain_of_other_version` is declared without one, as a
+# version of buildrules-pins.toml is): refused at analysis, naming the version and rules/rust/pins.bzl (rules/rust/rust.bzl).
+rust_binary(
+    name = "musl_binary_with_a_toolchain_without_musl",
+    srcs = ["crt_static.rs"],
+    crate_root = "crt_static.rs",
+    target_libc = "musl",
+    toolchain = ":rust_toolchain_of_other_version",
+)
+
+# `build_script_files` on a unit that runs no build script (here a test): refused at analysis naming the mode (rules/rust/cargo_unit.bzl), as the file
+# would be given to nothing.
+cargo_unit(
+    name = "build_script_files_of_a_test_unit",
+    pkg = "embed",
+    version = "0.1.0",
+    crate_name = "embed",
+    crate_type = "lib",
+    mode = "test",
+    edition = "2021",
+    root = "crt_static.rs",
+    crate_hash = "0",
+    opt_level = "0",
+    debuginfo = "0",
+    debug_assertions = True,
+    overflow_checks = False,
+    srcs = ["crt_static.rs"],
+    build_script_files = {"FIXTURE_STATIC_INIT": "//examples/musl:hello_static"},
+)
+
+# A build script's run given a program a rule built in `extra_srcs`: refused at analysis as any copy made by a rule is (rules/rust/cargo_unit.bzl); the
+# same program reaches the same run through `build_script_files` (examples/musl/embed, built by //ci:all).
+cargo_unit(
+    name = "build_script_run_with_a_rule_output_in_extra_srcs",
+    pkg = "embed",
+    version = "0.1.0",
+    crate_name = "embed",
+    build_script_name = "build_script_build",
+    crate_type = "bin",
+    mode = "run-custom-build",
+    edition = "2021",
+    root = "crt_static.rs",
+    crate_hash = "0",
+    opt_level = "0",
+    debuginfo = "0",
+    debug_assertions = True,
+    overflow_checks = False,
+    srcs = ["crt_static.rs"],
+    extra_srcs = ["//examples/musl:hello_static"],
+    deps = {"build_script_build": "//examples/musl/embed:script"},
+)
+
 # `:fmt` (rules/rust/fmt.bzl): the pinned rustfmt over files it would change, each red with rustfmt's own difference. The control is the same rule over
 # fmt/good.rs, which rustfmt leaves as it is (built by //ci:all); the macro's own `:fmt` over a member is crates//crates/zdemo:fmt, also built by //ci:all.
 rustfmt_config(name = "fmt_defaults")

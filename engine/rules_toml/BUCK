@@ -18,6 +18,13 @@ pinned_file(
     size_bytes = _SIZE,
 )
 
+# This file as text: ci/compare_nodes_check.zig holds the archive .github/workflows/compare-nodes.yml downloads to the url and the sha256 above.
+export_file(
+    name = "archive_pin",
+    src = "BUCK",
+    visibility = ["//ci:"],
+)
+
 unpacked_archive(
     name = "buck2",
     archive = ":buck2.tar.gz",
@@ -49,9 +56,11 @@ engine_module(
         "RULES.toml": "//:RULES.toml",
         "buck2": ":buck2",
     },
-    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) read the config keys RULES.toml declares.
+    # The commands `build`, `test` and `run` of the `buildrules` command (cli/build) read the config keys RULES.toml declares;
+    # `buildrules convert-config` (cli/convert_config) judges each ignore entry with it, and its tests load each RULES.toml it writes.
     visibility = [
         "//cli/build:",
+        "//cli/convert_config:",
         "//farmrunner:",
     ],
 )

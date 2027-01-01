@@ -1,0 +1,4 @@
+# The runtime setting the prelude's JS rules select the release flag on: a setting no platform of the project sets.
+load("//:defs.bzl", "settings")
+
+settings([("_runtime", ["fbcode"])])

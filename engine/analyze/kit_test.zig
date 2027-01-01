@@ -1,6 +1,6 @@
 //! What the tests of the module share: a repository in memory whose packages are evaluated with the module's natives and `count()`, its
 //! targets configured for `//cfg:linux` and each analysed with `analyze` after its dependencies, their providers given back from a
-//! table (`Fixture`); a result as text (`Fixture.shown`, `outcome`); and each run again with allocations refused, one call stack at a time
+//! table, a transition a target defines read from that target's analysis (`Fixture`, transitions.zig's `Host`); a result as text (`Fixture.shown`, `outcome`); and each run again with allocations refused, one call stack at a time
 //! (`sweepRuns`), as the other modules' kits do.
 
 const std = @import("std");
@@ -130,6 +130,7 @@ pub const Fixture = struct {
         f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.rules, .resolver = f.resolver, .repository = f.mem.tree(), .natives = try f.natives() });
         errdefer f.graph.deinit();
         f.targets = config.configured.Targets.init(&f.graph);
+        f.targets.transition_targets = analyze.transitions.Host(Fixture, "graph", "failure", analyseTransition).targets(f);
         f.cfg.* = try config.platform.configurationOf(&f.graph, try f.label("//cfg:linux"));
     }
 
@@ -213,6 +214,14 @@ pub const Fixture = struct {
         std.crypto.hash.sha2.Sha256.hash(try r.bytes(f.a), &digest, .{});
         try f.done.append(f.a, .{ .label = key, .result = r, .digest = digest });
         return r;
+    }
+
+    /// `analyseNode` for a transition target (transitions.zig's `Host`): an error but running out of memory is the analysis's failure.
+    fn analyseTransition(f: *Fixture, n: *const config.configured.Node) analyze.driver.Error!analyze.Result {
+        return f.analyseNode(n) catch |e| switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.AnalysisFailed,
+        };
     }
 
     fn standIn(f: *const Fixture, raw: []const u8) ?[]const u8 {

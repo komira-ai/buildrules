@@ -30,6 +30,14 @@
 //! fixtures/g.ll is made the same way by Mojo 1.3.0 from a test of g.src:
 //! `_entry_hammer`, which calls g.src's `try_incr` and `try_add`, its test
 //! file named tests/test_g.mojo (not measured), module path `pkg::g`.
+//! fixtures/u.ll and w.ll are each one function of the annotated IR Mojo
+//! 1.3.0 made of a library's tests, cut to that function the same way. Its
+//! measured files are reduced to u.src and w.src, which keep each line a
+//! location names, column for column, and the lines of the `try` around
+//! it; the locations are renumbered to those lines. u.ll is
+//! `hpack_octets_to_string`, module path `pkg::u`; w.ll is
+//! `Worker._fire_idle_hook`, module path `pkg::w`, the file of the hook
+//! whose `fire` it inlines folded into w.src.
 
 const std = @import("std");
 const Alloc = std.mem.Allocator;
@@ -47,6 +55,10 @@ pub const rules_mojo11_ll = @embedFile("fixtures/rules_mojo11.ll");
 pub const rules_golden = @embedFile("fixtures/rules.golden.info");
 pub const try_ll = @embedFile("fixtures/try.ll");
 pub const try_golden = @embedFile("fixtures/try.golden.info");
+pub const u_golden = @embedFile("fixtures/u.golden.info");
+pub const u_ll = @embedFile("fixtures/u.ll");
+pub const w_golden = @embedFile("fixtures/w.golden.info");
+pub const w_ll = @embedFile("fixtures/w.ll");
 pub const c_src = @embedFile("fixtures/c.src");
 pub const d_src = @embedFile("fixtures/d.src");
 pub const t_src = @embedFile("fixtures/t.src");
@@ -62,6 +74,8 @@ const sources = [_]Source{
     .{ .name = "k", .bytes = @embedFile("fixtures/k.src") },
     .{ .name = "r", .bytes = @embedFile("fixtures/r.src") },
     .{ .name = "t", .bytes = t_src },
+    .{ .name = "u", .bytes = @embedFile("fixtures/u.src") },
+    .{ .name = "w", .bytes = @embedFile("fixtures/w.src") },
 };
 
 /// The path of the executable under test: COV_BRANCH_CLASSIFY, which the

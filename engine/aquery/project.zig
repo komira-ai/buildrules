@@ -6,6 +6,9 @@
 //! The project's cells are where RULES.toml puts them, and an external cell is at the directory of its name below the project's root (as
 //! Buck2's project in tools/buck2_cases/prelude_actions.zig has the prelude): the paths of the records are those Buck2's actions read.
 //!
+//! A transition a target defines (its analysis's `TransitionInfo`, engine/analyze's transitions.zig) is read from that target, configured
+//! for `<unbound>` and analysed as any other, once.
+//!
 //! A failure is a message: a refusal of the configuration (engine/config's), or a failed analysis (engine/analyze's message, then the
 //! error as the interpreter renders it).
 
@@ -86,6 +89,8 @@ pub const Project = struct {
             .targets = undefined,
         };
         p.targets = config.configured.Targets.init(&p.g);
+        // A transition a target defines is its analysis's `TransitionInfo`: the project analyses it as any target.
+        p.targets.transition_targets = analyze.transitions.Host(Project, "g", "failure", analyseNode).targets(p);
     }
 
     pub fn deinit(p: *Project) void {

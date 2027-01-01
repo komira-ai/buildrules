@@ -1,0 +1,2 @@
+# An escript without its required `deps`: the package fails to load.
+erlang_escript(name = "m")

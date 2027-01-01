@@ -1,0 +1,8 @@
+# A JS library of one source: the prelude's js_library transforms the source with the worker for each transform profile, then collects the
+# library's files and resolves its dependencies.
+js_library(
+    name = "l",
+    srcs = ["a.js"],
+    worker = "toolchains//:fake_worker",
+    visibility = ["PUBLIC"],
+)

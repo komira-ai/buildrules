@@ -5,7 +5,8 @@ calling package: busybox, zig (+ its archive) and, for EVERY Rust version in `RU
 user's `extra` versions (the generated `rust_pins.bzl`, from `buildrules-pins.toml`): the rustc, rust-std, cargo and
 clippy pins, `sysroot_<v>`, `cargo_<v>`, `clippy_<v>` and `rust_<v>` (`v` = the version with `_` for `.`: `rust_1_85_0`), `rustfmt_<v>` for a
 version whose row pins rustfmt (every version of `RUST_VERSIONS`; none of the user's), and `llvm_tools_<v>`, `rust_src_<v>` and
-`rust_analyzer_<v>` for a version whose row pins them.
+`rust_analyzer_<v>` for a version whose row pins them. A version whose row pins musl standard libraries (`rust_std_musl`) has the pin of each,
+`rust_std_musl_<arch>_pin_<v>`, and its sysroot the sub-target `[musl]` (`sysroot_<v>[musl]`, `:sysroot[musl]` for the default), the sysroot of a musl compile.
 `:rust`, `:sysroot`, `:cargo`, `:clippy` and `:rustfmt` (and `:llvm_tools`, `:rust_src`, `:rust_analyzer` when the default pins them) are
 aliases of the default version's (`RUST_DEFAULT`); the Rust rules take `:rust` unless a platform or the table selects another (cargo.bzl).
 
@@ -16,7 +17,7 @@ kernel, and nothing else; no host rustc, cargo or cc is read.
 
 load("//rules/core:pinned_file.bzl", "pinned_file")
 load("//rules/core:unpack.bzl", "UNPACK", "unpack_cmd")
-load(":pins.bzl", "PINS", "RUST_DEFAULT", "RUST_TRIPLE", "RUST_VERSIONS", "ZIG_CC_TARGET", "ZIG_STRIP_PREFIX", "component", "vname")
+load(":pins.bzl", "MUSL_ARCHES", "PINS", "RUST_DEFAULT", "RUST_TRIPLE", "RUST_VERSIONS", "ZIG_CC_TARGET", "ZIG_STRIP_PREFIX", "component", "musl_component", "musl_triple", "vname")
 load(":providers.bzl", "RustToolchainInfo")
 
 # Perturbs every toolchain action key without changing any output (`-c buildrules.nonce=N`): a
@@ -84,33 +85,56 @@ zig_exe = rule(
 
 _SYSROOT = """set -eu
 BB="$1"; RUSTC="$2"; STD="$3"; OUT="$4"; TRIPLE="$5"; VER="$6"
+shift 6
 T="$BUCK_SCRATCH_PATH/x"
 "$BB" mkdir -p "$T" "$OUT"
 "$BB" tar -xzf "$RUSTC" -C "$T"
 "$BB" tar -xzf "$STD" -C "$T"
 # bin/rustc, lib/*.so (rustc's own libraries), lib/rustlib/...
 "$BB" cp -a "$T/rustc-$VER-$TRIPLE/rustc/." "$OUT/"
-# the standard library for the one triple
+# the standard library for the host triple
 "$BB" cp -a "$T/rust-std-$VER-$TRIPLE/rust-std-$TRIPLE/lib/." "$OUT/lib/"
+# then each other triple's, given as `<triple> <tarball>` pairs, beside it under lib/rustlib/<triple>/
+while [ "$#" -ge 2 ]; do
+    "$BB" tar -xzf "$2" -C "$T"
+    "$BB" cp -a "$T/rust-std-$VER-$1/rust-std-$1/lib/." "$OUT/lib/"
+    shift 2
+done
 "$BB" rm -rf "$OUT/share" "$OUT/etc" "$T"
 # rustc_launch reads the version from here (which options this rustc knows).
 echo "$VER" > "$OUT/.rustc_version"
 """
 
 def _rust_sysroot_impl(ctx):
-    out = ctx.actions.declare_output("sysroot", dir = True)
     bb = _file(ctx.attrs.busybox)
-    ctx.actions.run(
-        cmd_args(bb, "sh", "-c", _SYSROOT, "sh", bb, _file(ctx.attrs.rustc), _file(ctx.attrs.rust_std), out.as_output(), ctx.attrs.triple, ctx.attrs.version),
-        category = "rust_sysroot",
-        env = _ENV,
-    )
-    return [DefaultInfo(default_output = out)]
+
+    # The sysroot of the host triple, and for a version that pins musl standard libraries a second one, `[musl]`: the same compiler and host standard
+    # library with each musl triple's beside them under lib/rustlib/<triple>/. The first is the same directory, byte for byte, as before there were
+    # musl libraries (its action re-runs once for the script's new loop), so a glibc compile keeps its inputs and its action key.
+    sysroots = [("sysroot", [])] + ([("sysroot_musl", sorted(ctx.attrs.musl_std))] if ctx.attrs.musl_std else [])
+    outs = {}
+    for name, arches in sysroots:
+        out = ctx.actions.declare_output(name, dir = True)
+        pairs = []
+        for arch in arches:
+            pairs += [musl_triple(arch), _file(ctx.attrs.musl_std[arch])]
+        ctx.actions.run(
+            cmd_args(bb, "sh", "-c", _SYSROOT, "sh", bb, _file(ctx.attrs.rustc), _file(ctx.attrs.rust_std), out.as_output(), ctx.attrs.triple, ctx.attrs.version, pairs),
+            category = "rust_sysroot",
+            identifier = name,
+            env = _ENV,
+        )
+        outs[name] = out
+    sub_targets = {"musl": [DefaultInfo(default_output = outs["sysroot_musl"])]} if ctx.attrs.musl_std else {}
+    return [DefaultInfo(default_output = outs["sysroot"], sub_targets = sub_targets)]
 
 rust_sysroot = rule(
     impl = _rust_sysroot_impl,
     attrs = {
         "busybox": attrs.dep(),
+        # arch (one of MUSL_ARCHES) -> the pinned musl standard library of that arch (`rust-std-<version>-<arch>-unknown-linux-musl.tar.gz`): unpacked into
+        # the sub-target `[musl]`, the sysroot of a musl compile.
+        "musl_std": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "rust_std": attrs.dep(),
         "rustc": attrs.dep(),
         "triple": attrs.string(),
@@ -334,6 +358,8 @@ def _rust_toolchain_impl(ctx):
             version = ctx.attrs.version,
             clippy = _file(ctx.attrs.clippy),
             rustfmt = _file(ctx.attrs.rustfmt) if ctx.attrs.rustfmt else None,
+            musl_sysroot = _file(ctx.attrs.musl_sysroot) if ctx.attrs.musl_sysroot else None,
+            musl_arches = sorted(ctx.attrs.musl_arches),
         ),
     ]
 
@@ -347,6 +373,10 @@ rust_toolchain = rule(
         "cc_target": attrs.string(),
         "clippy": attrs.exec_dep(),
         "launcher": attrs.exec_dep(default = "buildrules//rules/rust:rustc_launch"),
+        # The arches `musl_sysroot` holds the standard library of (empty when it is None).
+        "musl_arches": attrs.list(attrs.string(), default = []),
+        # None for a version that pins no musl standard library: a `rust_binary(target_libc = "musl")` built with it is refused by name (rules/rust/rust.bzl).
+        "musl_sysroot": attrs.option(attrs.exec_dep(), default = None),
         # None for a version that pins no rustfmt: its `:fmt` is refused by name (rules/rust/fmt.bzl).
         "rustfmt": attrs.option(attrs.exec_dep(), default = None),
         "sysroot": attrs.exec_dep(),
@@ -408,9 +438,24 @@ def rust_toolchains(extra = {}):
                 size_bytes = p["size"],
                 visibility = ["PUBLIC"],
             )
+        for arch in row.get("rust_std_musl", {}):
+            if arch not in MUSL_ARCHES:
+                fail("rules/rust/pins.bzl: rust {} pins the musl standard library of {}, which is not one of {}".format(v, arch, ", ".join(MUSL_ARCHES)))
+        musl = sorted(row.get("rust_std_musl", {}))
+        for arch in musl:
+            p = musl_component(v, row, arch)
+            pinned_file(
+                name = "rust_std_musl_{}_pin_{}".format(arch, n),
+                out = p["name"],
+                url = p["url"],
+                sha256 = p["sha256"],
+                size_bytes = p["size"],
+                visibility = ["PUBLIC"],
+            )
         rust_sysroot(
             name = "sysroot_" + n,
             busybox = ":busybox_pin",
+            musl_std = {arch: ":rust_std_musl_{}_pin_{}".format(arch, n) for arch in musl},
             rustc = ":rustc_pin_" + n,
             rust_std = ":rust_std_pin_" + n,
             triple = RUST_TRIPLE,
@@ -492,6 +537,8 @@ def rust_toolchains(extra = {}):
             name = "rust_" + n,
             cargo = ":cargo_" + n,
             clippy = ":clippy_" + n,
+            musl_arches = musl,
+            musl_sysroot = (":sysroot_{}[musl]".format(n)) if musl else None,
             rustfmt = (":rustfmt_" + n) if "rustfmt" in row else None,
             busybox = ":busybox_pin",
             sysroot = ":sysroot_" + n,

@@ -1,0 +1,5 @@
+# A constraint setting, whose values constraint_value declares.
+constraint_setting(
+    name = "s",
+    visibility = ["PUBLIC"],
+)
