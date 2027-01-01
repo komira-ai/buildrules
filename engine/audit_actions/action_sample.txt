@@ -24,6 +24,8 @@ buildrules//ci/faulty:applets_printing_no_link_count
 buildrules//ci/faulty:coverage_of_a_proc_macro_test
 buildrules//ci/faulty:fmt_against_its_config
 buildrules//ci/faulty:fmt_defaults
+buildrules//ci/faulty:host_run_of_a_failing_test
+buildrules//ci/faulty:host_run_of_a_failing_test_bin
 buildrules//ci/faulty:mojo_hang_exe
 buildrules//ci/faulty:table_in_sync
 buildrules//ci/mojo_data:probe_test
@@ -47,7 +49,7 @@ buildrules//ci:no_typescript_site_files_remain
 buildrules//ci:tests_lock_outside_checkout
 buildrules//ci:workflow_lint
 buildrules//ci:x86_64_level_only_in_isa_bzl
-buildrules//cli/blackbox:release_macos_arm64
+buildrules//cli/blackbox:release_linux_x86_64
 buildrules//cli:act
 buildrules//cli:all_unit
 buildrules//cli:macos_arm64_is_aarch64_macos
@@ -144,8 +146,6 @@ buildrules//third_party/aws-lc:prefix_symbols
 buildrules//third_party/aws-lc:selfcheck_floor
 buildrules//third_party/aws-lc:src
 buildrules//third_party/cmark-gfm:cmark-gfm
-buildrules//tools/bootstrap:xz_macos
-buildrules//tools/bootstrap:xz_macos_bin
 buildrules//tools/buck2_cases:run_audit
 buildrules//tools/buck2_contract:buck2_deb
 buildrules//tools/docs/docblocks:python

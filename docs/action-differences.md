@@ -64,8 +64,8 @@ targets 2 (failed in both 0), actions 1/2 equal, differences 1 (listed 0, unlist
 - `kind`: with `--kinds` (Buck2's `uquery //... --output-all-attributes --json` of the checkout), a rule kind of the checkout that no target
   of the sample has. Its target is the kind.
 
-With `--sample FILE`, Buck2's listing must hold exactly the sample's targets, each once: a target of the sample that Buck2 left out, or
-one that is not in the sample, fails the run. With `--summary FILE` the report is appended to FILE as Markdown, for the page of a CI check.
+With `--sample FILE`, Buck2's listing must hold exactly the sample's targets, each once: the targets of the sample that Buck2 left out, all named in one
+message, or one that is not in the sample, fail the run. With `--summary FILE` the report is appended to FILE as Markdown, for the page of a CI check.
 
 A difference this page lists is `listed`, and does not fail the run. One it does not list is `unlisted`, and a row of the page that no
 difference matches is `stale`; either fails the run. A row of a target the run did not compare (the sample's run compares the sample's

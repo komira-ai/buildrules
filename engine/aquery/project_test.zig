@@ -108,7 +108,7 @@ const defs_bzl =
     \\    x = ctx.actions.declare_output("x.txt")
     \\    y = ctx.actions.declare_output("y.txt")
     \\    ctx.actions.run(cmd_args("make", x.as_output(), y.as_output()), category = "two")
-    \\    return [DefaultInfo(default_outputs = [x])]
+    \\    return [DefaultInfo(default_outputs = [x], other_outputs = [y])]
     \\
     \\two = rule(impl = _two, attrs = {})
     \\
@@ -119,7 +119,7 @@ const defs_bzl =
     \\    o = ctx.actions.declare_output("r.txt")
     \\    d = ctx.actions.declare_output("d.txt")
     \\    ctx.actions.dynamic_output(dynamic = [], outputs = [d.as_output()], f = _d)
-    \\    hidden = ctx.attrs.dep[DefaultInfo].default_outputs + ctx.attrs.srcs + [d, ctx.actions.anon_target(an, {}).artifact("out")]
+    \\    hidden = ctx.attrs.dep[DefaultInfo].default_outputs + ctx.attrs.dep[DefaultInfo].other_outputs + ctx.attrs.srcs + [d, ctx.actions.anon_target(an, {}).artifact("out")]
     \\    ctx.actions.run(cmd_args("tool", o.as_output(), hidden = hidden), category = "reads")
     \\    return [DefaultInfo(default_outputs = [o])]
     \\
@@ -343,7 +343,8 @@ fn expectReads(target: []const u8, platform: ?[]const u8, config: ?[]const rule.
 }
 
 test "project: an action reads every output of each action whose output it reads, hidden ones too; a dynamic step's and an anon target's output by its own path; no source" {
-    // `rd` reads `x.txt` of `tw`, whose one action also writes `y.txt`; `a.txt` is a source; `d.txt` a dynamic step's; the anon target's `a.txt`.
+    // `rd` reads `x.txt` of `tw`, whose one action also writes `y.txt`, and `y.txt` itself (`tw` hands it on too); `a.txt` is a source;
+    // `d.txt` a dynamic step's; the anon target's `a.txt`.
     try expectReads("root//pkg:rd", "linux", null, &.{
         // In the order of the run action's inputs, which are sorted by path.
         "root//pkg:rd (root//cfg:linux#",
@@ -353,6 +354,10 @@ test "project: an action reads every output of each action whose output it reads
         "/x.txt out/root/pkg/tw__",
         "/y.txt\n",
     });
+    // `tw`'s one action is met through both of its outputs, and its outputs are listed once.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, try readsOf(arena.allocator(), "root//pkg:rd", "linux", null), "/y.txt"));
 }
 
 test "project: with no platform named, a target is configured for the platform of RULES.toml's detector of its package" {

@@ -173,16 +173,23 @@ pub const Project = struct {
     /// are the actions that produce its inputs); for one whose action is not among the analysed targets' (an anon target's, a dynamic
     /// step's), the input's own path. Sources are not among them: no action produces one. Each a path below the project's root.
     pub fn inputOutputs(p: *Project, r: actions.record.Record) Allocator.Error![]const []const u8 {
-        var out: std.ArrayList([]const u8) = .empty;
+        // Room for every path first, so that only the one allocation can fail.
+        var most: usize = 0;
+        for (r.inputs) |in| most += switch (in.base) {
+            .source => 0,
+            .output => |o| if (p.done.get(o.owner)) |done| done.actions[o.action].outputs.len else 1,
+            .dynamic => 1,
+        };
+        var out: std.ArrayList([]const u8) = try .initCapacity(p.a, most);
         for (r.inputs) |in| {
             switch (in.base) {
                 .source => {},
                 .output => |o| {
                     if (p.done.get(o.owner)) |done| {
-                        for (done.actions[o.action].outputs) |x| try once(p.a, &out, x.path);
-                    } else try once(p.a, &out, o.path);
+                        for (done.actions[o.action].outputs) |x| once(&out, x.path);
+                    } else once(&out, o.path);
                 },
-                .dynamic => |d| try once(p.a, &out, d.path),
+                .dynamic => |d| once(&out, d.path),
             }
         }
         return out.items;
@@ -231,10 +238,10 @@ pub const Project = struct {
     }
 };
 
-/// Adds `path` to `out` unless it is there.
-fn once(a: Allocator, out: *std.ArrayList([]const u8), path: []const u8) Allocator.Error!void {
+/// Adds `path` to `out`, which has room for it, unless it is there.
+fn once(out: *std.ArrayList([]const u8), path: []const u8) void {
     for (out.items) |x| if (std.mem.eql(u8, x, path)) return;
-    try out.append(a, path);
+    out.appendAssumeCapacity(path);
 }
 
 /// Adds `x` to `found` unless it is there.

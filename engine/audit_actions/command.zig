@@ -400,13 +400,16 @@ fn isLabel(l: []const u8) bool {
 
 /// Why Buck2's listing `theirs` is not of the targets of `sample`, or null when it lists each once and no other.
 fn sampleRefusal(a: Allocator, sample: []const bxl.Target, theirs: listing.Listing) Allocator.Error!?[]const u8 {
+    // Every target of the sample the listing lacks, named in one refusal: one run shows each.
+    var missing: std.ArrayList([]const u8) = .empty;
     for (sample) |target| {
         const s = target.label;
         var found: usize = 0;
         for (theirs.targets) |t| found += @intFromBool(std.mem.eql(u8, listing.unconfigured(t.label), s));
-        if (found == 0) return try std.mem.concat(a, u8, &.{ "Buck2's listing has no target `", s, "` of the sample: Buck2 leaves out a target incompatible with its platform, and the sample holds only targets it lists" });
+        if (found == 0) try missing.append(a, s);
         if (found > 1) return try std.mem.concat(a, u8, &.{ "Buck2's listing has the target `", s, "` more than once" });
     }
+    if (missing.items.len != 0) return try std.mem.concat(a, u8, &.{ "Buck2's listing has no target `", try std.mem.join(a, "`, `", missing.items), "` of the sample: Buck2 leaves out a target incompatible with its platform, and the sample holds only targets it lists" });
     for (theirs.targets) |t| {
         const l = listing.unconfigured(t.label);
         for (sample) |s| {

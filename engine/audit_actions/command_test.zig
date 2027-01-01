@@ -419,6 +419,7 @@ test "audit_actions command: a row of a target the listing does not hold is pass
 test "audit_actions command: a listing that is not of the sample's targets, a sample or uquery output it cannot read, is refused by name" {
     const cases = [_]struct { sample: []const u8, kinds: []const u8, listing: []const u8, err: []const u8 }{
         .{ .sample = "root//pkg:t\nroot//pkg:h\nroot//pkg:f\n", .kinds = kinds_text, .listing = kit.listing_text, .err = "Buck2's listing has no target `root//pkg:f` of the sample: Buck2 leaves out a target incompatible with its platform, and the sample holds only targets it lists" },
+        .{ .sample = "root//pkg:f\nroot//pkg:t\nroot//pkg:h\nroot//pkg:u\n", .kinds = kinds_text, .listing = kit.listing_text, .err = "Buck2's listing has no target `root//pkg:f`, `root//pkg:u` of the sample: Buck2 leaves out a target incompatible with its platform, and the sample holds only targets it lists" },
         .{ .sample = "root//pkg:t\n", .kinds = kinds_text, .listing = kit.listing_text, .err = "Buck2's listing has the target `root//pkg:h`, which is not in the sample" },
         .{ .sample = "root//pkg:h\n", .kinds = kinds_text, .listing = kit.listing_text ++ "target \"root//pkg:h (root//cfg:linux#0123456789abcdef)\"\n", .err = "Buck2's listing has the target `root//pkg:h` more than once" },
         .{ .sample = "root//pkg:t\nroot//pkg:t\n", .kinds = kinds_text, .listing = kit.listing_text, .err = "s.txt:2: `root//pkg:t` is in the sample twice" },
