@@ -2,8 +2,8 @@
 //! cli.zig: each refusal of the flag grammar and its line, the settings a full command line gives, the exit status and stderr of each
 //! outcome of `run` (bad usage, a catalog that cannot be read, a refused catalog, a `--call` that is no program, a session to the end of
 //! stdin, with and without --allow-writes), the catalog read beside the executable when `--catalog` is not given (and the refusal when the
-//! path of the executable is not known either), a call run through fake_child with the settings of the command line, a call, a cancel and a
-//! ping served under every allocation failure, a line over the reader's buffer, and stdin or stdout failing. Each test works in a directory of its own (std.testing.tmpDir).
+//! path of the executable is not known either), a call run through fake_child with the settings of the command line, a ping, a cancel and a
+//! call served under every allocation failure, a line over the reader's buffer, and stdin or stdout failing. Each test works in a directory of its own (std.testing.tmpDir).
 
 const std = @import("std");
 const cli = @import("cli.zig");
@@ -345,45 +345,105 @@ test "cli: stdin that cannot be read, and stdout or stderr that cannot be writte
 
 const meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"" ++ server.modern_revision ++ "\",\"io.modelcontextprotocol/clientCapabilities\":{}}";
 
-/// A call, a cancel that matches no call, and a ping, in the modern era (no state between runs; ping is not one of its methods).
-const call_cancel_ping =
-    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{" ++ meta ++ ",\"name\":\"releases_converge\",\"arguments\":{\"service\":\"web\"}}}\n" ++
-    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}\n" ++
-    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\",\"params\":{" ++ meta ++ "}}\n";
+/// The lines of the session the tests below serve, in the modern era (no state between runs; ping is not one of its methods).
+const ping_line = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\",\"params\":{" ++ meta ++ "}}\n";
+const cancel_line = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}\n";
+const call_line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{" ++ meta ++ ",\"name\":\"releases_converge\",\"arguments\":{\"service\":\"web\"}}}\n";
 
-/// `serve` of `call_cancel_ping` by a copy of `srv` whose calls go to a fake of its own, with `a` as its allocator and its replies
-/// returned (made with the testing allocator): what a test runs again under every allocation failure.
-fn serveOnce(a: std.mem.Allocator, srv: server.Server) ![]u8 {
+/// A ping, a cancel that matches no call, and a call, the call last. So the stdin loop makes every allocation of its own before it queues
+/// the call: after the call's queue entry is in (under the pool's lock, which the call's thread takes the call under), the loop reads the
+/// end of stdin and allocates nothing, and the call's thread makes the rest. Under the sweep below each allocation therefore has the same
+/// place in the order in every run, and the same allocation fails for each index: the cancel's own (calls.zig `cancel`, the error return
+/// of `try pool.cancel` in cli.zig's loop) and each allocation of the call's thread are failed every time, whatever the scheduling.
+const ping_cancel_call = ping_line ++ cancel_line ++ call_line;
+
+/// The reply lines of `ping_cancel_call`: the ping's first, written by the loop before the call is queued, then the call's.
+const ping_reply = "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"Method not found: ping\"}}\n";
+const call_reply = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"desired\\\":\\\"1.2\\\"}\"}],\"structuredContent\":{\"desired\":\"1.2\"},\"isError\":false}}\n";
+
+/// What `serve` of `input` by a copy of `srv` whose calls go to a fake of its own, with `a` as its allocator, returned, the replies it
+/// wrote (made with the testing allocator, the caller's to free), and how many bytes of `input` the loop had not read when it ended.
+const Served = struct { result: cli.Error!void, out: []u8, unread: usize };
+
+fn serveInput(a: std.mem.Allocator, srv: server.Server, input: []const u8) !Served {
     var copy = srv;
     var fake: K.Fake = .{};
     copy.runner = fake.runner();
-    var in = std.Io.Reader.fixed(call_cancel_ping);
+    var in = std.Io.Reader.fixed(input);
     var out = std.Io.Writer.Allocating.init(t.allocator);
     errdefer out.deinit();
     var log = std.Io.Writer.Allocating.init(t.allocator);
     defer log.deinit();
-    try cli.serve(a, &copy, &in, &out.writer, &log.writer, 1);
-    return out.toOwnedSlice();
+    const result = cli.serve(a, &copy, &in, &out.writer, &log.writer, 1);
+    return .{ .result = result, .out = try out.toOwnedSlice(), .unread = in.bufferedLen() };
 }
 
+/// `serve` of `ping_cancel_call`, its replies dropped: what a test runs again under every allocation failure.
 fn serveDropped(a: std.mem.Allocator, srv: server.Server) !void {
-    t.allocator.free(try serveOnce(a, srv));
+    const got = try serveInput(a, srv, ping_cancel_call);
+    t.allocator.free(got.out);
+    try got.result;
 }
 
-test "cli: serve answers a call and a ping and passes over a cancel of no call; memory failing at any allocation of it is error.OutOfMemory" {
+/// How many allocations `serve` of `input` makes when none fails.
+fn allocationsOf(srv: server.Server, input: []const u8) !usize {
+    var counting = t.FailingAllocator.init(t.allocator, .{});
+    const got = try serveInput(counting.allocator(), srv, input);
+    t.allocator.free(got.out);
+    try got.result;
+    return counting.alloc_index;
+}
+
+/// `serve` of `ping_cancel_call` with allocation `n` failing, and every allocation after it (std.testing.FailingAllocator).
+fn serveFailingAt(srv: server.Server, n: usize) !Served {
+    var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = n });
+    return serveInput(failing.allocator(), srv, ping_cancel_call);
+}
+
+test "cli: serve answers a ping, passes over a cancel of no call, and answers a call; memory failing at any allocation of it is error.OutOfMemory" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var fake: K.Fake = .{};
     const srv = try K.serverOf(arena.allocator(), K.hostkeeper, false, &fake);
-    const got = try serveOnce(t.allocator, srv);
-    defer t.allocator.free(got);
-    // the ping is answered while the call runs or after it: the two lines come in either order
-    const call = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"desired\\\":\\\"1.2\\\"}\"}],\"structuredContent\":{\"desired\":\"1.2\"},\"isError\":false}}\n";
-    // ping is not a method of the modern era
-    const pong = "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"Method not found: ping\"}}\n";
-    try t.expectEqual(call.len + pong.len, got.len);
-    try t.expect(std.mem.indexOf(u8, got, call) != null and std.mem.indexOf(u8, got, pong) != null);
+    const got = try serveInput(t.allocator, srv, ping_cancel_call);
+    defer t.allocator.free(got.out);
+    try got.result;
+    // ping is not a method of the modern era; its reply comes first, as the loop writes it before it reads the call
+    try t.expectEqualStrings(ping_reply ++ call_reply, got.out);
+    try t.expectEqual(@as(usize, 0), got.unread);
     try K.everyAllocationFailsThreaded(serveDropped, .{srv});
+}
+
+test "cli: memory failing at the cancel's own allocation ends serve with OutOfMemory after the ping's reply, and the call is never queued" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var fake: K.Fake = .{};
+    const srv = try K.serverOf(arena.allocator(), K.hostkeeper, false, &fake);
+    // the session up to the cancel makes the same allocations as the whole one up to there (the lines after it are not read yet), and
+    // its last is made by the cancel itself, for the key its id is matched by (calls.zig `cancel`)
+    const before_call = try allocationsOf(srv, ping_line ++ cancel_line);
+    const got = try serveFailingAt(srv, before_call - 1);
+    defer t.allocator.free(got.out);
+    try t.expectError(error.OutOfMemory, got.result);
+    try t.expectEqualStrings(ping_reply, got.out);
+    // the loop ended at the cancel: the call's line was never read
+    try t.expectEqual(call_line.len, got.unread);
+}
+
+test "cli: memory failing at the last allocation of the call's thread ends serve with OutOfMemory once stdin is read to its end, with no reply for the call" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var fake: K.Fake = .{};
+    const srv = try K.serverOf(arena.allocator(), K.hostkeeper, false, &fake);
+    // the loop allocates nothing once the call is queued, and the call's thread allocates at least once (the arena it parses the call
+    // in), so the last allocation of the session is the call's thread's and every allocation of the loop comes before it
+    const all = try allocationsOf(srv, ping_cancel_call);
+    const got = try serveFailingAt(srv, all - 1);
+    defer t.allocator.free(got.out);
+    try t.expectError(error.OutOfMemory, got.result);
+    try t.expectEqualStrings(ping_reply, got.out);
+    // the loop read stdin to its end: the error is the one the call's thread kept, which finish returned
+    try t.expectEqual(@as(usize, 0), got.unread);
 }
 
 test "cli: a reply or a log line that cannot be written or flushed ends run with WriteFailed, at each line run writes" {

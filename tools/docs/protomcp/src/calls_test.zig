@@ -201,10 +201,20 @@ test "a reply a thread cannot write, and memory failing in a thread, are kept an
     }
 }
 
-/// A pool of the kit's fake runner, two calls and a cancel, with `a` behind a lock as its allocator: run under every allocation failure.
+/// Two pools of the kit's fake runner, each with a cancel that matches no call and then one call (the first a string id in the modern era,
+/// the second a number id in the legacy one), with `a` behind a lock as their allocator: run under every allocation failure. Each pool has
+/// one call and gets it last, so the test's thread makes every allocation of its own before the call's thread can take the call (submit
+/// queues it under the pool's lock) and none after it (finish only frees): each allocation has the same place in the order in every run,
+/// and the same allocation fails for each index, whatever the scheduling. Two calls in one pool would race: the second submit's
+/// allocations against the first call's thread.
 fn poolOnce(a: Allocator, cat: *const catalog.Catalog) !void {
     var safe: std.heap.ThreadSafeAllocator = .{ .child_allocator = a };
     const shared = safe.allocator();
+    try poolOfOne(shared, cat, .{ .string = "a" }, true);
+    try poolOfOne(shared, cat, .{ .integer = 2 }, false);
+}
+
+fn poolOfOne(shared: Allocator, cat: *const catalog.Catalog, id: Value, modern: bool) !void {
     // what the stdio loop makes per line: the arguments
     var lines = std.heap.ArenaAllocator.init(shared);
     defer lines.deinit();
@@ -213,17 +223,16 @@ fn poolOnce(a: Allocator, cat: *const catalog.Catalog) !void {
     defer out.deinit();
     var pool: calls.Pool = undefined;
     try pool.start(shared, fake.runner(), &out.writer, 2);
-    const submitted = submitTwo(lines.allocator(), &pool, cat);
+    const submitted = cancelThenSubmit(lines.allocator(), &pool, cat, id, modern);
     if (submitted) |_| {} else |_| pool.stopAll();
     const finished = pool.finish();
     try submitted;
     try finished;
 }
 
-fn submitTwo(a: Allocator, pool: *calls.Pool, cat: *const catalog.Catalog) !void {
-    try pool.submit(.{ .id = .{ .string = "a" }, .tool = &cat.tools[0], .arguments = rpc.emptyObject(a), .modern = true });
-    try pool.submit(.{ .id = .{ .integer = 2 }, .tool = &cat.tools[0], .arguments = rpc.emptyObject(a), .modern = false });
+fn cancelThenSubmit(a: Allocator, pool: *calls.Pool, cat: *const catalog.Catalog, id: Value, modern: bool) !void {
     try pool.cancel(.{ .integer = 3 });
+    try pool.submit(.{ .id = id, .tool = &cat.tools[0], .arguments = rpc.emptyObject(a), .modern = modern });
 }
 
 test "memory failing at any allocation of a pool, a submit, a call or a cancel is error.OutOfMemory" {

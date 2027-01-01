@@ -1,4 +1,4 @@
-//! Package files (`RULES.defaults`, `PACKAGE`) and `package()`: the super package a chain of them gives a package, the package values,
+//! Package files (`RULES.defaults`, or `PACKAGE` beside BUCK build files) and `package()`: the super package a chain of them gives a package, the package values,
 //! the validity set the chain is recorded in, and each refusal with Buck2's text.
 
 const std = @import("std");
@@ -56,7 +56,7 @@ const load_simple = "load(\"//rules:defs.bzl\", \"simple\")\n";
 test "package file: a value a parent package file writes is read in a child package, through each directory between" {
     const fs = [_][2][]const u8{
         .{ "RULES.defaults", "write_package_value(\"team.name\", \"core\")\nwrite_package_value(\"team.size\", 3)\nwrite_package_value(\"dir.root\", package_name())\n" },
-        .{ "a/PACKAGE",
+        .{ "a/RULES.defaults",
         \\write_package_value("team.name", read_parent_package_value("team.name") + "-a", overwrite = True)
         \\write_package_value("a.list", [1, True, (2, None)])
         \\write_package_value("a.dict", {"k": [1.5, "s"]})
@@ -79,7 +79,7 @@ test "package file: a value a parent package file writes is read in a child pack
     defer p.deinit();
     try t.expectEqual(@as(usize, 2), p.package_files.len);
     try t.expectEqualStrings("root//RULES.defaults", p.package_files[0]);
-    try t.expectEqualStrings("root//a/PACKAGE", p.package_files[1]);
+    try t.expectEqualStrings("root//a/RULES.defaults", p.package_files[1]);
     try t.expectEqual(@as(usize, 6), p.super.values.len);
     const keys = [_][]const u8{ "team.name", "team.size", "dir.root", "a.list", "a.dict", "dir.a" };
     for (keys, p.super.values) |k, e| try t.expectEqualStrings(k, e.key);
@@ -122,21 +122,23 @@ test "package file: the parent chain is in the validity set, so editing, adding 
     var failure: rule.package.Failure = .{};
     var p = try repo.eval(t.allocator, "root", "a/b", &failure);
     defer p.deinit();
-    // Each directory of the chain looked for both names: the files that are there read, the others recorded as not there.
-    for ([_][]const u8{ "RULES.defaults", "PACKAGE", "a/RULES.defaults", "a/PACKAGE", "a/b/RULES.defaults", "a/b/PACKAGE" }) |path| {
+    // Each directory of the chain looked for the package file of its build file's name: the files that are there read, the others
+    // recorded as not there. Buck2's name, PACKAGE, is not looked for.
+    for ([_][]const u8{ "RULES.defaults", "a/RULES.defaults", "a/b/RULES.defaults" }) |path| {
         for (p.validity) |r| {
             if (r.op == .read and std.mem.eql(u8, r.path, path)) break;
         } else return error.TestExpectedRecord;
     }
+    for (p.validity) |r| try t.expect(!std.mem.endsWith(u8, r.path, "PACKAGE"));
     for (p.validity) |r| try t.expect(!std.mem.startsWith(u8, r.path, "c/"));
     try t.expect(try rule.holds(a, p.validity, repo.mem.tree()));
     const edits = [_][]const [2][]const u8{
         // The parent's file edited.
         &.{ .{ "RULES.defaults", "write_package_value(\"team.name\", \"other\")\n" }, before[1] },
         // A file added in a directory between.
-        &.{ before[0], before[1], .{ "a/PACKAGE", "package()\n" } },
-        // A file added in the package's own directory, under Buck2's name.
-        &.{ before[0], before[1], .{ "a/b/PACKAGE", "package()\n" } },
+        &.{ before[0], before[1], .{ "a/RULES.defaults", "package()\n" } },
+        // A file added in the package's own directory.
+        &.{ before[0], before[1], .{ "a/b/RULES.defaults", "package()\n" } },
         // The parent's file removed.
         &.{before[1]},
     };
@@ -144,6 +146,9 @@ test "package file: the parent chain is in the validity set, so editing, adding 
         var edited = try kit.Repo.init(a, try withDefs(a, files), kit.rules_src);
         try t.expect(!try rule.holds(a, p.validity, edited.mem.tree()));
     }
+    // A file of Buck2's name, PACKAGE, added in a directory of the chain is not read with RULES build files.
+    var buck2_name = try kit.Repo.init(a, try withDefs(a, &.{ before[0], before[1], .{ "a/PACKAGE", "fail(\"not read\")\n" } }), kit.rules_src);
+    try t.expect(try rule.holds(a, p.validity, buck2_name.mem.tree()));
     // A sibling directory's package file is not in the chain.
     var sibling = try kit.Repo.init(a, try withDefs(a, &.{ before[0], before[1], .{ "c/RULES.defaults", "package()\n" } }), kit.rules_src);
     try t.expect(try rule.holds(a, p.validity, sibling.mem.tree()));
@@ -153,14 +158,14 @@ test "package file: package() twice in one file is refused, in a package file an
     try refused(&.{ .{ "RULES.defaults", "package()\npackage(inherit = True)\n" }, .{ "pkg/RULES", "" } }, "pkg", "`package()` function can be used at most once per `PACKAGE` file");
     try refused(&.{.{ "pkg/RULES", "package()\npackage()\n" }}, "pkg", "`package()` function can be used at most once per `PACKAGE` file");
     // Once in each of two files of the chain is not twice.
-    try expectJson(&.{ .{ "RULES.defaults", "package()\n" }, .{ "pkg/PACKAGE", "package()\n" }, .{ "pkg/RULES", "package()\n" } }, "pkg", "[\n\n]\n");
+    try expectJson(&.{ .{ "RULES.defaults", "package()\n" }, .{ "pkg/RULES.defaults", "package()\n" }, .{ "pkg/RULES", "package()\n" } }, "pkg", "[\n\n]\n");
 }
 
 test "package file: package() sets the visibility and within_view of the targets below it, inherit appends to the parent's" {
     const fs = [_][2][]const u8{
         .{ "RULES.defaults", "package(visibility = [\"//a/...\"], within_view = (\"//lib/...\", \"@o//:\"))\n" },
         // inherit: after the parent's; PUBLIC on either side is PUBLIC.
-        .{ "a/PACKAGE", "package(inherit = True, visibility = (\"//c:\",), within_view = [\"PUBLIC\"])\n" },
+        .{ "a/RULES.defaults", "package(inherit = True, visibility = (\"//c:\",), within_view = [\"PUBLIC\"])\n" },
         // No inherit: the file's own, an omitted visibility none and an empty within_view PUBLIC.
         .{ "b/RULES.defaults", "package(visibility = None, within_view = [])\n" },
         // No package() call: the parent's.
@@ -288,10 +293,64 @@ test "package file: the package files of another cell are its own, from its root
     try kit.sweep(all, .{ .cell = "other", .path = "p" }, json);
 }
 
-test "package file: a directory with both names, or a package file that cannot be read, is refused" {
-    try refused(&.{ .{ "a/RULES.defaults", "" }, .{ "a/PACKAGE", "" }, .{ "a/RULES", "" } }, "a", "the directory `root//a` has both `RULES.defaults` and `PACKAGE`: keep one");
-    try refused(&.{ .{ "RULES.defaults", "" }, .{ "PACKAGE", "" }, .{ "a/RULES", "" } }, "a", "the directory `root//` has both `RULES.defaults` and `PACKAGE`: keep one");
-    try refused(&.{ .{ "a/PACKAGE/x", "" }, .{ "a/RULES", "" } }, "a", "cannot read the package file `root//a/PACKAGE`: `a/PACKAGE` is a directory, not a file");
+test "package file: a package file that cannot be read is refused; one of the other build file's name is not read at all" {
+    try refused(&.{ .{ "a/RULES.defaults/x", "" }, .{ "a/RULES", "" } }, "a", "cannot read the package file `root//a/RULES.defaults`: `a/RULES.defaults` is a directory, not a file");
+    try expectJson(&.{ .{ "a/PACKAGE/x", "" }, .{ "a/RULES", "" } }, "a", "[\n\n]\n");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const buck = kit.Options{ .rules = buck_rules, .path = "a" };
+    try kit.expectRefused(try withDefs(arena.allocator(), &.{ .{ "a/PACKAGE/x", "" }, .{ "a/BUCK", "" } }), buck, "cannot read the package file `root//a/PACKAGE`: `a/PACKAGE` is a directory, not a file");
+    try kit.expectJson(try withDefs(arena.allocator(), &.{ .{ "a/RULES.defaults/x", "" }, .{ "a/BUCK", "" } }), buck, "[\n\n]\n");
+}
+
+/// RULES.toml with BUCK build files, so PACKAGE package files.
+const buck_rules = "build_file_name = \"BUCK\"\n" ++ kit.rules_src;
+
+/// `outIn` with RULES.toml `rules`.
+fn outWith(rules_text: []const u8, files: []const [2][]const u8, path: []const u8) ![]const u8 {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = try withDefs(a, files);
+    const o = kit.Options{ .rules = rules_text, .path = path };
+    const json = try kit.evaluate(a, fs, o);
+    try kit.sweep(fs, o, json);
+    const key = "\"out\":\"";
+    const at = std.mem.indexOf(u8, json, key) orelse return t.allocator.dupe(u8, json);
+    const rest = json[at + key.len ..];
+    return t.allocator.dupe(u8, rest[0..std.mem.indexOfScalar(u8, rest, '"').?]);
+}
+
+fn expectOutWith(want: []const u8, rules_text: []const u8, files: []const [2][]const u8, path: []const u8) !void {
+    const got = try outWith(rules_text, files, path);
+    defer t.allocator.free(got);
+    try t.expectEqualStrings(want, got);
+}
+
+test "package file: a directory with both RULES.defaults and PACKAGE, the two different, gives the values of the one named for the build file (defect: Buck2's file read by the engine while the two systems run side by side)" {
+    const build = load_simple ++ "simple(name = \"x\", out = read_package_value(\"who.am\"))\n";
+    const fs = [_][2][]const u8{
+        .{ "a/RULES.defaults", "write_package_value(\"who.am\", \"rules\")\n" },
+        .{ "a/PACKAGE", "write_package_value(\"who.am\", \"buck\")\n" },
+        .{ "a/RULES", build },
+        .{ "a/BUCK", build },
+    };
+    try expectOutWith("rules", kit.rules_src, &fs, "a");
+    try expectOutWith("buck", buck_rules, &fs, "a");
+}
+
+test "package file: a chain of directories, some with RULES.defaults, some with PACKAGE, some with both, follows the build file's name at every level" {
+    const build = load_simple ++ "simple(name = \"x\", out = \" \".join([str(read_package_value(\"top.v\")), str(read_package_value(\"mid.v\")), str(read_package_value(\"low.v\"))]))\n";
+    const fs = [_][2][]const u8{
+        .{ "RULES.defaults", "write_package_value(\"top.v\", \"r0\")\n" },
+        .{ "PACKAGE", "write_package_value(\"top.v\", \"b0\")\n" },
+        .{ "a/PACKAGE", "write_package_value(\"mid.v\", \"b1\")\n" },
+        .{ "a/b/RULES.defaults", "write_package_value(\"low.v\", \"r2\")\n" },
+        .{ "a/b/c/RULES", build },
+        .{ "a/b/c/BUCK", build },
+    };
+    try expectOutWith("r0 None r2", kit.rules_src, &fs, "a/b/c");
+    try expectOutWith("b0 b1 None", buck_rules, &fs, "a/b/c");
 }
 
 test "package file: an error in a package file refuses every package below it" {
@@ -324,35 +383,35 @@ test "package file: each package native is refused outside its context, with the
     try refused(&.{.{ "a/RULES", "write_package_value(\"a.b\", 1)\n" }}, "a", "`write_package_value()` can only be called from a package file context; current file context is Build");
     try refused(&.{.{ "a/RULES", "read_parent_package_value(\"a.b\")\n" }}, "a", "`read_parent_package_value()` can only be called from a package file context; current file context is Build");
     // In a package file.
-    try refused(&.{ .{ "a/PACKAGE", "read_package_value(\"a.b\")\n" }, child }, "a", "In a Package context, consider using `read_parent_package_value`: `read_package_value()` can only be called from a build file context; current file context is Package");
-    try refused(&.{ .{ "a/PACKAGE", "glob([\"*\"])\n" }, child }, "a", "`glob()` can only be called from a build file context; current file context is Package");
-    try refused(&.{ .{ "a/PACKAGE", load_simple ++ "simple(name = \"x\")\n" }, child }, "a", "`simple()` can only be called from a build file context; current file context is Package");
-    try refused(&.{ .{ "a/PACKAGE", "rule(impl = len, attrs = {})\n" }, child }, "a", "`rule` can only be declared in bzl files");
-    try refused(&.{ .{ "a/PACKAGE", "implicit_package_symbol(\"x\")\n" }, child }, "a", "`implicit_package_symbol()` can only be called from a build file context; current file context is Package");
+    try refused(&.{ .{ "a/RULES.defaults", "read_package_value(\"a.b\")\n" }, child }, "a", "In a Package context, consider using `read_parent_package_value`: `read_package_value()` can only be called from a build file context; current file context is Package");
+    try refused(&.{ .{ "a/RULES.defaults", "glob([\"*\"])\n" }, child }, "a", "`glob()` can only be called from a build file context; current file context is Package");
+    try refused(&.{ .{ "a/RULES.defaults", load_simple ++ "simple(name = \"x\")\n" }, child }, "a", "`simple()` can only be called from a build file context; current file context is Package");
+    try refused(&.{ .{ "a/RULES.defaults", "rule(impl = len, attrs = {})\n" }, child }, "a", "`rule` can only be declared in bzl files");
+    try refused(&.{ .{ "a/RULES.defaults", "implicit_package_symbol(\"x\")\n" }, child }, "a", "`implicit_package_symbol()` can only be called from a build file context; current file context is Package");
     // In a .bzl file being loaded, by a package file or a build file.
     const bzl = "load(\"//rules:b.bzl\", \"b\")\n";
-    try refused(&.{ .{ "rules/b.bzl", "write_package_value(\"a.b\", 1)\nb = 1\n" }, .{ "a/PACKAGE", bzl }, child }, "a", "`write_package_value()` can only be called from a package file context; current file context is Bzl");
-    try refused(&.{ .{ "rules/b.bzl", "read_parent_package_value(\"a.b\")\nb = 1\n" }, .{ "a/PACKAGE", bzl }, child }, "a", "`read_parent_package_value()` can only be called from a package file context; current file context is Bzl");
-    try refused(&.{ .{ "rules/b.bzl", "package()\nb = 1\n" }, .{ "a/PACKAGE", bzl }, child }, "a", "`package()` can only be called from a package file context; current file context is Bzl");
-    try refused(&.{ .{ "rules/b.bzl", "package_name()\nb = 1\n" }, .{ "a/PACKAGE", bzl }, child }, "a", "Base path is only defined for build file or PACKAGE file; current file context is Bzl");
+    try refused(&.{ .{ "rules/b.bzl", "write_package_value(\"a.b\", 1)\nb = 1\n" }, .{ "a/RULES.defaults", bzl }, child }, "a", "`write_package_value()` can only be called from a package file context; current file context is Bzl");
+    try refused(&.{ .{ "rules/b.bzl", "read_parent_package_value(\"a.b\")\nb = 1\n" }, .{ "a/RULES.defaults", bzl }, child }, "a", "`read_parent_package_value()` can only be called from a package file context; current file context is Bzl");
+    try refused(&.{ .{ "rules/b.bzl", "package()\nb = 1\n" }, .{ "a/RULES.defaults", bzl }, child }, "a", "`package()` can only be called from a package file context; current file context is Bzl");
+    try refused(&.{ .{ "rules/b.bzl", "package_name()\nb = 1\n" }, .{ "a/RULES.defaults", bzl }, child }, "a", "Base path is only defined for build file or PACKAGE file; current file context is Bzl");
     try refused(&.{ .{ "rules/b.bzl", "read_package_value(\"a.b\")\nb = 1\n" }, .{ "a/RULES", bzl } }, "a", "`read_package_value()` can only be called from a build file context; current file context is Bzl");
 }
 
 test "package file: package() refuses arguments of the wrong type and patterns that are not absolute" {
     const child = .{ "a/RULES", "" };
-    try refused(&.{ .{ "a/PACKAGE", "package(inherit = 1)\n" }, child }, "a", "Type of parameter `inherit` doesn't match, expected `bool`, actual `int (repr: 1)`");
-    try refused(&.{ .{ "a/PACKAGE", "package(visibility = \"PUBLIC\")\n" }, child }, "a", "Type of parameter `visibility` doesn't match, expected `None | list[str] | tuple[str, ...]`, actual `string (repr: \"PUBLIC\")`");
-    try refused(&.{ .{ "a/PACKAGE", "package(within_view = [1])\n" }, child }, "a", "Type of parameter `within_view` doesn't match, expected `list[str] | tuple[str, ...]`, actual `list (repr: [1])`");
-    try refused(&.{ .{ "a/PACKAGE", "package([])\n" }, child }, "a", "package: got 1 arguments, want at most 0");
-    try refused(&.{ .{ "a/PACKAGE", "package(visibility = [\":x\"])\n" }, child }, "a", "Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.");
+    try refused(&.{ .{ "a/RULES.defaults", "package(inherit = 1)\n" }, child }, "a", "Type of parameter `inherit` doesn't match, expected `bool`, actual `int (repr: 1)`");
+    try refused(&.{ .{ "a/RULES.defaults", "package(visibility = \"PUBLIC\")\n" }, child }, "a", "Type of parameter `visibility` doesn't match, expected `None | list[str] | tuple[str, ...]`, actual `string (repr: \"PUBLIC\")`");
+    try refused(&.{ .{ "a/RULES.defaults", "package(within_view = [1])\n" }, child }, "a", "Type of parameter `within_view` doesn't match, expected `list[str] | tuple[str, ...]`, actual `list (repr: [1])`");
+    try refused(&.{ .{ "a/RULES.defaults", "package([])\n" }, child }, "a", "package: got 1 arguments, want at most 0");
+    try refused(&.{ .{ "a/RULES.defaults", "package(visibility = [\":x\"])\n" }, child }, "a", "Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.");
     // Patterns after PUBLIC are still read.
-    try refused(&.{ .{ "a/PACKAGE", "package(within_view = [\"PUBLIC\", \":x\"])\n" }, child }, "a", "Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.");
+    try refused(&.{ .{ "a/RULES.defaults", "package(within_view = [\"PUBLIC\", \":x\"])\n" }, child }, "a", "Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.");
 }
 
 test "package file: read_package_value and read_parent_package_value refuse a key of the wrong shape" {
     try refused(&.{.{ "a/RULES", "read_package_value(\"nodot\")\n" }}, "a", "key must contain exactly one dot: `nodot`");
     try refused(&.{.{ "a/RULES", "read_package_value(1)\n" }}, "a", "Type of parameter `key` doesn't match, expected `str`, actual `int (repr: 1)`");
-    try refused(&.{ .{ "a/PACKAGE", "read_parent_package_value(\"x\")\n" }, .{ "a/RULES", "" } }, "a", "key must contain exactly one dot: `x`");
+    try refused(&.{ .{ "a/RULES.defaults", "read_parent_package_value(\"x\")\n" }, .{ "a/RULES", "" } }, "a", "key must contain exactly one dot: `x`");
     try refused(&.{.{ "a/RULES", "read_package_value()\n" }}, "a", "read_package_value: missing argument for key");
 }
 
@@ -362,7 +421,7 @@ test "package file: a value read from the super package is frozen, and changing 
     const a = arena.allocator();
     const fs = try withDefs(a, &.{
         .{ "RULES.defaults", "write_package_value(\"a.l\", [1])\n" },
-        .{ "a/PACKAGE", "read_parent_package_value(\"a.l\").append(2)\n" },
+        .{ "a/RULES.defaults", "read_parent_package_value(\"a.l\").append(2)\n" },
         .{ "b/RULES", "read_package_value(\"a.l\").append(2)\n" },
     });
     // In a package file of `a` (which has a build file of its own here) and in the build file of `b`.
@@ -396,7 +455,7 @@ test "package file: a super package is derived from its parent and what a file g
 test "package file: set_modifiers sets the modifiers of the directories below it, a parent's replaced, get_parent_modifiers reads the parent's" {
     const fs = [_][2][]const u8{
         .{ "RULES.defaults", "set_modifiers([\"root//os:linux\"])\nwrite_package_value(\"dir.top\", str(get_parent_modifiers()))\n" },
-        .{ "a/PACKAGE", "set_modifiers(get_parent_modifiers() + [\"root//cpu:arm\"])\n" },
+        .{ "a/RULES.defaults", "set_modifiers(get_parent_modifiers() + [\"root//cpu:arm\"])\n" },
         .{ "a/b/RULES", load_simple ++ "simple(name = \"x\", out = \" \".join(read_package_value(\"buck.cfg_modifiers\")) + \" \" + read_package_value(\"dir.top\"))\n" },
     };
     try expectOut("root//os:linux root//cpu:arm None", &fs, "a/b");
@@ -406,10 +465,10 @@ test "package file: set_modifiers and get_parent_modifiers are refused outside a
     const child = .{ "a/RULES", "" };
     try refused(&.{.{ "a/RULES", "set_modifiers([])\n" }}, "a", "`set_modifiers()` can only be called from a package file context; current file context is Build");
     try refused(&.{.{ "a/RULES", "get_parent_modifiers()\n" }}, "a", "`get_parent_modifiers()` can only be called from a package file context; current file context is Build");
-    try refused(&.{ .{ "a/PACKAGE", "set_modifiers([])\nset_modifiers([])\n" }, child }, "a", "key already set in this file: `buck.cfg_modifiers`");
-    try refused(&.{ .{ "a/PACKAGE", "write_package_value(\"buck.cfg_modifiers\", [])\nset_modifiers([])\n" }, child }, "a", "key already set in this file: `buck.cfg_modifiers`");
-    try refused(&.{ .{ "a/PACKAGE", "get_parent_modifiers(1)\n" }, child }, "a", "get_parent_modifiers: got 1 arguments, want at most 0");
-    try refused(&.{ .{ "a/PACKAGE", "set_modifiers(value = [])\n" }, child }, "a", "set_modifiers: unexpected keyword argument \"value\"");
+    try refused(&.{ .{ "a/RULES.defaults", "set_modifiers([])\nset_modifiers([])\n" }, child }, "a", "key already set in this file: `buck.cfg_modifiers`");
+    try refused(&.{ .{ "a/RULES.defaults", "write_package_value(\"buck.cfg_modifiers\", [])\nset_modifiers([])\n" }, child }, "a", "key already set in this file: `buck.cfg_modifiers`");
+    try refused(&.{ .{ "a/RULES.defaults", "get_parent_modifiers(1)\n" }, child }, "a", "get_parent_modifiers: got 1 arguments, want at most 0");
+    try refused(&.{ .{ "a/RULES.defaults", "set_modifiers(value = [])\n" }, child }, "a", "set_modifiers: unexpected keyword argument \"value\"");
 }
 
 test "package file: set_cfg_constructor is taken once, in the root package file of the root cell, and frozen with it" {
@@ -445,7 +504,7 @@ test "package file: set_cfg_constructor anywhere but the root package file of th
     const def = "f = len\n";
     const call = "set_cfg_constructor(stage0 = f, stage1 = f, key = \"buck.cfg_modifiers\")\n";
     const not_root = "`set_cfg_constructor()` can only be called from the repository root `PACKAGE` file";
-    try refused(&.{ .{ "a/PACKAGE", def ++ call }, .{ "a/RULES", "" } }, "a", not_root);
+    try refused(&.{ .{ "a/RULES.defaults", def ++ call }, .{ "a/RULES", "" } }, "a", not_root);
     try refused(&.{.{ "a/RULES", def ++ call }}, "a", not_root);
     try refused(&.{ .{ "RULES.defaults", def ++ call ++ call }, .{ "a/RULES", "" } }, "a", "`set_cfg_constructor()` can only be called at most once");
     try refused(&.{ .{ "RULES.defaults", def ++ "set_cfg_constructor(stage0 = f, stage1 = f, key = 1)\n" }, .{ "a/RULES", "" } }, "a", "Type of parameter `key` doesn't match, expected `str`, actual `int (repr: 1)`");
@@ -459,7 +518,7 @@ test "package file: set_cfg_constructor anywhere but the root package file of th
 
 test "package file: get_base_path is package_name, get_cell_name the cell, in a package file and a build file" {
     const fs = [_][2][]const u8{
-        .{ "a/PACKAGE", "write_package_value(\"dir.base\", get_base_path() + \"@\" + get_cell_name())\n" },
+        .{ "a/RULES.defaults", "write_package_value(\"dir.base\", get_base_path() + \"@\" + get_cell_name())\n" },
         .{ "a/b/RULES", load_simple ++ "simple(name = \"x\", out = read_package_value(\"dir.base\") + \" \" + get_base_path() + \"@\" + native.get_cell_name())\n" },
     };
     try expectOut("a@root a/b@root", &fs, "a/b");

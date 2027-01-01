@@ -824,6 +824,7 @@ actionlint_check(
         "//:release.yml",
         "//:beta.yml",
         "//:blackbox.yml",
+        "//:compare-nodes.yml",
         "//:advisories.yml",
         "//:lintian.yml",
         "//:publish-unpack.yml",
@@ -1008,6 +1009,29 @@ zig_test(
     },
 )
 
+# The compare-nodes workflow (.github/workflows/compare-nodes.yml, docs/side-by-side.md): actionlint accepts it (above), and ci/compare_nodes_check.zig holds it to a daily
+# schedule, a manual run and the call of a repository that runs the two build systems side by side (with the release of buildrules and its sha256) and nothing else, a
+# read-only token, a hosted linux runner, the pinned buck2 written over the checkout's in local mode, the command line built from this checkout exactly when no release is
+# named and downloaded and checked exactly when one is, the prelude archive engine/rules_toml/BUCK pins of the commit RULES.toml pins, and the query and the comparison
+# with its summary. Each of its rules is tested against an edited copy of the file that breaks it.
+zig_test(
+    name = "compare_nodes_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "compare_nodes_check.zig",
+    imports = ["workflow_check.zig", "release_check.zig"],
+    data = {
+        ".github/workflows/compare-nodes.yml": "//:compare-nodes.yml",
+        "RULES.toml": "//:RULES.toml",
+        "engine/rules_toml/BUCK": "//engine/rules_toml:archive_pin",
+        "tools/buck2": "//:buck2.pin",
+        # the tests of the two files this one imports run here too
+        ".github/workflows/ci.yml": "//:ci.yml",
+        ".github/workflows/release.yml": "//:release.yml",
+        "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
+    },
+)
+
 # The publish-unpack workflow (.github/workflows/publish-unpack.yml, tools/bootstrap/README.md): actionlint accepts it (above), and ci/publish_unpack_check.zig holds it to a manual
 # trigger and nothing else, the main-ref guard, a read-only token, the release bot's token minted by release.yml's own step and only when `apply` is true (and given to the last step
 # alone), the pinned buck2, local mode, and no forcing or clobbering. It reuses the rules of workflow_check.zig and the job parser of release_check.zig, and each of its rules is tested against an edited copy of the file that breaks it.
@@ -1042,6 +1066,7 @@ zig_test(
         ".github/workflows/beta.yml": "//:beta.yml",
         ".github/workflows/blackbox.yml": "//:blackbox.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
+        ".github/workflows/compare-nodes.yml": "//:compare-nodes.yml",
         ".github/workflows/farm-macos.yml": "//:farm-macos.yml",
         ".github/workflows/lintian.yml": "//:lintian.yml",
         ".github/workflows/mopm-pin.yml": "//:mopm-pin.yml",
@@ -1162,6 +1187,7 @@ _PACKAGES = [
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
     "//cli/build:scrub_files",
+    "//cli/convert:scrub_files",
     "//engine:scrub_files",
     "//engine/actions:scrub_files",
     "//engine/analysis:scrub_files",
@@ -1479,7 +1505,7 @@ zig_test(
     },
 )
 
-group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":farm_macos_check", ":blackbox_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
+group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":farm_macos_check", ":blackbox_check", ":compare_nodes_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
 
 # The coverage of every package with Zig unit tests (rules/coverage/README.md, "Zig coverage"), each held to its floor (`coverage_floor.txt` beside its
 # BUCK file) both ways: a fall fails, and so does a rise the floor has not been raised to. Building this builds the tests again under kcov and with block
@@ -1487,6 +1513,7 @@ group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", "
 group(name = "floors", deps = [
     "//cli:coverage_floor",
     "//cli/build:coverage_floor",
+    "//cli/convert:coverage_floor",
     "//ci:coverage_floor",
     "//ci:engine_coverage_floor",
     "//engine/actions:coverage_floor",

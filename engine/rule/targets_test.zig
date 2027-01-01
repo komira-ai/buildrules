@@ -93,7 +93,7 @@ test "targets: what print() prints while the packages are evaluated goes to the 
     const files = [_][2][]const u8{
         .{ "RULES.toml", kit.rules_src },
         .{ "rules/defs.bzl", kit.defs_bzl },
-        .{ "PACKAGE", "print(\"from the package file\")\n" },
+        .{ "RULES.defaults", "print(\"from the package file\")\n" },
         .{ "RULES", "load(\"//rules:defs.bzl\", \"simple\")\nprint(\"print me\", 1)\nsimple(name = \"top\")\n" },
     };
     const r = try runOver(arena.allocator(), &files, &.{ "--json", "//:" }, null);

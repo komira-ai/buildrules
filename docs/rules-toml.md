@@ -18,7 +18,7 @@ The file has these keys at the top level. All of them are optional. The engine r
 
 | key | TOML type | what it holds |
 |---|---|---|
-| `build_file_name` | string | the name of the build file of a package: `RULES` (the default) or `BUCK` |
+| `build_file_name` | string | the name of the build file of a package: `RULES` (the default) or `BUCK`; its package file is `RULES.defaults` or `PACKAGE` |
 | `globals` | string | the path of one `.bzl` file, or `cell//path` for a file of a cell; each build file can use what it exports |
 | `ignore` | array of strings | the paths that the engine does not read |
 | `execution_platforms` | array of strings | the platforms that can run actions, by their names in `[platforms]` |
@@ -108,6 +108,10 @@ platform = "linux-x86_64"
 
 `build_file_name` is the name of the build file in each package. The value is `RULES` or `BUCK`. The default is `RULES`. The engine
 accepts `BUCK` because the two build systems run side by side for some time. The engine refuses all other values.
+
+The value also names the package file of each directory. With `RULES`, the engine reads `RULES.defaults`. With `BUCK`, it reads
+`PACKAGE`. It does not read the file of the other name. So a directory can hold both files while the two systems run side by side.
+`buildrules convert --check` checks that the two files are the same.
 
 ```toml
 build_file_name = "BUCK"
