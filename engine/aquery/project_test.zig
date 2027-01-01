@@ -31,6 +31,12 @@ const rules_src =
     \\path = "."
     \\platform = "linux"
     \\
+    \\# `root//pkg:rc` reads it: with no Buck2 settings the engine gives this default, as with settings it gives theirs, or the read's.
+    \\[config.key]
+    \\type = "string"
+    \\default = "dflt"
+    \\doc = "The text the rule `said` writes."
+    \\
 ;
 
 const prelude_bzl =

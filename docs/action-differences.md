@@ -73,7 +73,7 @@ targets, and the daily run every target) is passed over, and so is a row of the 
 
 ## What runs it
 
-On each pull request, the `cli_checks` job of ci.yml runs the comparison over ci/action_sample.txt, one target (at least) of each rule kind
+On each pull request, the `cli_checks` job of ci.yml runs the comparison over engine/audit_actions/action_sample.txt, one target (at least) of each rule kind
 of the cell `buildrules`, with `--kinds` over Buck2's targets of the checkout. A line of the sample is a label, then, for a target that is
 not for its default target platform, the platform to configure it for (a kind whose every target needs a level of the x86-64 ISA above
 the default one). Every day, and when it is started by hand, the job `nodes` of compare-nodes.yml runs it over every target of the

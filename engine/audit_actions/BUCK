@@ -31,7 +31,7 @@ engine_module(
         # The page of listed differences, which page_test.zig reads as the command reads it, and the sample of targets, which it reads
         # as `--sample` reads it.
         "action-differences.md": "//:action-differences.md",
-        "action_sample.txt": "//ci:action_sample.txt",
+        "action_sample.txt": "action_sample.txt",
     },
     # The `buildrules` command line runs `audit-actions` (cli/src/audit_actions_cmd.zig).
     visibility = ["//cli:"],

@@ -443,7 +443,7 @@ test "the comparison of the actions changed, moved, run twice, run in a caller's
     try expectDefect(a, r, "--listed docs/action-differences.md --config buildrules_re.mode=local", "--listed docs/action-differences.md", "audit-actions --repo .");
     try expectDefect(a, r, compare_run, "audit-actions --repo x --against", "audit-actions --repo .");
     // Buck2's side over part of the checkout, or outside local mode
-    try expectDefect(a, r, "audit-actions --bxl >", "audit-actions --bxl --sample ci/action_sample.txt >", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --bxl");
+    try expectDefect(a, r, "audit-actions --bxl >", "audit-actions --bxl --sample engine/audit_actions/action_sample.txt >", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --bxl");
     try expectDefect(a, r, "./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions", "./buck2 bxl //ci:audit_actions", "does not pass `-c buildrules_re.mode=local`");
     // under the condition of this checkout's command line (skipped when the nodes' comparison fails), or in a caller's repository too
     try expectDefect(a, r, "        if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./buck2 bxl", own_if ++ "        run: ./buck2 bxl", "is not a part of the build of the command line");

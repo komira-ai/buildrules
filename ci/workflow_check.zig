@@ -136,9 +136,9 @@ const corpus = [_][]const u8{
 /// sample, and the engine's compared with them, with the sample held to every rule kind of Buck2's targets of the engine-corpus check. In
 /// `cli_checks`, after the engine-corpus check, whose tree of the prelude and targets it reads; the steps pass files to each other.
 const actions = [_][]const u8{
-    "./ci-buildrules audit-actions --bxl --sample ci/action_sample.txt > ci/audit_actions.bxl",
+    "./ci-buildrules audit-actions --bxl --sample engine/audit_actions/action_sample.txt > ci/audit_actions.bxl",
     "./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > \"$RUNNER_TEMP/actions_buildrules.txt\"",
-    "./ci-buildrules audit-actions --repo . --against \"$RUNNER_TEMP/actions_buildrules.txt\" --listed docs/action-differences.md --sample ci/action_sample.txt --kinds \"$RUNNER_TEMP/corpus_buildrules.json\" --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$GITHUB_REPOSITORY\"",
+    "./ci-buildrules audit-actions --repo . --against \"$RUNNER_TEMP/actions_buildrules.txt\" --listed docs/action-differences.md --sample engine/audit_actions/action_sample.txt --kinds \"$RUNNER_TEMP/corpus_buildrules.json\" --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$GITHUB_REPOSITORY\"",
 };
 
 /// A command of the workflow and the job it runs in.
@@ -1077,11 +1077,11 @@ const fixture_wf =
     \\      - name: Corpus, step 3
     \\        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
     \\      - name: Actions, step 1
-    \\        run: ./ci-buildrules audit-actions --bxl --sample ci/action_sample.txt > ci/audit_actions.bxl
+    \\        run: ./ci-buildrules audit-actions --bxl --sample engine/audit_actions/action_sample.txt > ci/audit_actions.bxl
     \\      - name: Actions, step 2
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > "$RUNNER_TEMP/actions_buildrules.txt"
     \\      - name: Actions, step 3
-    \\        run: ./ci-buildrules audit-actions --repo . --against "$RUNNER_TEMP/actions_buildrules.txt" --listed docs/action-differences.md --sample ci/action_sample.txt --kinds "$RUNNER_TEMP/corpus_buildrules.json" --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
+    \\        run: ./ci-buildrules audit-actions --repo . --against "$RUNNER_TEMP/actions_buildrules.txt" --listed docs/action-differences.md --sample engine/audit_actions/action_sample.txt --kinds "$RUNNER_TEMP/corpus_buildrules.json" --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
     \\      - name: Side by side, step 3
     \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4
@@ -1711,7 +1711,7 @@ test "the engine-actions check runs in cli_checks, each step as written: one dro
     }
     // the comparison with no page of listed differences, or with no sample: every difference fails, or the listing is held to no target
     try expectFinding(a, r, try mutate(a, r.wf, "--listed docs/action-differences.md ", ""), "the engine-actions check");
-    try expectFinding(a, r, try mutate(a, r.wf, "--listed docs/action-differences.md --sample ci/action_sample.txt ", "--listed docs/action-differences.md "), "the engine-actions check");
+    try expectFinding(a, r, try mutate(a, r.wf, "--listed docs/action-differences.md --sample engine/audit_actions/action_sample.txt ", "--listed docs/action-differences.md "), "the engine-actions check");
     // the engine analysing the targets in another mode than Buck2's analysis: the platforms of local mode are not those it reads
     const mode = " --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$GITHUB_REPOSITORY\"\n";
     const without = try mutateLast(a, r.wf, mode, mode[" --config buildrules_re.mode=local".len..]);

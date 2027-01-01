@@ -34,7 +34,7 @@ was compared; the summary says so after the counts).
 
 The workflow runs every day on main in this repository, and when it is started by hand. The pull request check of this repository runs the
 same comparison, in the `cli_checks` job of ci.yml, with the command line that job builds, and the comparison of the actions of
-ci/action_sample.txt, a target of each rule kind.
+engine/audit_actions/action_sample.txt, a target of each rule kind.
 
 ## Adding a repository
 
