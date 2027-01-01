@@ -1,4 +1,4 @@
-//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...` (the
+//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]` (the
 //! engine's `check_corpus` module, engine/check_corpus/command.zig): this file opens the directories and reads the files the arguments
 //! name (a relative path is under the context's directory) and hands them to the command, with the machine this program was built for.
 
@@ -71,6 +71,7 @@ fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
         .cells = cells,
         .config = args.config,
         .machine = this_machine,
+        .allow_empty = args.allow_empty,
     });
 }
 
