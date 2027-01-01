@@ -7,6 +7,7 @@ engine_module(
         "//engine/actions:actions",
         "//engine/analysis:analysis",
         "//engine/anon:anon",
+        "//engine/attrs:attrs",
         "//engine/config:config",
         "//engine/dynamic:dynamic",
         "//engine/labels:labels",
@@ -20,6 +21,7 @@ engine_module(
         "command.zig",
         "driver.zig",
         "limits.zig",
+        "transitions.zig",
         "validity.zig",
     ],
     test_srcs = [
@@ -27,10 +29,8 @@ engine_module(
         "driver_test.zig",
         "kit_test.zig",
         "limits_test.zig",
+        "transitions_test.zig",
         "validity_test.zig",
-    ],
-    test_deps = [
-        "//engine/attrs:attrs",
     ],
     # The end-to-end test of the predicted key (farmrunner/graph_key_equals_gather_test.zig) configures targets with the natives of an analysed build.
     visibility = ["//farmrunner:"],

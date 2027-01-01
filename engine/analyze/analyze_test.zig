@@ -23,5 +23,6 @@ test {
     _ = @import("command_test.zig");
     _ = @import("driver_test.zig");
     _ = @import("limits_test.zig");
+    _ = @import("transitions_test.zig");
     _ = @import("validity_test.zig");
 }
