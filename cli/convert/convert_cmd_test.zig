@@ -130,7 +130,7 @@ test "convert: a symbolic link named BUCK is refused, and nothing is written (de
 
 test "convert: all or nothing: one file that uses a refused construct, among files that do not, and no copy is written; each use is named with its file and line (defect: a partial RULES tree)" {
     const tree = buck2_tree ++ [_]kit.Entry{
-        .{ .path = "z/BUCK", .data = "lib(name = \"z\")\nx = call_stack()\n# call_stack in a comment\ny = TransitionInfo\n" },
+        .{ .path = "z/BUCK", .data = "lib(name = \"z\")\nx = call_stack()\n# call_stack in a comment\ny = call_stack\n" },
         .{ .path = "z/PACKAGE", .data = "package()\nenforce_visibility_intersection()\n" },
     };
     var h = kit.Harness.init(&tree);
@@ -140,7 +140,7 @@ test "convert: all or nothing: one file that uses a refused construct, among fil
     try t.expectEqualStrings("", r.out);
     try t.expectEqualStrings(try err(&h, &.{
         "z/BUCK:2: `call_stack`: the build engine does not implement it yet (docs/prelude-stubs.md)",
-        "z/BUCK:4: `TransitionInfo`: the build engine does not implement it yet (docs/prelude-stubs.md)",
+        "z/BUCK:4: `call_stack`: the build engine does not implement it yet (docs/prelude-stubs.md)",
         "z/PACKAGE:2: `enforce_visibility_intersection`: the build engine does not read it (engine/rule/package_file.zig), so a package's visibility is not intersected with its parent's",
         "nothing written",
     }), r.err);

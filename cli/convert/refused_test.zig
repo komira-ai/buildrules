@@ -54,7 +54,7 @@ test "refused: scan finds each use of a refused name with its line, as a call, a
         \\cxx_library(name = "call_stack")
         \\x = call_stack()
         \\y = native.enforce_visibility_intersection
-        \\z = f"{TransitionInfo}"
+        \\z = f"{call_stack}"
         \\w = """
         \\call_stack
         \\"""
@@ -64,7 +64,7 @@ test "refused: scan finds each use of a refused name with its line, as a call, a
     try t.expectEqualStrings(
         \\4 call_stack
         \\5 enforce_visibility_intersection
-        \\6 TransitionInfo
+        \\6 call_stack
         \\10 enforce_visibility_intersection
         \\10 call_stack
     , try usesOf(ar.allocator(), src));
@@ -92,7 +92,7 @@ test "refused: lineAt counts the lines before an offset, from 1" {
 }
 
 test "refused: an allocation that fails ends the scan with OutOfMemory, at every allocation, for a file with uses and one that is not Starlark" {
-    inline for (.{ "a = call_stack()\nb = TransitionInfo\n", "a = 1\nb = \"open\n" }) |src| {
+    inline for (.{ "a = call_stack()\nb = call_stack\n", "a = 1\nb = \"open\n" }) |src| {
         try t.checkAllAllocationFailures(t.allocator, struct {
             fn f(a: std.mem.Allocator) !void {
                 var ar = std.heap.ArenaAllocator.init(a);
