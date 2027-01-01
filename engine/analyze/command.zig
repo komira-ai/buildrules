@@ -14,6 +14,10 @@
 //!   of a target analysed for it. A source file is built by being there; an optional validation runs only when a build asks for it, which
 //!   this command cannot.
 //!
+//! A transition a target defines (a rule's `incoming_transition`, an `attrs.transition_dep(cfg = "<label>")`, the pair `(dep, "<label>")`
+//! of an `attrs.transition_dep()`) is the `TransitionInfo` of that target's analysis: the target, configured for `<unbound>`, is analysed
+//! as any other, once (transitions.zig).
+//!
 //! A target a pattern names by its label that is incompatible with its configuration by its own cause is refused, as `buck2 build` refuses
 //! it; one of a package's targets is left out, and the error stream says so as engine/config's `cquery` says it (`Skipped 1 incompatible
 //! targets:` and a line `  <configured label>` each).
@@ -132,6 +136,8 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8, build: bool) RunErr
     var g = try openGraph(a, io, try module.natives(a)) orelse return exit_fail;
     defer g.deinit();
     var r: Run = .{ .a = a, .io = io, .g = &g, .targets = config.configured.Targets.init(&g) };
+    // A transition a target defines is its analysis's `TransitionInfo`: the run analyses it as any target.
+    r.targets.transition_targets = module.transitions.Host(Run, "g", "failure", Run.analyse).targets(&r);
     const code = r.all(args) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.WriteFailed => return error.WriteFailed,
@@ -264,7 +270,7 @@ const Run = struct {
     }
 
     /// The result of `n`, analysed after each of its dependencies, each once.
-    fn analyse(r: *Run, n: *const Node) Error!driver.Result {
+    fn analyse(r: *Run, n: *const Node) driver.Error!driver.Result {
         const key = try n.label.text(r.a);
         if (r.done.get(key)) |d| return d.result;
         for (n.deps) |d| _ = try r.analyse(d);

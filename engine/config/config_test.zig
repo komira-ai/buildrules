@@ -23,5 +23,6 @@ test {
     _ = @import("transition_adoption_test.zig");
     _ = @import("transition_reads_test.zig");
     _ = @import("transition_refusals_test.zig");
+    _ = @import("transition_targets_test.zig");
     _ = @import("transition_test.zig");
 }

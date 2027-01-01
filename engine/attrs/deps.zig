@@ -104,7 +104,7 @@ pub fn dep(ctx: *Ctx, d: AttrType.Dep, v: Value) Error!NodeValue {
 pub fn transitionDep(ctx: *Ctx, d: AttrType.TransitionDep, v: Value) Error!NodeValue {
     const out = try ctx.arena.create(node_value.TransitionDep);
     if (d.named()) {
-        out.* = .{ .target = try parse(ctx, try str(ctx, v)), .providers = d.providers, .object = d.transition, .split = d.split };
+        out.* = .{ .target = try parse(ctx, try str(ctx, v)), .providers = d.providers, .object = d.transition, .split = d.split, .cfg = d.cfg };
         return .{ .transition_dep = out };
     }
     const pair = if (v == .tuple and v.tuple.len == 2 and v.tuple[0] == .string and v.tuple[1] == .string) v.tuple else return coerce.expected(ctx, "(str, str)", v);

@@ -1,7 +1,8 @@
 //! The builtin providers of Buck2 (app/buck2_build_api's `#[internal_provider]`s and the configuration providers, at the commit
 //! analysis.zig names), each with Buck2's parameters, field names, types and defaults: what a call of one takes and the instance it
-//! makes. The providers are in build_info.zig (`DefaultInfo`, `RunInfo`, ...), test_info.zig (`ExternalRunnerTestInfo`) and
-//! config_info.zig (`ConfigurationInfo`, ...); this file is what they share, and the table of them all (`all`).
+//! makes. The providers are in build_info.zig (`DefaultInfo`, `RunInfo`, ...), test_info.zig (`ExternalRunnerTestInfo`),
+//! config_info.zig (`ConfigurationInfo`, ...) and transition_info.zig (`TransitionInfo`); this file is what they share, and the table of
+//! them all (`all`).
 //!
 //! A builtin provider is a provider type (provider.zig) with a `Spec`. A call binds its arguments to the spec's parameters (each
 //! positional or named, named only, or positional only, as Buck2 declares it), checks each argument given against the parameter's type
@@ -24,6 +25,7 @@ const typing = @import("typing.zig");
 const build_info = @import("build_info.zig");
 const test_info = @import("test_info.zig");
 const config_info = @import("config_info.zig");
+const transition_info = @import("transition_info.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -190,7 +192,7 @@ fn frozenAt(ev: *Eval, v: Value, depth: usize) Error!void {
 
 /// Every builtin provider, sorted by name.
 pub const all = blk: {
-    const groups = build_info.providers ++ test_info.providers ++ config_info.providers;
+    const groups = build_info.providers ++ test_info.providers ++ config_info.providers ++ transition_info.providers;
     var out: [groups.len]provider.Provider = undefined;
     @setEvalBranchQuota(100_000);
     for (groups, &out) |s, *p| p.* = of(s);

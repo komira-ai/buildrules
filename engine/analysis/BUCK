@@ -28,6 +28,7 @@ engine_module(
         "storable.zig",
         "tag.zig",
         "test_info.zig",
+        "transition_info.zig",
         "typing.zig",
     ],
     test_srcs = [

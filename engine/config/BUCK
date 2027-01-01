@@ -46,6 +46,7 @@ engine_module(
         "transition_kit_test.zig",
         "transition_reads_test.zig",
         "transition_refusals_test.zig",
+        "transition_targets_test.zig",
         "transition_test.zig",
     ],
     shards = {

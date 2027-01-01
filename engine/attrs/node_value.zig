@@ -353,14 +353,16 @@ pub const Dep = struct {
 
 /// A value of `attrs.transition_dep` or `attrs.split_transition_dep`: the label, the transition the value names (`(dep, transition)`,
 /// when the attribute names none), and the providers it requires; and the transition object the attribute names (its `cfg`), if it
-/// names one, with whether it is split. The object is the attribute's, not part of the value: equality, hashing and the texts leave it
-/// out.
+/// names one, with whether it is split, or the label of the target whose `TransitionInfo` it names. The object and the label are the
+/// attribute's, not part of the value: equality, hashing and the texts leave them out.
 pub const TransitionDep = struct {
     target: LabelValue,
     transition: ?LabelValue = null,
     providers: []const types.ProviderId = &.{},
     object: ?*const Transition = null,
     split: bool = false,
+    /// The target whose `TransitionInfo` is the transition, when the attribute's `cfg` is a label.
+    cfg: ?labels.Label = null,
 };
 
 /// A file or a directory of a package, a value of `attrs.source`: its package (`cell//path`), its path below the package (empty for the
