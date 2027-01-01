@@ -5,12 +5,12 @@
 //! copied. The table is two lists:
 //!
 //! - `read_differently`: the names of Buck2 that the engine does not read (README.md, "Refused constructs", lists them with the reason);
-//! - the engine's stubs (`rule.stubs.all`, docs/prelude-stubs.md): the natives the engine gives every file and fails when called. Read
-//!   from the engine itself, so a stub the engine implements is accepted here in the same change.
+//! - the engine's stubs (`rule.stubs.all`, docs/prelude-stubs.md): the natives the engine gives every file and fails when called (none
+//!   now). Read from the engine itself, so a stub the engine implements is accepted here in the same change.
 //!
 //! A use is an identifier token of the name, as the engine's own lexer gives the tokens: a name in a string or a comment is not a use,
 //! and a name in an f-string's expression is. Every identifier is a use, whether it is called, read, or the field of a struct
-//! (`native.TransitionInfo`): the scan errs toward refusing a file, never toward copying one that builds differently.
+//! (`native.enforce_visibility_intersection`): the scan errs toward refusing a file, never toward copying one that builds differently.
 
 const std = @import("std");
 const syntax = @import("starlark_syntax");

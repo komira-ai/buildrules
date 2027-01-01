@@ -84,6 +84,7 @@ const Tag = enum(u64) {
     replace_regex,
     json,
     output,
+    transition_impl,
 };
 
 /// The type of a value of the type named `name`, tagged `tag`.
@@ -101,6 +102,8 @@ fn matches(id: u64, v: Value) bool {
         .relative_origin => isOrigin(v),
         .json => isJson(v),
         .output => v == .string or isHost(v, "Artifact") or isHost(v, "OutputArtifact"),
+        // Any callable: whether its signature is one is checked where it is given (transition_info.zig).
+        .transition_impl => eval.types.callable.matches(v),
         // An origin, or an origin and the number of directories above it.
         .relative_to => isOrigin(v) or (v == .tuple and v.tuple.len == 2 and isOrigin(v.tuple[0]) and v.tuple[1] == .int),
         // A pattern and its replacement, or a list of such.
@@ -185,6 +188,9 @@ pub const json = named(.json, json_text);
 
 /// The output of an action (Buck2's `OutputArtifactArg`): a name to declare, or a declared output.
 pub const output = named(.output, "Artifact | OutputArtifact | str");
+/// The `impl` of a `TransitionInfo`: a function that takes `platform`, and `attrs` if given, by name and returns a `PlatformInfo`
+/// (Buck2's `StarlarkCallable<TransitionImplParams, PlatformInfo>`, written as starlark-rust writes it).
+pub const transition_impl = named(.transition_impl, "typing.Callable[\"*, platform: PlatformInfo, attrs: struct(..) = ...\", PlatformInfo]");
 
 /// Whether `ctx.actions.write_json` writes `v`, its elements aside: None, a bool, an int, a string, a list, a tuple, a dict, a struct,
 /// a record, an enum value, a command-line argument (a label, a cell path, an artifact, an output artifact, a `cmd_args`, ...), a

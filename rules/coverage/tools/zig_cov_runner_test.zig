@@ -105,3 +105,12 @@ test "--shard: k/n is read, and a text that is not one, a share of 0 and a share
         try std.testing.expectEqual(@as(?runner.Shard, null), runner.parseShard(text));
     }
 }
+
+test "skipIndex: only a case of exactly the listed name is left out, the first entry that names it; a prefix, a longer name or no list leaves it in" {
+    const skips = [_][]const u8{ "a_test.test.one", "a_test.test.two", "a_test.test.one" };
+    try std.testing.expectEqual(@as(?usize, 0), runner.skipIndex(&skips, "a_test.test.one"));
+    try std.testing.expectEqual(@as(?usize, 1), runner.skipIndex(&skips, "a_test.test.two"));
+    try std.testing.expectEqual(@as(?usize, null), runner.skipIndex(&skips, "a_test.test.on"));
+    try std.testing.expectEqual(@as(?usize, null), runner.skipIndex(&skips, "a_test.test.one more"));
+    try std.testing.expectEqual(@as(?usize, null), runner.skipIndex(&.{}, "a_test.test.one"));
+}

@@ -1,0 +1,41 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("@buildrules//rules:matrix.bzl", "linux_aarch64_at")
+load("@buildrules//rules/core:run_check.bzl", "run_check")
+load("@buildrules//rules/rust:defs.bzl", "rust_binary", "rust_library")
+
+# A program that starts where there is no C library (docs/contract.md, `rust_binary`): linked statically against musl. Its library is compiled for
+# the same triple, through the transition on the binary's `deps`; compiled for glibc, the program would not link (rustc: the crate was compiled
+# for another target). rules/rust/crt_static_test.zig reads the program as ELF; examples/musl/embed embeds it through a build script.
+rust_library(
+    name = "greeting",
+    srcs = ["src/lib.rs"],
+    crate_root = "src/lib.rs",
+    visibility = ["//ci/faulty:"],
+)
+
+rust_binary(
+    name = "hello_static",
+    srcs = ["src/main.rs"],
+    crate_root = "src/main.rs",
+    target_libc = "musl",
+    deps = [":greeting"],
+    visibility = ["PUBLIC"],
+)
+
+# The program runs on a worker of the farm, which has glibc and does not need it.
+run_check(
+    name = "hello_static_runs",
+    exe = ":hello_static",
+    expected_stdout = "hello from a static program (x86_64)",
+    visibility = ["PUBLIC"],
+)
+
+# The same program for linux aarch64: compiled for aarch64-unknown-linux-musl and linked by zig for aarch64-linux-musl on the linux x86_64 workers.
+# It is read, not run: a farm with no linux arm64 worker has nothing to run it on.
+linux_aarch64_at(
+    name = "hello_static_aarch64",
+    deps = [":hello_static"],
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

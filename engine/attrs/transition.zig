@@ -6,6 +6,9 @@
 //! A transition is named by the first global it is assigned to while the file that made it is evaluated (Buck2's `export_as`: the first
 //! export wins, a later assignment does not rename it). Its id is `<file>:<name>`, the file as `cell//path.bzl` (Buck2's
 //! `TransitionId::MagicObject`). A use of one that no global names is refused with Buck2's words (`unassigned`).
+//!
+//! A transition a target defines (the `TransitionInfo` its analysis gives, Buck2's `TransitionId::Target`) is one too, made by the host
+//! that analyses it rather than by a file: `target` is that target's label, which is its id, it reads no `refs` and it is not split.
 
 const std = @import("std");
 const Writer = std.Io.Writer;
@@ -41,6 +44,9 @@ pub const Transition = struct {
     module: *const eval.module.Module,
     /// The session that evaluated the module, in which `impl` is called.
     session: *eval.module.Session,
+    /// The target whose `TransitionInfo` is the transition (with the sub-target that gives it, if one does); null for one a file made.
+    /// Its `impl` is given no `refs`.
+    target: ?labels.Label = null,
 
     pub fn toValue(t: *const Transition) Value {
         return .{ .host = .{ .kind = &kind, .ptr = t } };
@@ -60,9 +66,11 @@ pub const Transition = struct {
         return t;
     }
 
-    /// Buck2's id of the transition, `<file>:<name>`; it must be named.
+    /// Buck2's id of the transition: `<file>:<name>` (it must be named), or the label of the target that defines it.
     pub fn format(t: *const Transition, w: *Writer) Writer.Error!void {
-        try w.print("{s}:{s}", .{ t.path, t.name.? });
+        const l = t.target orelse return w.print("{s}:{s}", .{ t.path, t.name.? });
+        try w.print("{s}//{s}:{s}", .{ l.cell, l.package, l.name });
+        for (l.sub) |s| try w.print("[{s}]", .{s});
     }
 };
 

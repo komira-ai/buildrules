@@ -10,6 +10,10 @@ selected set fails with the block's `output differs`; the same change of a green
 `docs_target_unaffected_when_no_doc_changes` (a change to a file no page or check reads selects no docs_site target, with the green site in
 the universe).
 
+The universe cases (`universe_problems`) hold the answer to the universe's own targets: `dependency_outside_universe_not_in_answer` (a
+dependency of the universe that no pattern names is not answered, though it depends on a seed) and `aggregate_not_brought_back` (a target of
+the universe that depends on the aggregate does not bring the aggregate back).
+
 `affected_problems(ctx)` returns one line per case that answered otherwise. ci/completeness.bxl reports them (the public CI runs it);
 run alone: `buck2 bxl //ci:affected.bxl:check`.
 """
@@ -158,8 +162,8 @@ def affected_problems(ctx):
         out.append("a package pattern in excluded must drop every target of the package")
 
     # the aggregate's package is left out of the reverse-dependency universe: over the whole fixture but `all` (which depends on the
-    # aggregate, and would bring it back: rdeps answers over the universe's dependency closure), a leaf reaches its chain and not the
-    # aggregate; with nothing left out (the control) it reaches the aggregate too
+    # aggregate: aggregate_not_brought_back below holds the fixture with it), a leaf reaches its chain and not the aggregate; with
+    # nothing left out (the control) it reaches the aggregate too
     whole = [FIXTURE + "/... - " + FIXTURE + ":all"]
     chain = sorted(["{}:{}".format(FIXTURE, n) for n in ["leaf_src", "leaf", "mid", "top"]])
     left_out = sorted(make_graph(ctx, whole, "buildrules//" + _AGG_PKG + ":").rdeps([FIXTURE + ":leaf_src"]))
@@ -168,4 +172,28 @@ def affected_problems(ctx):
     control = sorted(make_graph(ctx, whole, "buildrules//rules/affected:").rdeps([FIXTURE + ":leaf_src"]))
     if control != sorted(chain + [FIXTURE + "/agg:agg"]):
         out.append("nothing left out of the universe (the control): rdeps {}, wanted the chain and the aggregate".format(control))
+    return out + universe_problems(ctx)
+
+def universe_problems(ctx):
+    """The answer stays inside the universe patterns: the two cases of rules/affected/README.md, "Tests", one line each that answered
+    otherwise."""
+    out = []
+
+    # dependency_outside_universe_not_in_answer: a universe of `top` and `leaf_src` alone. `top` reaches `leaf_src` through `mid` and
+    # `leaf`, which no pattern of the universe names; Buck2's rdeps answers over the universe's dependency closure, so it holds them
+    # too, and the answer must not: a change to leaf.txt selects `leaf_src` and `top` only
+    outside = make_graph(ctx, ["{}:{}".format(FIXTURE, n) for n in ["top", "leaf_src"]], "buildrules//" + _AGG_PKG + ":")
+    got = sorted(outside.rdeps([FIXTURE + ":leaf_src"]))
+    want = sorted([FIXTURE + ":leaf_src", FIXTURE + ":top"])
+    if got != want:
+        out.append("dependency_outside_universe_not_in_answer: rdeps {}, wanted {}".format(got, want))
+    out += _real_case(outside, "dependency_outside_universe_not_in_answer: select", [_DIR + "leaf.txt"], AFFECTED, ["leaf_src", "top"])
+
+    # aggregate_not_brought_back: the whole fixture, `all` with it. `all` depends on the aggregate, whose package is left out of the
+    # universe, and the aggregate reaches `leaf_src` through `top`; the answer holds the chain and `all`, and not the aggregate
+    whole = make_graph(ctx, [FIXTURE + "/..."], "buildrules//" + _AGG_PKG + ":")
+    got = sorted(whole.rdeps([FIXTURE + ":leaf_src"]))
+    want = sorted(["{}:{}".format(FIXTURE, n) for n in ["all", "leaf_src", "leaf", "mid", "top"]])
+    if got != want:
+        out.append("aggregate_not_brought_back: rdeps {}, wanted {}".format(got, want))
     return out

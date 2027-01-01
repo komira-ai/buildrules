@@ -11,10 +11,8 @@ const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
 
-/// The stubs that are globals, sorted by name.
-pub const names = [_][]const u8{
-    "TransitionInfo",
-};
+/// The stubs that are globals, sorted by name: none, now that the engine implements every native of Buck2 the prelude names.
+pub const names = [_][]const u8{};
 
 /// Every stub as docs/prelude-stubs.md names it.
 pub const all = names;
@@ -26,8 +24,8 @@ pub const globals = blk: {
     break :blk out;
 };
 
-/// The builtin `name` that fails when called.
-fn stub(comptime name: []const u8) eval.value.Builtin {
+/// The builtin `name` that fails when called: each stub of `names` is one (a test makes one while `names` is empty).
+pub fn stub(comptime name: []const u8) eval.value.Builtin {
     return .{ .name = name, .call = struct {
         fn call(ev: *Eval, _: ?Value, _: Args) Error!Value {
             return ev.fail("`{}()` is not implemented by the build engine yet (docs/prelude-stubs.md)", &.{.{ .s = name }});

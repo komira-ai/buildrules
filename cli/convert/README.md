@@ -45,9 +45,9 @@ A directory may hold both PACKAGE and RULES.defaults: the engine reads the packa
 
 A construct the engine does not read as Buck2 does would make the two systems build different things from files that say the same. A
 file that uses one is refused. A use is an identifier of the name, as the engine's lexer reads the file: in a string or a comment the
-name is not a use, in an f-string's expression it is, and so is a field of that name (`native.TransitionInfo`).
+name is not a use, in an f-string's expression it is, and so is a field of that name (`native.enforce_visibility_intersection`).
 
-The refused names are the stubs of the engine (docs/prelude-stubs.md), read from the engine's code (`rule.stubs`), and these:
+The refused names are the stubs of the engine (docs/prelude-stubs.md; none now), read from the engine's code (`rule.stubs`), and these:
 
 | name | why |
 |---|---|

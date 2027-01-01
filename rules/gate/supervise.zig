@@ -94,6 +94,15 @@ pub const Spec = struct {
     /// The memory cap in KiB of resident memory of C and its descendants.
     cap_kib: ?u64 = null,
     limit: Limit = .none,
+    /// Called once when the time limit passes, with C's pid, before anything is killed: a caller that reports what the hung
+    /// processes were doing reads them here, while they are still as the limit found them.
+    on_limit: ?OnLimit = null,
+};
+
+/// `Spec.on_limit`: `call(ctx, c)`.
+pub const OnLimit = struct {
+    ctx: *anyopaque,
+    call: *const fn (ctx: *anyopaque, c: sys.pid_t) void,
 };
 
 pub const Outcome = struct {
@@ -390,6 +399,7 @@ pub fn run(alloc: std.mem.Allocator, spec: Spec) !Outcome {
             if (!fired and now -| start >= limit_ms.?) {
                 fired = true;
                 out.limit_hit = true;
+                if (spec.on_limit) |h| h.call(h.ctx, ch.c);
                 switch (spec.limit) {
                     .none => {},
                     .deadline_ms => {

@@ -54,6 +54,9 @@ fn refused(a: Allocator, files: []const [2][]const u8, target: []const u8) ![]co
 const builtins_bzl =
     \\OutInfo = provider(fields = ["out"])
     \\
+    \\def _tr(platform):
+    \\    return platform
+    \\
     \\def _impl(ctx):
     \\    t = ctx.label.raw_target()
     \\    cfg = ConfigurationInfo(constraints = {}, values = {"a.b": "1"})
@@ -78,6 +81,7 @@ const builtins_bzl =
     \\        v,
     \\        cfg,
     \\        PlatformInfo(label = "p", configuration = plain),
+    \\        TransitionInfo(impl = _tr, attrs = ["os"]),
     \\        p,
     \\        ExecutionPlatformRegistrationInfo(platforms = [p], fallback = "error"),
     \\        rollout,
@@ -126,6 +130,7 @@ test "provider values: every builtin provider is written and read back, each wit
         \\provider :ConstraintValueInfo setting=:ConstraintSettingInfo(label=label/target root//pkg:t ({L}), default=None) label=label/unconfigured root//pkg:t ({L})
         \\provider :ConfigurationInfo constraints={} values={"a.b": "1"} root_values={}
         \\provider :PlatformInfo label="p" configuration=:ConfigurationInfo(constraints={}, values={}, root_values={})
+        \\provider :TransitionInfo impl=fn def root//pkg/defs.bzl:_tr attrs=["os"]
         \\provider :ExecutionPlatformInfo label=label/target root//pkg:t ({L}) configuration=:ConfigurationInfo(constraints={}, values={}, root_values={}) executor_config=command_executor_config{local_enabled=True, remote_enabled=False}
         \\provider :ExecutionPlatformRegistrationInfo platforms=[:ExecutionPlatformInfo(label=label/target root//pkg:t ({L}), configuration=:ConfigurationInfo(constraints={}, values={}, root_values={}), executor_config=command_executor_config{local_enabled=True, remote_enabled=False})] fallback="error" exec_marker_constraint=None
         \\provider :DepOnlyIncompatibleRollout target_patterns=["root//foo/..."] exclusions=[]

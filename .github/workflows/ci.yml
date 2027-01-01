@@ -320,6 +320,13 @@ jobs:
       - name: CPU has the default x86-64 level
         run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:cpu_check -- rules/isa.bzl /proc/cpuinfo
 
+      # The runner's CPUs, memory, swap and disk, and how many local actions the build runs at once (ci/runner_limits.zig): as many as the available
+      # memory holds at the figure per job below, at most one per CPU. buck2's default of one per CPU took the runner down in the engine_aquery shard
+      # (a compile of the engine and a run under kcov per coverage action), the job ending with no step failed. The figure per job is chosen and nothing
+      # checks it: the step after the build reports the cgroup's peak memory (page cache included), the figure to read it against.
+      - name: The runner's limits and the build's job count
+        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- plan --per-job-mib 4096 --out "$RUNNER_TEMP/jobs.args"
+
       # The files the change touches: the merge commit against its first parent, one path per line as it is (not quoted). Read only for a pull request
       # (ci/pr_targets.bzl).
       - name: The files of the change
@@ -335,7 +342,12 @@ jobs:
       # A selected target that is incompatible with the platform fails the build, as it fails the build of //ci:all: nothing is skipped. A shard the
       # change selects nothing of builds nothing.
       - name: Build and test
-        run: ./buck2 build --console simple -c buildrules_re.mode=local @"$RUNNER_TEMP/targets.txt"
+        run: ./buck2 build --console simple -c buildrules_re.mode=local @"$RUNNER_TEMP/jobs.args" @"$RUNNER_TEMP/targets.txt"
+
+      # The peak memory and swap of the job's cgroup, its out-of-memory events and the disk left (ci/runner_limits.zig), whatever the build ended with.
+      - name: The runner's peak memory and disk
+        if: always()
+        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- report
 
       # The report of the Starlark lexer and parser on starlark-rust's lexer, grammar, def and f-string goldens (starlark/README.md), built by
       # the step above when it builds them and here otherwise: one line per golden and `goldens N/M`, printed into the log.

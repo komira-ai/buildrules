@@ -242,7 +242,7 @@ def check_toolchain(table, refuse = fail):
         return None
     return v
 
-def cargo_package(path = ".", table = None, third_party = None, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {}):
+def cargo_package(path = ".", table = None, third_party = None, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {}, build_script_files = {}):
     """Declares the targets of one cargo package (see the module comment).
 
     Args:
@@ -260,6 +260,9 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
         stamp_rustc_env: rustc-env name -> label of a text file: the value the build script prints for that name (from `git rev-parse`,
             which it cannot run here) is replaced by the file's text, trimmed (and set, if the script printed none). The stamp is an input of the run only, so a new commit
             re-runs the script and rebuilds what reads the value, and nothing else.
+        build_script_files: variable name -> label of a target whose output the package's build script reads, which may be made by a rule (a
+            program, `rust_binary(target_libc = "musl")`): each run of the build script has the output as an input and its absolute path in the
+            variable (`{"FIXTURE_STATIC_INIT": "//examples/musl:hello_static"}`). `extra_srcs` stays files of the tree, and refuses a rule's output.
         coverage_branches: build the member's `:coverage` with branch counters (`-Z coverage-options=branch`, unstable in the pinned rustc).
             False is lines only, for a member whose branch records llvm-cov cannot read (its floor is then `lines NN.NN` alone): say why
             beside it. It applies to the member's own tests and to the instrumented twins of its library and binaries.
@@ -275,7 +278,7 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
         fail("cargo_package: `table` and `third_party` are required (they are written by the generator)")
     if cargo_units_form() == "dynamic":
         # The derived form (derived.bzl): the units come from units.json, made in the build; the table is not read.
-        cargo_package_derived(path, third_party, extra_srcs = extra_srcs, stamp_env = stamp_env, stamp_rustc_env = stamp_rustc_env, coverage_branches = coverage_branches, actions = actions)
+        cargo_package_derived(path, third_party, extra_srcs = extra_srcs, stamp_env = stamp_env, stamp_rustc_env = stamp_rustc_env, coverage_branches = coverage_branches, actions = actions, build_script_files = build_script_files)
         return
     rustc = check_toolchain(table, refuse)
     if rustc == None:
@@ -332,6 +335,8 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
                 kw["stamp_env"] = dict(stamp_env)
             if stamp_rustc_env:
                 kw["stamp_rustc_env"] = dict(stamp_rustc_env)
+            if build_script_files:
+                kw["build_script_files"] = dict(build_script_files)
         cargo_unit(name = _tname(uid), visibility = ["PUBLIC"], **kw)
 
     def t(uid):
