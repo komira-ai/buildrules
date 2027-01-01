@@ -1,0 +1,4 @@
+# The React Native setting the prelude's JS rules select the macOS platform on: a setting no platform of the project sets.
+load("//:defs.bzl", "settings")
+
+settings([("_macos", ["macos"])])

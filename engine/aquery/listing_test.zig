@@ -186,9 +186,17 @@ fn listsRecords(a: Allocator) !void {
             .outputs = &.{output(out_dir)},
             .payload = .{ .copy = .{ .mode = .copy, .executable = null } },
         },
+        .{
+            .category = "link",
+            .identifier = null,
+            .inputs = &.{},
+            .outputs = &.{output(out_dir ++ "/a.out")},
+            .payload = .{ .run = .{ .arguments = &.{"ld"} } },
+            .exec_group = "Link",
+        },
     };
     const got = try listing.fromRecords(a, &records);
-    try t.expectEqual(@as(usize, 5), got.len);
+    try t.expectEqual(records.len, got.len);
     // An output that is a target's directory itself has nothing after it, and keeps its whole path.
     try t.expectEqualStrings(out_dir, got[4].outputs[0]);
     try t.expectEqualStrings("run", got[0].get("kind").?);
@@ -203,6 +211,9 @@ fn listsRecords(a: Allocator) !void {
     try t.expectEqual(@as(?[]const u8, null), got[3].get("cmd"));
     // An output outside any target's directory keeps its whole path.
     try t.expectEqualStrings("elsewhere/e", got[3].outputs[0]);
+    // A record's execution group is `buck.exec_group`; a record with none has none.
+    try t.expectEqualStrings("Link", got[5].get("buck.exec_group").?);
+    try t.expectEqual(@as(?[]const u8, null), got[0].get("buck.exec_group"));
 }
 
 test "listing: the engine's records give the kind, category, identifier, command line or contents, and outputs' short paths" {
@@ -410,6 +421,26 @@ fn namesActionsByTheirOutputs(a: Allocator) !void {
     try t.expectEqualStrings("action \"c\" identifier: Buck2 none, the engine \"i\"", extra[0]);
 }
 
+fn comparesExecGroups(a: Allocator) !void {
+    const copy = [_]listing.Attr{.{ .name = "kind", .value = "copy" }};
+    const link = [_]listing.Attr{ .{ .name = "buck.exec_group", .value = "Link" }, .{ .name = "kind", .value = "copy" } };
+    const default = [_]listing.Attr{ .{ .name = "buck.exec_group", .value = "DefaultExecGroup" }, .{ .name = "kind", .value = "copy" } };
+    // The same group on both sides, and none on both, match.
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&link, &.{"c"})}, buck2_dir, &.{act(&link, &.{"c"})}, engine_dir)).len);
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&copy, &.{"c"})}, buck2_dir, &.{act(&copy, &.{"c"})}, engine_dir)).len);
+    // Another group, and a group one side alone gives, differ.
+    const other = try listing.compare(a, &.{act(&link, &.{"c"})}, buck2_dir, &.{act(&default, &.{"c"})}, engine_dir);
+    try t.expectEqual(@as(usize, 1), other.len);
+    try t.expectEqualStrings("action \"c\" buck.exec_group: Buck2 \"Link\", the engine \"DefaultExecGroup\"", other[0]);
+    const lacking = try listing.compare(a, &.{act(&default, &.{"c"})}, buck2_dir, &.{act(&copy, &.{"c"})}, engine_dir);
+    try t.expectEqual(@as(usize, 1), lacking.len);
+    try t.expectEqualStrings("action \"c\" buck.exec_group: Buck2 \"DefaultExecGroup\", the engine none", lacking[0]);
+}
+
+test "listing: an action's execution group is compared: the same group, or none on both sides, matches; another, or one side's alone, differs" {
+    try sweep(comparesExecGroups);
+}
+
 test "listing: an action only one side has, or whose outputs differ, is named by its outputs" {
     try sweep(namesActionsByTheirOutputs);
 }
@@ -428,6 +459,31 @@ fn comparesPathsRelativeToAnotherOutput(a: Allocator) !void {
 
 test "listing: a path a script writes relative to another output of its target matches in both layouts" {
     try sweep(comparesPathsRelativeToAnotherOutput);
+}
+
+fn comparesPathsRelativeToAnOutputsDirectory(a: Allocator) !void {
+    // zig_distribution: a link from the directory of its output `zig` (`relative_to = (zig, 1)`) to an output of the target `d` beside it.
+    const buck2_ln = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[ln, -sf, ../__d__/dist/zig, " ++ buck2_dir ++ "/zig]" } };
+    const engine_ln = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[ln, -sf, ../d__0123456789abcdef/dist/zig, " ++ engine_dir ++ "/zig]" } };
+    try t.expectEqual(@as(usize, 0), (try listing.compare(a, &.{act(&buck2_ln, &.{"zig"})}, buck2_dir, &.{act(&engine_ln, &.{"zig"})}, engine_dir)).len);
+    // Another target's output is a difference that names both, each as the output of the target beside it.
+    const other_ln = [_]listing.Attr{ .{ .name = "kind", .value = "run" }, .{ .name = "cmd", .value = "[ln, -sf, ../e__0123456789abcdef/dist/zig, " ++ engine_dir ++ "/zig]" } };
+    const lines = try listing.compare(a, &.{act(&buck2_ln, &.{"zig"})}, buck2_dir, &.{act(&other_ln, &.{"zig"})}, engine_dir);
+    try t.expectEqual(@as(usize, 1), lines.len);
+    try t.expectEqualStrings("action \"zig\" cmd: Buck2 \"[ln, -sf, $OUT(root//pkg:d)/dist/zig, $OUT(root//pkg:t)/zig]\", the engine \"[ln, -sf, $OUT(root//pkg:e)/dist/zig, $OUT(root//pkg:t)/zig]\"", lines[0]);
+    // From the output taken as a directory, the path to the target beside it lands inside the target's own directory: that base is
+    // passed over for the directory of the output, in each layout.
+    try t.expectEqualStrings("[buck-out/v2/art/root/0123456789abcdef/pkg/__s__/x]", try listing.resolveRelative(a, "[../__s__/x]", &.{ buck2_dir ++ "/o", buck2_dir }));
+    try t.expectEqualStrings("[out/root/pkg/s__0123456789abcdef/x]", try listing.resolveRelative(a, "[../s__0123456789abcdef/x]", &.{ engine_dir ++ "/o", engine_dir }));
+    try t.expectEqualStrings("[out/root/pkg/s__0123456789abcdef-0123456789abcdef/x]", try listing.resolveRelative(a, "[../s__0123456789abcdef-0123456789abcdef/x]", &.{ engine_dir ++ "/o", engine_dir }));
+    // A directory of the target named as a target's is taken when no base gives a plain output path, from the first that gives it.
+    try t.expectEqualStrings("[" ++ buck2_dir ++ "/__pycache__/m.pyc]", try listing.resolveRelative(a, "[../__pycache__/m.pyc]", &.{ "p", buck2_dir ++ "/o", buck2_dir ++ "/q" }));
+    // The target's own directory, with nothing below it, is an output path.
+    try t.expectEqualStrings("[" ++ buck2_dir ++ "]", try listing.resolveRelative(a, "[../__t__]", &.{ "p", buck2_dir }));
+}
+
+test "listing: a command line's path relative to an output's directory, to an output of the target beside it, matches in both layouts" {
+    try sweep(comparesPathsRelativeToAnOutputsDirectory);
 }
 
 fn normalizesAbsolutePathsBelowBuck2sProject(a: Allocator) !void {

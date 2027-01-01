@@ -1,6 +1,6 @@
 """`buck2_cases_run`: one group of Buck2's test data run against the engine by the harness (engine/testdata/README.md). `prelude_rules`: the rules
 Buck2 itself gives a build file from its prelude (prelude_rules.zig). `prelude_actions`: the actions Buck2 gives the targets of a fixture project
-(prelude_actions.zig)."""
+(prelude_actions.zig). `prelude_prints`: what the build files of a fixture project print as Buck2 loads them (prelude_prints.zig)."""
 
 def _buck2_cases_run_impl(ctx):
     report = ctx.actions.declare_output(ctx.label.name + ".txt")
@@ -140,5 +140,51 @@ prelude_actions = rule(
         # One public root certificate: Buck2 does not start without a trust store (tools/buck2_contract/README.md).
         "_roots": attrs.source(default = "buildrules//tools/buck2_contract:roots.pem"),
         "_runner": attrs.exec_dep(default = "buildrules//tools/buck2_cases:prelude_actions", providers = [RunInfo]),
+    },
+)
+
+def _prelude_prints_impl(ctx):
+    out = ctx.actions.declare_output(ctx.label.name + ".txt")
+
+    # The project Buck2 runs in, its home and the unpacked release: the program makes them under this directory.
+    work = ctx.actions.declare_output(ctx.label.name + ".work", dir = True)
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._runner[RunInfo],
+            "--buck2",
+            ctx.attrs._release[DefaultInfo].default_outputs[0],
+            "--prelude",
+            ctx.attrs.source[DefaultInfo].default_outputs[0].project(ctx.attrs.prelude),
+            "--project",
+            ctx.attrs.project,
+            "--roots",
+            ctx.attrs._roots,
+            "--work",
+            work.as_output(),
+            "--pattern",
+            ctx.attrs.pattern,
+            "--out",
+            out.as_output(),
+        ),
+        category = "prelude_prints",
+    )
+    return [DefaultInfo(default_output = out)]
+
+prelude_prints = rule(
+    impl = _prelude_prints_impl,
+    doc = "The `PRINT` lines the pinned Buck2 release prints as it loads the packages of `pattern` in the fixture project `project`, over the prelude `prelude` of `source`, one a line; the output is the program's (prelude_prints.zig).",
+    attrs = {
+        # The target pattern Buck2 queries (`uquery`), whose build files it loads.
+        "pattern": attrs.string(),
+        # The directory of the prelude in `source`.
+        "prelude": attrs.string(),
+        # The directory of the project's files; a file `X.fixture` is copied as `X`.
+        "project": attrs.source(allow_directory = True),
+        # The unpacked source of Buck2 that holds the prelude.
+        "source": attrs.dep(),
+        "_release": attrs.dep(default = "buildrules//tools/buck2_cases:buck2_release.zst"),
+        # One public root certificate: Buck2 does not start without a trust store (tools/buck2_contract/README.md).
+        "_roots": attrs.source(default = "buildrules//tools/buck2_contract:roots.pem"),
+        "_runner": attrs.exec_dep(default = "buildrules//tools/buck2_cases:prelude_prints", providers = [RunInfo]),
     },
 )

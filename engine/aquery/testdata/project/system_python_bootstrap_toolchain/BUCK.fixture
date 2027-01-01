@@ -1,0 +1,4 @@
+# The bootstrap Python toolchain of the interpreter on the PATH, which the execution platform's OS names: a provider, no action.
+load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
+
+system_python_bootstrap_toolchain(name = "t")

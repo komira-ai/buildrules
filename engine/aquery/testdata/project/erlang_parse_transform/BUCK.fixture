@@ -1,0 +1,9 @@
+# An Erlang parse transform: one source module and one resource file.
+load("@prelude//erlang:erlang_toolchain.bzl", "erlang_parse_transform")
+
+erlang_parse_transform(
+    name = "t",
+    src = "fx_pt.erl",
+    extra_files = ["fx_extra.txt"],
+    visibility = ["PUBLIC"],
+)

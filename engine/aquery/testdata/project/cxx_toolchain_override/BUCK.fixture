@@ -1,0 +1,12 @@
+# A C/C++ toolchain derived from the project's, with two compiler flags in a fixed order and a flag the target platform's OS selects; it
+# writes the argument files of its compilers.
+cxx_toolchain_override(
+    name = "t",
+    base = "toolchains//:cxx",
+    # Its default selects on constraints of a cell other than the prelude, as the cxx_toolchain of toolchains/BUCK.fixture.
+    generate_linker_maps = False,
+    c_compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--user-linux"],
+        "config//os:macos": ["--user-macos"],
+    }),
+)

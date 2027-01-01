@@ -91,9 +91,11 @@ _ALL = []
 
 # ---- a VM test --------------------------------------------------------------------------------------------------------------------------------
 
-# A guest image as a VM test names it: the reference, whose digest is the SHA-256 of vm_manifest.json (a manifest in the form of the guest image's, of
-# no real image).
-VM_REFERENCE = "blackbox@sha256:d53174c1b791ed2908b6f9b8c506a1020af2b9eb3a97c24c5507c865fedd67b9"
+# The guest image the farm's Linux hosts hold and boot: vm_manifest.json is a byte copy of jobscheduler's crates/js-blackbox/guest/manifest.json at
+# commit e2869929af8530c68e52479e95dd5bb80825b4f9 (the manifest of its `//crates/js-blackbox:farm_guest`), and the reference's digest is the SHA-256
+# of those bytes. The build of `:toy_vm` holds the two together (`check digest`), so a copy that drifts from the digest is a build error, not a VM
+# booked for an image no host holds.
+VM_REFERENCE = "blackbox@sha256:2bbaeab740ac27ca4939a2a6feb25b5f599fed42c2097068dec1e9b479aa9273"
 
 blackbox_vm_image(
     name = "vm_image",
@@ -103,9 +105,9 @@ blackbox_vm_image(
 )
 
 # The toy as a VM test: the service's package, the fake's and the driver go to the guest as the inputs of the test's command, and the test books a VM
-# of 2 CPUs and 4 GiB that boots the image above. Built (its one action holds the reference to the manifest, red by design in ci/faulty,
-# `blackbox_vm_test_of_another_manifest`) and never run: no step gives it to `buck2 test` and it has no `blackbox-scheduled` label, since no host holds
-# the image (the real boot is the job service's black-box suite's).
+# of 2 CPUs and 4 GiB that boots the image above. Built in every build (its one action holds the reference to the manifest, red by design in
+# ci/faulty, `blackbox_vm_test_of_another_manifest`); run by `buck2 test` on a farm whose `vm_properties` is set, by hand: it has no
+# `blackbox-scheduled` label, so no step of the schedule runs it.
 blackbox_test(
     name = "toy_vm",
     vm_image = ":vm_image",

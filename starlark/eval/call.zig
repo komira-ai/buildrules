@@ -89,6 +89,7 @@ pub fn callExpr(ev: *Eval, c: ast.Expr.Call, span: ast.Span) Error!Value {
         .positional, .named => {},
     };
     ev.call_span = span;
+    ev.next_site = span;
     return callValue(ev, callee, .{ .positional = positional.items, .named = named.items });
 }
 
@@ -103,11 +104,13 @@ fn builtinName(callee: Value) ?[]const u8 {
 
 /// Calls `callee` with `args`. `args` is only read during the call: a builtin that keeps an argument list copies it.
 pub fn callValue(ev: *Eval, callee: Value, args: value.Args) Error!Value {
+    const site = ev.next_site;
+    ev.next_site = null;
     try ev.step();
     if (ev.depth == ev.limits.max_depth) return ev.fail("Starlark call stack overflow", &.{});
     ev.depth += 1;
     defer ev.depth -= 1;
-    const frame: interp.Call = .{ .callee = callee, .site = ev.module, .parent = ev.calls };
+    const frame: interp.Call = .{ .callee = callee, .site = ev.module, .span = site, .parent = ev.calls };
     ev.calls = &frame;
     defer ev.calls = frame.parent;
     return switch (callee) {

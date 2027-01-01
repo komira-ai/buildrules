@@ -1,0 +1,4 @@
+# A C/C++ toolchain over a tools description (the prelude's clang one by default): a provider, no action.
+load("@prelude//toolchains:cxx.bzl", "cxx_tools_info_toolchain")
+
+cxx_tools_info_toolchain(name = "t")

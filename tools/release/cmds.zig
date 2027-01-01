@@ -480,9 +480,11 @@ pub const max_total_wait_ms: u64 = 12_000;
 /// cosign's FINAL stderr line says the trusted root (the TUF repository) could not be fetched: a network failure that says nothing about the
 /// signature. Only these retry; any other refusal (a signature or certificate mismatch) is final. Only the last line counts: in legacy-bundle
 /// mode cosign prints the `Could not fetch trusted_root.json ... Continuing` warning and may then report a real mismatch, which is a verdict.
-/// One more shape retries: cosign v3.0.6 (cmd/cosign/cli/verify/common.go, under `co.TrustedMaterial == nil && !verifyOfflineWithKey`) ends a failed fetch with `trusted root is required when
-/// using new bundle format`, raised when the trusted material is nil after the fetch failed, and the fetch error itself is only an earlier warning line. That final
-/// line retries only when an earlier line holds one of the fetch markers; alone it says nothing about why the root is missing.
+/// cosign v3.1.7, which the release installs, ends a failed fetch for a new-format bundle with a final line that holds `error getting live trusted root`
+/// (cmd/cosign/cli/verify/common.go returns the fetch error at once). One more shape retries, that of cosign v3.0.6 (the same file, under
+/// `co.TrustedMaterial == nil && !verifyOfflineWithKey`): it ends a failed fetch with `trusted root is required when using new bundle format`, and the fetch
+/// error itself is only an earlier warning line. That final line retries only when an earlier line holds one of the fetch markers; alone it says nothing
+/// about why the root is missing.
 fn isTrustedRootFetchFailure(stderr: []const u8) bool {
     const text = std.mem.trim(u8, stderr, " \r\n");
     const cut = std.mem.lastIndexOfScalar(u8, text, '\n');
@@ -1767,6 +1769,10 @@ test "verify: a Sigstore trusted-root fetch failure is retried up to 3 tries; a 
         "Error: trusted root is required when using new bundle format\n" ++
         "error during command execution: trusted root is required when using new bundle format";
     const no_warning = "Error: trusted root is required when using new bundle format\nerror during command execution: trusted root is required when using new bundle format";
+    // the shape of cosign v3.1.7, which the release installs (cmd/cosign/cli/verify/common.go wraps the fetch error at once, addresses elided): no warning, the
+    // fetch error is the final line
+    const v317 = "Error: setting trusted material: getting trusted root from TUF for new bundle verification: error getting live trusted root: failed to create TUF client failed to load metadata: tuf refresh failed: Get \"https://tuf-repo-cdn.sigstore.dev/14.root.json\": read tcp ...: read: connection reset by peer\n" ++
+        "error during command execution: setting trusted material: getting trusted root from TUF for new bundle verification: error getting live trusted root: failed to create TUF client failed to load metadata: tuf refresh failed: Get \"https://tuf-repo-cdn.sigstore.dev/14.root.json\": read tcp ...: read: connection reset by peer";
 
     // the calls of a clean verify: one per verified file (derived here, not typed in, so a new verified file cannot break this test)
     var clean = Fake{ .a = a, .rules = &rules };
@@ -1788,6 +1794,9 @@ test "verify: a Sigstore trusted-root fetch failure is retried up to 3 tries; a 
         .{ .flaky_n = 1, .flaky = "Error: error getting live trusted root: boom", .extra_calls = 1, .want = .clean },
         // the incident is retried: its final line needs the fetch warning before it, and it has one
         .{ .flaky_n = 1, .flaky = incident, .extra_calls = 1, .want = .clean },
+        // the failed fetch of the installed cosign is retried, and failing every try it is the fetch finding, not a verdict
+        .{ .flaky_n = 1, .flaky = v317, .extra_calls = 1, .want = .clean },
+        .{ .flaky_n = 3, .flaky = v317, .extra_calls = 2, .want = .fetch_finding },
         // a mismatch whose text says "tuf" and "trusted root" in another context is a verdict: one call per file, each a finding
         .{ .bad = "Error: invalid signature when validating ASN.1 encoded signature: the tuf client and the trusted root of this bundle disagree", .extra_calls = 0, .want = .verdicts },
         // the legacy-bundle warning followed by a real mismatch is a verdict too: only the final line counts

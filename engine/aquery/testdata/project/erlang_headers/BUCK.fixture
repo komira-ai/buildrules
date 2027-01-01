@@ -1,0 +1,4 @@
+# The ERTS headers of the Erlang toolchain.
+load("@prelude//erlang:erlang_headers.bzl", "erlang_headers")
+
+erlang_headers(name = "h")

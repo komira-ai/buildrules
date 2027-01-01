@@ -15,9 +15,10 @@
 //! | `identifier` | the identifier, empty when there is none |
 //! | `cmd` | of a run: its command line, `exe` then the arguments, each rendered, as `[a, b, c]` |
 //! | `contents` | of a write: the bytes written |
+//! | `buck.exec_group` | of an action of a rule that declares a named execution group: its group, `DefaultExecGroup` or the group's name (engine/analysis/docs/execution-groups.md); none otherwise |
 //!
-//! Buck2's other attributes (`buck.*`, `executor_preference`, `weight` and the like) are not compared: each is a setting of an action
-//! that no fixture changes from its default.
+//! Buck2's other attributes (the other `buck.*`, `executor_preference`, `weight` and the like) are not compared: each is a setting of an
+//! action that no fixture changes from its default.
 //!
 //! **Paths.** The two layouts of the outputs differ: Buck2 puts an output of `cell//pkg:name` configured with the hash `H` at
 //! `buck-out/v2/art/<cell>/<H>/<pkg>/__<name>__/<path>`, the engine at `out/<cell>/<pkg>/<name>__<H>/<path>` (engine/analysis's
@@ -35,7 +36,10 @@
 //! writes the archive's path relative to the directory it unpacks into, another output of the target): the bases tried are the
 //! directory of the file's first output, then each output of each action of the target taken as a directory; the first under which the
 //! path is an output path is taken, else the first. In Buck2's layout each output is also tried where its aquery prints it with a
-//! content-based path (go_bootstrap_binary's `-o ../../output_artifacts/<name>`, from the directory of its sources). A command line's
+//! content-based path (go_bootstrap_binary's `-o ../../output_artifacts/<name>`, from the directory of its sources). Last, the directory
+//! of each output is tried (`relative_to = (output, 1)`: zig_distribution's link to the compiler of another target's directory). A path is
+//! taken from a base under which what follows its target's directory is not named as another target's directory, when one gives it: from
+//! the wrong base, a path to a sibling target's output lands inside the target's own directory (`__<name>__/__<sibling>__`). A command line's
 //! relative paths are resolved so too, with no directory of its own first: a path no output's directory makes an output path stays as
 //! it is. An absolute path below Buck2's project root (go_test's `test_env.json`, whose project is staged below another `buck-out/`) is
 //! normalized from its last `/buck-out/v2/`, after a `/`, as the engine's absolute paths below its empty project root are.
@@ -55,7 +59,7 @@ const actions = @import("actions");
 const record = actions.record;
 
 /// The attributes the comparison reads, in the order its lines name them.
-pub const compared = [_][]const u8{ "kind", "category", "identifier", "cmd", "contents" };
+pub const compared = [_][]const u8{ "kind", "category", "identifier", "cmd", "contents", "buck.exec_group" };
 
 pub const Attr = struct { name: []const u8, value: []const u8 };
 
@@ -230,14 +234,13 @@ pub fn fromRecords(a: Allocator, records: []const record.Record) Allocator.Error
             .write_json => |w| .{ .name = "contents", .value = w.content },
             else => null,
         };
-        const attrs = try a.alloc(Attr, if (more == null) 3 else 4);
-        attrs[0] = .{ .name = "kind", .value = kindName(r.kind()) };
-        attrs[1] = .{ .name = "category", .value = r.category };
-        attrs[2] = .{ .name = "identifier", .value = r.identifier orelse "" };
-        if (more) |m| attrs[3] = m;
+        var attrs: std.ArrayList(Attr) = .empty;
+        try attrs.appendSlice(a, &.{ .{ .name = "kind", .value = kindName(r.kind()) }, .{ .name = "category", .value = r.category }, .{ .name = "identifier", .value = r.identifier orelse "" } });
+        if (more) |m| try attrs.append(a, m);
+        if (r.exec_group) |g| try attrs.append(a, .{ .name = "buck.exec_group", .value = g });
         const outputs = try a.alloc([]const u8, r.outputs.len);
         for (r.outputs, outputs) |o, *p| p.* = shortPath(o.path);
-        x.* = .{ .attrs = attrs, .outputs = outputs };
+        x.* = .{ .attrs = attrs.items, .outputs = outputs };
     }
     return out;
 }
@@ -423,16 +426,36 @@ pub fn resolveRelative(a: Allocator, text: []const u8, bases: []const []const u8
     return out.items;
 }
 
-/// The path `rel` (beginning `../`) below the project's root, from the first of `bases` under which it is an output path, else from
-/// the first.
+/// The path `rel` (beginning `../`) below the project's root, from the first of `bases` under which it is an output path whose part
+/// below its target's directory does not begin with another target's directory; else from the first under which it is an output path
+/// (a directory of the target named as a target's is, such as `__pycache__`); else from the first.
 fn resolveFrom(a: Allocator, bases: []const []const u8, rel: []const u8) Allocator.Error![]const u8 {
     var first: []const u8 = "";
+    var nested: ?[]const u8 = null;
     for (bases, 0..) |base, k| {
         const path = try join(a, base, rel);
         if (k == 0) first = path;
-        if ((try normalizePath(a, path)).ptr != path.ptr) return path;
+        switch (try outputPath(a, path)) {
+            .none => {},
+            .plain => return path,
+            .nested => if (nested == null) {
+                nested = path;
+            },
+        }
     }
-    return first;
+    return nested orelse first;
+}
+
+/// Whether `path` is an output path (`normalize` changes it), and then whether its part below its target's directory begins with what is
+/// named as another target's directory, of either layout (`__<name>__` or `<name>__<hash>`).
+fn outputPath(a: Allocator, path: []const u8) Allocator.Error!enum { none, plain, nested } {
+    const n = try normalizePath(a, path);
+    if (n.ptr == path.ptr) return .none;
+    const close = std.mem.indexOf(u8, n, ")/") orelse return .plain;
+    const rest = n[close + 2 ..];
+    const part = rest[0 .. std.mem.indexOfScalar(u8, rest, '/') orelse rest.len];
+    const buck2_dir = part.len > 4 and std.mem.startsWith(u8, part, "__") and std.mem.endsWith(u8, part, "__");
+    return if (buck2_dir or engineTargetDir(part) != null) .nested else .plain;
 }
 
 /// The path `rel` (beginning `../`) from the directory `base`, below the project's root; `..` above the root stays.
@@ -499,7 +522,8 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
 
 /// The directories a value's relative paths are taken from: `own` (the directory of a written file), then each output of each action
 /// of the target (`xs`, its outputs below `dir`) as a directory, then, in Buck2's layout, each output again where its aquery prints a
-/// content-based one (`contentDir`): as an input (`aquery_placeholder`), then as an output (`output_artifacts`).
+/// content-based one (`contentDir`): as an input (`aquery_placeholder`), then as an output (`output_artifacts`); then the directory of
+/// each output.
 fn directories(a: Allocator, xs: []const Action, own: []const u8, dir: []const u8) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.append(a, own);
@@ -509,6 +533,10 @@ fn directories(a: Allocator, xs: []const Action, own: []const u8, dir: []const u
             for (xs) |x| for (x.outputs) |o| try out.append(a, try std.mem.concat(a, u8, &.{ content, "/", sub, "/", o }));
         }
     }
+    for (xs) |x| for (x.outputs) |o| {
+        const full = try std.mem.concat(a, u8, &.{ dir, "/", o });
+        try out.append(a, full[0..std.mem.lastIndexOfScalar(u8, full, '/').?]);
+    };
     return out.items;
 }
 

@@ -1,0 +1,17 @@
+# Buckconfig-backed modifiers of one entry whose buckconfig property is not set, so no modifier or platform is selected.
+load("@prelude//cfg/modifier:buckconfig_backed_modifiers.bzl", "BuckconfigBackedModifier", "buckconfig_backed_modifiers")
+
+buckconfig_backed_modifiers(
+    name = "b",
+    post_platform = [],
+    pre_cli = [],
+    pre_platform = [
+        BuckconfigBackedModifier(
+            modifiers = ["prelude//os/constraints:os[linux]"],
+            oncall = "fixture",
+            property = "modifier",
+            section = "fixture",
+            value = "enabled",
+        ),
+    ],
+)

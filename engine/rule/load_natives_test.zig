@@ -192,12 +192,17 @@ test "load natives: bxl names Buck2's BXL types for annotations, matching no val
     try expectRun("error: Operation `call` not supported on type `type`", "bxl.Context()\n");
 }
 
+test "load natives: get_path_without_materialization and get_paths_without_materialization resolve in every file, and a call fails" {
+    try expectRun("ok\n", "def f(o, ctx):\n    return get_path_without_materialization(o, ctx), get_paths_without_materialization(o, ctx, abs = True)\n\nprint(\"ok\")\n");
+    try expectRun("error: `get_path_without_materialization()` needs a `bxl.Context`, and the build engine runs no BXL script", "get_path_without_materialization(1, 2)\n");
+    try expectRun("error: `get_paths_without_materialization()` needs a `bxl.Context`, and the build engine runs no BXL script", "get_paths_without_materialization(1, 2)\n");
+}
+
 test "load natives: the stubs load, and fail when called with the name and the page that lists them" {
-    try expectRun("ok\n", "def f():\n    return TransitionInfo(), call_stack(), __internal__.sub_packages()\n\nprint(\"ok\")\n");
+    try expectRun("ok\n", "def f():\n    return TransitionInfo(), __internal__.sub_packages()\n\nprint(\"ok\")\n");
     try expectRun("error: `TransitionInfo()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "TransitionInfo()\n");
-    try expectRun("error: `call_stack()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "call_stack()\n");
     try t.expectEqual(rule.stubs.names.len, rule.stubs.all.len);
-    try t.expectEqualStrings("call_stack", rule.stubs.all[rule.stubs.all.len - 1]);
+    try t.expectEqualStrings("TransitionInfo", rule.stubs.all[rule.stubs.all.len - 1]);
 }
 
 test "load natives: __buck2_builtins__ holds every global but starlark-rust's standard ones" {

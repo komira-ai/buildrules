@@ -1,0 +1,2 @@
+# A prebuilt Haskell library without its required `db`: the package fails to load.
+haskell_prebuilt_library(name = "m")

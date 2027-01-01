@@ -18,8 +18,9 @@
 //!    read as `./buck2 <subcommand> <args>` is a command whose mode it cannot check), or names a remote-execution endpoint;
 //!  - a buck2 install that drifted from the release pinned in tools/buck2 (url or sha256).
 //!  - a run that leaves a shard out (the matrix of the `shard` job is not the rows of ci/shards.bzl, in their order, or a shard job does not
-//!    select its own labels), a part of the completeness check or a step of the side-by-side check outside its job (`without_cli` in the
-//!    `completeness` job, `cli` and the side-by-side steps that pass files to each other in `cli_checks`, ci/cli_rows.bzl), or a check that does
+//!    select its own labels), a shard cancelled by another's failure (the matrix of the `shard` job does not set `fail-fast: false`), a part
+//!    of the completeness check or a step of the side-by-side check outside its job (`without_cli` in the `completeness` job, `cli` and the
+//!    side-by-side steps that pass files to each other in `cli_checks`, ci/cli_rows.bzl), or a check that does
 //!    not wait for every job (the `build` job, the one a pull request and release.yml wait for, needs the `completeness` job, the `cli_checks`
 //!    job and every shard, runs whatever they ended with, and is green only when each is).
 //!  - a run that does not build the command line and the sync patch from a repository that has buildrules as a git external cell at the commit
@@ -121,6 +122,14 @@ const side_by_side = [_]Step{
     .{ .job = "cli_checks", .cmd = "./ci-query-checks blackbox-candidate --state given \"$RUNNER_TEMP/blackbox_candidate_given.json\" > \"$RUNNER_TEMP/blackbox_candidate_given.new\"" },
     .{ .job = "cli_checks", .cmd = "./ci-query-checks mojo-versions \"$RUNNER_TEMP/mojo_versions.json\" > \"$RUNNER_TEMP/mojo_versions.new\"" },
     .{ .job = "cli_checks", .cmd = "./ci-query-checks side-by-side --exclusions tools/query_checks/exclusions.txt blackbox_candidate_absent \"$RUNNER_TEMP/blackbox_candidate_absent.old\" \"$RUNNER_TEMP/blackbox_candidate_absent.new\" blackbox_candidate_given \"$RUNNER_TEMP/blackbox_candidate_given.old\" \"$RUNNER_TEMP/blackbox_candidate_given.new\" mojo_versions \"$RUNNER_TEMP/mojo_versions.old\" \"$RUNNER_TEMP/mojo_versions.new\"" },
+};
+
+/// The engine-corpus check (docs/corpus-differences.md): the tree of the prelude, Buck2's targets of this checkout and the engine's compared
+/// with them, in `cli_checks`, the job that builds the command line the last step runs; the steps pass files to each other under $RUNNER_TEMP.
+const corpus = [_][]const u8{
+    "./buck2 build --console simple -c buildrules_re.mode=local --out \"$RUNNER_TEMP/buck2-source\" //engine/rules_toml:buck2",
+    "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > \"$RUNNER_TEMP/corpus_buildrules.json\"",
+    "./ci-buildrules check-corpus --repo . --against \"$RUNNER_TEMP/corpus_buildrules.json\" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$GITHUB_REPOSITORY\"",
 };
 
 /// A command of the workflow and the job it runs in.
@@ -284,6 +293,11 @@ const buck2 = "./buck2 ";
 const graph_check = "buildrules graph check ";
 const graph_check_local = "--buck2-config " ++ mode_key ++ "=local";
 
+/// The command line's `check-corpus` evaluates the packages of the checkout as Buck2 does (docs/corpus-differences.md), its `read_config`
+/// answering each `--config KEY=VALUE`: it reads the platforms local mode declares only when it is given the mode its uquery ran with.
+const corpus_check = "check-corpus ";
+const corpus_check_local = "--config " ++ mode_key ++ "=local";
+
 /// `./buck2` subcommands that load no graph, so no execution platform is analysed and no mode is needed. Everything else is held to
 /// local mode (an allow-list of the exempt, so a subcommand this parser has not heard of, or a global flag before it, is not exempt).
 const no_graph = [_][]const u8{ "kill", "--version" };
@@ -425,8 +439,10 @@ pub fn pinnedUses(a: std.mem.Allocator, f: *Findings, workflow: []const u8, loca
     return uses;
 }
 
-/// The local-mode rules for every `./buck2` command and every `buildrules graph check` of `workflow`: the flag on each command that loads the
-/// graph, `--buck2-config buildrules_re.mode=local` on each graph check (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run any way but the literal `./buck2`, and no
+/// The local-mode rules for every `./buck2` command, every `buildrules graph check` and every `buildrules check-corpus` of `workflow`: the flag
+/// on each command that loads the graph, `--buck2-config buildrules_re.mode=local` on each graph check and `--config buildrules_re.mode=local`
+/// on each corpus check (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run
+/// any way but the literal `./buck2`, and no
 /// remote-execution endpoint. Returns the number of `./buck2 build` commands.
 pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usize {
     var builds: usize = 0;
@@ -455,8 +471,15 @@ pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usiz
             mode_on_graph += std.mem.count(u8, inv, mode_key);
             if (!hasArgs(inv, graph_check_local)) try add(a, f, "a `buildrules graph check` runs buck2 without `{s}`: {s}", .{ graph_check_local, cmd });
         }
+        from = 0;
+        while (std.mem.indexOfPos(u8, cmd, from, corpus_check)) |i| {
+            const inv = untilSeparator(cmd[i..]);
+            from = i + corpus_check.len;
+            mode_on_graph += std.mem.count(u8, inv, mode_key);
+            if (!hasArgs(inv, corpus_check_local)) try add(a, f, "a `buildrules check-corpus` evaluates the packages without `{s}`: {s}", .{ corpus_check_local, cmd });
+        }
     }
-    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph or a `buildrules graph check`", .{mode_key});
+    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`", .{mode_key});
     var mit = std.mem.splitScalar(u8, workflow, '\n');
     while (mit.next()) |line| {
         var from: usize = 0;
@@ -698,10 +721,12 @@ pub fn shardNames(a: std.mem.Allocator, shards_bzl: []const u8) ![]const []const
 }
 
 /// The jobs of the run: the matrix of the `shard` job is the shards of ci/shards.bzl in their order, and each shard is passed to the selection
-/// (`SHARD`, which the selection command reads); the `shard` job selects, then builds; the `completeness` job runs the part `without_cli` of the
-/// completeness check and the `cli_checks` job its part `cli`, and each side-by-side step and black-box candidate step runs in its job; and
-/// the `build` job, the check a pull request and release.yml wait for, needs all three, runs whatever they ended with (`if: always()`: a job whose
-/// needs failed is otherwise skipped, and a skipped check passes) and is green only when the result of each is `success`.
+/// (`SHARD`, which the selection command reads), and one failed shard does not cancel the others (`fail-fast: false`: GitHub's default cancels
+/// every shard still running, and their results are not known); the `shard` job selects, then builds; the `completeness` job runs the part
+/// `without_cli` of the completeness check and the `cli_checks` job its part `cli`, and each side-by-side step and black-box candidate step
+/// runs in its job; and the `build` job, the check a pull request and release.yml wait for, needs all three, runs whatever they ended with
+/// (`if: always()`: a job whose needs failed is otherwise skipped, and a skipped check passes) and is green only when the result of each is
+/// `success`.
 pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shards_bzl: []const u8) !void {
     const names = try shardNames(a, shards_bzl);
     if (names.len == 0) try add(a, f, "ci/shards.bzl declares no shard (no row under `SHARDS = [`, or this parser is blind)", .{});
@@ -714,6 +739,7 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
             const matrix = try std.fmt.allocPrint(a, "        shard: [{s}]", .{try std.mem.join(a, ", ", names)});
             if (!hasLine(job, matrix)) try add(a, f, "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order: want `{s}`", .{std.mem.trim(u8, matrix, " ")});
         }
+        if (!hasLine(job, "      fail-fast: false")) try add(a, f, "the matrix of the `shard` job does not set `fail-fast: false`: one failed shard would cancel the others, and their results would not be known", .{});
         if (!hasLine(job, "      SHARD: ${{ matrix.shard }}")) try add(a, f, "the `shard` job does not pass its shard to the selection (`SHARD: ${{{{ matrix.shard }}}}` under the job's `env:`)", .{});
         // `include` and `exclude` add or drop a combination of the matrix: a shard dropped is green with nothing built
         var lines = std.mem.splitScalar(u8, job, '\n');
@@ -745,6 +771,7 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
     // workflow does not run at all is `check`'s finding.
     for (side_by_side) |step| try inJob(a, f, workflow, all, step, "the side-by-side check");
     for (blackbox_candidate) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the check of which package a black-box test runs");
+    for (corpus) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the engine-corpus check");
 
     const needed = [_][]const u8{ "completeness", "cli_checks", "shard" };
     if (jobBlock(workflow, "build", &buf)) |job| {
@@ -845,12 +872,16 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     if (builds == 0) try add(a, &f, "no `./buck2 build` command found (the build does not pass `-c buildrules_re.mode=local`; or this parser is blind)", .{});
     var ran_completeness = [_]bool{false} ** completeness_jobs.len;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
+    var ran_corpus = [_]bool{false} ** corpus.len;
     var ran_selection = [_]?usize{null} ** selection.len;
     var ran_selection_run = [_]bool{false} ** selection_runs.len;
     var ran_side_by_side = [_]bool{false} ** side_by_side.len;
     for (try commands(a, workflow), 0..) |cmd, at| {
         for (blackbox_candidate, 0..) |want, k| {
             if (std.mem.endsWith(u8, cmd, want)) ran_candidate[k] = true;
+        }
+        for (corpus, 0..) |want, k| {
+            if (runs(cmd, want)) ran_corpus[k] = true;
         }
         for (selection, 0..) |part, k| {
             if (ran_selection[k] == null and runs(cmd, part.cmd)) ran_selection[k] = at;
@@ -880,6 +911,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     }
     for (blackbox_candidate, ran_candidate) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not check which package a black-box test runs, `{s}`", .{want});
+    }
+    for (corpus, ran_corpus) |want, ran| {
+        if (!ran) try add(a, &f, "the workflow does not run the engine-corpus check of this checkout, `{s}`", .{want});
     }
     for (side_by_side, ran_side_by_side) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not run the side-by-side check of a BXL script and the program that replaces it, `{s}`", .{want.cmd});
@@ -1007,6 +1041,12 @@ const fixture_wf =
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check -- --part cli
     \\      - name: Side by side, the command line
     \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
+    \\      - name: Corpus, step 1
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out "$RUNNER_TEMP/buck2-source" //engine/rules_toml:buck2
+    \\      - name: Corpus, step 2
+    \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
+    \\      - name: Corpus, step 3
+    \\        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
     \\      - name: Side by side, step 3
     \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4
@@ -1037,6 +1077,7 @@ const fixture_wf =
     \\    strategy:
     \\      matrix:
     \\        shard: [one, two, rest]
+    \\      fail-fast: false
     \\    env:
     \\      SHARD: ${{ matrix.shard }}
     \\    steps:
@@ -1483,6 +1524,10 @@ test "every shard of ci/shards.bzl is a job that selects its own labels, and the
     try t.expectEqualDeep(@as([]const []const u8, &.{ "one", "two", "rest" }), try shardNames(a, r.sb));
     const matrix = "        shard: [one, two, rest]\n";
     const not_rows = "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order";
+    // the matrix without `fail-fast: false`, or with GitHub's default written out: one failed shard would cancel the others
+    const no_ff = "does not set `fail-fast: false`";
+    try expectFinding(a, r, try mutate(a, r.wf, "      fail-fast: false\n    env:\n", "    env:\n"), no_ff);
+    try expectFinding(a, r, try mutate(a, r.wf, "      fail-fast: false\n    env:\n", "      fail-fast: true\n    env:\n"), no_ff);
     // a shard left out of the matrix (its targets would go unbuilt), one the rows do not have, the rows in another order, and no matrix at all
     try expectFinding(a, r, try mutate(a, r.wf, matrix, "        shard: [one, rest]\n"), not_rows);
     try expectFinding(a, r, try mutate(a, r.wf, matrix, "        shard: [one, two, three, rest]\n"), not_rows);
@@ -1588,6 +1633,31 @@ test "the side-by-side check of each BXL script and its query program must run, 
     try expectFinding(a, r, try mutate(a, r.wf, "--state given \"$RUNNER_TEMP/blackbox_candidate_given.json\"", "--state given \"$RUNNER_TEMP/blackbox_candidate_absent.json\""), missing);
 }
 
+test "the engine-corpus check runs in cli_checks, each step as written: one dropped or moved to another job is found" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    for (corpus, 0..) |want, k| {
+        const line = try std.mem.concat(a, u8, &.{ "        run: ", want, "\n" });
+        const dropped = try check(a, try mutate(a, r.wf, line, "        run: true\n"), r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), dropped.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "the workflow does not run the engine-corpus check of this checkout, `{s}`", .{want}), dropped.items[0]);
+        const whole = try std.fmt.allocPrint(a, "      - name: Corpus, step {d}\n{s}", .{ k + 1, line });
+        const moved = try mutateLast(a, try mutate(a, r.wf, whole, ""), "      - name: Stop buck2\n", try std.mem.concat(a, u8, &.{ whole, "      - name: Stop buck2\n" }));
+        const f = try check(a, moved, r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), f.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "a step of the engine-corpus check runs outside the `cli_checks` job, whose other steps write the files it reads or read the files it writes: `{s}`", .{want}), f.items[0]);
+    }
+    // the comparison with no page of listed differences: every difference fails, and the page's rows are never held to the code
+    try expectFinding(a, r, try mutate(a, r.wf, " --listed docs/corpus-differences.md", ""), "the engine-corpus check");
+    // the engine evaluating the packages in another mode than Buck2's uquery: the platforms of local mode are not those it reads
+    const mode = " --config buildrules_re.mode=local";
+    try expectFinding(a, r, try mutate(a, r.wf, mode, ""), "a `buildrules check-corpus` evaluates the packages without `--config buildrules_re.mode=local`");
+    // the mode moved to a command after the corpus check, an echo, is outside every command that loads the graph
+    try expectFinding(a, r, try mutate(a, r.wf, mode ++ " --cell-dir", " --cell-dir prelude=x && echo" ++ mode ++ " --cell-dir"), "appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`");
+}
+
 test "each step of a side-by-side check runs in the job whose steps write the files it reads" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
@@ -1609,13 +1679,14 @@ test "each step of a side-by-side check runs in the job whose steps write the fi
     const candidate = "      - name: The pinned package, with no candidate\n        run: " ++ blackbox_candidate[0] ++ "\n";
     const moved = try mutate(a, try mutate(a, r.wf, candidate, ""), "      - name: Coverage side by side, step 1\n", candidate ++ "      - name: Coverage side by side, step 1\n");
     try expectFinding(a, r, moved, "a step of the check of which package a black-box test runs " ++ outside ++ "cli_checks` job");
-    // with no `cli_checks` job, every step of it is outside its job
+    // with no `cli_checks` job, every step of it is outside its job: those of the side-by-side checks, the black-box candidate and the
+    // engine-corpus check
     const gone = try check(a, try mutate(a, r.wf, "  cli_checks:\n", "  command_line:\n"), r.ds, r.cb, r.sb);
     var outside_count: usize = 0;
     for (gone.items) |m| {
         if (std.mem.indexOf(u8, m, outside ++ "cli_checks` job") != null) outside_count += 1;
     }
-    var want: usize = blackbox_candidate.len;
+    var want: usize = blackbox_candidate.len + corpus.len;
     for (side_by_side) |step| {
         if (std.mem.eql(u8, step.job, "cli_checks")) want += 1;
     }

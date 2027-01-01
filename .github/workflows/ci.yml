@@ -105,8 +105,9 @@ jobs:
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
       - name: A change to a shared rule file in a pull request selects the whole set
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
-      # The same script with --shard, as each shard job runs it: the engine shard of the whole set holds the engine's targets and no other shard's
-      # and no group, and the engine shard of a pull request's engine change holds its engine targets and not the scrub, which is the tools shard's.
+      # The same script with --shard, as each shard job runs it: the engine shard of the whole set holds testdata and the runs of Buck2's test data,
+      # and no module the engine's other parts hold (engine/client, engine/config) nor the farm runner, no other shard's target and no group; the engine shard of
+      # a pull request's engine change holds its engine targets and not the scrub, which is the tools shard's.
       - name: The engine shard of the whole set builds the engine's targets and no other shard's
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect
       - name: The engine shard of an engine change builds its engine targets and not the tools shard's
@@ -224,6 +225,20 @@ jobs:
 
       - run: chmod +x ci-buildrules ci-query-checks
 
+      # engine-corpus (docs/corpus-differences.md): every BUCK file of this checkout evaluated through the build engine, its targets compared
+      # with Buck2's for the same checkout. The prelude's tree is the archive of the commit RULES.toml pins (engine/rules_toml/BUCK). The
+      # last step prints a line per difference and `packages N, nodes N, differences D`, and fails on a difference the page does not list; the
+      # job's summary gives the same counts and a row per difference (docs/side-by-side.md). .github/workflows/compare-nodes.yml runs the same
+      # comparison every day on main, and in the repositories that call it.
+      - name: "engine-corpus: the tree of Buck2's prelude at the commit RULES.toml pins"
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out "$RUNNER_TEMP/buck2-source" //engine/rules_toml:buck2
+
+      - name: "engine-corpus: Buck2's targets of this checkout"
+        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
+
+      - name: "engine-corpus: the engine's targets of this checkout against Buck2's"
+        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
+
       - name: Buck2's graph of the packages the query checks read
         run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
 
@@ -264,10 +279,12 @@ jobs:
   shard:
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    # The rows of ci/shards.bzl, in their order (ci/workflow_check.zig holds the two equal).
+    # The rows of ci/shards.bzl, in their order (ci/workflow_check.zig holds the two equal). A failed shard does not cancel the others
+    # (`fail-fast: false`): each runs to its end, so every shard's result is known, and the `build` job below is red when any of them is.
     strategy:
       matrix:
-        shard: [starlark, engine, graphstore, cli, rules, tools, rest]
+        shard: [starlark, engine_analyze, engine_aquery, engine_base, engine_client, engine_job, engine, graphstore, cli, rules, tools, rest]
+      fail-fast: false
     env:
       SHARD: ${{ matrix.shard }}
     steps:

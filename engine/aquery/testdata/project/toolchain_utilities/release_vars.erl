@@ -1,0 +1,1 @@
+-module(release_vars).

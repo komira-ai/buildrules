@@ -10,11 +10,20 @@ export_file(
     name = "RULES.toml",
     src = "RULES.toml",
     visibility = [
+        "//ci:",
         "//engine/check_load:",
         "//engine/rules_toml:",
         "//engine/tree:",
         "//tools/buck2_cases:",
     ],
+)
+
+# The differences between Buck2's targets and the engine's that are listed with a question: `buildrules check-corpus --listed` reads it, and
+# engine/check_corpus's tests read it as the command does.
+export_file(
+    name = "corpus-differences.md",
+    src = "docs/corpus-differences.md",
+    visibility = ["//engine/check_corpus:"],
 )
 
 # The natives the engine gives Buck2's prelude as stubs: engine/check_load's tests hold the table to engine/rule/stubs.zig.
@@ -46,6 +55,13 @@ export_file(
 export_file(
     name = "farm-macos.yml",
     src = ".github/workflows/farm-macos.yml",
+    visibility = ["//ci:"],
+)
+
+# Read by the compare-nodes workflow check (ci/BUCK).
+export_file(
+    name = "compare-nodes.yml",
+    src = ".github/workflows/compare-nodes.yml",
     visibility = ["//ci:"],
 )
 
@@ -224,6 +240,7 @@ scrub_files(extra = [
     ".github/workflows/release.yml",
     ".github/workflows/beta.yml",
     ".github/workflows/blackbox.yml",
+    ".github/workflows/compare-nodes.yml",
     ".github/workflows/farm-macos.yml",
     ".github/workflows/advisories.yml",
     ".github/workflows/lintian.yml",

@@ -1,7 +1,10 @@
 --expect
-has:buildrules//engine/config:coverage_floor
+has:buildrules//engine/testdata:all_unit
 has:buildrules//tools/buck2_cases:run_analysis
 not:buildrules//ci:all
 not:buildrules//ci:floors
+not:buildrules//engine/client:coverage_floor
+not:buildrules//engine/config:coverage_floor
+not:buildrules//farmrunner:libfarmrunner
 not:buildrules//graphstore:coverage_floor
 not:buildrules//starlark/eval:coverage_floor

@@ -1,0 +1,59 @@
+# `buildrules convert` (convert.zig says what it does): the RULES tree of a BUCK tree, and with --check the two held equal byte for byte.
+# A Zig module the CLI (cli/BUCK) imports as `convert`, tested on scratch directories, its coverage held to coverage_floor.txt.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Zig 0.15, as the CLI and the engine modules it imports.
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "fs.zig",
+    "refused.zig",
+    "walk.zig",
+]
+
+# The engine's lexer, which finds the uses of a refused name, and the engine's stubs (`rule.stubs`), which are refused names.
+_DEPS = [
+    "//engine/rule:rule",
+    "//starlark/syntax:starlark_syntax",
+]
+
+# One test file per subject; convert_test.zig imports them all, and kit_test.zig holds the harness they share. The README is read by the
+# test that holds its table of refused constructs to the code's.
+_TEST_SRCS = [
+    "README.md",
+    "args_test.zig",
+    "check_test.zig",
+    "convert_cmd_test.zig",
+    "fs_test.zig",
+    "kit_test.zig",
+    "refused_test.zig",
+    "walk_test.zig",
+]
+
+zig_module(
+    name = "convert",
+    src = "convert.zig",
+    imports = _SRCS,
+    deps = _DEPS,
+    unit_tests = [":unit"],
+    visibility = ["//cli:"],
+)
+
+zig_test(
+    name = "unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "convert_test.zig",
+    imports = ["convert.zig"] + _SRCS + _TEST_SRCS,
+    deps = _DEPS,
+    zig = _ZIG,
+)
+
+zig_coverage(
+    test_targets = [":unit"],
+    expect = ["cli/convert/" + f for f in glob(["*.zig"], exclude = ["*_test.zig"])],
+)
+
+scrub_files()

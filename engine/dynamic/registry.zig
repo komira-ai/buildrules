@@ -332,6 +332,8 @@ fn settle(ev: *Eval, p: *Pending, kinds: []const analysis.storable.Kind) Error!v
     };
     const f = p.function;
     p.captures = try capture.captures(ev.arena, f);
+    // Frozen first: a value whose storability is known once frozen (a transitive set the analysis made, engine/tset) is checked so.
+    eval.value.freeze(.{ .function = f });
     for (p.captures) |c| {
         if (analysis.storable.storable(c.value, kinds)) continue;
         return ev.fail("{}: the function `{}` of `{}` captures `{}`, a value of type `{}`, which a store cannot keep", &.{ .{ .s = method }, .{ .s = f.name }, .{ .s = p.module() }, .{ .s = c.name }, .{ .t = c.value } });
@@ -341,7 +343,6 @@ fn settle(ev: *Eval, p: *Pending, kinds: []const analysis.storable.Kind) Error!v
         if (analysis.storable.storable(v, kinds)) continue;
         return ev.fail("{}: the function `{}` of `{}` has a default for `{}`, a value of type `{}`, which a store cannot keep", &.{ .{ .s = method }, .{ .s = f.name }, .{ .s = p.module() }, .{ .s = n.name.text }, .{ .t = v } });
     }
-    eval.value.freeze(.{ .function = f });
     switch (p.form) {
         .output => {},
         .actions => |x| for (x.callable.names, x.values) |n, v| {

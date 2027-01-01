@@ -1,0 +1,61 @@
+# =============================================================================
+# w.src, staged as w.mojo for cov_branch_classify's cases: fixtures/w.ll is one function of what Mojo 1.3.0 made of a test of it
+# =============================================================================
+#
+# A worker fires an installed hook in its idle window. The hook is erased to
+# a context pointer and a raising function pointer; `ErasedHook.fire` is
+# `@always_inline` and calls that pointer, so the `try:` around
+# `slot.fire(wid)` holds an indirect call inlined there, and the `try` tests
+# the `i1` that call returns.
+
+comptime HookCtxPtr = Pointer[UInt8, MutUntrackedOrigin]
+
+comptime _HookFireFn = def (
+    HookCtxPtr,
+    UInt16,
+) raises thin -> None
+
+comptime _HookDropFn = def (HookCtxPtr) thin -> None
+
+comptime MAX_IDLE_HOOK_FIRINGS_PER_IDLE: Int = 1
+
+
+@fieldwise_init
+struct ErasedHook(Movable, Copyable, ImplicitlyCopyable, Deinitable):
+    """A context handle and the two functions that use it."""
+
+    var ctx_raw: HookCtxPtr
+    var fire_fn: _HookFireFn
+    var drop_fn: _HookDropFn
+
+    @always_inline
+    def fire(mut self, worker_id: UInt16) raises:
+        """Fire the hook once, on the worker's own thread."""
+        self.fire_fn(self.ctx_raw, worker_id)
+
+
+struct Worker(Movable):
+    var _idle_hook: Optional[ErasedHook]
+    var _worker_id: UInt16
+
+    def __init__(out self, worker_id: UInt16):
+        self._idle_hook = None
+        self._worker_id = worker_id
+
+    def _fire_idle_hook(mut self):
+        """Fire the installed hook at most MAX_IDLE_HOOK_FIRINGS_PER_IDLE times
+        in one idle window; a raise is reported and ends the window."""
+        if not self._idle_hook:
+            return
+        var slot = self._idle_hook.value()
+        var wid = self._worker_id
+        var fired = 0
+        while fired < MAX_IDLE_HOOK_FIRINGS_PER_IDLE:
+            try:
+                slot.fire(wid)
+            except e:
+                # A raise of the hook is reported here and never reaches the
+                # worker loop.
+                print("ERROR idle-index hook: build/publish raised:", String(e))
+                break
+            fired = fired + 1

@@ -1,0 +1,4 @@
+# The prelude's none rule: a never-satisfied configuration that produces nothing.
+load("@prelude//:none.bzl", "none_rule")
+
+none_rule(name = "n")

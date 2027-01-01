@@ -64,6 +64,12 @@ test "nodes: a scalar, a string and an enum variant are the value they are" {
     try expectValue(.{ .string = "v" }, .{ .enum_variant = "v" });
 }
 
+test "nodes: a source is its package then its path, as Buck2 displays it, three slashes in the root package" {
+    try expectValue(.{ .text = "root///AGENTS.md" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "" }, .path = "AGENTS.md" } });
+    try expectValue(.{ .text = "root//pkg/a.c" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "pkg" }, .path = "a.c" } });
+    try expectValue(.{ .text = "root//pkg/sub/b.c" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "pkg" }, .path = "sub/b.c" } });
+}
+
 test "nodes: a list, a tuple, a concatenation and a dict hold their members' values in order" {
     const xs = [_]NV{ .{ .int = 1 }, .{ .string = "s" } };
     const want = [_]graph.Value{ .{ .int = 1 }, .{ .string = "s" } };
@@ -219,4 +225,65 @@ test "nodes: a tests attribute holds the labels in it, and a value that is no la
     values[at] = .{ .string = "s" };
     const none = try cquery.nodes.convert(a, &changed);
     try t.expectEqual(@as(usize, 0), none.tests.len);
+}
+
+/// A rule of `pkg/g.bzl` that declares the default group and the named groups `Link` and `Pack`, with an exec dep in the default group
+/// and a constraint attribute for `Link`, and three targets of it: `mac_tool` runs on macOS alone.
+const groups_files = [_][2][]const u8{
+    .{ "pkg/g.bzl",
+    \\def _impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\Link = exec_group()
+    \\Pack = exec_group()
+    \\
+    \\grouped = rule(impl = _impl, attrs = {
+    \\    "tool": attrs.option(attrs.exec_dep(exec_group = DefaultExecGroup), default = None),
+    \\    "link_with": attrs.exec_compatible_with(exec_group = Link, default = []),
+    \\}, exec_groups = [DefaultExecGroup, Link, Pack])
+    \\
+    },
+    .{ "pkg/RULES",
+    \\load(":g.bzl", "grouped")
+    \\node(name = "t")
+    \\node(name = "mac_tool", target_compatible_with = ["//cfg:is_macos"])
+    \\grouped(name = "default_on_mac", tool = ":mac_tool")
+    \\grouped(name = "link_on_mac", tool = ":t", link_with = ["//cfg:macos_os"])
+    \\grouped(name = "link_nowhere", tool = ":t", link_with = ["//cfg:linux_os"])
+    \\
+    },
+};
+
+/// The kit's RULES.toml with the execution platforms `exec`, then `macos`.
+const exec_then_macos = "execution_platforms = [\"exec\", \"macos\"]\n" ++ kit.rules_src["execution_platforms = [\"exec\"]\n".len..];
+
+/// Expects the targets of `pkg` (`t` and the three of the rule with groups) whose attribute `attr` holds `value`, as `attrfilter` reads
+/// it on Linux, to be `want` (each a name of `pkg`, configured for Linux), in the order of the set.
+fn expectFiltered(attr: []const u8, value: []const u8, want: []const []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "exit 0\nout:\n");
+    for (want) |w| try out.print(a, "root//pkg:{s} ({{L}})\n", .{w});
+    try out.appendSlice(a, "err:\n");
+    const expr = try std.fmt.allocPrint(a, "attrfilter({s}, '{s}', set(//pkg:t //pkg:default_on_mac //pkg:link_on_mac //pkg:link_nowhere))", .{ attr, value });
+    try kit.expectRunWith(exec_then_macos, &groups_files, &.{ expr, kit.on_linux }, out.items);
+}
+
+test "nodes: each named group's platform is buck.exec_group_platforms: a group takes none of the default group's, and one with none is <NONE>" {
+    // The default group's tool of `default_on_mac` runs on macOS alone; its groups `Link` and `Pack`, with no dependency, take the
+    // first platform all the same.
+    try expectFiltered("buck.execution_platform", "root//cfg:macos", &.{"default_on_mac"});
+    // `link_on_mac`'s own constraint moves its `Link` alone: its default group stays on the first platform.
+    try expectFiltered("buck.exec_group_platforms", "root//cfg:macos", &.{"link_on_mac"});
+    try expectFiltered("buck.execution_platform", "root//cfg:exec", &.{ "link_on_mac", "link_nowhere" });
+    // No platform has Linux's OS: `link_nowhere`'s `Link`, which has no dependency, has no platform, and the target is configured.
+    try expectFiltered("buck.exec_group_platforms", "<NONE>", &.{"link_nowhere"});
+    // `Pack` of each takes the first platform; a target of a rule with no group has no groups.
+    try expectFiltered("buck.exec_group_platforms", "root//cfg:exec", &.{ "default_on_mac", "link_on_mac", "link_nowhere" });
+}
+
+test "nodes: with each allocation refused in turn, reading the named groups' platforms runs out of memory or gives the same targets" {
+    try kit.expectSweptWith(exec_then_macos, &groups_files, &.{ "attrfilter(buck.exec_group_platforms, 'root//cfg:exec', set(//pkg:t //pkg:link_on_mac))", kit.on_linux }, "exit 0\nout:\nroot//pkg:link_on_mac ({L})\nerr:\n");
 }

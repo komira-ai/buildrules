@@ -1,0 +1,7 @@
+# A link group map of one group holding a C library and its dependencies; it registers no action.
+link_group_map(
+    name = "m",
+    map = [
+        ("g", [("//cxx_library:l", "tree", None, None)], None),
+    ],
+)

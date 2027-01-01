@@ -1,0 +1,5 @@
+# A toolchain alias of the genrule toolchain.
+toolchain_alias(
+    name = "a",
+    actual = "toolchains//:genrule",
+)
