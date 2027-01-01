@@ -3,6 +3,8 @@
 //! `evalModules` (modules_test.zig's `World`), its `print` output compared, and each refusal by its exact message.
 
 const std = @import("std");
+const eval = @import("starlark_eval");
+const syntax = @import("starlark_syntax");
 const kit = @import("modules_test.zig");
 const rule = @import("rule.zig");
 const t = std.testing;
@@ -203,6 +205,21 @@ test "load natives: no native is a stub: the list of stubs is empty, and call_st
     try t.expectEqual(rule.stubs.names.len, rule.stubs.all.len);
     try t.expectEqual(@as(usize, 0), rule.stubs.globals.len);
     try expectRun("ok\n", "def f():\n    return call_stack(), __internal__.sub_packages()\n\nprint(\"ok\")\n");
+}
+
+test "load natives: a stub, as stubs.zig makes each, has its name and fails when called with that name and the page that lists them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s: eval.module.Session = undefined;
+    const kind: eval.loader.Kind = .{ .dialect = syntax.dialect.Dialect.bzl, .predeclared = .{ .names = &.{}, .values = &.{} } };
+    s.init(a, .{ .kinds = eval.loader.Kinds.all(kind) });
+    defer s.deinit();
+    const ev = try s.host(try s.run(.{ .path = "stub test", .text = "" }));
+    const b = comptime rule.stubs.stub("some_native");
+    try t.expectEqualStrings("some_native", b.name);
+    try t.expectError(error.Starlark, b.call(ev, null, .{ .positional = &.{} }));
+    try t.expectEqualStrings("`some_native()` is not implemented by the build engine yet (docs/prelude-stubs.md)", ev.failure.message);
 }
 
 test "load natives: __buck2_builtins__ holds every global but starlark-rust's standard ones" {
