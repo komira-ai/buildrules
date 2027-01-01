@@ -15,6 +15,7 @@ engine_module(
         "spec.zig",
     ],
     test_srcs = [
+        "fake_forward_test.zig",
         "fake_test.zig",
         "isolation_test.zig",
         "linux_test.zig",
