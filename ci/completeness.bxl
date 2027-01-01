@@ -27,10 +27,10 @@
 load("@buildrules//ci:affected.bzl", "affected_problems")
 load("@buildrules//ci:cli_rows.bzl", "CLI", "PARTS", "part_cases_problems")
 load("@buildrules//ci:coverage_only.bzl", "coverage_only_check")
-load("@buildrules//ci:all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE")
+load("@buildrules//ci:all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE", "VM_BOOKING_ONLY")
 load("@buildrules//ci:graph.bzl", "fallback_same", "graph_problems")
 load("@buildrules//ci:negative.bzl", "negative_problems")
-load("@buildrules//ci:negative.bzl", "farm_only_note")
+load("@buildrules//ci:negative.bzl", "farm_only_note", "vm_booking_here")
 load("@buildrules//ci:negative.bzl", "faulty_problems", "faulty_rows")
 load("@buildrules//ci:no_shell.bzl", "NO_SHELL_EXCLUDED")
 load("@buildrules//ci:pr_targets_cases.bzl", "pr_targets_problems")
@@ -101,6 +101,22 @@ _DATA = struct(
     package_lists = PACKAGE_LISTS,
 )
 
+def _data_here():
+    """_DATA, with the VM tests among the exclusions where no VM can be booked and //ci:all leaves them out (ci/all.bzl, VM_BOOKING_ONLY), as ci/BUCK's
+    `completeness_data` has them."""
+    if vm_booking_here():
+        return _DATA
+    return struct(
+        package_tree = _DATA.package_tree,
+        tree = _DATA.tree,
+        aggregate = _DATA.aggregate,
+        mirror_only = _DATA.mirror_only,
+        not_built_kinds = _DATA.not_built_kinds,
+        excluded = _DATA.excluded + VM_BOOKING_ONLY.keys(),
+        no_shell_excluded = _DATA.no_shell_excluded,
+        package_lists = _DATA.package_lists,
+    )
+
 # The part `cli` (ci/cli_rows.bzl): the rows of FAULTY whose build reaches the command line, and nothing else.
 def _cli_part(ctx):
     rows = faulty_rows(ctx, "cli")
@@ -115,7 +131,7 @@ def _impl(ctx):
         _cli_part(ctx)
         return
     q = ctx.uquery()
-    problems = _coverage_problems(q, _DATA)
+    problems = _coverage_problems(q, _data_here())
 
     # The known defect of ci/negative, which no wildcard build reaches, is still red for the reason it carries (ci/negative.bzl), with the rows of FAULTY
     # of this part; and the cases of the split into parts over a table (ci/cli_rows.bzl).

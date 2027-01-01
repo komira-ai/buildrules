@@ -76,6 +76,13 @@ EXCLUDED = {
 # coverage is checked against //ci:mojo instead.
 MIRROR_ONLY = "//ci:mojo"
 
+# Built by //ci:all only where a VM can be booked (ci/BUCK, `blackbox_vm_tests`; rules/blackbox/defs.bzl, `vm_booking_configured`): in local mode, and on a
+# farm that sets `[buildrules_re] vm_properties`. On a farm that books no VM a VM test is incompatible and //ci:all leaves it out, so the coverage check
+# excludes these there, and only there, for this reason (ci/BUCK `completeness_data`, ci/completeness.bxl `_data_here`).
+VM_BOOKING_ONLY = {
+    "//rules/blackbox/tests:toy_vm + //rules/blackbox/tests:vm_image + //rules/blackbox/tests:vm_test_books_the_vm_and_sends_its_code_as_inputs": "a VM black-box test, the image it boots and the test that books the VM: compatible only where a VM can be booked, which a farm without `[buildrules_re] vm_properties` cannot do (rules/blackbox/defs.bzl)",
+}
+
 # The coverage programs: a package's test files again in one test program, which exists only so that its `zig_coverage` counts the blocks
 # its scenario programs run together (rules/coverage/README.md, "Zig coverage"); each of those files is also a test target of its own. A key
 # is a label as the selection of a pull request prints it, the value why the package has one. ci/coverage_only.bzl (run by

@@ -13,7 +13,7 @@ load(":locks.bzl", "locks")
 load(":no_shell.bzl", "NO_SHELL_EXCLUDED", "no_shell")
 load(":no_ts_site.bzl", "no_ts_site")
 load(":lock_hashes.bzl", "lock_hashes")
-load(":all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE")
+load(":all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE", "VM_BOOKING_ONLY")
 load("@buildrules//tools/guards:defs.bzl", "guard_data")
 
 # The program of examples/mojo/build_setting run as the target platform builds it (the package's setting, a machine of its owner), and built for AWS Lambda and for
@@ -1698,7 +1698,8 @@ guard_data(
     name = "completeness_data",
     values = {
         "aggregate": [AGGREGATE],
-        "excluded": EXCLUDED.keys(),
+        # the VM tests are excluded where //ci:all leaves them out: on a farm that books no VM (ci/all.bzl, VM_BOOKING_ONLY)
+        "excluded": EXCLUDED.keys() + ([] if vm_booking_configured() else VM_BOOKING_ONLY.keys()),
         "mirror_only": [MIRROR_ONLY],
         "no_shell_excluded": NO_SHELL_EXCLUDED.keys(),
         "not_built_kinds": [NOT_BUILT_KINDS],
