@@ -11,13 +11,15 @@ zig_cover stops it, prints the test that was running and every process of the ru
 (tools/hang_report.zig). It ends a hang in minutes with the place it hung, where the executor's own limit would end it in an hour and say nothing.
 Set it, per package, to a few times the longest run the package's coverage takes; never lower it to make a run pass.
 
+A case that cannot run under kcov is listed in `not_under_kcov`, with the reason, and is left out of the coverage run only: see the attribute.
+
 Block counters need the zig 0.15 of `rules/pins:zig_next` (0.12 has no `-ffuzz`); a package whose tests are built by 0.12 sets `blocks = False` and has lines
 only. linux x86_64 only.
 """
 
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/zig:zig.bzl", "ZigTestInfo")
-load(":checks.bzl", "check_test_targets")
+load(":checks.bzl", "check_limit", "check_not_under_kcov", "check_skips_given", "check_test_targets")
 
 # The default time limit, in seconds, of one run under kcov: a few times the longest a package's run took on the farm (164 s). A package whose
 # run is longer sets `limit_s`.
@@ -26,8 +28,14 @@ LIMIT_S = 600
 def _file(dep):
     return dep[DefaultInfo].default_outputs[0]
 
-def _cover(ctx, info, part, reports, blocks, stamps):
-    """Runs one part of a test (`ZigTestInfo.parts`) under coverage; its reports are added to `reports` and `blocks`, its stamp to `stamps`."""
+def _skips(cases, filters):
+    """The cases of `cases` (a test's `not_under_kcov` entry) that the part with the test filters `filters` builds: every case with no filter, else
+    those whose name holds one of the filters (zig's `--test-filter`). The runner refuses a skip that names no case, so each part gets only its own."""
+    return [c for c in sorted(cases.keys()) if not filters or [f for f in filters if f in c]]
+
+def _cover(ctx, info, part, skips, reports, blocks, stamps):
+    """Runs one part of a test (`ZigTestInfo.parts`) under coverage, leaving out the cases `skips`; its reports are added to `reports` and `blocks`,
+    its stamp to `stamps`."""
     name = part.name
     lines = ctx.actions.declare_output(name + ".cobertura.xml")
     blk = ctx.actions.declare_output(name + ".blocks") if ctx.attrs.blocks else None
@@ -75,6 +83,8 @@ def _cover(ctx, info, part, reports, blocks, stamps):
         cmd.add("--no-blocks")
     for f in part.filters:
         cmd.add("--test-filter", f)
+    for c in skips:
+        cmd.add("--skip", c)
     for s in info.sources:
         cmd.add("--include", s)
     ctx.actions.run(cmd_args(cmd, hidden = info.hidden), category = "zig_cover", identifier = name, env = info.env)
@@ -84,8 +94,9 @@ def _cover(ctx, info, part, reports, blocks, stamps):
     stamps.append(stamp)
 
 def _impl(ctx):
-    if ctx.attrs.limit_s <= 0:
-        fail("{}: limit_s {} is not a whole number of seconds above 0".format(ctx.label.raw_target(), ctx.attrs.limit_s))
+    who = ctx.label.raw_target()
+    check_limit(who, ctx.attrs.limit_s)
+    check_not_under_kcov(who, ctx.attrs.not_under_kcov, [t.label.name for t in ctx.attrs.test_targets], ctx.attrs.blocks)
     reports = []
     blocks = []
     stamps = []
@@ -95,8 +106,13 @@ def _impl(ctx):
 
         # The whole test is one program: its `src` with every file that imports, no filter.
         parts = [struct(name = test.label.name, src = info.src, root = info.root, filters = [])] if ctx.attrs.whole else info.parts
+        cases = ctx.attrs.not_under_kcov.get(test.label.name, {})
+        given = []
         for part in parts:
-            _cover(ctx, info, part, reports, blocks, stamps)
+            skips = _skips(cases, part.filters)
+            given.extend(skips)
+            _cover(ctx, info, part, skips, reports, blocks, stamps)
+        check_skips_given(who, test.label.name, cases.keys(), given)
     out = ctx.actions.declare_output("coverage.txt")
     cmd = cmd_args(ctx.attrs._summary[RunInfo], "--out", out.as_output())
     for e in ctx.attrs.expect:
@@ -118,6 +134,10 @@ zig_coverage_rule = rule(
         "expect": attrs.list(attrs.string()),
         # The time limit of each run under kcov, in seconds (file comment).
         "limit_s": attrs.int(default = LIMIT_S),
+        # The cases that cannot run under kcov, each with the reason: {"<name of a target of test_targets>": {"<case name, as the runner prints it>":
+        # "<reason>"}}. They are not run in the coverage run (the runner prints NOT UNDER KCOV for each, and fails when a name is no case of the
+        # program), and they still run in the ordinary test action of their target. Every other case is measured.
+        "not_under_kcov": attrs.dict(attrs.string(), attrs.dict(attrs.string(), attrs.string()), default = {}),
         "test_targets": attrs.list(attrs.dep(providers = [ZigTestInfo])),
         # Run each test as one program, in one action, whatever its `split`: for cases that do not run under kcov on their own. The `src`
         # must import every file of the `split`, or its cases are not in the figure.

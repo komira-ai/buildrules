@@ -11,8 +11,8 @@
 //!   zig_cover: the last output of the run:
 //!   <the last bytes of the run's stdout and stderr>
 //!
-//! The test is the one the runner (zig_cov_runner.zig, or zig's own) last announced with `<i>/<n> <name>...` and did not end with `OK`, `SKIP` or
-//! `FAIL`; a run between two tests names the last one that ended, and a run that announced none says so.
+//! The test is the one the runner (zig_cov_runner.zig, or zig's own) last announced with `<i>/<n> <name>...` and did not end with `OK`, `SKIP`,
+//! `FAIL` or `NOT UNDER KCOV`; a run between two tests names the last one that ended, and a run that announced none says so.
 
 const std = @import("std");
 
@@ -141,7 +141,7 @@ pub fn currentTest(output: []const u8) Current {
     }
     const a = last orelse return .none;
     const name = a[std.mem.indexOfScalar(u8, a, ' ').? + 1 ..];
-    for ([_][]const u8{ "OK\n", "SKIP\n", "FAIL (" }) |verdict| {
+    for ([_][]const u8{ "OK\n", "SKIP\n", "FAIL (", "NOT UNDER KCOV\n" }) |verdict| {
         if (std.mem.indexOf(u8, last_rest, verdict) != null) return .{ .after = name };
     }
     return .{ .running = name };

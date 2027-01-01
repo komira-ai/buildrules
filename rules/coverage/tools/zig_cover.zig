@@ -4,7 +4,11 @@
 //!   zig_cover --zig <dir> --runner <zig_cov_runner.zig> --target <triple> --root <zig root: a file or @argfile>
 //!             --kcov <dir> --normalize <exe> --out-lines <cobertura.xml> --out-blocks <file>
 //!             --must-contain <repository path> --include <repository path>... --limit-s <seconds> --label <text>
-//!             [--no-blocks] [--test-filter <text>]...
+//!             [--no-blocks] [--test-filter <text>]... [--skip <test name>]...
+//!
+//! `--skip` is a case the coverage rule lists as one that cannot run under kcov (zig_cover.bzl, `not_under_kcov`, with the reason): the runner
+//! does not run it, prints `NOT UNDER KCOV` for it, and fails when the name is no case of the program (zig_cov_runner.zig). zig's own runner has
+//! no such option, so `--skip` is refused with `--no-blocks`.
 //!
 //! `--limit-s` is the time limit of the run under kcov: a run that has not ended by then hung (a test never waits on time), and zig_cover
 //! prints what it was doing (hang_report.zig: the test that was running, and every process of the run with its state, its tracer and its
@@ -64,6 +68,8 @@ pub const Args = struct {
     limit_s: u64 = 0,
     /// What the hang line calls the run (`--label`).
     label: []const u8 = "",
+    /// The cases not run under kcov (`--skip`), by their exact names.
+    skips: []const []const u8 = &.{},
 };
 
 pub const UsageError = error{Usage};
@@ -72,6 +78,7 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
     var r = Args{};
     var includes = std.ArrayList([]const u8).empty;
     var filters = std.ArrayList([]const u8).empty;
+    var skips = std.ArrayList([]const u8).empty;
     var i: usize = 0;
     while (i < argv.len) {
         const flag = argv[i];
@@ -104,6 +111,12 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
             r.out_blocks = v;
         } else if (std.mem.eql(u8, flag, "--must-contain")) {
             r.must_contain = v;
+        } else if (std.mem.eql(u8, flag, "--skip")) {
+            if (v.len == 0) {
+                diag.* = "--skip must name a case";
+                return error.Usage;
+            }
+            try skips.append(a, v);
         } else if (std.mem.eql(u8, flag, "--label")) {
             r.label = v;
         } else if (std.mem.eql(u8, flag, "--limit-s")) {
@@ -153,6 +166,10 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
         diag.* = "--no-blocks takes neither --runner nor --out-blocks";
         return error.Usage;
     }
+    if (!r.blocks and skips.items.len != 0) {
+        diag.* = "--no-blocks takes no --skip: zig's own test runner cannot leave a case out";
+        return error.Usage;
+    }
     if (r.limit_s == 0) {
         diag.* = "--limit-s is required: a run under kcov that hangs must end, and say where";
         return error.Usage;
@@ -163,6 +180,7 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
     }
     r.includes = try includes.toOwnedSlice(a);
     r.filters = try filters.toOwnedSlice(a);
+    r.skips = try skips.toOwnedSlice(a);
     return r;
 }
 
@@ -327,6 +345,15 @@ fn run(a: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8) !u8 {
     };
 }
 
+/// The arguments of the test executable: for a block build, where the runner writes its blocks, and each case it does not run (`--skip`).
+pub fn runnerArgs(a: std.mem.Allocator, r: Args, raw_blocks: []const u8) ![]const []const u8 {
+    if (!r.blocks) return &.{};
+    var out = std.ArrayList([]const u8).empty;
+    try out.append(a, try std.fmt.allocPrint(a, "--cov-out={s}", .{raw_blocks}));
+    for (r.skips) |n| try out.append(a, try std.fmt.allocPrint(a, "--skip={s}", .{n}));
+    return out.toOwnedSlice(a);
+}
+
 /// What the hook of the limit needs: where the run's output is and what to call the run.
 const Watch = struct {
     a: std.mem.Allocator,
@@ -373,7 +400,11 @@ fn runLimited(a: std.mem.Allocator, argv: []const []const u8, cwd: []const u8, l
         .limit = .{ .group_ms = limit_s *| 1000 },
         .on_limit = .{ .ctx = &w, .call = Watch.onLimit },
     });
-    if (o.signal != 0) return 128 +| o.signal;
+    if (o.signal != 0) {
+        // The output so far says what the run was doing when zig_cover was told to stop.
+        if (std.fs.cwd().readFileAlloc(a, log_path, 1 << 30)) |text| std.fs.File.stderr().writeAll(text) catch {} else |_| {}
+        return 128 +| o.signal;
+    }
     if (o.timer_failed) die(1, "the clock cannot be read, so the run under kcov could not be held to its limit and was not started or was stopped", .{});
     if (o.limit_hit) {
         for (o.survivors) |m| std.debug.print("zig_cover: after the kill, process {d} ({c} {s}) of the run survived; it is killed again\n", .{ m.pid, m.state, m.comm });
@@ -419,7 +450,7 @@ pub fn main() !void {
         .kcov = rr.kcov,
         .binary = bin,
         .includes = try includeDirs(a, r.includes),
-        .binary_args = if (r.blocks) &.{try std.fmt.allocPrint(a, "--cov-out={s}", .{raw_blocks})} else &.{},
+        .binary_args = try runnerArgs(a, r, raw_blocks),
     };
     kc.share = cwd;
     const kcov_out = try std.fs.path.join(a, &.{ work_abs, "kcov" });

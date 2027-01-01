@@ -82,6 +82,16 @@ the test the runner last announced and did not end, every process below kcov wit
 generation, and the last output of the run. Then it kills the group and exits 125. A hang under kcov ends in minutes and says where it was,
 where the executor's own limit would end it after an hour with no output. Never lower the limit to make a run pass.
 
+**Cases that cannot run under kcov.** kcov traces the test and every process it starts, and a child starts with the breakpoints of the test's
+memory that no process has hit yet. A child that makes itself not dumpable (the init of the sandbox does: `prctl(PR_SET_DUMPABLE, 0)` in
+`engine/sandbox/linux.zig`) can no longer have its memory written by its tracer, so kcov cannot take away a breakpoint it hits: it puts the
+program counter back on the breakpoint and lets it go on, and the child traps on the same one for ever. On the build farm that held
+`//cli:coverage` until the executor's limit. Such a case is listed in the package's `zig_coverage(not_under_kcov = {"<test target>": {"<case
+name>": "<reason>"}})`, the one place that says which cases are left out and why: the runner does not run it in the coverage run (it prints
+`NOT UNDER KCOV` and counts it), the run fails when a listed name is no case of the program, and the case still runs in the ordinary test action
+of its target. A name is the runner's, `<file>.test.<the test's string>`; a part of a `split` is given only the cases its filter builds.
+`zig_cover_exe_test` holds it with a test whose forked child does what the sandbox's init does.
+
 **Lines** are kcov's. They need `-fllvm`: with zig's own x86_64 backend kcov finds no line of the sources. The executable's debug information names the sources by
 absolute path, so the build and the run are one action. kcov is told the top-level directory of each included file, once each (`engine`, not every `engine/*`;
 `cov_run.zig` `topDirs`): it reads every argument before the test binary into a 2048-byte buffer and ends with "Too long string!" at 2048 bytes or more, and the

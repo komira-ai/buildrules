@@ -91,6 +91,8 @@ test "currentTest: the test announced last and not ended is running; one that en
     try t.expectEqualStrings("b", H.currentTest("1/2 a...OK\n2/2 b...some output\nOK\n").after);
     try t.expectEqualStrings("a", H.currentTest("1/2 a...SKIP\n").after);
     try t.expectEqualStrings("a", H.currentTest("1/2 a...FAIL (TestUnexpectedResult)\n").after);
+    // A case the coverage rule leaves out ended too (zig_cov_runner.zig `--skip`).
+    try t.expectEqualStrings("a", H.currentTest("1/2 a...NOT UNDER KCOV\n").after);
     try t.expect(H.currentTest("") == .none);
     try t.expect(H.currentTest("kcov: starting\n") == .none);
     // Lines that only look like an announcement.

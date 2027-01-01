@@ -2,7 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The refusals of the coverage rules: the one made while the graph is analysed (rules/coverage/checks.bzl, called by zig_cover.bzl) as an analysis test
 # (rules/rust/refusal.bzl), and those of the tools, which are run as processes over files the test writes (floor_refuse_test.zig).
 load("//rules/core:platform.bzl", "LINUX_X86_64")
-load("//rules/coverage:checks.bzl", "check_test_targets")
+load("//rules/coverage:checks.bzl", "check_limit", "check_not_under_kcov", "check_skips_given", "check_test_targets")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
 load("//rules/zig:zig.bzl", "zig_test")
@@ -13,6 +13,35 @@ _ALL = []
 _ALL.append(refuses("zig_coverage_without_tests_is_refused", check_test_targets, ["//rules/pkg:coverage", []], ["//rules/pkg:coverage", "test_targets is empty", "a package with no test has no coverage to measure"]))
 
 _ALL.append(accepts("zig_coverage_with_a_test_is_accepted", check_test_targets, ["//rules/pkg:coverage", ["//rules/pkg:a_unit"]]))
+
+# The time limit of a run under kcov: a whole number of seconds above 0.
+_ALL.append(accepts("zig_coverage_limit_one_second_is_accepted", check_limit, ["//rules/pkg:coverage", 1]))
+
+_ALL.append(refuses("zig_coverage_limit_zero_is_refused", check_limit, ["//rules/pkg:coverage", 0], ["//rules/pkg:coverage", "limit_s 0 is not a whole number of seconds above 0", "never lower it to make a run pass"]))
+
+_ALL.append(refuses("zig_coverage_limit_negative_is_refused", check_limit, ["//rules/pkg:coverage", -5], ["limit_s -5 is not a whole number"]))
+
+_ALL.append(refuses("zig_coverage_limit_text_is_refused", check_limit, ["//rules/pkg:coverage", "600"], ["limit_s \"600\" is not a whole number"]))
+
+# The cases that cannot run under kcov: each under a target of test_targets, with a name and a reason, in a build with block counters.
+_ALL.append(accepts("not_under_kcov_empty_is_accepted", check_not_under_kcov, ["//rules/pkg:coverage", {}, ["a_unit"], False]))
+
+_ALL.append(accepts("not_under_kcov_a_case_with_its_reason_is_accepted", check_not_under_kcov, ["//rules/pkg:coverage", {"a_unit": {"a_test.test.x": "why"}}, ["a_unit", "b_unit"], True]))
+
+_ALL.append(refuses("not_under_kcov_unknown_target_is_refused", check_not_under_kcov, ["//rules/pkg:coverage", {"c_unit": {"a_test.test.x": "why"}}, ["a_unit", "b_unit"], True], ["//rules/pkg:coverage", "not_under_kcov names \"c_unit\"", "test_targets (a_unit, b_unit)"]))
+
+_ALL.append(refuses("not_under_kcov_no_case_is_refused", check_not_under_kcov, ["//rules/pkg:coverage", {"a_unit": {}}, ["a_unit"], True], ["not_under_kcov[\"a_unit\"] lists no case"]))
+
+_ALL.append(refuses("not_under_kcov_blank_case_is_refused", check_not_under_kcov, ["//rules/pkg:coverage", {"a_unit": {" ": "why"}}, ["a_unit"], True], ["not_under_kcov[\"a_unit\"] has a case with no name"]))
+
+_ALL.append(refuses("not_under_kcov_blank_reason_is_refused", check_not_under_kcov, ["//rules/pkg:coverage", {"a_unit": {"a_test.test.x": "  "}}, ["a_unit"], True], ["not_under_kcov[\"a_unit\"][\"a_test.test.x\"] gives no reason"]))
+
+# A listed case that no part of a split test builds would reach no runner, which checks the names it is given.
+_ALL.append(accepts("not_under_kcov_case_given_to_a_part_is_accepted", check_skips_given, ["//rules/pkg:coverage", "a_unit", ["a_test.test.x"], ["a_test.test.x"]]))
+
+_ALL.append(refuses("not_under_kcov_case_given_to_no_part_is_refused", check_skips_given, ["//rules/pkg:coverage", "a_unit", ["a_test.test.x", "b_test.test.y"], ["a_test.test.x"]], ["//rules/pkg:coverage", "not_under_kcov[\"a_unit\"] names \"b_test.test.y\", which no part of the test builds"]))
+
+_ALL.append(refuses("not_under_kcov_without_blocks_is_refused", check_not_under_kcov, ["//rules/pkg:coverage", {"a_unit": {"a_test.test.x": "why"}}, ["a_unit"], False], ["not_under_kcov needs blocks = True"]))
 
 # cov_floor and cov_summary as the processes the public targets hand out: a floor file that is malformed, a floor the coverage does not meet, coverage that
 # measured nothing, a jest summary that is not one, a source that no report names, a bad command line. The first case of the file is the control that a floor

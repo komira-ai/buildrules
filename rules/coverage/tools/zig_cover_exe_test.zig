@@ -264,17 +264,35 @@ test "a test that never ends is stopped at --limit-s: exit 125, the hang line na
     try std.testing.expect(r.lines == null and r.blocks == null);
 }
 
+/// The case of nondumpable_test.zig that cannot run under kcov, by the name the runner gives it, as a package lists it in `not_under_kcov`.
+const nondumpable_case = "t_test.test.a child that makes itself not dumpable runs code no test has run";
+
 test "a test whose forked child makes itself not dumpable (as the sandbox's init does) ends within its limit, and the other tests of its file are measured" {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const r = try cover(a, "PINNED_ZIG", nondumpable_test, &(BLOCKS ++ [_][]const u8{ "--limit-s", "120" }));
+    // The options the rule gives a test with a case in not_under_kcov.
+    const r = try cover(a, "PINNED_ZIG", nondumpable_test, &(BLOCKS ++ [_][]const u8{ "--limit-s", "120", "--skip", nondumpable_case }));
     if (r.code != 0) {
         std.debug.print("exit {d}; stderr:\n{s}\n", .{ r.code, r.stderr });
         return error.TestUnexpectedResult;
     }
     const xml = try classOf(r.lines orelse return error.TestUnexpectedResult, "fx/mini.zig");
     try std.testing.expectEqualStrings("1", lineHits(xml, try lineOf(mini, "return \"zero\"")) orelse "missing");
+    // The listed case did not run under kcov, and says so; the arm only it reaches is not counted as run.
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "1/2 " ++ nondumpable_case ++ "...NOT UNDER KCOV\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "1 not run under kcov (the coverage rule's not_under_kcov says why).\n") != null);
+    try std.testing.expectEqualStrings("0", lineHits(xml, try lineOf(mini, "return \"negative\"")) orelse "missing");
+}
+
+test "a --skip that names no case of the program fails the run before any case runs, naming it, with no report" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const r = try cover(arena.allocator(), "PINNED_ZIG", mini_test, &(BLOCKS ++ [_][]const u8{ "--skip", "t_test.test.renamed long ago" }));
+    try std.testing.expectEqual(@as(u8, 2), r.code);
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "zig_cov_runner: --skip=t_test.test.renamed long ago names no case of this program: correct or remove the entry of not_under_kcov\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "...OK") == null);
+    try std.testing.expect(r.lines == null and r.blocks == null);
 }
 
 test "a test that leaks memory fails the run, as zig's own runner fails it" {

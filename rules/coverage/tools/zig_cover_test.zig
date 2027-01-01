@@ -76,6 +76,27 @@ test "parse: --limit-s is a whole number of seconds above 0; zero, a negative, a
     }
 }
 
+test "--skip: each case is given to the runner as --skip=<name>, in order, after the block report; an empty one is refused, and so is any with --no-blocks" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: []const u8 = "";
+    const r = try parseWith(a, &.{ "--skip", "a_test.test.one", "--skip", "a_test.test.two: x, y" }, &d);
+    const v = try Z.runnerArgs(a, r, "/w/blocks.raw");
+    const want = [_][]const u8{ "--cov-out=/w/blocks.raw", "--skip=a_test.test.one", "--skip=a_test.test.two: x, y" };
+    try t.expectEqual(want.len, v.len);
+    for (want, v) |w, g| try t.expectEqualStrings(w, g);
+    // No skip: the block report alone.
+    const plain = try Z.runnerArgs(a, try parseWith(a, &.{}, &d), "/w/b");
+    try t.expectEqual(@as(usize, 1), plain.len);
+    try t.expectError(error.Usage, parseWith(a, &.{ "--skip", "" }, &d));
+    try t.expectEqualStrings("--skip must name a case", d);
+    const nb = [_][]const u8{ "--zig", "/z", "--target", "x", "--root", "a_test.zig", "--kcov", "/k", "--normalize", "/n", "--out-lines", "o.xml", "--must-contain", "a.zig", "--limit-s", "9", "--label", "l", "--include", "a.zig", "--no-blocks" };
+    try t.expectEqual(@as(usize, 0), (try Z.runnerArgs(a, try Z.parse(a, &nb, &d), "/w/b")).len);
+    try t.expectError(error.Usage, Z.parse(a, &nb ++ [_][]const u8{ "--skip", "a" }, &d));
+    try t.expectEqualStrings("--no-blocks takes no --skip: zig's own test runner cannot leave a case out", d);
+}
+
 test "parse: --no-blocks takes no value, and neither --runner nor --out-blocks" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
