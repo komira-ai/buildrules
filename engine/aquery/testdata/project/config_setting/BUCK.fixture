@@ -1,0 +1,5 @@
+# A config setting that matches the Linux operating system constraint value.
+config_setting(
+    name = "s",
+    constraint_values = ["prelude//os/constraints:os[linux]"],
+)

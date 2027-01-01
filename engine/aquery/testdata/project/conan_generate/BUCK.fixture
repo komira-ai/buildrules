@@ -1,0 +1,8 @@
+# Targets for the Conan packages of a conanfile and its lock file: one action.
+load("@prelude//toolchains/conan:defs.bzl", "conan_generate")
+
+conan_generate(
+    name = "g",
+    conanfile = "conanfile.txt",
+    lockfile = "conan.lock",
+)

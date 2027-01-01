@@ -1,0 +1,10 @@
+# A JS bundle of one entry over the JS library: the prelude's js_bundle runs the worker to list the dependencies and to bundle them for each
+# transform profile (an Android bundle on Linux, which names the package of its resources, a macOS one on macOS).
+js_bundle(
+    name = "b",
+    android_package = "com.example.fake",
+    entry = "js_library/a.js",
+    deps = ["//js_library:l"],
+    worker = "toolchains//:fake_worker",
+    visibility = ["PUBLIC"],
+)

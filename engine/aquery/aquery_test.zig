@@ -13,6 +13,7 @@ test {
     _ = @import("cxx_test.zig");
     _ = @import("go_test.zig");
     _ = @import("jvm_test.zig");
+    _ = @import("langs_test.zig");
     _ = @import("listing_test.zig");
     _ = @import("project_test.zig");
     _ = @import("python_test.zig");

@@ -1,0 +1,8 @@
+# A Conan lock file of a conanfile: one action.
+load("@prelude//toolchains/conan:defs.bzl", "conan_lock")
+
+conan_lock(
+    name = "l",
+    conanfile = "conanfile.txt",
+    visibility = ["PUBLIC"],
+)

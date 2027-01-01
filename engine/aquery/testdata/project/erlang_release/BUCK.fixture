@@ -1,0 +1,6 @@
+# An Erlang release of one application.
+erlang_release(
+    name = "r",
+    applications = ["//erlang_app:a"],
+    version = "1.0.0",
+)

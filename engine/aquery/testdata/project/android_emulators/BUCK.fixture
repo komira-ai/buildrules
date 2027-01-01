@@ -1,0 +1,6 @@
+# An emulator resource whose broker is an executable written by write_file, with two arguments in a fixed order; it registers no action.
+android_emulators(
+    name = "e",
+    args = ["--first-flag", "--second-flag"],
+    broker = "//write_file:w",
+)

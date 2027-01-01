@@ -1,0 +1,8 @@
+# A transition that adds the macOS operating system constraint value and removes the CPU one.
+load("@prelude//transitions:utils.bzl", "transition_utils")
+
+transition_utils.modify_constraints_transition(
+    name = "t",
+    add = ["prelude//os/constraints:os[macos]"],
+    remove = ["prelude//cpu/constraints:cpu[x86_64]"],
+)

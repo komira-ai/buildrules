@@ -1,0 +1,6 @@
+# A second execution platform marker constraint, with the values of the prelude's own.
+exec_platform_marker_constraint(
+    name = "m",
+    default = "false",
+    values = ["true", "false"],
+)

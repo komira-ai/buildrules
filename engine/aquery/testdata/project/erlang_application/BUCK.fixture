@@ -1,0 +1,7 @@
+# An Erlang application through the erlang_application macro, which gives the application and its includes-only target (a_includes_only).
+erlang_application(
+    name = "a",
+    app_name = "fx_macro",
+    includes = ["fx_macro.hrl"],
+    srcs = ["fx_macro.erl"],
+)

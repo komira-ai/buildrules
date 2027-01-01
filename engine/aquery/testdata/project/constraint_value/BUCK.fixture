@@ -1,0 +1,5 @@
+# A constraint value of the setting of //constraint_setting.
+constraint_value(
+    name = "v",
+    constraint_setting = "//constraint_setting:s",
+)

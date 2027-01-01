@@ -1,0 +1,6 @@
+# The Haddock documentation of a Haskell library, with a flag for the haddock tool.
+haskell_haddock(
+    name = "h",
+    haddock_flags = ["--haddock-flag"],
+    deps = ["//haskell_library:l"],
+)
