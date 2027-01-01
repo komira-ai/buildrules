@@ -4,8 +4,8 @@
 # same counts and a row per difference with the repository, the package, the target and the attribute. The job fails on a difference the
 # repository's docs/corpus-differences.md does not list, and on a row of that page that no difference matches.
 #
-# It runs every day on main and by hand here, and is called by each repository that runs the two build systems side by side (OWNER is the
-# owner of https://github.com/komira-ai/buildrules):
+# It runs every day on main and by hand here, and is called by each repository that runs the two build systems side by side. OWNER is the
+# owner of https://github.com/komira-ai/buildrules and <full commit> a commit of it:
 #
 #     jobs:
 #       nodes:

@@ -33,8 +33,8 @@ same comparison, in the `cli_checks` job of ci.yml, with the command line that j
 
 ## Adding a repository
 
-A repository that runs both build systems calls the workflow from one of its own workflows. In the call, OWNER is the owner of this
-repository, https://github.com/komira-ai/buildrules:
+A repository that runs both build systems calls the workflow from one of its own workflows. In the call, OWNER is the owner of
+https://github.com/komira-ai/buildrules and `<full commit>` a commit of it.
 
 ```text
 jobs:
