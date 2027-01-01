@@ -5,6 +5,7 @@
 
 ```text
 buildrules check-corpus --repo DIR --against FILE --listed docs/corpus-differences.md [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
+                        [--summary FILE [--name NAME]]
 ```
 
 It prints one line per difference, then the counts:
@@ -16,6 +17,11 @@ packages 12, nodes 40, differences 1 (listed 0, unlisted 1, stale 0)
 
 `nodes` counts the targets Buck2 printed. A run with `nodes 0` compared nothing (the query ran over another directory, or printed `{}`):
 it fails, and the error stream names its counts, unless `--allow-empty` says the checkout is meant to have no target.
+
+With `--summary FILE` it also appends the report to FILE as Markdown, for the page of a CI check: a heading that names the repository
+(`--name`, else the `--repo` directory), the counts, and a table with a row per difference and per stale row, giving the repository, the
+package, the target, the kind, the attribute, the two texts and whether this page lists it. A run that fails because it compared no node
+says so on the summary too, after the counts. The workflow of docs/side-by-side.md passes `$GITHUB_STEP_SUMMARY`.
 
 A difference is of one of these kinds:
 
