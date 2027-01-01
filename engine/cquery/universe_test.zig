@@ -363,14 +363,19 @@ fn expectMoved(argv: []const []const u8, want: []const u8) !void {
 
 /// A rule `cd` of an `attrs.configured_dep`: `//pkg:u` names `:b` built for the macOS platform, and depends on `:a`.
 const configured_dep_files = [_][2][]const u8{
-    .{ "pkg/defs.bzl", "def _impl(ctx):\n    return [DefaultInfo()]\ncd = rule(impl = _impl, attrs = {\"c\": attrs.configured_dep(), \"d\": attrs.list(attrs.dep(), default = [])})\n" },
-    .{ "pkg/RULES", "load(\":defs.bzl\", \"cd\")\nnode(name = \"a\")\nnode(name = \"b\")\ncd(name = \"u\", c = (\":b\", \"//cfg:macos\"), d = [\":a\"])\n" },
+    .{ "pkg/defs.bzl", "def _impl(ctx):\n    return [DefaultInfo()]\ncd = rule(impl = _impl, attrs = {\"pair\": attrs.configured_dep(), \"d\": attrs.list(attrs.dep(), default = [])})\n" },
+    .{ "pkg/RULES", "load(\":defs.bzl\", \"cd\")\nnode(name = \"a\")\nnode(name = \"b\")\ncd(name = \"u\", pair = (\":b\", \"//cfg:macos\"), d = [\":a\"])\n" },
 };
 
 test "cquery: a configured_dep is an edge to its target in the configuration of the platform it names, whatever the target's, and its value that target" {
-    try kit.expectRun(&configured_dep_files, &.{ "deps(//pkg:u, 1)", on_linux }, "exit 0\nout:\nroot//pkg:b ({M})\nroot//pkg:a ({L})\nroot//pkg:u ({L})\nerr:\n");
-    try kit.expectRun(&configured_dep_files, &.{ "deps(//pkg:u, 1)", on_macos }, "exit 0\nout:\nroot//pkg:b ({M})\nroot//pkg:a ({M})\nroot//pkg:u ({M})\nerr:\n");
-    try kit.expectSwept(&configured_dep_files, &.{ "//pkg:u", on_linux, "-a", "c" }, "exit 0\nout:\n{\n  \"root//pkg:u ({L})\": {\n    \"c\": \"root//pkg:b ({M})\"\n  }\n}\nerr:\n");
+    try kit.expectRun(&configured_dep_files, &.{ "deps(//pkg:u, 1)", on_linux }, "exit 0\nout:\nroot//pkg:u ({L})\nroot//pkg:a ({L})\nroot//pkg:b ({M})\nerr:\n");
+    try kit.expectRun(&configured_dep_files, &.{ "deps(//pkg:u, 1)", on_macos }, "exit 0\nout:\nroot//pkg:u ({M})\nroot//pkg:a ({M})\nroot//pkg:b ({M})\nerr:\n");
+    // The configured value of `pair` is `:b` in the macOS configuration, not in the target's.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try kit.expectSwept(&configured_dep_files, &.{ try kit.expand(a, "attrfilter(pair, 'root//pkg:b ({M})', //pkg:u)"), on_linux }, "exit 0\nout:\nroot//pkg:u ({L})\nerr:\n");
+    try kit.expectRun(&configured_dep_files, &.{ try kit.expand(a, "attrfilter(pair, 'root//pkg:b ({L})', //pkg:u)"), on_linux }, "exit 0\nout:\nerr:\n");
 }
 
 test "cquery: a target moved by its rule's transition is a forward node and the target it moved to, a literal names both" {
