@@ -94,12 +94,15 @@ pub const Code = struct {
     named: []const ast.Parameter.Named,
 };
 
-/// A call being run (one frame of the call stack): what was called, the module whose code made the call, and the call that was being
-/// run when it was made. It lives in `callValue`'s frame for as long as the call runs.
+/// A call being run (one frame of the call stack): what was called, the module whose code made the call, where in it, and the call that
+/// was being run when it was made. It lives in `callValue`'s frame for as long as the call runs.
 pub const Call = struct {
     callee: Value,
     /// The module being evaluated when the call was made: the file of the call's site.
     site: *const Module,
+    /// The call expression in `site` that made the call; null for a call a builtin or the host made (`sorted`'s `key`, a `partial`'s
+    /// function, a function `Session.call` runs), which has no site in Starlark code (Buck2's frame without a location).
+    span: ?ast.Span,
     parent: ?*const Call,
 
     /// What was called, by name: a function's or a builtin's name (a method's, for a bound method), else the type of the value.
@@ -108,6 +111,8 @@ pub const Call = struct {
             .function => |f| f.name,
             .builtin => |b| b.name,
             .bound => |b| b.method.name,
+            // Buck2's name of a partial in its call stack (starlark-rust's partial.rs, `name_for_call_stack`).
+            .partial => "partial",
             else => c.callee.typeName(),
         };
     }
@@ -133,6 +138,9 @@ pub const Eval = struct {
     /// The span, in `module`, of the call expression whose callee is being called: where `record(...)` and `enum(...)` take the identity
     /// of the type they make from (record.zig, `siteId`).
     call_span: ast.Span = .{ .begin = 0, .end = 0 },
+    /// The span of the call expression whose callee `callValue` calls next: `callExpr` sets it, and `callValue` takes it into the call's
+    /// frame and clears it, so that a call a builtin or the host makes has none.
+    next_site: ?ast.Span = null,
 
     /// Sets the failure to `fmt` with `args` in its `{}`s and returns `error.Starlark`.
     pub fn fail(ev: *Eval, fmt: []const u8, args: []const Arg) Error {

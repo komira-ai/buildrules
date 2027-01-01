@@ -15,8 +15,8 @@ const buck2_tree = [_]kit.Entry{
     .{ .path = "a/b/c/BUCK", .data = "" },
     .{ .path = "a/b/BUCK.v2", .data = "x = 1\n" },
     .{ .path = "docs/README.md", .data = "no build file here\n" },
-    .{ .path = "buck-out/v2/BUCK", .data = "x = call_stack()\n" },
-    .{ .path = ".git/BUCK", .data = "x = call_stack()\n" },
+    .{ .path = "buck-out/v2/BUCK", .data = "x = TransitionInfo\n" },
+    .{ .path = ".git/BUCK", .data = "x = TransitionInfo\n" },
 };
 
 /// The copies of `buck2_tree`, as convert writes them.
@@ -130,7 +130,7 @@ test "convert: a symbolic link named BUCK is refused, and nothing is written (de
 
 test "convert: all or nothing: one file that uses a refused construct, among files that do not, and no copy is written; each use is named with its file and line (defect: a partial RULES tree)" {
     const tree = buck2_tree ++ [_]kit.Entry{
-        .{ .path = "z/BUCK", .data = "lib(name = \"z\")\nx = call_stack()\n# call_stack in a comment\ny = TransitionInfo\n" },
+        .{ .path = "z/BUCK", .data = "lib(name = \"z\")\nx = TransitionInfo\n# TransitionInfo in a comment\ny = native.TransitionInfo\n" },
         .{ .path = "z/PACKAGE", .data = "package()\nenforce_visibility_intersection()\n" },
     };
     var h = kit.Harness.init(&tree);
@@ -139,7 +139,7 @@ test "convert: all or nothing: one file that uses a refused construct, among fil
     try t.expectEqual(convert.exit_fail, r.code);
     try t.expectEqualStrings("", r.out);
     try t.expectEqualStrings(try err(&h, &.{
-        "z/BUCK:2: `call_stack`: the build engine does not implement it yet (docs/prelude-stubs.md)",
+        "z/BUCK:2: `TransitionInfo`: the build engine does not implement it yet (docs/prelude-stubs.md)",
         "z/BUCK:4: `TransitionInfo`: the build engine does not implement it yet (docs/prelude-stubs.md)",
         "z/PACKAGE:2: `enforce_visibility_intersection`: the build engine does not read it (engine/rule/package_file.zig), so a package's visibility is not intersected with its parent's",
         "nothing written",
@@ -262,12 +262,12 @@ test "convert: a copy written by the run that cannot be removed again is named, 
 
 test "convert: a file that uses a refused construct is refused even when its copy is already there with the same bytes" {
     const tree = [_]kit.Entry{
-        .{ .path = "z/BUCK", .data = "x = call_stack()\n" },
-        .{ .path = "z/RULES", .data = "x = call_stack()\n" },
+        .{ .path = "z/BUCK", .data = "x = TransitionInfo\n" },
+        .{ .path = "z/RULES", .data = "x = TransitionInfo\n" },
     };
     var h = kit.Harness.init(&tree);
     defer h.deinit();
     const r = try h.run(&.{});
     try t.expectEqual(convert.exit_fail, r.code);
-    try t.expectEqualStrings(try err(&h, &.{ "z/BUCK:1: `call_stack`: the build engine does not implement it yet (docs/prelude-stubs.md)", "nothing written" }), r.err);
+    try t.expectEqualStrings(try err(&h, &.{ "z/BUCK:1: `TransitionInfo`: the build engine does not implement it yet (docs/prelude-stubs.md)", "nothing written" }), r.err);
 }

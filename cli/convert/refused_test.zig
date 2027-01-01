@@ -32,7 +32,9 @@ test "refused: why is the reason for each name of the table and each stub of the
     try t.expect(stubs.all.len > 0);
     for (stubs.all) |s| try t.expectEqualStrings(refused.stub_why, refused.why(s).?);
     try t.expectEqual(@as(?[]const u8, null), refused.why("cxx_library"));
-    try t.expectEqual(@as(?[]const u8, null), refused.why("call_stack_x"));
+    try t.expectEqual(@as(?[]const u8, null), refused.why("TransitionInfo_x"));
+    // A native the engine implements is read as Buck2 reads it, so a file that uses it is copied.
+    try t.expectEqual(@as(?[]const u8, null), refused.why("call_stack"));
     try t.expectEqual(@as(?[]const u8, null), refused.why(""));
 }
 
@@ -49,24 +51,24 @@ test "refused: scan finds each use of a refused name with its line, as a call, a
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const src =
-        \\load("//:defs.bzl", "call_stack")
-        \\# call_stack() in a comment
-        \\cxx_library(name = "call_stack")
-        \\x = call_stack()
+        \\load("//:defs.bzl", "TransitionInfo")
+        \\# TransitionInfo() in a comment
+        \\cxx_library(name = "TransitionInfo")
+        \\x = TransitionInfo()
         \\y = native.enforce_visibility_intersection
         \\z = f"{TransitionInfo}"
         \\w = """
-        \\call_stack
+        \\TransitionInfo
         \\"""
-        \\enforce_visibility_intersection(); call_stack()
+        \\enforce_visibility_intersection(); TransitionInfo()
         \\
     ;
     try t.expectEqualStrings(
-        \\4 call_stack
+        \\4 TransitionInfo
         \\5 enforce_visibility_intersection
         \\6 TransitionInfo
         \\10 enforce_visibility_intersection
-        \\10 call_stack
+        \\10 TransitionInfo
     , try usesOf(ar.allocator(), src));
 }
 
@@ -80,7 +82,7 @@ test "refused: a file with no refused name has no use, an empty file included" {
 test "refused: a file that is not Starlark is the lexer's error with its line (defect: a file the scan cannot read copied unchecked)" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
-    try t.expectEqualStrings("not starlark 3: Parse error: unfinished string literal", try usesOf(ar.allocator(), "a = 1\ncall_stack()\nb = \"open\n"));
+    try t.expectEqualStrings("not starlark 3: Parse error: unfinished string literal", try usesOf(ar.allocator(), "a = 1\nTransitionInfo()\nb = \"open\n"));
     try t.expectEqualStrings("not starlark 2: Parse error: invalid input `$`", try usesOf(ar.allocator(), "a = 1\nunknown $ operator\n"));
 }
 
@@ -92,7 +94,7 @@ test "refused: lineAt counts the lines before an offset, from 1" {
 }
 
 test "refused: an allocation that fails ends the scan with OutOfMemory, at every allocation, for a file with uses and one that is not Starlark" {
-    inline for (.{ "a = call_stack()\nb = TransitionInfo\n", "a = 1\nb = \"open\n" }) |src| {
+    inline for (.{ "a = TransitionInfo()\nb = TransitionInfo\n", "a = 1\nb = \"open\n" }) |src| {
         try t.checkAllAllocationFailures(t.allocator, struct {
             fn f(a: std.mem.Allocator) !void {
                 var ar = std.heap.ArenaAllocator.init(a);

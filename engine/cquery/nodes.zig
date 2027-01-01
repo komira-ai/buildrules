@@ -189,6 +189,13 @@ pub fn value(a: Allocator, v: NodeValue) Allocator.Error!graph.Value {
         .select_incompatible => |m| return .{ .select_incompatible = m },
         .dep => |d| return .{ .text = d.target.text },
         .transition_dep => |d| return .{ .text = d.target.text },
+        // Unconfigured (a uquery's node), the pair of its target and its platform; configured, it is a `dep` (engine/config).
+        .configured_dep => |d| {
+            const pair = try a.alloc(graph.Value, 2);
+            pair[0] = .{ .text = d.target.text };
+            pair[1] = .{ .text = d.platform.text };
+            return .{ .tuple = pair };
+        },
         .label, .source_label, .plugin_dep => |l| return .{ .text = l.text },
         // As Buck2 displays a source, its package then its path: `root//pkg/a.c`, and `root///a.c` in the root package.
         .source_file => |s| return .{ .text = try std.fmt.allocPrint(a, "{s}//{s}/{s}", .{ s.package.cell, s.package.path, s.path }) },
