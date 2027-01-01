@@ -322,8 +322,8 @@ jobs:
 
       # The runner's CPUs, memory, swap and disk, and how many local actions the build runs at once (ci/runner_limits.zig): as many as the available
       # memory holds at the figure per job below, at most one per CPU. buck2's default of one per CPU took the runner down in the engine_aquery shard
-      # (a compile of the engine and a run under kcov per coverage action), the job ending with no step failed. The figure per job is chosen, not yet
-      # measured: the step after the build reports the cgroup's peak memory (page cache included), which it is to be held to.
+      # (a compile of the engine and a run under kcov per coverage action), the job ending with no step failed. The figure per job is chosen and nothing
+      # checks it: the step after the build reports the cgroup's peak memory (page cache included), the figure to read it against.
       - name: The runner's limits and the build's job count
         run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- plan --per-job-mib 4096 --out "$RUNNER_TEMP/jobs.args"
 

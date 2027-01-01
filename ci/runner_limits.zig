@@ -2,8 +2,8 @@
 //! local actions buck2 runs at once there. Every shard builds in local mode on a hosted runner, and buck2's default is one action per CPU
 //! whatever each action holds in memory: the coverage actions of engine/aquery (a compile of the engine and a run under kcov, one per test
 //! part) took the runner down with the default, the job ending with no step failing ("the runner lost communication", "the runner has received a
-//! shutdown signal"). So the job count is what the memory the runner can use holds at the figure per job the workflow passes (chosen, and held
-//! to the peak the report prints), and never more than one per CPU.
+//! shutdown signal"). So the job count is what the memory the runner can use holds at the figure per job the workflow passes (a chosen figure:
+//! nothing checks it, and the peak the report prints is what to read it against), and never more than one per CPU.
 //!
 //! `//ci:runner_limits` (ci/runner_limits_main.zig) runs twice in a shard: `plan` before the build prints the CPUs, memory, swap and disk and
 //! writes buck2's `--num-threads` to an argument file the build reads; `report` after it, whatever the build ended with, prints the peak memory

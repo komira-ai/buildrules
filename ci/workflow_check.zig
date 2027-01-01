@@ -68,6 +68,12 @@ const completeness_jobs = [_]struct { job: []const u8, cmd: []const u8, does: []
     .{ .job = "cli_checks", .cmd = completeness_cli, .does = "the rows of the completeness check that build the command line, and the side-by-side check that runs it, on a runner of their own" },
 };
 
+/// The report of the runner after a shard's build (ci/runner_limits.zig): the lines of its step after the name. It runs whatever the build ended
+/// with (`if: always()`), so a run that loses memory or disk says so.
+const report_step =
+    "        if: always()\n" ++
+    "        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- report\n";
+
 /// The build of what other repositories build of buildrules, from a repository that has it as a git external cell (tests/external_cell/README.md):
 /// the lines of its step after the name. Without `working-directory`, buck2 builds this repository, whose own cells are all declared.
 const external_cell_step =
@@ -758,6 +764,11 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
                 try add(a, f, "the `shard` job does not {s}: another job does", .{part.does});
             } else if (try stepHasIf(a, job, part.cmd)) try add(a, f, "the step of the `shard` job that does {s} has an `if:`: a shard that skips it is green with nothing built", .{part.does});
         }
+        // the report of the runner after the build, whatever the build ended with (the build is the one step that reads the selected targets)
+        if (std.mem.indexOf(u8, job, report_step)) |at| {
+            const built = std.mem.indexOf(u8, job, "@\"$RUNNER_TEMP/targets.txt\"") orelse at;
+            if (at < built) try add(a, f, "the `shard` job reports the runner's peak memory and disk before its build, not after it", .{});
+        } else try add(a, f, "the `shard` job does not report the runner's peak memory and disk after its build, whatever the build ended with: want a step of\n{s}", .{report_step});
     } else try add(a, f, "the `shard` job is missing (one job per shard of ci/shards.bzl: select its labels, then build them)", .{});
 
     for (completeness_jobs) |cj| {
@@ -1108,6 +1119,9 @@ const fixture_wf =
     \\          ./buck2 build --console simple -c buildrules_re.mode=local \
     \\            @"$RUNNER_TEMP/jobs.args" \
     \\            @"$RUNNER_TEMP/targets.txt"
+    \\      - name: The runner's peak memory and disk
+    \\        if: always()
+    \\        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- report
     \\      - name: Stop buck2
     \\        if: always()
     \\        run: ./buck2 kill
@@ -1409,6 +1423,12 @@ test "a run that does not read its change, select its targets from it, or build 
     try expectFinding(a, r, try mutate(a, r.wf, plan_step, ""), "the workflow does not write the job count the runner's memory holds");
     const late_plan = try mutateLast(a, try mutate(a, r.wf, plan_step, ""), "      - name: Stop buck2\n", plan_step ++ "      - name: Stop buck2\n");
     try expectFinding(a, r, late_plan, "does not write the files of its change after it does write the job count the runner's memory holds");
+    // the report of the runner dropped, run only when the build passed (no `if: always()`, so a lost-memory run says nothing), or before the build
+    const report = "      - name: The runner's peak memory and disk\n" ++ report_step;
+    const no_report = "the `shard` job does not report the runner's peak memory and disk after its build";
+    try expectFinding(a, r, try mutate(a, r.wf, report, ""), no_report);
+    try expectFinding(a, r, try mutate(a, r.wf, report, "      - name: The runner's peak memory and disk\n        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- report\n"), no_report);
+    try expectFinding(a, r, try mutate(a, try mutate(a, r.wf, report, ""), "      - name: Build and test\n", report ++ "      - name: Build and test\n"), "reports the runner's peak memory and disk before its build");
     // each finding is its own: the fixture's other parts stay green
     const f = try check(a, try mutate(a, r.wf, "git -c core.quotePath=false diff --no-renames", "git -c core.quotePath=false diff"), r.ds, r.cb, r.sb);
     try t.expectEqual(@as(usize, 1), f.items.len);
