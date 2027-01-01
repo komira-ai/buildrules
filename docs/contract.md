@@ -324,10 +324,9 @@ it: the file stem of `tests/<name>.rs` (or the `name` of its `[[test]]`), the li
 the test of a binary; a name that is both the library's and a binary's is the limit of both. A test the package names no limit for passes
 none, and its action is what it was before the key existed; a package that declares no `test-timeouts`, or an empty one, has the same table
 as without it. The derived form (`cargo_units = dynamic`) runs every test of a member in one action, whose limit is the sum of the limits
-the package names for the tests it runs (none when it names none). The limit is a time limit only: it does not change where a test runs, the
+the package names for the tests it runs, at most 4294967295 (none when it names none). The limit is a time limit only: it does not change where a test runs, the
 hang limit of a welded Mojo run (section 12.8), or the default of any other action. `sync` refuses: a `test-timeouts` that is not a table,
-a value that is not a whole number of seconds from 1 to 4294967295 (the most a Buck2 action's `timeout_seconds` holds; this repository
-documents no other maximum of a farm's), naming the target and what the value is, a name that is not a test target of the package, listing
+a value that is not a whole number of seconds from 1 to 4294967295 (the most a Buck2 action's `timeout_seconds` holds), naming the target and what the value is, a name that is not a test target of the package, listing
 the package's test targets, and a `test-timeouts` in `[workspace.metadata.buildrules]`. examples/crates/crates/pgdemo names its integration
 test (`test-timeouts = { row = 900 }`).
 

@@ -84,13 +84,15 @@ test "cargo_package derived: a member whose row declares postgres runs each test
     for (cmd.starts) |s| try t.expect(std.mem.startsWith(u8, s, "under {pg_run}/pg_run\nunder --prefix\nunder {prefix}/prefix\nunder --url-env\nunder A_URL\nunder --\ncheck {check}/check\n"));
 }
 
-test "cargo_package derived: the one command of :test has the sum of the time limits its row names for the targets of the binaries it runs, and none when the row names none of them (defect: a limit dropped, or one binary's limit for a command that runs two)" {
+test "cargo_package derived: the one command of :test has the sum of the time limits its row names for the targets of the binaries it runs, at most the u32 maximum, and none when the row names none of them (defect: a limit dropped, one binary's limit for a command that runs two, or a sum past what an action holds)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     // Both test binaries of `a` are of the target `a` (its library's and tests/a.rs): two runs of 7200 seconds, one after the other.
     for ([_]struct { []const u8, ?u32 }{
         .{ ", \"test_timeouts\": {\"a\": 7200}", 14400 },
+        // Two runs at the most one limit may be: the sum is held at the most an action's timeout holds, not passed on past it.
+        .{ ", \"test_timeouts\": {\"a\": 4294967295}", 4294967295 },
         .{ ", \"test_timeouts\": {\"other\": 7200}", null },
         .{ "", null },
     }) |c| {

@@ -352,11 +352,13 @@ test "policy: every allocation that fails is an error and never a policy" {
     try kit.sweepOomPinned(PolicyCall{ .ws = ws, .pkg = pkg });
 }
 
-/// The units `testTimeoutsRow` reads: app's lib test (target app), its tests/row.rs (target row), its lib build, and itoa's lib test, which is not app's.
+/// The units `testTimeoutsRow` reads: app's lib test (target app), its tests/row.rs (target row), its lib build, the test of a registry crate
+/// also named app (target reg, not the member's), and itoa's lib test, which is not app's.
 const timeout_units =
     "{\"u1\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"test\", \"target_name\": \"app\"}, " ++
     "\"u2\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"test\", \"target_name\": \"row\"}, " ++
     "\"u3\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"build\", \"target_name\": \"app\"}, " ++
+    "\"u5\": {\"crate\": \"app\", \"source\": \"registry\", \"mode\": \"test\", \"target_name\": \"reg\"}, " ++
     "\"u4\": {\"crate\": \"itoa\", \"source\": \"registry\", \"mode\": \"test\", \"target_name\": \"itoa\"}}";
 
 const TimeoutsRowCall = struct {
@@ -383,6 +385,7 @@ const TimeoutsRowCall = struct {
 test "test-timeouts: every allocation that fails is an error and never a row" {
     try kit.sweepOomPinned(TimeoutsRowCall{ .timeouts = "{\"row\": 7200, \"app\": 60}", .want = "{\"app\": 60, \"row\": 7200}" });
     try kit.sweepOomRefusal(TimeoutsRowCall{ .timeouts = "{\"itoa\": 60}", .want = null });
+    try kit.sweepOomRefusal(TimeoutsRowCall{ .timeouts = "{\"reg\": 60}", .want = null });
 }
 
 const TomlCall = struct {

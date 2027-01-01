@@ -19,7 +19,7 @@ in the member's package:
                test unit's options and environment, under `pg_run` for a member whose row declares `postgres`, on an execution platform
                of the ISA level it was built for. One target, and no target per test binary (question 5 (a)). The one command runs the
                binaries in turn, so when the member's row names a time limit for some of them (`test_timeouts`), its action's
-               `timeout_seconds` is the sum of those limits; with none named it has none.
+               `timeout_seconds` is the sum of those limits, at most 4294967295; with none named it has none.
     :lint      clippy over every unit of the member `cargo clippy -p <member> --all-targets` checks, in `lint/`
     :typecheck the pinned rustc over the same units to metadata only, as `cargo check -p <member> --all-targets`, in `typecheck/`
     :flycheck  the runs of `:lint` as diagnostics, one `<unit>_flycheck.json` each, in `flycheck/`
@@ -268,13 +268,17 @@ def _run_test(ctx, out, names, results, postgres, timeout_seconds):
         cmd.add("--", info.exe, cmd_args(hidden = info.hidden))
     ctx.actions.run(cmd, category = "rust_test", identifier = ctx.label.name, timeout_seconds = timeout_seconds)
 
+# The most seconds an action's `timeout_seconds` holds (a u32); `buildrules sync` refuses a larger limit for one test.
+_MAX_TIMEOUT_S = 4294967295
+
 def _sum_of_limits(limits):
-    """The time limit of one action that runs tests with the limits `limits` in turn: the sum of those that are named, or None when none is."""
+    """The time limit of one action that runs tests with the limits `limits` in turn: the sum of those that are named, at most
+    _MAX_TIMEOUT_S, the most an action's `timeout_seconds` holds, or None when none is."""
     total = None
     for n in limits:
         if n != None:
             total = n if total == None else total + n
-    return total
+    return None if total == None else min(total, _MAX_TIMEOUT_S)
 
 def _measure(ctx, outputs, j, name, roots, made):
     """The rest of `:coverage`'s step, once its units are asked for (`made`): one `cov_run` per test of `roots` (named `<unit>_cov`, as the

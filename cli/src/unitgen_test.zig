@@ -1340,3 +1340,25 @@ test "generate: test-timeouts refuses a target the package has no test for, nami
     try repo.tmp.dir.writeFile(.{ .sub_path = "Cargo.toml", .data = ws_manifest ++ "[workspace.metadata.buildrules.test-timeouts]\nrow = 7200\n" });
     try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: [workspace.metadata]: test-timeouts names the test targets of one package; set it in the [package.metadata.buildrules] of that package");
 }
+
+test "test-timeouts: only the member's own test units name targets; a registry crate of the same name, a build unit and another crate do not" {
+    // Catches: a limit accepted for a name that only a dependency of the member's name, a build unit or another crate has, and so passed to no action.
+    var e = Env.init();
+    defer e.deinit();
+    const units = try val.parseLiteral(e.a(), "{\"u1\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"test\", \"target_name\": \"app\"}, " ++
+        "\"u2\": {\"crate\": \"app\", \"source\": \"registry\", \"mode\": \"test\", \"target_name\": \"reg\"}, " ++
+        "\"u3\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"build\", \"target_name\": \"bin\"}, " ++
+        "\"u4\": {\"crate\": \"itoa\", \"source\": \"path\", \"mode\": \"test\", \"target_name\": \"itoa\"}}");
+    for ([_][]const u8{ "reg", "bin", "itoa" }) |name| {
+        var d = Diag.init(e.a());
+        var tt = val.newObject(e.a());
+        try val.put(&tt, name, val.int(60));
+        try t.expectError(error.Refused, unitgen.testTimeoutsRow(e.a(), &d, tt, units, "app", "p"));
+        try t.expectEqual(@as(usize, 1), d.msgs.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(e.a(), "unitgen: p: test-timeouts names '{s}', which is not a test target of app (its test targets: ['app'])", .{name}), d.msgs.items[0]);
+    }
+    var d = Diag.init(e.a());
+    var tt = val.newObject(e.a());
+    try val.put(&tt, "app", val.int(60));
+    try t.expectEqualStrings("{\"app\": 60}", try val.litString(e.a(), (try unitgen.testTimeoutsRow(e.a(), &d, tt, units, "app", "p")).?, 0));
+}
