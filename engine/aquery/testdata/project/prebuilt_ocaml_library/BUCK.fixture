@@ -1,0 +1,8 @@
+# A prebuilt OCaml library: a native and a bytecode archive and an include directory.
+prebuilt_ocaml_library(
+    name = "p",
+    bytecode_lib = "p.cma",
+    include_dir = "include",
+    native_lib = "p.cmxa",
+    visibility = ["PUBLIC"],
+)

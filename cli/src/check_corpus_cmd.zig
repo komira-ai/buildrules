@@ -1,6 +1,8 @@
-//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]...` (the
-//! engine's `check_corpus` module, engine/check_corpus/command.zig): this file opens the directories and reads the files the arguments
-//! name (a relative path is under the context's directory) and hands them to the command, with the machine this program was built for.
+//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
+//! [--summary FILE [--name NAME]]` (the engine's `check_corpus` module, engine/check_corpus/command.zig): this file opens the directories
+//! and reads the files the arguments name (a relative path is under the context's directory) and hands them to the command, with the
+//! machine this program was built for. The summary file is opened to append, created when it does not exist (`$GITHUB_STEP_SUMMARY` is
+//! a file other steps write to as well); its repository is `--name`, else the `--repo` DIR as written.
 
 const std = @import("std");
 const check_corpus = @import("check_corpus");
@@ -60,6 +62,18 @@ fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
     const against = io.dir.readFileAlloc(a, args.against, max_file_bytes) catch |e| return command.fail(io.err, &.{ "cannot read ", args.against, ": ", @errorName(e) });
     var page: ?[]const u8 = null;
     if (args.listed) |path| page = io.dir.readFileAlloc(a, path, max_file_bytes) catch |e| return command.fail(io.err, &.{ "cannot read ", path, ": ", @errorName(e) });
+    // The summary's file, opened to append: each write lands at its end, after what the steps before this one wrote there.
+    var to: ?std.fs.File = null;
+    defer if (to) |f| f.close();
+    var buffer: [4096]u8 = undefined;
+    var to_writer: std.fs.File.Writer = undefined;
+    var summary: ?command.Summary = null;
+    if (args.summary) |path| {
+        const fd = std.posix.openat(io.dir.fd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true, .CLOEXEC = true }, 0o644) catch |e| return command.fail(io.err, &.{ "cannot open ", path, ": ", @errorName(e) });
+        to = .{ .handle = fd };
+        to_writer = to.?.writerStreaming(&buffer);
+        summary = .{ .writer = &to_writer.interface, .name = args.name orelse args.repo };
+    }
     return command.run(.{
         .gpa = io.sessions,
         .out = io.out,
@@ -70,7 +84,9 @@ fn runIn(a: Allocator, io: Io, argv: []const []const u8) Allocator.Error!u8 {
         .listed_name = args.listed orelse "",
         .cells = cells,
         .config = args.config,
+        .summary = summary,
         .machine = this_machine,
+        .allow_empty = args.allow_empty,
     });
 }
 

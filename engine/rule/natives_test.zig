@@ -290,7 +290,7 @@ test "natives: oncall is refused twice, after a target, after rule_exists or rea
     try refused("read_oncall(1)\n", &.{}, "read_oncall: got 1 arguments, want at most 0");
     try inBzl("oncall(\"x\")", "`oncall()` can only be called from a build file context; current file context is Bzl");
     try inBzl("read_oncall()", "`read_oncall()` can only be called from a build file context; current file context is Bzl");
-    try refused("", &.{.{ "pkg/PACKAGE", "oncall(\"x\")\n" }}, "`oncall()` can only be called from a build file context; current file context is Package");
+    try refused("", &.{.{ "pkg/RULES.defaults", "oncall(\"x\")\n" }}, "`oncall()` can only be called from a build file context; current file context is Package");
 }
 
 test "natives: __internal__.sub_packages gives the packages below the package, sorted, none below another one" {

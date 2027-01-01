@@ -1,0 +1,7 @@
+# A Julia test of one main file and a Julia library as dependency.
+julia_test(
+    name = "t",
+    srcs = ["runtests.jl"],
+    main = "runtests.jl",
+    deps = ["//julia_library:l"],
+)

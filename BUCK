@@ -5,11 +5,14 @@ load("@buildrules//rules/zig:zig.bzl", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 # The cells the build engine reads, Buck2's prelude among them (docs/prelude-pin.md): the tests of engine/rules_toml and engine/tree check
-# the prelude's pin against the archive of its commit, and those of engine/check_load load every .bzl file of it.
+# the prelude's pin against the archive of its commit, and those of engine/check_load load every .bzl file of it; those of cli/convert_config
+# hold the conversion of .buckconfig to it.
 export_file(
     name = "RULES.toml",
     src = "RULES.toml",
     visibility = [
+        "//ci:",
+        "//cli/convert_config:",
         "//engine/check_load:",
         "//engine/rules_toml:",
         "//engine/tree:",
@@ -54,6 +57,13 @@ export_file(
 export_file(
     name = "farm-macos.yml",
     src = ".github/workflows/farm-macos.yml",
+    visibility = ["//ci:"],
+)
+
+# Read by the compare-nodes workflow check (ci/BUCK).
+export_file(
+    name = "compare-nodes.yml",
+    src = ".github/workflows/compare-nodes.yml",
     visibility = ["//ci:"],
 )
 
@@ -232,6 +242,7 @@ scrub_files(extra = [
     ".github/workflows/release.yml",
     ".github/workflows/beta.yml",
     ".github/workflows/blackbox.yml",
+    ".github/workflows/compare-nodes.yml",
     ".github/workflows/farm-macos.yml",
     ".github/workflows/advisories.yml",
     ".github/workflows/lintian.yml",

@@ -166,6 +166,7 @@ test "each kind of value in JSON: scalars, escapes, containers, labels, sources,
         \\assert_eq(node_json(attrs.query(), "deps(:a)"), '"deps(root//foo:a)"')
         \\assert_eq(node_json(attrs.transition_dep(cfg = "//cfg:t"), ":a"), '"root//foo:a"')
         \\assert_eq(node_json(attrs.transition_dep(), (":a", "//cfg:t")), '[\n  "root//foo:a",\n  "root//cfg:t"\n]')
+        \\assert_eq(node_json(attrs.configured_dep(), (":a[s]", "//cfg:p")), '[\n  "root//foo:a[s]",\n  "root//cfg:p"\n]')
         \\assert_eq(node_json(attrs.string(), select({})), '{\n  "__type": "selector",\n  "entries": {}\n}')
     );
 }
@@ -195,16 +196,18 @@ test "a dict's key that gives no JSON string is refused with Buck2's message" {
     try kit.expectError("node_json(attrs.dict(attrs.tuple(attrs.string()), attrs.int()), {(\"a\",): 2})", message);
     try kit.expectError("node_json(attrs.dict(attrs.one_of(attrs.int(), attrs.string()), attrs.int()), {1: 2})", message);
     try kit.expectError("node_json(attrs.dict(attrs.transition_dep(), attrs.int()), {(\":a\", \"//cfg:t\"): 2})", message);
+    try kit.expectError("node_json(attrs.dict(attrs.configured_dep(), attrs.int()), {(\":a\", \"//cfg:p\"): 2})", message);
     try kit.expectError("node_json(attrs.list(attrs.dict(attrs.int(), attrs.int())), [{}, {1: 2}])", message);
 }
 
-test "a writer that runs out of room, or an allocator that refuses, stops the writing with its error" {
+test "a writer that runs out of room, or an allocator that refuses, stops the writing with its error, a configured dependency's pair too" {
     const branches = [_]attrs.node_value.Select.Branch{.{ .condition = "root//c:b", .value = .{ .string = "x" } }};
     const default: NodeValue = .{ .list = &.{ .{ .int = 1 }, .none } };
     const sel: attrs.node_value.Select = .{ .branches = &branches, .default = &default };
     const entries = [_]attrs.node_value.Entry{.{ .key = .{ .string = "k" }, .value = .{ .select = &sel } }};
     const pair: attrs.node_value.TransitionDep = .{ .target = .{ .label = undefined, .text = "root//foo:a" }, .transition = .{ .label = undefined, .text = "root//cfg:t" } };
-    const v: NodeValue = .{ .concat = &.{ .{ .dict = &entries }, .{ .select_fail = "m" }, .{ .transition_dep = &pair }, .{ .string = "\"\\\n\r\t\x08\x0c\x01" } } };
+    const built: attrs.node_value.ConfiguredDep = .{ .target = .{ .label = undefined, .text = "root//foo:b" }, .platform = .{ .label = undefined, .text = "root//cfg:p" } };
+    const v: NodeValue = .{ .concat = &.{ .{ .dict = &entries }, .{ .select_fail = "m" }, .{ .transition_dep = &pair }, .{ .configured_dep = &built }, .{ .string = "\"\\\n\r\t\x08\x0c\x01" } } };
 
     var held = std.heap.ArenaAllocator.init(t.allocator);
     defer held.deinit();

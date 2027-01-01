@@ -1,0 +1,7 @@
+# A Java library of a jar given by path: one action links the jar into the build.
+load("@prelude//toolchains:java.bzl", "system_java_lib")
+
+system_java_lib(
+    name = "l",
+    jar = "jrt-fs.jar",
+)

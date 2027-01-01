@@ -1,0 +1,7 @@
+# A Julia library of one source file and its project file.
+julia_library(
+    name = "l",
+    srcs = ["src/L.jl"],
+    project_toml = "Project.toml",
+    visibility = ["PUBLIC"],
+)

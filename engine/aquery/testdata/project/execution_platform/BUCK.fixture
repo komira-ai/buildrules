@@ -1,0 +1,9 @@
+# The prelude's execution platform rule (not the project's own, of //platforms): Linux on x86-64.
+load("@prelude//platforms:defs.bzl", "execution_platform")
+
+execution_platform(
+    name = "e",
+    cpu_configuration = "prelude//cpu:x86_64",
+    os_configuration = "prelude//os:linux",
+    use_windows_path_separators = False,
+)

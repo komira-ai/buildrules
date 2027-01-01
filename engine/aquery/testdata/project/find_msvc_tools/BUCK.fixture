@@ -1,0 +1,7 @@
+# The finder of the MSVC tools: one action runs vswhere, and a script of each tool and of the linker wrapper is written.
+load("@prelude//toolchains/msvc:tools.bzl", "find_msvc_tools")
+
+find_msvc_tools(
+    name = "t",
+    visibility = ["PUBLIC"],
+)

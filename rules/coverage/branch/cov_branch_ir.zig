@@ -382,6 +382,37 @@ pub const Fn = struct {
         return ctx.inlinedAt(self.dbgOf(c) orelse return false, dbg);
     }
 
+    /// Whether `v` is the `i1` an indirect call (`[tail] call i1 %f(...)`, a
+    /// call through a function pointer) returns, the call's location inlined
+    /// at `dbg` (directly or through another inlined call): the error flag of
+    /// a raising function pointer called in the code of a callee inlined at
+    /// `dbg`. The `i1` a direct call returns is not taken here: it is also how
+    /// a function returning a `Bool` reads.
+    fn indirectFlag(self: *const Fn, v: []const u8, dbg: u32, ctx: anytype) bool {
+        const b = self.body(v) orelse return false;
+        if (after(b, "tail call i1 %") == null and after(b, "call i1 %") == null) return false;
+        return ctx.inlinedAt(self.dbgOf(v) orelse return false, dbg);
+    }
+
+    /// Whether `cond` is `icmp eq i8 F, 0`, F field 1 of the `{ {...}, i8 }`
+    /// a call at `dbg` returns (`extractvalue { {...}, i8 } %c, 1`): the
+    /// result of a function that raises a typed error, its payload (the
+    /// value or the error) and the i8 that is 0 when it raised. `cond` is
+    /// true exactly when the call raised.
+    fn typedRaiseFlag(self: *const Fn, cond: []const u8, dbg: u32) bool {
+        const r = after(self.body(cond) orelse return false, "icmp eq i8 ") orelse return false;
+        const f = operand(r);
+        if (!std.mem.eql(u8, r[f.len..], ", 0")) return false;
+        const e = after(self.body(f) orelse return false, "extractvalue ") orelse return false;
+        if (!std.mem.endsWith(u8, e, ", 1")) return false;
+        const sp = std.mem.lastIndexOfScalar(u8, e[0 .. e.len - 3], ' ') orelse return false;
+        const ty = e[0..sp];
+        if (!typedRaiseType(ty)) return false;
+        const c = e[sp + 1 .. e.len - 3];
+        if (!isCall(self.body(c) orelse return false, ty)) return false;
+        return (self.dbgOf(c) orelse return false) == dbg;
+    }
+
     /// Whether `v` is field 0 of the `{ i1, ... }` a call returns, both at
     /// one location: a raising call's error flag (an and/or's raising right
     /// operand's, wherever the call is).
@@ -394,8 +425,11 @@ pub const Fn = struct {
     /// raising call at `dbg` raised (README.md, "try"): the call's own flag
     /// (raisingFlag), the flag of a raising call in the code of a callee
     /// inlined at `dbg` (calleeFlag: what Mojo 1.3.0 tests at the call when
-    /// no other raise of the callee is left to join it in a phi), or a
-    /// `phi i1` whose incoming values are `true`,
+    /// no other raise of the callee is left to join it in a phi), the `i1`
+    /// of an indirect call in such code (indirectFlag: a raising function
+    /// pointer called by an inlined callee), the test that the i8 of the
+    /// `{ {...}, i8 }` a call at `dbg` returns is 0 (typedRaiseFlag: a typed
+    /// raise), or a `phi i1` whose incoming values are `true`,
     /// `false`, such flags or phis, or code of a callee inlined at `dbg`
     /// (its location's inlinedAt chain holds `dbg`: the callee's test of
     /// its own `raise`), one at least such a value or a constant arriving
@@ -407,7 +441,7 @@ pub const Fn = struct {
 
     fn errorFlagAt(self: *const Fn, v: []const u8, dbg: u32, ctx: anytype, depth: usize) bool {
         if (depth > 16) return false;
-        if (self.raisingFlag(v, dbg, true) or self.calleeFlag(v, dbg, ctx)) return true;
+        if (self.raisingFlag(v, dbg, true) or self.calleeFlag(v, dbg, ctx) or self.indirectFlag(v, dbg, ctx) or self.typedRaiseFlag(v, dbg)) return true;
         const r = after(self.body(v) orelse return false, "phi i1 ") orelse return false;
         var some = false;
         var value = false; // a non-constant incoming value
@@ -584,6 +618,22 @@ fn marker(t: []const u8) bool {
 
 fn brKey(alloc: Alloc, cond: []const u8, dbg: u32, prof: u32) []const u8 {
     return std.fmt.allocPrint(alloc, "{s} {d} {d}", .{ cond, dbg, prof }) catch oom();
+}
+
+/// Whether `ty` is `{ A, i8 }`, A one aggregate `{ ... }`: the result of a
+/// function that raises a typed error, as Mojo 1.3.0 returns it (A holds the
+/// value or the error, the i8 says which).
+fn typedRaiseType(ty: []const u8) bool {
+    if (!std.mem.startsWith(u8, ty, "{ {") or !std.mem.endsWith(u8, ty, "}, i8 }")) return false;
+    // A opens at ty[2] and must close at the `}` before ", i8 }": no `}`
+    // between them closes it (a third field after it).
+    var depth: usize = 1;
+    for (ty[3 .. ty.len - "}, i8 }".len]) |ch| {
+        if (ch == '{') depth += 1;
+        if (ch == '}') depth -= 1;
+        if (depth == 0) return false;
+    }
+    return true;
 }
 
 /// Whether instruction text `b` is a call returning type `ty`.

@@ -1,0 +1,9 @@
+# An Erlang application of one module, one public header and the OTP application kernel.
+erlang_app(
+    name = "a",
+    app_name = "fx_app",
+    applications = ["prelude//erlang/applications:kernel"],
+    includes = ["fx_public.hrl"],
+    srcs = ["fx_app.erl"],
+    visibility = ["PUBLIC"],
+)

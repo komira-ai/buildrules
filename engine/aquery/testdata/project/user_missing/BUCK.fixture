@@ -1,0 +1,5 @@
+# A write_file without its required `out`: the package fails to load with "Missing named-only parameter `out` for call to `write_file`".
+write_file(
+    name = "m",
+    content = ["a"],
+)

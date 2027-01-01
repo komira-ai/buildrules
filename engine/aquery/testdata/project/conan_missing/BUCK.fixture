@@ -1,0 +1,4 @@
+# A Conan lock file without its required `conanfile`: the package fails to load.
+load("@prelude//toolchains/conan:defs.bzl", "conan_lock")
+
+conan_lock(name = "m")

@@ -1,0 +1,5 @@
+# A configuration alias of the prelude's Linux config setting.
+configuration_alias(
+    name = "a",
+    actual = "prelude//os:linux",
+)

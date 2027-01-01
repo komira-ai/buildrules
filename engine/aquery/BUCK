@@ -108,6 +108,141 @@ prelude_actions(
     exec_compatible_with = LINUX_X86_64,
 )
 
+# The same over the targets of the prelude's js_library, js_bundle and js_bundle_genrule (langs_test.zig) in the Apple project, whose cells
+# `config` and `fbsource` hold the settings the defaults of their attributes select on.
+prelude_actions(
+    name = "buck2_js_actions",
+    project = "testdata/apple_project",
+    buckconfig = "testdata/apple_project/buckconfig.txt",
+    targets = [
+        "root//js_bundle:b",
+        "root//js_bundle_genrule:g",
+        "root//js_library:l",
+    ],
+    platforms = [
+        "root//platforms:linux-x86_64",
+        "root//platforms:macos-arm64",
+    ],
+    source = "//engine/rules_toml:buck2",
+    prelude = "buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude",
+    exec_compatible_with = LINUX_X86_64,
+)
+
+# The same over the targets of the prelude's other rules (langs_test.zig): C#, Erlang, Haskell, Julia, Lua, MATLAB, OCaml, the JavaScript
+# worker tool, the rules of the prelude's user/ and toolchains/ directories, and the rules of its configurations/, git/, platforms/ and other
+# directories no language owns. root//erlang_release:r is not listed: Buck2 runs `erlc` in its dynamic analysis (testdata/langs_excluded.txt).
+prelude_actions(
+    name = "buck2_langs_actions",
+    project = "testdata/project",
+    targets = [
+        "root//android_emulators:e",
+        "root//android_hack_alias:t",
+        "root//buckconfig_backed_modifiers:b",
+        "root//conan_generate:g",
+        "root//conan_init:i",
+        "root//conan_lock:l",
+        "root//conan_package:p",
+        "root//conan_profile:p",
+        "root//conan_update:u",
+        "root//conditional_modifier:m",
+        "root//config_setting:s",
+        "root//configuration_alias:a",
+        "root//configured_alias:a",
+        "root//constraint:c",
+        "root//constraint_setting:s",
+        "root//constraint_value:v",
+        "root//csharp_library:l",
+        "root//cxx_headers_bundle:b",
+        "root//cxx_lua_extension:e",
+        "root//cxx_toolchain_override:t",
+        "root//cxx_tools_info_toolchain:t",
+        "root//cxx_zig_toolchain:t",
+        "root//erlang_app:a",
+        "root//erlang_app_includes:i",
+        "root//erlang_application:a",
+        "root//erlang_application:a_includes_only",
+        "root//erlang_escript:e",
+        "root//erlang_headers:h",
+        "root//erlang_otp_binaries:b",
+        "root//erlang_parse_transform:t",
+        "root//erlang_test:fx_SUITE",
+        "root//exec_platform_marker_constraint:m",
+        "root//execution_platform:e",
+        "root//export_exe:e",
+        "root//extract_archive:e",
+        "root//file_mapping:m",
+        "root//find_msvc_tools:t",
+        "root//git_fetch:g",
+        "root//git_fetch_os:g",
+        "root//haskell_binary:b",
+        "root//haskell_ghci:g",
+        "root//haskell_haddock:h",
+        "root//haskell_ide:i",
+        "root//haskell_library:l",
+        "root//haskell_prebuilt_library:p",
+        "root//julia_binary:b",
+        "root//julia_jll_library:j",
+        "root//julia_library:l",
+        "root//julia_test:t",
+        "root//link_group_map:m",
+        "root//lock_generate:g",
+        "root//lua_binary:b",
+        "root//lua_library:l",
+        "root//matlab_program:m",
+        "root//modify_constraints_transition:t",
+        "root//no_toolchain:t",
+        "root//none_rule:n",
+        "root//ocaml_binary:b",
+        "root//ocaml_library:l",
+        "root//ocaml_object:o",
+        "root//ocaml_shared:s",
+        "root//os_lookup:o",
+        "root//path_clang_tools:t",
+        "root//platform:p",
+        "root//prebuilt_dotnet_library:p",
+        "root//prebuilt_ocaml_library:p",
+        "root//remote_worker:w",
+        "root//source_listing:source_listing",
+        "root//system_cxx_toolchain:t",
+        "root//system_java_lib:l",
+        "root//system_java_tool:t",
+        "root//system_python_bootstrap_toolchain:t",
+        "root//system_python_wheel_toolchain:t",
+        "root//target_stats_tools:t",
+        "root//toolchain_alias:a",
+        "root//toolchain_utilities:u",
+        "root//worker:w",
+        "root//worker_tool:w",
+        "root//write_file:w",
+        "root//xcode_files:x",
+        "root//zig_distribution:d",
+        "toolchains//:conan_system",
+        "toolchains//:erlang-default",
+        "toolchains//:erlang-default-binaries",
+        "toolchains//:erlang-default-erts",
+        "toolchains//:haskell",
+        "toolchains//:haskell_system",
+        "toolchains//:ocaml",
+    ],
+    platforms = [
+        "root//platforms:linux-x86_64",
+        "root//platforms:macos-arm64",
+    ],
+    fails = [
+        "root//conan_missing:",
+        "root//constraint_missing:",
+        "root//csharp_missing:",
+        "root//erlang_missing:",
+        "root//haskell_missing:",
+        "root//lua_missing:",
+        "root//ocaml_missing:",
+        "root//user_missing:",
+    ],
+    source = "//engine/rules_toml:buck2",
+    prelude = "buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude",
+    exec_compatible_with = LINUX_X86_64,
+)
+
 engine_module(
     deps = [
         "//engine/actions:actions",
@@ -125,14 +260,16 @@ engine_module(
         "listing.zig",
         "project.zig",
     ],
-    # Each case of android_test.zig, apple_test.zig, cxx_test.zig, go_test.zig, jvm_test.zig, python_test.zig and rust_test.zig loads the
-    # prelude and analyses the Android, Apple, C/C++, Go, JVM, Python or Rust fixtures: their cases are spread over actions.
+    # Each case of android_test.zig, apple_test.zig, cxx_test.zig, go_test.zig, jvm_test.zig, langs_test.zig, python_test.zig and
+    # rust_test.zig loads the prelude and analyses the Android, Apple, C/C++, Go, JVM, other, Python or Rust fixtures: their cases are
+    # spread over actions.
     shards = {
         "android_test.zig": 4,
         "apple_test.zig": 4,
         "cxx_test.zig": 4,
         "go_test.zig": 4,
         "jvm_test.zig": 4,
+        "langs_test.zig": 6,
         "python_test.zig": 4,
         "rust_test.zig": 4,
     },
@@ -143,6 +280,7 @@ engine_module(
         "go_test.zig",
         "jvm_test.zig",
         "kit_test.zig",
+        "langs_test.zig",
         "listing_test.zig",
         "project_test.zig",
         "python_test.zig",
@@ -152,20 +290,24 @@ engine_module(
     ],
     data = {
         # The archive of the commit the external cell `prelude` pins, unpacked (engine/rules_toml/BUCK); the fixture projects; the actions
-        # Buck2 lists for their targets (`:buck2_actions` and `:buck2_apple_actions`, made in this build); and the rules whose listing does
-        # not match yet, each with its reason: the generic rules' (upstream_test.zig), the Android rules' (android_test.zig), the Apple
-        # rules' (apple_test.zig), the C/C++ rules' (cxx_test.zig), the Go rules' (go_test.zig), the JVM rules' (jvm_test.zig), the
-        # Python rules' (python_test.zig) and the Rust rules' (rust_test.zig).
+        # Buck2 lists for their targets (`:buck2_actions`, `:buck2_apple_actions`, `:buck2_js_actions` and `:buck2_langs_actions`, made in
+        # this build); and the rules whose listing does not match yet, each with its reason: the generic rules' (upstream_test.zig), the
+        # Android rules' (android_test.zig), the Apple rules' (apple_test.zig), the C/C++ rules' (cxx_test.zig), the Go rules'
+        # (go_test.zig), the JVM rules' (jvm_test.zig), the other rules' (langs_test.zig), the Python rules' (python_test.zig) and the Rust
+        # rules' (rust_test.zig).
         "android_excluded.txt": "testdata/android_excluded.txt",
         "apple_excluded.txt": "testdata/apple_excluded.txt",
         "apple_project": "testdata/apple_project",
         "buck2": "//engine/rules_toml:buck2",
         "buck2_actions.txt": ":buck2_actions",
         "buck2_apple_actions.txt": ":buck2_apple_actions",
+        "buck2_js_actions.txt": ":buck2_js_actions",
+        "buck2_langs_actions.txt": ":buck2_langs_actions",
         "cxx_excluded.txt": "testdata/cxx_excluded.txt",
         "excluded.txt": "testdata/excluded.txt",
         "go_excluded.txt": "testdata/go_excluded.txt",
         "jvm_excluded.txt": "testdata/jvm_excluded.txt",
+        "langs_excluded.txt": "testdata/langs_excluded.txt",
         "project": "testdata/project",
         "python_excluded.txt": "testdata/python_excluded.txt",
         "rust_excluded.txt": "testdata/rust_excluded.txt",

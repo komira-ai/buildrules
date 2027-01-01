@@ -1,0 +1,12 @@
+# A runnable that updates the Conan lock file and the imported targets: a run info, no action.
+load("@prelude//toolchains/conan:defs.bzl", "conan_update")
+
+conan_update(
+    name = "u",
+    conan_generate = "conan_targets.txt",
+    conanfile = "conanfile.txt",
+    lock_generate = "lock_targets.txt",
+    lockfile = "conan.lock",
+    lockfile_name = "conan.lock",
+    targets_name = "TARGETS",
+)

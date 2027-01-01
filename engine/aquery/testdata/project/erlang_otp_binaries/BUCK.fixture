@@ -1,0 +1,7 @@
+# The OTP executables of an Erlang toolchain, named by the words that name them.
+erlang_otp_binaries(
+    name = "b",
+    erl = "fake-erl",
+    erlc = "fake-erlc",
+    escript = "fake-escript",
+)

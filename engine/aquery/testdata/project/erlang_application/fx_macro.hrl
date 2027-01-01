@@ -1,0 +1,1 @@
+-define(FX_MACRO, 1).

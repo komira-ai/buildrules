@@ -1,0 +1,8 @@
+# A platform of the Linux operating system and x86-64 CPU constraint values.
+platform(
+    name = "p",
+    constraint_values = [
+        "prelude//os/constraints:os[linux]",
+        "prelude//cpu/constraints:cpu[x86_64]",
+    ],
+)

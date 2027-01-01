@@ -1,7 +1,11 @@
-# The build mode constraints of the defaults of the prelude's Apple attributes.
-load("//:defs.bzl", "constraints")
+# The build mode constraints of the defaults of the prelude's Apple and JS attributes.
+load("//:defs.bzl", "constraints", "settings")
 
 constraints([
     ("_whatsapp", ["whatsapp"]),
+    ("build_mode", ["release"]),
     ("distributed-thin-lto", ["enabled"]),
 ])
+
+# The optimized build the prelude's JS rules select on.
+settings([("_opt", ["opt"])])

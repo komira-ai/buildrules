@@ -1,0 +1,7 @@
+# A Java tool named by its command: a run info, no action.
+load("@prelude//toolchains:java.bzl", "system_java_tool")
+
+system_java_tool(
+    name = "t",
+    tool_name = "fake-java",
+)

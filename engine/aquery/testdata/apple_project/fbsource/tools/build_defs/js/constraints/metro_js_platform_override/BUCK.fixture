@@ -1,0 +1,8 @@
+# The constraint the prelude's JS rules select their platform on (`metro_js_platform_override[ios]` and the like): no platform of the project
+# sets it, so each stays at its default `unset`.
+constraint(
+    name = "metro_js_platform_override",
+    default = "unset",
+    values = ["android", "ios", "macos", "vr", "windows", "unset"],
+    visibility = ["PUBLIC"],
+)

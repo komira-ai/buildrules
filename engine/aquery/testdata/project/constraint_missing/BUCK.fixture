@@ -1,0 +1,5 @@
+# A constraint without its required `values`: the package fails to load.
+constraint(
+    name = "m",
+    default = "first",
+)

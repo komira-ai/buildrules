@@ -188,6 +188,12 @@ _CLASSIFY_CASE_INPUTS = [
     "fixtures/t.src",
     "fixtures/try.golden.info",
     "fixtures/try.ll",
+    "fixtures/u.golden.info",
+    "fixtures/u.ll",
+    "fixtures/u.src",
+    "fixtures/w.golden.info",
+    "fixtures/w.ll",
+    "fixtures/w.src",
 ]
 
 _CLASSIFY_CASES = ["andor", "case", "files", "fold", "kept", "main", "nested", "rules", "stdlib", "try", "unequal"]

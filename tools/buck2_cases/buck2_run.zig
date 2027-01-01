@@ -1,4 +1,5 @@
-//! What prelude_rules.zig and prelude_actions.zig share: the pinned Buck2 release unpacked in a work directory, a project staged beside it
+//! What prelude_rules.zig, prelude_actions.zig and prelude_prints.zig share: the pinned Buck2 release unpacked in a work directory, the files
+//! of a fixture project copied into it (`copyProject`), a project staged beside it
 //! (the cells and aliases of engine/check_load/testdata/RULES.toml, the prelude linked in as the cell `prelude`, the empty cells `none`
 //! and `toolchains`), and runs of Buck2 there with HOME inside the work directory and the trust store in SSL_CERT_FILE (one public root
 //! certificate, tools/buck2_contract's: Buck2 does not start without one, and fetches nothing here).
@@ -131,6 +132,34 @@ pub fn stage(a: Allocator, f: *Failure, in: Inputs, config: []const u8, extra: [
 fn writeFile(a: Allocator, f: *Failure, path: []const u8, data: []const u8, mode: std.fs.File.Mode) error{ Refused, OutOfMemory }!void {
     std.fs.cwd().writeFile(.{ .sub_path = path, .data = data, .flags = .{ .mode = mode } }) catch |e|
         return f.refuse(a, "cannot write {s}: {s}", .{ path, @errorName(e) });
+}
+
+/// The suffix of the files of the project directory that Buck2's package rules would take for packages of the repository (`BUCK.fixture`): the copy
+/// in the work directory names them without it.
+pub const fixture_suffix = ".fixture";
+
+pub fn withoutSuffix(path: []const u8) []const u8 {
+    return if (std.mem.endsWith(u8, path, fixture_suffix)) path[0 .. path.len - fixture_suffix.len] else path;
+}
+
+/// Copies the files and directories below `source` into `<work>/project`, a file `X.fixture` as `X`.
+pub fn copyProject(a: Allocator, f: *Failure, source: []const u8, work: []const u8) error{ Refused, OutOfMemory }!void {
+    const cwd = std.fs.cwd();
+    const to = try std.fs.path.join(a, &.{ work, "project" });
+    var dest = cwd.makeOpenPath(to, .{}) catch |e| return f.refuse(a, "cannot make the directory {s}: {s}", .{ to, @errorName(e) });
+    defer dest.close();
+    var src = cwd.openDir(source, .{ .iterate = true }) catch |e| return f.refuse(a, "cannot read the project {s}: {s}", .{ source, @errorName(e) });
+    defer src.close();
+    var walker = try src.walk(a);
+    defer walker.deinit();
+    while (walker.next() catch |e| return f.refuse(a, "cannot read the project {s}: {s}", .{ source, @errorName(e) })) |entry_| {
+        const copied = switch (entry_.kind) {
+            .directory => dest.makePath(entry_.path),
+            .file => src.copyFile(entry_.path, dest, withoutSuffix(entry_.path), .{}),
+            else => return f.refuse(a, "cannot copy {s} of the project {s}: a {s} is neither a file nor a directory", .{ entry_.path, source, @tagName(entry_.kind) }),
+        };
+        copied catch |e| return f.refuse(a, "cannot copy {s} into {s}: {s}", .{ entry_.path, to, @errorName(e) });
+    }
 }
 
 /// `line` of Buck2's output without the time it puts before each line a file prints: `[2026-12-22T21:27:29.991+00:00] RULE ...`.

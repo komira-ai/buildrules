@@ -38,7 +38,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\        len(platform.configuration.constraints) == 2 and platform.configuration.values == {} and platform.configuration.root_values == {},
         \\        attrs.n == 14 and attrs.flag == True and attrs.s == "x" and attrs.choice == "red" and attrs.cmd == "c" and attrs.q == "deps(root//pkg:b)",
         \\        attrs.names == ["a", "b"] and attrs.pair == ("p", 1) and attrs.env == {"k": "v"},
-        \\        attrs.dep == "root//pkg:b" and attrs.td == "root//pkg:b" and attrs.lab == "root//pkg:b" and attrs.src_label == "root//pkg:b",
+        \\        attrs.dep == "root//pkg:b" and attrs.td == "root//pkg:b" and attrs.cd == "root//pkg:b" and attrs.lab == "root//pkg:b" and attrs.src_label == "root//pkg:b",
         \\        attrs.either == 3 and attrs.opt == None and attrs.missing == None,
         \\    ]
         \\    if not all(checks):
@@ -48,12 +48,12 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\LOOK = transition(
         \\    impl = _look,
         \\    refs = {"os": "//cfg:os", "linux": "//cfg:linux", "both": "//cfg:is_linux_arm64", "mac": "//cfg:macos_arm64"},
-        \\    attrs = ["n", "flag", "s", "choice", "cmd", "q", "names", "pair", "env", "dep", "td", "lab", "src_label", "either", "opt", "missing"],
+        \\    attrs = ["n", "flag", "s", "choice", "cmd", "q", "names", "pair", "env", "dep", "td", "cd", "lab", "src_label", "either", "opt", "missing"],
         \\)
         \\look = rule(impl = _r, cfg = LOOK, attrs = {
         \\    "n": attrs.int(), "flag": attrs.bool(), "s": attrs.string(), "choice": attrs.enum(["red", "blue"]), "cmd": attrs.arg(),
         \\    "q": attrs.query(), "names": attrs.list(attrs.string()), "pair": attrs.tuple(attrs.string(), attrs.int()),
-        \\    "env": attrs.dict(attrs.string(), attrs.string()), "dep": attrs.dep(), "td": attrs.transition_dep(cfg = SAME), "lab": attrs.label(),
+        \\    "env": attrs.dict(attrs.string(), attrs.string()), "dep": attrs.dep(), "td": attrs.transition_dep(cfg = SAME), "cd": attrs.configured_dep(), "lab": attrs.label(),
         \\    "src": attrs.source(), "src_label": attrs.source(), "either": attrs.one_of(attrs.string(), attrs.int()),
         \\    "opt": attrs.option(attrs.int(), default = None),
         \\})
@@ -62,7 +62,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
     const build =
         \\load(":defs.bzl", "look")
         \\look(name = "t", n = 14, flag = True, s = "x", choice = "red", cmd = "c", q = "deps(:b)", names = ["a", "b"], pair = ("p", 1),
-        \\     env = {"k": "v"}, dep = ":b", td = ":b", lab = ":b", src = "f.txt", src_label = ":b", either = 3)
+        \\     env = {"k": "v"}, dep = ":b", td = ":b", cd = (":b", "//cfg:macos_arm64"), lab = ":b", src = "f.txt", src_label = ":b", either = 3)
         \\stub(name = "b")
         \\
     ;
