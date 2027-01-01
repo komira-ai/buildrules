@@ -119,9 +119,10 @@ def affected_problems(ctx):
     out += _real_case(g, "the other leaf selects only its own chain", [_DIR + "lonely.txt"], AFFECTED, ["lonely", "lonely_src"])
 
     # a label with a `+` (a crate's version with build metadata, `<crate>-<version>+<build>`) is a seed of the reverse-dependency query
-    # like any other: its file selects it and its dependent, and nothing of the other package
+    # like any other: its file selects it, its dependent and the package's scrub_files (which reads every file of the package), and
+    # nothing of the other package
     v = select(_RULES, [_DIR + "plus/versioned.txt"], g, _AGG_PKG)
-    want = [_PLUS + ":versioned+build", _PLUS + ":versioned+build_src"]
+    want = [_PLUS + ":scrub_files", _PLUS + ":versioned+build", _PLUS + ":versioned+build_src"]
     if v.kind != AFFECTED or v.targets != want:
         out.append("a file owned by a target with a + in its name: {} {} (reason: {}), wanted AFFECTED {}".format(v.kind, v.targets, v.reason, want))
 

@@ -44,8 +44,9 @@ def make_graph(ctx, scope, excluded):
         return [_label(t) for t in uq.targets_in_buildfile(loaders)]
 
     def docs_sites(seeds):
-        """The packages (`cell//package:`) of the seeds that are docs_site checks, sorted."""
-        marked = uq.eval("attrfilter(labels, {}, set({}))".format(DOCS_SITE_LABEL, " ".join(seeds)))
+        """The packages (`cell//package:`) of the seeds that are docs_site checks, sorted. Each seed is quoted in the query, as a label may
+        hold a character the query language reads as an operator (a `+` in `<crate>-<version>+<build>`)."""
+        marked = uq.eval("attrfilter(labels, {}, set({}))".format(DOCS_SITE_LABEL, " ".join(['"{}"'.format(s) for s in seeds])))
         return sorted({"{}//{}:".format(t.label.cell, t.label.package): True for t in marked}.keys())
 
     def rdeps(seeds):
