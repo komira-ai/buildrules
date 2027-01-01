@@ -75,8 +75,7 @@ pub const Made = struct { targets: []const Row, nodes: []const Row };
 /// The rows of table `configured` for the targets of `packages` (`Only`: those it names), sorted by key, everything made in `a`, the packages'
 /// sessions in `gpa` and freed before it returns. On `error.Refused`, `why` says why.
 pub fn rows(a: Allocator, gpa: Allocator, repo: Repository, packages: []const labels.CellPath, options: Configure, only: ?Only, why: *[]const u8) Error![]const table.Entry {
-    _ = .{ gpa, repo, packages, options, only, why };
-    return entries(a, .{ .targets = &.{}, .nodes = &.{} });
+    return entries(a, try made(a, gpa, repo, packages, options, only, why));
 }
 
 /// The rows of `m`, sorted by key.
