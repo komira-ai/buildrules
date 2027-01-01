@@ -32,6 +32,23 @@ name = "Building on your own machine"
 pages = ["docs/local.md"]
 blocks = "run"
 
+# Using buildrules, in reading order: getting started, writing a rule, the commands and their flags, the local cache, the prelude, the
+# differences from Buck2, and where the configuration of a farm goes. The `sh` blocks run in an empty directory with no network, each
+# output held to the page byte for byte; `toml` blocks are checked and `text` blocks shown; a block that needs a downloaded toolchain is
+# `no_run` (checked, not run) or `ignore` with its reason.
+[[section]]
+name = "Using buildrules"
+pages = [
+    "docs/getting-started.md",
+    "docs/writing-a-rule.md",
+    "docs/commands.md",
+    "docs/local-cache.md",
+    "docs/prelude.md",
+    "docs/buck2-differences.md",
+    "docs/public-and-farm.md",
+]
+blocks = "run"
+
 [[section]]
 name = "Contract"
 pages = ["docs/contract.md", "docs/rules-toml.md", "docs/pins.md", "docs/prelude-pin.md"]
