@@ -6,7 +6,7 @@
 //! prelude//platforms/x.bzl:20:1: Parse error: unexpected identifier 'Y', expected symbol ')'
 //! prelude//y.bzl: <the error of a file that failed where no line is known>
 //! loaded 585/586
-//! stubs 2: TransitionInfo call_stack
+//! stubs 1: TransitionInfo
 //! rules 3: a_rule b_rule c_rule
 //! ```
 //!
