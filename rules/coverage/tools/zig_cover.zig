@@ -3,7 +3,14 @@
 //!
 //!   zig_cover --zig <dir> --runner <zig_cov_runner.zig> --target <triple> --root <zig root: a file or @argfile>
 //!             --kcov <dir> --normalize <exe> --out-lines <cobertura.xml> --out-blocks <file>
-//!             --must-contain <repository path> --include <repository path>... [--no-blocks] [--test-filter <text>]...
+//!             --must-contain <repository path> --include <repository path>... --limit-s <seconds> --label <text>
+//!             [--no-blocks] [--test-filter <text>]...
+//!
+//! `--limit-s` is the time limit of the run under kcov: a run that has not ended by then hung (a test never waits on time), and zig_cover
+//! prints what it was doing (hang_report.zig: the test that was running, and every process of the run with its state, its tracer and its
+//! wchan), kills every process of the run and exits 125 with the hang line of these rules, which names `--label`. The run is under the
+//! supervisor of the gate runner (rules/gate/supervise.zig), in a process group of its own; its stdout and stderr are collected and printed
+//! after it.
 //!
 //! `--no-blocks` is for a test built by zig 0.12, which has no `-ffuzz` (and not `-fllvm`, which is its only code generator for x86_64):
 //! the executable is built plainly, run under kcov with zig's own test runner, and only the line report is written (`--runner` and `--out-blocks`
@@ -31,11 +38,13 @@
 //! Rows of the test functions themselves are left out: the `try` error exits of a test's assertions never run in a passing test and are not the
 //! code under test.
 //!
-//! Exit status: the test's when it fails (kcov passes it on); 1 when zig, kcov or cov_normalize fail, kcov wrote no report, or no block of an
-//! included file was recorded; 2 for a usage error.
+//! Exit status: the test's when it fails (kcov passes it on); 125 when the run passed `--limit-s`; 1 when zig, kcov or cov_normalize fail,
+//! kcov wrote no report, or no block of an included file was recorded; 2 for a usage error.
 
 const std = @import("std");
 const C = @import("cov_run.zig");
+const H = @import("hang_report.zig");
+const supervise = @import("supervise");
 
 pub const Args = struct {
     zig: []const u8 = "",
@@ -51,6 +60,10 @@ pub const Args = struct {
     filters: []const []const u8 = &.{},
     /// Build with block counters and write the block report; false for `--no-blocks`.
     blocks: bool = true,
+    /// The time limit of the run under kcov, in seconds (`--limit-s`): a whole number above 0.
+    limit_s: u64 = 0,
+    /// What the hang line calls the run (`--label`).
+    label: []const u8 = "",
 };
 
 pub const UsageError = error{Usage};
@@ -91,6 +104,14 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
             r.out_blocks = v;
         } else if (std.mem.eql(u8, flag, "--must-contain")) {
             r.must_contain = v;
+        } else if (std.mem.eql(u8, flag, "--label")) {
+            r.label = v;
+        } else if (std.mem.eql(u8, flag, "--limit-s")) {
+            r.limit_s = std.fmt.parseInt(u64, v, 10) catch 0;
+            if (r.limit_s == 0) {
+                diag.* = try std.fmt.allocPrint(a, "--limit-s {s} must be a whole number of seconds above 0", .{v});
+                return error.Usage;
+            }
         } else if (std.mem.eql(u8, flag, "--test-filter")) {
             // The empty text is in every name: it would keep every test, which is what no filter does.
             if (v.len == 0) {
@@ -120,6 +141,7 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
         .{ .flag = "--out-lines", .value = r.out_lines, .only_blocks = false },
         .{ .flag = "--out-blocks", .value = r.out_blocks, .only_blocks = true },
         .{ .flag = "--must-contain", .value = r.must_contain, .only_blocks = false },
+        .{ .flag = "--label", .value = r.label, .only_blocks = false },
     };
     for (required) |q| {
         if (q.value.len == 0 and (r.blocks or !q.only_blocks)) {
@@ -129,6 +151,10 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
     }
     if (!r.blocks and (r.runner.len != 0 or r.out_blocks.len != 0)) {
         diag.* = "--no-blocks takes neither --runner nor --out-blocks";
+        return error.Usage;
+    }
+    if (r.limit_s == 0) {
+        diag.* = "--limit-s is required: a run under kcov that hangs must end, and say where";
         return error.Usage;
     }
     if (includes.items.len == 0) {
@@ -301,6 +327,62 @@ fn run(a: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8) !u8 {
     };
 }
 
+/// What the hook of the limit needs: where the run's output is and what to call the run.
+const Watch = struct {
+    a: std.mem.Allocator,
+    log_path: []const u8,
+    label: []const u8,
+    limit_s: u64,
+
+    /// `supervise.Spec.on_limit`: the report of hang_report.zig, read while the processes are as the limit found them.
+    fn onLimit(ctx: *anyopaque, c: i32) void {
+        const w: *Watch = @ptrCast(@alignCast(ctx));
+        const text = report(w, c) catch "zig_cover: the report of the hang could not be made (out of memory)\n";
+        std.fs.File.stderr().writeAll(text) catch {};
+    }
+
+    fn report(w: *Watch, c: i32) ![]u8 {
+        const output = std.fs.cwd().readFileAlloc(w.a, w.log_path, 1 << 30) catch "";
+        var procs: []const H.Proc = &.{};
+        if (std.fs.openDirAbsolute("/proc", .{ .iterate = true })) |d| {
+            var dir = d;
+            defer dir.close();
+            procs = H.readProcs(w.a, dir) catch &.{};
+        } else |_| {}
+        return H.render(w.a, try supervise.hangLine(w.a, w.label, w.limit_s), try H.tree(w.a, procs, c), output);
+    }
+};
+
+/// Runs `argv` in `cwd` under the supervisor with the limit `limit_s`, its stdout and stderr into `log_path`, which is printed to stderr after.
+/// Returns the run's status; when the limit passed, the report is printed (by the hook) and zig_cover exits with the hang status.
+fn runLimited(a: std.mem.Allocator, argv: []const []const u8, cwd: []const u8, log_path: []const u8, limit_s: u64, label: []const u8) !u8 {
+    const log = try std.fs.cwd().createFile(log_path, .{});
+    defer log.close();
+    const z = try a.allocSentinel(?[*:0]const u8, argv.len, null);
+    for (argv, 0..) |x, i| z[i] = (try a.dupeZ(u8, x)).ptr;
+    const envp = try a.allocSentinel(?[*:0]const u8, std.os.environ.len, null);
+    for (std.os.environ, 0..) |e, i| envp[i] = e;
+    var w = Watch{ .a = a, .log_path = log_path, .label = label, .limit_s = limit_s };
+    const o = try supervise.run(a, .{
+        .path = z[0].?,
+        .argv = z.ptr,
+        .envp = envp.ptr,
+        .cwd = (try a.dupeZ(u8, cwd)).ptr,
+        .stdout_fd = log.handle,
+        .stderr_fd = log.handle,
+        .limit = .{ .group_ms = limit_s *| 1000 },
+        .on_limit = .{ .ctx = &w, .call = Watch.onLimit },
+    });
+    if (o.signal != 0) return 128 +| o.signal;
+    if (o.timer_failed) die(1, "the clock cannot be read, so the run under kcov could not be held to its limit and was not started or was stopped", .{});
+    if (o.limit_hit) {
+        for (o.survivors) |m| std.debug.print("zig_cover: after the kill, process {d} ({c} {s}) of the run survived; it is killed again\n", .{ m.pid, m.state, m.comm });
+        std.process.exit(supervise.hang_status);
+    }
+    if (std.fs.cwd().readFileAlloc(a, log_path, 1 << 30)) |text| std.fs.File.stderr().writeAll(text) catch {} else |_| {}
+    return o.status;
+}
+
 pub fn main() !void {
     var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     const a = arena_state.allocator();
@@ -341,7 +423,8 @@ pub fn main() !void {
     };
     kc.share = cwd;
     const kcov_out = try std.fs.path.join(a, &.{ work_abs, "kcov" });
-    const kcode = run(a, try C.kcovArgv(a, kc, cwd, kcov_out), cwd) catch |e| die(1, "cannot run kcov: {s}", .{@errorName(e)});
+    const log_path = try std.fs.path.join(a, &.{ work_abs, "run.log" });
+    const kcode = runLimited(a, try C.kcovArgv(a, kc, cwd, kcov_out), cwd, log_path, r.limit_s, r.label) catch |e| die(1, "cannot run kcov: {s}", .{@errorName(e)});
     if (kcode != 0) die(kcode, "kcov (or the test under it) exited {d}", .{kcode});
     const raw_xml = try std.fs.path.join(a, &.{ kcov_out, "cov.xml" });
     std.fs.cwd().access(raw_xml, .{}) catch die(1, "kcov wrote no {s}", .{raw_xml});

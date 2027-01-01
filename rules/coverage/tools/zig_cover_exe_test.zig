@@ -12,6 +12,8 @@ const std = @import("std");
 const mini = @embedFile("fixtures/zig_cover/mini.zig");
 const mini_test = @embedFile("fixtures/zig_cover/mini_test.zig");
 const fail_test = @embedFile("fixtures/zig_cover/fail_test.zig");
+const hang_test = @embedFile("fixtures/zig_cover/hang_test.zig");
+const nondumpable_test = @embedFile("fixtures/zig_cover/nondumpable_test.zig");
 const leak_test = @embedFile("fixtures/zig_cover/leak_test.zig");
 const log_test = @embedFile("fixtures/zig_cover/log_test.zig");
 const wrap_test = @embedFile("fixtures/zig_cover/wrap_test.zig");
@@ -86,6 +88,10 @@ fn coverCode(a: std.mem.Allocator, zig: []const u8, code_name: []const u8, code_
         "out/lines.xml",
         "--must-contain",
         code_path,
+        "--limit-s",
+        "600",
+        "--label",
+        "//fx:coverage (t)",
         "--include",
         code_path,
     });
@@ -238,6 +244,37 @@ test "a failing test fails the run with the test's status and leaves no report" 
     try std.testing.expect(r.code != 0);
     try std.testing.expect(std.mem.indexOf(u8, r.stderr, "FAIL (TestExpectedEqual)") != null);
     try std.testing.expect(r.lines == null and r.blocks == null);
+}
+
+test "a test that never ends is stopped at --limit-s: exit 125, the hang line naming --label, the processes of the run with tracer and wchan, the run's output, and no report" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    // The test blocks for ever, so the run cannot end by itself and the outcome does not depend on how long anything takes. A later --limit-s wins.
+    const r = try cover(arena.allocator(), "PINNED_ZIG", hang_test, &(BLOCKS ++ [_][]const u8{ "--limit-s", "1" }));
+    try std.testing.expectEqual(@as(u8, 125), r.code);
+    try std.testing.expect(std.mem.startsWith(u8, r.stderr, "hang limit: //fx:coverage (t) did not finish within 1 s and was stopped; a test never waits on time, so this means it hung (an event that never came)\n"));
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "zig_cover: the processes of the run at the limit, below the one zig_cover started (pid ppid state tracer wchan name):\n") != null);
+    // kcov is the process zig_cover started; nothing traces it.
+    const row = std.mem.indexOf(u8, r.stderr, "zig_cover:   ") orelse return error.TestUnexpectedResult;
+    const line = r.stderr[row..][0..std.mem.indexOfScalar(u8, r.stderr[row..], '\n').?];
+    try std.testing.expect(std.mem.indexOf(u8, line, " tracer 0 wchan ") != null);
+    try std.testing.expect(std.mem.endsWith(u8, line, " kcov"));
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "zig_cover: the last output of the run:\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "kcov (or the test under it) exited") == null);
+    try std.testing.expect(r.lines == null and r.blocks == null);
+}
+
+test "a test whose forked child makes itself not dumpable (as the sandbox's init does) ends within its limit, and the other tests of its file are measured" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try cover(a, "PINNED_ZIG", nondumpable_test, &(BLOCKS ++ [_][]const u8{ "--limit-s", "120" }));
+    if (r.code != 0) {
+        std.debug.print("exit {d}; stderr:\n{s}\n", .{ r.code, r.stderr });
+        return error.TestUnexpectedResult;
+    }
+    const xml = try classOf(r.lines orelse return error.TestUnexpectedResult, "fx/mini.zig");
+    try std.testing.expectEqualStrings("1", lineHits(xml, try lineOf(mini, "return \"zero\"")) orelse "missing");
 }
 
 test "a test that leaks memory fails the run, as zig's own runner fails it" {

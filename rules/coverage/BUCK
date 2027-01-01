@@ -341,22 +341,41 @@ zig_test(
     name = "zig_cover_unit",
     exec_compatible_with = LINUX_X86_64,
     imports = [
-        "tools/zig_cover.zig",
         "tools/cov_run.zig",
+        "tools/hang_report.zig",
+        "tools/zig_cover.zig",
     ],
     src = "tools/zig_cover_test.zig",
-    deps = ["buildrules//rules/check:install_root"],
+    deps = [
+        "buildrules//rules/check:install_root",
+        "buildrules//rules/gate:supervise",
+    ],
     busybox = _BB,
+    zig = _ZIG,
+)
+
+# What zig_cover prints when a run passes its limit (tools/hang_report.zig): the process tree, read from a /proc of the test's own making.
+zig_test(
+    name = "hang_report_unit",
+    exec_compatible_with = LINUX_X86_64,
+    imports = ["tools/hang_report.zig"],
+    src = "tools/hang_report_test.zig",
     zig = _ZIG,
 )
 
 zig_exe(
     name = "zig_cover_exe",
     exec_compatible_with = LINUX_X86_64,
-    imports = ["tools/cov_run.zig"],
-    deps = ["buildrules//rules/check:install_root"],
+    imports = [
+        "tools/cov_run.zig",
+        "tools/hang_report.zig",
+    ],
+    deps = [
+        "buildrules//rules/check:install_root",
+        "buildrules//rules/gate:supervise",
+    ],
     src = "tools/zig_cover.zig",
-    unit_tests = [":zig_cov_runner_unit", ":zig_cover_unit", _ZIG_VERSION],
+    unit_tests = [":hang_report_unit", ":zig_cov_runner_unit", ":zig_cover_unit", _ZIG_VERSION],
     busybox = _BB,
     zig = _ZIG,
 )
@@ -377,10 +396,12 @@ zig_test(
         "tools/fixtures/zig_cover/arms.zig",
         "tools/fixtures/zig_cover/arms_test.zig",
         "tools/fixtures/zig_cover/fail_test.zig",
+        "tools/fixtures/zig_cover/hang_test.zig",
         "tools/fixtures/zig_cover/leak_test.zig",
         "tools/fixtures/zig_cover/log_test.zig",
         "tools/fixtures/zig_cover/mini.zig",
         "tools/fixtures/zig_cover/mini_test.zig",
+        "tools/fixtures/zig_cover/nondumpable_test.zig",
         "tools/fixtures/zig_cover/split.zig",
         "tools/fixtures/zig_cover/split_both_test.zig",
         "tools/fixtures/zig_cover/split_one_test.zig",
@@ -446,6 +467,7 @@ zig_coverage(
         ":kcov_build_unit",
         ":zig_cover_unit",
         ":cov_floor_unit",
+        ":hang_report_unit",
     ],
     expect = ["rules/coverage/tools/" + f for f in [
         "debug_relocate.zig",
@@ -463,6 +485,7 @@ zig_coverage(
         "kcov_build.zig",
         "zig_cover.zig",
         "cov_floor.zig",
+        "hang_report.zig",
     ]],
 )
 

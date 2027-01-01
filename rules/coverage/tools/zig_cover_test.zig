@@ -7,7 +7,8 @@ const t = std.testing;
 const BASE = [_][]const u8{
     "--zig",       "/z",         "--runner",     "r.zig",       "--target", "x86_64-linux-musl", "--root",         "pkg/a_test.zig",
     "--kcov",      "/k",         "--normalize",  "/n",          "--out-lines", "o.xml",          "--out-blocks",   "o.blocks",
-    "--must-contain", "pkg/a.zig", "--include",   "pkg/a.zig",
+    "--must-contain", "pkg/a.zig", "--limit-s",   "600",         "--label",  "//pkg:coverage (a)",
+    "--include",   "pkg/a.zig",
 };
 
 fn parseWith(a: std.mem.Allocator, extra: []const []const u8, diag: *[]const u8) !Z.Args {
@@ -26,6 +27,8 @@ test "parse: the whole command line" {
     try t.expectEqualStrings("pkg/a_test.zig", r.root);
     try t.expectEqualStrings("o.blocks", r.out_blocks);
     try t.expectEqualStrings("pkg/a.zig", r.must_contain);
+    try t.expectEqual(@as(u64, 600), r.limit_s);
+    try t.expectEqualStrings("//pkg:coverage (a)", r.label);
     try t.expectEqual(@as(usize, 2), r.includes.len);
     try t.expectEqualStrings("pkg/b.zig", r.includes[1]);
 }
@@ -50,11 +53,27 @@ test "parse: every refusal names its option" {
         if (std.mem.eql(u8, BASE[i], "--include")) continue;
         const without = try std.mem.concat(a, []const u8, &.{ BASE[0..i], BASE[i + 2 ..] });
         try t.expectError(error.Usage, Z.parse(a, without, &d));
-        try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s} is required", .{BASE[i]}), d);
+        if (std.mem.eql(u8, BASE[i], "--limit-s")) {
+            try t.expectEqualStrings("--limit-s is required: a run under kcov that hangs must end, and say where", d);
+        } else {
+            try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s} is required", .{BASE[i]}), d);
+        }
     }
     // No include: nothing would be measured.
     try t.expectError(error.Usage, Z.parse(a, BASE[0 .. BASE.len - 2], &d));
     try t.expect(std.mem.indexOf(u8, d, "at least one --include") != null);
+}
+
+test "parse: --limit-s is a whole number of seconds above 0; zero, a negative, a fraction, a word, empty and an overflow are refused, naming the value" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: []const u8 = "";
+    try t.expectEqual(@as(u64, 1), (try parseWith(a, &.{ "--limit-s", "1" }, &d)).limit_s);
+    for ([_][]const u8{ "0", "-5", "1.5", "ten", "", "99999999999999999999999" }) |bad| {
+        try t.expectError(error.Usage, parseWith(a, &.{ "--limit-s", bad }, &d));
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "--limit-s {s} must be a whole number of seconds above 0", .{bad}), d);
+    }
 }
 
 test "parse: --no-blocks takes no value, and neither --runner nor --out-blocks" {
@@ -62,7 +81,7 @@ test "parse: --no-blocks takes no value, and neither --runner nor --out-blocks" 
     defer arena.deinit();
     const a = arena.allocator();
     var d: []const u8 = "";
-    const plain = [_][]const u8{ "--zig", "/z", "--target", "x86_64-linux-musl", "--root", "a_test.zig", "--kcov", "/k", "--normalize", "/n", "--out-lines", "o.xml", "--must-contain", "a.zig", "--include", "a.zig" };
+    const plain = [_][]const u8{ "--zig", "/z", "--target", "x86_64-linux-musl", "--root", "a_test.zig", "--kcov", "/k", "--normalize", "/n", "--out-lines", "o.xml", "--must-contain", "a.zig", "--limit-s", "9", "--label", "l", "--include", "a.zig" };
     const r = try Z.parse(a, &plain ++ [_][]const u8{"--no-blocks"}, &d);
     try t.expect(!r.blocks);
     try t.expectEqualStrings("a.zig", r.includes[0]);

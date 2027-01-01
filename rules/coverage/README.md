@@ -69,10 +69,18 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 
 | target | what |
 |---|---|
-| `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov, writes the Cobertura report (cov_normalize) and the block report |
+| `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov with a time limit, writes the Cobertura report (cov_normalize) and the block report |
 | `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block; with `--shard=<k>/<n>`, the runner of a `zig_test` with `shards` too, which runs every n-th case |
 | `:cov_summary` | with `--blocks`, the branch listing after the line listing; a block counts as hit when any test hit it |
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
+
+**The time limit.** Each run under kcov has one: `zig_coverage(limit_s = N)`, default `LIMIT_S` in `zig_cover.bzl`, a few times the longest run
+a package takes. A test never waits on time, so a run that has not ended by its limit hung. zig_cover runs kcov under the supervisor of the gate
+runner (`rules/gate/supervise.zig`), in a process group of its own, and when the limit passes it first prints what the run was doing, read from
+/proc before anything is killed (`tools/hang_report.zig`): the hang line every hang limit of these rules prints, naming the target and the part,
+the test the runner last announced and did not end, every process below kcov with its state, its `TracerPid` and its wchan, indented by
+generation, and the last output of the run. Then it kills the group and exits 125. A hang under kcov ends in minutes and says where it was,
+where the executor's own limit would end it after an hour with no output. Never lower the limit to make a run pass.
 
 **Lines** are kcov's. They need `-fllvm`: with zig's own x86_64 backend kcov finds no line of the sources. The executable's debug information names the sources by
 absolute path, so the build and the run are one action. kcov is told the top-level directory of each included file, once each (`engine`, not every `engine/*`;

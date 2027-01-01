@@ -6,6 +6,11 @@ per file of its `split`), and folds the reports of all of them into `coverage.tx
 package's own sources. `<name>_floor` holds that text to the package's `coverage_floor.txt` (tools/cov_floor.zig): a fall below the floor fails; at or above it
 passes, and above it the check says the floor may be raised.
 
+Each run under kcov has a time limit, `limit_s` (default `LIMIT_S`): a run that has not ended by then hung, since a test never waits on time, and
+zig_cover stops it, prints the test that was running and every process of the run with its state, tracer and wchan, and fails the action
+(tools/hang_report.zig). It ends a hang in minutes with the place it hung, where the executor's own limit would end it in an hour and say nothing.
+Set it, per package, to a few times the longest run the package's coverage takes; never lower it to make a run pass.
+
 Block counters need the zig 0.15 of `rules/pins:zig_next` (0.12 has no `-ffuzz`); a package whose tests are built by 0.12 sets `blocks = False` and has lines
 only. linux x86_64 only.
 """
@@ -13,6 +18,10 @@ only. linux x86_64 only.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/zig:zig.bzl", "ZigTestInfo")
 load(":checks.bzl", "check_test_targets")
+
+# The default time limit, in seconds, of one run under kcov: a few times the longest a package's run took on the farm (164 s). A package whose
+# run is longer sets `limit_s`.
+LIMIT_S = 600
 
 def _file(dep):
     return dep[DefaultInfo].default_outputs[0]
@@ -55,6 +64,10 @@ def _cover(ctx, info, part, reports, blocks, stamps):
         lines.as_output(),
         "--must-contain",
         part.src,
+        "--limit-s",
+        str(ctx.attrs.limit_s),
+        "--label",
+        "{} ({})".format(ctx.label.raw_target(), name),
     )
     if ctx.attrs.blocks:
         cmd.add("--runner", ctx.attrs._runner, "--out-blocks", blk.as_output())
@@ -71,6 +84,8 @@ def _cover(ctx, info, part, reports, blocks, stamps):
     stamps.append(stamp)
 
 def _impl(ctx):
+    if ctx.attrs.limit_s <= 0:
+        fail("{}: limit_s {} is not a whole number of seconds above 0".format(ctx.label.raw_target(), ctx.attrs.limit_s))
     reports = []
     blocks = []
     stamps = []
@@ -101,6 +116,8 @@ zig_coverage_rule = rule(
         # Build with block counters (zig 0.15) and report them; false for tests built by the 0.12 zig, which has none: their report is lines only.
         "blocks": attrs.bool(default = True),
         "expect": attrs.list(attrs.string()),
+        # The time limit of each run under kcov, in seconds (file comment).
+        "limit_s": attrs.int(default = LIMIT_S),
         "test_targets": attrs.list(attrs.dep(providers = [ZigTestInfo])),
         # Run each test as one program, in one action, whatever its `split`: for cases that do not run under kcov on their own. The `src`
         # must import every file of the `split`, or its cases are not in the figure.
