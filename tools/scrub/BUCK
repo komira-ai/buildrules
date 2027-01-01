@@ -107,6 +107,8 @@ scrub_test(
     "//examples/mojo/native_library:scrub_files",
     "//examples/mojo/native_library_cuser:scrub_files",
     "//examples/mojo/native_library_deps:scrub_files",
+    "//examples/musl/embed:scrub_files",
+    "//examples/musl:scrub_files",
     "//examples/native/shared:scrub_files",
     "//examples/native/asm:scrub_files",
     "//examples/native/asm_split:scrub_files",

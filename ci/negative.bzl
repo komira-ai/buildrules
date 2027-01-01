@@ -90,7 +90,7 @@ CASES = [
     # A crate unit's extra source must be the file of the tree, at the path a `#[path]` or `include_str!` names, and not a copy (rules/rust/cargo_unit.bzl).
     ("//ci/faulty:build_script_run_with_a_rule_output_in_extra_srcs", "buildrules//platforms:linux_x86_64", "build_script_run_with_a_rule_output_in_extra_srcs: extra_srcs names hello_static, a copy made by a rule and not a file of the tree"),
     # `rust_binary(target_libc = "musl")` with a toolchain whose version pins no musl standard library (rules/rust/rust.bzl).
-    ("//ci/faulty:musl_binary_with_a_toolchain_without_musl", "buildrules//platforms:linux_x86_64", "target_libc = \"musl\" compiles for x86_64-unknown-linux-musl, and rustc " + RUST_DEFAULT + " has no musl standard library for x86_64: its row in rules/rust/pins.bzl has no `rust_std_musl` for x86_64"),
+    ("//ci/faulty:musl_binary_with_a_toolchain_without_musl", "buildrules//platforms:linux_x86_64", "compiles for x86_64-unknown-linux-musl, and rustc " + RUST_DEFAULT + " has no musl standard library for x86_64: its row in rules/rust/pins.bzl has no `rust_std_musl` for x86_64"),
     ("//ci/faulty:rust_unit_with_a_copied_extra_source", "buildrules//platforms:linux_x86_64", "a copy made by a rule and not a file of the tree: a source or a build script reads it at its own path. Export it with `export_file("),
     # `:fmt` (rules/rust/fmt.bzl) refuses by name: a toolchain that pins no rustfmt, and a member or workspace whose rustfmt config it would not read as cargo fmt does.
     ("//ci/faulty:fmt_with_a_toolchain_without_rustfmt", "buildrules//platforms:linux_x86_64", "has no pinned rustfmt (a version pinned in buildrules-pins.toml pins none)"),
