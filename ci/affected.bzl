@@ -19,7 +19,7 @@ load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "VACUOUS", "WIDENED", "
 FIXTURE = "buildrules//ci/affected_fixture"
 _DIR = "ci/affected_fixture/"
 _AGG_PKG = "ci/affected_fixture/agg"
-_SCOPE = ["{}:{}".format(FIXTURE, n) for n in ["leaf_src", "lonely_src", "vendored_src", "leaf", "mid", "top", "lonely", "vendored"]]
+_SCOPE = ["{}:{}".format(FIXTURE, n) for n in ["leaf_src", "lonely_src", "vendored_src", "versioned+build_src", "leaf", "mid", "top", "lonely", "vendored", "versioned+build"]]
 _RULES = struct(
     widen = [(_DIR + "widen*", "a fixture row")],
     inert = [],
@@ -111,11 +111,12 @@ def docs_problems(ctx):
 def affected_problems(ctx):
     out = docs_problems(ctx)
     g = make_graph(ctx, _SCOPE, "buildrules//" + _AGG_PKG + ":")
-    both = ["leaf", "leaf_src", "lonely", "lonely_src", "mid", "top", "vendored", "vendored_src"]
+    both = ["leaf", "leaf_src", "lonely", "lonely_src", "mid", "top", "vendored", "vendored_src", "versioned+build", "versioned+build_src"]
 
     # the owner query, then the reverse dependencies within the scope
     out += _real_case(g, "a leaf file selects its owner and every dependent, not the unrelated check", [_DIR + "leaf.txt"], AFFECTED, ["leaf", "leaf_src", "mid", "top"])
     out += _real_case(g, "the other leaf selects only its own chain", [_DIR + "lonely.txt"], AFFECTED, ["lonely", "lonely_src"])
+    out += _real_case(g, "a file owned by a target with a + in its name selects it and its dependent", [_DIR + "versioned.txt"], AFFECTED, ["versioned+build", "versioned+build_src"])
 
     # the build-file queries: a BUCK file and a file deleted from the package select the package; a .bzl, the packages that load it
     out += _real_case(g, "a BUCK file selects its whole package", [_DIR + "BUCK"], AFFECTED, both)
