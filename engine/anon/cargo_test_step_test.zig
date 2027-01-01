@@ -84,6 +84,25 @@ test "cargo_package derived: a member whose row declares postgres runs each test
     for (cmd.starts) |s| try t.expect(std.mem.startsWith(u8, s, "under {pg_run}/pg_run\nunder --prefix\nunder {prefix}/prefix\nunder --url-env\nunder A_URL\nunder --\ncheck {check}/check\n"));
 }
 
+test "cargo_package derived: the one command of :test has the sum of the time limits its row names for the targets of the binaries it runs, and none when the row names none of them (defect: a limit dropped, or one binary's limit for a command that runs two)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Both test binaries of `a` are of the target `a` (its library's and tests/a.rs): two runs of 7200 seconds, one after the other.
+    for ([_]struct { []const u8, ?u32 }{
+        .{ ", \"test_timeouts\": {\"a\": 7200}", 14400 },
+        .{ ", \"test_timeouts\": {\"other\": 7200}", null },
+        .{ "", null },
+    }) |c| {
+        var f: kit.Fixture = undefined;
+        try pkg.smallFixture(a, &f, .{ .test_timeouts = c[0] });
+        defer f.deinit();
+        const cmd = (try derivedCommand(a, (try cargo_kit.derived(&f, "//crates/a:test")).records)).?;
+        try t.expectEqual(@as(usize, 2), cmd.starts.len);
+        try t.expectEqual(c[1], cmd.timeout_seconds);
+    }
+}
+
 test "cargo_package derived: a test unit units.json refuses fails :test, naming it, and not :lib, which does not need it (defect: the test built, or the library failed)" {
     const s: pkg.Small = .{ .refused = "{\"a-0.1.0:eeeeeeeeee\": \"crate type cdylib not in v0\"}" };
     try pkg.expectStepRefused(s, "//crates/a:test", "fail: root//crates/a:test: needs the unit a-0.1.0:eeeeeeeeee, which units.json refuses: crate type cdylib not in v0");

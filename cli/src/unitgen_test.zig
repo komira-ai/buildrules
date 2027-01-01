@@ -1172,7 +1172,7 @@ test "policy postgres: refusals, each with its exact text" {
     // The unknown-key refusal lists the key.
     var d = Diag.init(e.a());
     try t.expectError(error.Refused, unitgen.policyOf(e.a(), &d, try tomlOf(e.a(), "[buildrules]\nzzz = 1\n"), "w"));
-    try refusedWith(&d, "(known: ['actions', 'default-action', 'lint', 'postgres'])");
+    try refusedWith(&d, "(known: ['actions', 'default-action', 'lint', 'postgres', 'test-timeouts'])");
 }
 
 test "generate: with postgres declared at the workspace and the package, a run that fails an allocation is an error, never a table (at every allocation)" {
@@ -1215,4 +1215,128 @@ test "generate: postgres is baked into the member's row and the workspace row on
     // A refusal from the manifest is a refusal of the sync.
     try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.postgres]\nurl-env = \"PATH\"\n" });
     try generateRefused(&e, repo, lock_with_itoa, json, "postgres url-env 'PATH' is a variable the test run sets itself; name another");
+}
+
+// ---- the `test-timeouts` policy key ----------------------------------------------------------------------------------
+
+fn timeoutsRefusal(e: *Env, toml_text: []const u8, expect: []const u8) !void {
+    const doc = try tomlOf(e.a(), toml_text);
+    var d = Diag.init(e.a());
+    try t.expectError(error.Refused, unitgen.policyOf(e.a(), &d, doc, "w"));
+    try t.expectEqual(@as(usize, 1), d.msgs.items.len);
+    try t.expectEqualStrings(expect, d.msgs.items[0]);
+    try kit.sweepRefusal(unitgen.policyOf, .{ doc, "w" });
+}
+
+test "policy test-timeouts: a table of test targets and whole numbers of seconds from 1 to the u32 maximum is accepted" {
+    // Catches: the key refused as unknown, or a bound taken off by one at either end.
+    var e = Env.init();
+    defer e.deinit();
+    var d = Diag.init(e.a());
+    const doc = try tomlOf(e.a(), "[buildrules.test-timeouts]\nrow = 7200\nfirst = 1\nlast = 4294967295\n");
+    const pol = try unitgen.policyOf(e.a(), &d, doc, "w");
+    try t.expectEqualStrings("{\"row\": 7200, \"first\": 1, \"last\": 4294967295}", try val.litString(e.a(), val.get(pol, "test-timeouts").?, 0));
+    _ = try unitgen.policyOf(e.a(), &d, try tomlOf(e.a(), "[buildrules.test-timeouts]\n"), "w");
+    try t.expectEqual(@as(usize, 0), d.count());
+}
+
+test "policy test-timeouts: refusals, each with its exact text naming the key and the target" {
+    // Catches: a value that is not a table; zero, a negative number, one past the u32 maximum, a float, a string, a boolean, an array or a
+    // table as a time limit (each passed to the build as something it is not); the unknown-key refusal not listing the key.
+    var e = Env.init();
+    defer e.deinit();
+    try timeoutsRefusal(&e, "[buildrules]\ntest-timeouts = 7200\n", "unitgen: w: test-timeouts must be a table { <test target> = <seconds> }");
+    const bad = [_][2][]const u8{
+        .{ "0", "0" },
+        .{ "-5", "-5" },
+        .{ "4294967296", "4294967296" },
+        .{ "7200.0", "a float" },
+        .{ "\"7200\"", "a string" },
+        .{ "true", "a boolean" },
+        .{ "[7200]", "an array" },
+        .{ "{ s = 7200 }", "a table" },
+    };
+    for (bad) |b| {
+        const text = try std.fmt.allocPrint(e.a(), "[buildrules.test-timeouts]\nok = 60\nrow = {s}\n", .{b[0]});
+        const want = try std.fmt.allocPrint(e.a(), "unitgen: w: test-timeouts 'row' is {s}, not a whole number of seconds from 1 to 4294967295", .{b[1]});
+        try timeoutsRefusal(&e, text, want);
+    }
+    var d = Diag.init(e.a());
+    try t.expectError(error.Refused, unitgen.policyOf(e.a(), &d, try tomlOf(e.a(), "[buildrules]\nzzz = 1\n"), "w"));
+    try refusedWith(&d, "(known: ['actions', 'default-action', 'lint', 'postgres', 'test-timeouts'])");
+}
+
+/// Cargo's `test` graph for `app`: unit 0 is itoa, unit 1 app's library, unit 2 the test of app's library (target `app`), unit 3 its
+/// integration test tests/row.rs (target `row`); the roots are the two tests.
+const graph_app_tests =
+    "{\"version\":1,\"units\":[" ++
+    "{\"pkg_id\":\"registry+https://github.com/rust-lang/crates.io-index#itoa@1.0.15\",\"target\":{\"kind\":[\"lib\"],\"crate_types\":[\"lib\"],\"name\":\"itoa\"," ++
+    "\"src_path\":\"@ROOT@/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/itoa-1.0.15/src/lib.rs\",\"edition\":\"2018\",\"doctest\":true,\"test\":true}," ++
+    "\"profile\":" ++ profile_dev ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"mode\":\"build\",\"features\":[\"std\"],\"dependencies\":[]}," ++
+    "{\"pkg_id\":\"path+file://@ROOT@/crates/app#0.1.0\",\"target\":{\"kind\":[\"lib\"],\"crate_types\":[\"lib\"],\"name\":\"app\"," ++
+    "\"src_path\":\"@ROOT@/crates/app/src/lib.rs\",\"edition\":\"2021\",\"doctest\":true,\"test\":true}," ++
+    "\"profile\":" ++ profile_dev ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"mode\":\"build\",\"features\":[]," ++
+    "\"dependencies\":[{\"index\":0,\"extern_crate_name\":\"itoa\",\"public\":false,\"noprelude\":false}]}," ++
+    "{\"pkg_id\":\"path+file://@ROOT@/crates/app#0.1.0\",\"target\":{\"kind\":[\"lib\"],\"crate_types\":[\"lib\"],\"name\":\"app\"," ++
+    "\"src_path\":\"@ROOT@/crates/app/src/lib.rs\",\"edition\":\"2021\",\"doctest\":true,\"test\":true}," ++
+    "\"profile\":" ++ profile_dev ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"mode\":\"test\",\"features\":[]," ++
+    "\"dependencies\":[{\"index\":0,\"extern_crate_name\":\"itoa\",\"public\":false,\"noprelude\":false}]}," ++
+    "{\"pkg_id\":\"path+file://@ROOT@/crates/app#0.1.0\",\"target\":{\"kind\":[\"test\"],\"crate_types\":[\"bin\"],\"name\":\"row\"," ++
+    "\"src_path\":\"@ROOT@/crates/app/tests/row.rs\",\"edition\":\"2021\",\"doctest\":false,\"test\":true}," ++
+    "\"profile\":" ++ profile_dev ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"mode\":\"test\",\"features\":[]," ++
+    "\"dependencies\":[{\"index\":0,\"extern_crate_name\":\"itoa\",\"public\":false,\"noprelude\":false},{\"index\":1,\"extern_crate_name\":\"app\",\"public\":false,\"noprelude\":false}]}" ++
+    "],\"roots\":[2,3]}";
+
+/// `text` (a table) without the line of MANIFEST_SHA256 that holds the hash of crates/app/Cargo.toml.
+fn withoutAppHash(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    const key = "    \"crates/app/Cargo.toml\": \"";
+    const at = std.mem.indexOf(u8, text, key).?;
+    const end = at + std.mem.indexOfScalar(u8, text[at..], '\n').? + 1;
+    return std.mem.concat(a, u8, &.{ text[0..at], text[end..] });
+}
+
+test "generate: test-timeouts is baked into the member's row, sorted, only when it names a test target; absent or empty, the table is the one without it" {
+    // Catches: a limit lost on the way to the table; a row that grows a key nobody declared; an empty table that changes the lock.
+    var e = Env.init();
+    defer e.deinit();
+    var repo = try Repo.create(&e, lock_with_itoa);
+    defer repo.tmp.cleanup();
+    const json = try repo.graph(&e, graph_app_tests);
+    const base = try GenerateOk.run(&e, repo, lock_with_itoa, json);
+    try t.expect(std.mem.indexOf(u8, base.text, "test_timeouts") == null);
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\nrow = 7200\napp = 60\n" });
+    const named = try GenerateOk.run(&e, repo, lock_with_itoa, json);
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, named.text, "\"test_timeouts\": {\"app\": 60, \"row\": 7200}"));
+    // The units, and so their ids, do not change: the limit is the row's, not a unit's.
+    try t.expectEqual(base.units.object.count(), named.units.object.count());
+    for (base.units.object.keys()) |k| try t.expect(named.units.object.contains(k));
+    // An empty table: the table without it but for the hash of the manifest, whose bytes differ.
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules]\ntest-timeouts = {}\n" });
+    const empty = try GenerateOk.run(&e, repo, lock_with_itoa, json);
+    try t.expectEqualStrings(try withoutAppHash(e.a(), base.text), try withoutAppHash(e.a(), empty.text));
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest });
+    try t.expectEqualStrings(base.text, (try GenerateOk.run(&e, repo, lock_with_itoa, json)).text);
+}
+
+test "generate: test-timeouts refuses a target the package has no test for, naming it and the package's test targets, and a workspace's" {
+    // Catches: a limit for a misspelt or removed test accepted and never applied; a library that is built but not tested taken for a
+    // test; a workspace-wide table, whose names are no one package's, accepted.
+    var e = Env.init();
+    defer e.deinit();
+    var repo = try Repo.create(&e, lock_with_itoa);
+    defer repo.tmp.cleanup();
+    const json = try repo.graph(&e, graph_app_tests);
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\nrow = 7200\nrows = 60\n" });
+    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: crates/app/Cargo.toml: test-timeouts names 'rows', which is not a test target of app (its test targets: ['app', 'row'])");
+    // itoa is a unit of the graph but no test of app; the graph of a build has no test at all.
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\nitoa = 60\n" });
+    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: crates/app/Cargo.toml: test-timeouts names 'itoa', which is not a test target of app (its test targets: ['app', 'row'])");
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\napp = 60\n" });
+    try generateRefused(&e, repo, lock_with_itoa, try repo.graph(&e, graph_app), "unitgen: crates/app/Cargo.toml: test-timeouts names 'app', which is not a test target of app (its test targets: [])");
+    // A form the package's own table refuses is a refusal of the sync.
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest ++ "[package.metadata.buildrules.test-timeouts]\nrow = 0\n" });
+    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: [package.metadata] of crates/app/Cargo.toml: test-timeouts 'row' is 0, not a whole number of seconds from 1 to 4294967295");
+    try repo.tmp.dir.writeFile(.{ .sub_path = "crates/app/Cargo.toml", .data = app_manifest });
+    try repo.tmp.dir.writeFile(.{ .sub_path = "Cargo.toml", .data = ws_manifest ++ "[workspace.metadata.buildrules.test-timeouts]\nrow = 7200\n" });
+    try generateRefused(&e, repo, lock_with_itoa, json, "unitgen: [workspace.metadata]: test-timeouts names the test targets of one package; set it in the [package.metadata.buildrules] of that package");
 }
