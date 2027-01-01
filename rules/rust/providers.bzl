@@ -27,6 +27,11 @@ RustToolchainInfo = provider(fields = {
     # Directory: bin/rustfmt, or None when the version pins no rustfmt (a version of buildrules-pins.toml). It runs against `sysroot` too: `:fmt`
     # (rules/rust/fmt.bzl) points LD_LIBRARY_PATH at its lib/.
     "rustfmt": provider_field(typing.Any, default = None),
+    # Directory: the sysroot a musl compile runs with (`rust_binary(target_libc = "musl")`, rules/rust/rust.bzl): `bin/` and `.rustc_version` of
+    # `sysroot` and `lib/rustlib/<arch>-unknown-linux-musl/` of each arch of `musl_arches`, or None when the version pins no musl standard library.
+    "musl_sysroot": provider_field(typing.Any, default = None),
+    # The arches (`x86_64`, `aarch64`) whose musl standard library the version pins (rules/rust/pins.bzl, `rust_std_musl`), sorted.
+    "musl_arches": provider_field(list, default = []),
 })
 
 RustCrateInfo = provider(fields = {

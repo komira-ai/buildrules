@@ -4,13 +4,14 @@
 //!
 //!   bs_runner --exe E --out DIR --manifest DIR --sysroot DIR --launcher FILE --zig DIR --cc-target T --triple T
 //!             [--links NAME] [--env K=V]... [--dep LINKS=RUNDIR=MANIFEST]... [--stamp-env NAME=FILE]...
-//!             [--stamp-rustc-env NAME=FILE]...
+//!             [--stamp-rustc-env NAME=FILE]... [--file NAME=FILE]...
 //!
 //! The script runs in the manifest directory with an environment built from nothing: the `--env` pairs, then what
 //! this program computes (CARGO_MANIFEST_DIR, CARGO_MANIFEST_LINKS, OUT_DIR, TARGET, HOST, RUSTC, CC and AR and their
 //! `_<triple>` forms, CARGO_CFG_* from `rustc --print=cfg`, DEP_*, TMPDIR, an empty-directory PATH). A variable the
 //! script reads and none of these defines is unset: the script fails or takes its default, as in a clean cargo run.
-//! `CC`, `CXX`, `AR` are the pinned zig behind the `rustc_launch` shims (see its header).
+//! `CC`, `CXX`, `AR` are the pinned zig behind the `rustc_launch` shims (see its header). `--file NAME=FILE` sets NAME to FILE made absolute: a file
+//! the script reads (a program a rule built, `build_script_files` of cargo_unit.bzl), which is an input of the action.
 //!
 //! Outputs under --out: OUT_DIR/ (the script's), rustc_args (one argument per line), rustc_env (KEY=VALUE),
 //! metadata (KEY=VALUE, for dependents), rerun_if (the script's rerun-if-* lines, for the record), directives (its
@@ -69,6 +70,7 @@ const Config = struct {
     deps: std.ArrayList(Dep) = .empty,
     stamp_env: std.ArrayList(Pair) = .empty,
     stamp_rustc_env: std.ArrayList(Pair) = .empty,
+    files: std.ArrayList(Pair) = .empty,
 };
 
 fn splitPair(s: []const u8, what: []const u8) Pair {
@@ -105,6 +107,8 @@ fn parseArgs(a: std.mem.Allocator, args: []const []const u8) Config {
             c.envs.append(a, splitPair(v, "--env")) catch oom();
         } else if (std.mem.eql(u8, k, "--stamp-env")) {
             c.stamp_env.append(a, splitPair(v, "--stamp-env")) catch oom();
+        } else if (std.mem.eql(u8, k, "--file")) {
+            c.files.append(a, splitPair(v, "--file")) catch oom();
         } else if (std.mem.eql(u8, k, "--stamp-rustc-env")) {
             c.stamp_rustc_env.append(a, splitPair(v, "--stamp-rustc-env")) catch oom();
         } else if (std.mem.eql(u8, k, "--dep")) {
@@ -338,6 +342,7 @@ pub fn main() !void {
     try env.put("TMPDIR", join(a, &.{ s, "tmp" }));
     try env.put("BUCK_SCRATCH_PATH", join(a, &.{ s, "rc" }));
     for (c.stamp_env.items) |p| try env.put(p.name, readTrim(a, absPath(a, cwd, p.value)));
+    for (c.files.items) |p| try env.put(p.name, absPath(a, cwd, p.value));
     // DEP_<LINKS>_<KEY> from each direct dependency that has `links`.
     for (c.deps.items) |d| {
         const dir = absPath(a, cwd, d.run_dir);

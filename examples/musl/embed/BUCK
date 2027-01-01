@@ -1,0 +1,45 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
+
+# A crate whose build script embeds a program a rule builds (the static program of ../, a `rust_binary(target_libc = "musl")`): the run of the build
+# script is given the program as an input and its absolute path in FIXTURE_STATIC_INIT (`build_script_files`, docs/contract.md), the script copies it
+# into OUT_DIR and the library embeds it (`include_bytes!`). The units are written by hand, as cargo_package makes a member's: the script, its run and
+# the library's test. `cargo_package(build_script_files = ...)` hands the same attribute to the run unit of a member's build script.
+_CRATE = dict(
+    pkg = "embed",
+    version = "0.1.0",
+    crate_name = "embed",
+    edition = "2021",
+    crate_hash = "0",
+    opt_level = "0",
+    debuginfo = "0",
+    debug_assertions = True,
+)
+
+_SCRIPT = dict(_CRATE, build_script_name = "build_script_build", crate_type = "bin", root = "build.rs", srcs = ["build.rs"])
+
+cargo_unit(name = "script", mode = "build", side = "exec", overflow_checks = True, visibility = ["//ci/faulty:"], **_SCRIPT)
+
+cargo_unit(
+    name = "script_run",
+    mode = "run-custom-build",
+    overflow_checks = False,
+    deps = {"build_script_build": ":script"},
+    build_script_files = {"FIXTURE_STATIC_INIT": "//examples/musl:hello_static"},
+    visibility = ["PUBLIC"],
+    **_SCRIPT
+)
+
+# The library's tests read the embedded bytes: an x86_64 ELF program with no program interpreter and no DYNAMIC segment.
+cargo_unit(
+    name = "embed_test",
+    mode = "test",
+    root = "src/lib.rs",
+    overflow_checks = True,
+    srcs = ["src/lib.rs"],
+    deps = {"build_script_build": ":script_run"},
+    visibility = ["PUBLIC"],
+    **_CRATE
+)
+
+scrub_files()

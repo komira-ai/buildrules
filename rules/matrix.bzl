@@ -61,7 +61,24 @@ def _macos_impl(platform, refs):
 # The OS and the CPU of the target platform replaced: the same targets built for macOS on Apple silicon (the Mojo rules then run on the macOS worker).
 _MACOS_AARCH64 = transition(impl = _macos_impl, refs = {"cpu": "buildrules//platforms:aarch64", "os": "buildrules//platforms:macos"})
 
-_DEP_ATTRS = ["deps", "macos_aarch64", "isa_x86_64_v1", "isa_x86_64_v2", "isa_x86_64_v3", "isa_x86_64_v4", "mojo_1_0_0", "mojo_1_1_0", "mojo_1_2_0", "mojo_1_3_0", "rust_1_85_0", "rust_1_95_0"]
+def _linux_aarch64_impl(platform, refs):
+    os = refs.os[ConstraintValueInfo]
+    cpu = refs.cpu[ConstraintValueInfo]
+    constraints = dict(platform.configuration.constraints)
+    constraints[os.setting.label] = os
+    constraints[cpu.setting.label] = cpu
+    tag = "+linux_aarch64"
+    label = platform.label if tag in platform.label else platform.label + tag
+    return PlatformInfo(
+        label = label,
+        configuration = ConfigurationInfo(constraints = constraints, values = platform.configuration.values),
+    )
+
+# The OS and the CPU of the target platform replaced: the same targets built for linux aarch64 (a musl `rust_binary` is then compiled for
+# aarch64-unknown-linux-musl, on the linux x86_64 workers every Rust compile runs on).
+_LINUX_AARCH64 = transition(impl = _linux_aarch64_impl, refs = {"cpu": "buildrules//platforms:aarch64", "os": "buildrules//platforms:linux"})
+
+_DEP_ATTRS = ["deps", "linux_aarch64", "macos_aarch64", "isa_x86_64_v1", "isa_x86_64_v2", "isa_x86_64_v3", "isa_x86_64_v4", "mojo_1_0_0", "mojo_1_1_0", "mojo_1_2_0", "mojo_1_3_0", "rust_1_85_0", "rust_1_95_0"]
 
 def _group_impl(ctx):
     outs = []
@@ -74,6 +91,7 @@ def _group_impl(ctx):
 _at = rule(
     impl = _group_impl,
     attrs = {
+        "linux_aarch64": attrs.list(attrs.transition_dep(cfg = _LINUX_AARCH64), default = []),
         "macos_aarch64": attrs.list(attrs.transition_dep(cfg = _MACOS_AARCH64), default = []),
         "isa_x86_64_v1": attrs.list(attrs.transition_dep(cfg = _ISA_X86_64_V1), default = []),
         "isa_x86_64_v2": attrs.list(attrs.transition_dep(cfg = _ISA_X86_64_V2), default = []),
@@ -116,6 +134,10 @@ def mojo_at(name, version, deps, **kwargs):
 def macos_at(name, deps, **kwargs):
     """Builds `deps` for macOS on Apple silicon (`buildrules//platforms:macos_aarch64`), whatever platform the build is for."""
     _at(name = name, **dict(kwargs, **{"macos_aarch64": deps}))
+
+def linux_aarch64_at(name, deps, **kwargs):
+    """Builds `deps` for linux aarch64 (`buildrules//platforms:linux_aarch64`), whatever platform the build is for."""
+    _at(name = name, **dict(kwargs, **{"linux_aarch64": deps}))
 
 def group(name, deps, **kwargs):
     """Builds `deps` as they are (the default cell of a matrix)."""

@@ -66,7 +66,7 @@ uses, an override may drop: section 2.11 of `docs/how.md`); a registry crate's s
 dropped run is simply absent. It carries `:check` as a validation. For a table whose Rust version does not pin both components it is
 a target that fails naming why when built, and that a wildcard skips. `buildrules rust-project develop` (section 8) builds it.
 
-### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {})` **[p7]**
+### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {}, build_script_files = {})` **[p7]**
 Called once per member, in the member's own package. `path` is the member directory relative to the BUCK
 file (`.`). `table` is the generated table as a dict; `third_party` is the package holding registry
 units; `check` overrides the label of the workspace `:check` (default `//:check`); `extra_srcs` are files or directories that its sources (`#[path]`,
@@ -74,7 +74,10 @@ units; `check` overrides the label of the workspace `:check` (default `//:check`
 `export_file(mode = "reference")`, and a copy made by a rule is refused at analysis naming that fix. `stamp_env` and `stamp_rustc_env` map a name
 to the label of a text file (`stamp_file`), an input of the runs of the package's build script only: `stamp_env` sets the variable to the
 file's trimmed text, `stamp_rustc_env` replaces the value the script prints for that `rustc-env` name (or sets it). They give a commit in place
-of `git rev-parse`, which a build script cannot run here (its `PATH` is an empty directory). `coverage_branches = False` builds the member's
+of `git rev-parse`, which a build script cannot run here (its `PATH` is an empty directory). `build_script_files` maps a variable name to the label
+of a target whose output the build script reads, which may be made by a rule (a program, section 6 "The musl target"): each run of the package's
+build script has that output as an input and its absolute path as the variable's value (`{"FIXTURE_STATIC_INIT": "//examples/musl:hello_static"}`; the script
+copies the file rather than compiling the program itself). `extra_srcs` stays a list of files of the tree. `coverage_branches = False` builds the member's
 `:coverage` without branch counters (lines only; its floor is then `lines NN.NN` alone), for a member whose branch records the pinned llvm-cov
 cannot read: `examples/crates/crates/protos` is one, and its BUCK file says why. `refuse` is what a refused table calls with the reason (default `fail`, which stops the load; the tests of the refusal pass a recorder,
 `rules/rust/refusal.bzl`). `actions` names actions for the derived form only (the key `cargo_units = dynamic`,
@@ -410,6 +413,21 @@ must agree: `rust-toolchain.toml` (the channel), `RUSTC`/`TOOLCHAIN` in the tabl
 is part of `MANIFEST_SHA256`); the rules compare the table with the pins. `sync` builds `toolchains//:cargo_<v>` and
 `toolchains//:sysroot_<v>` for the chosen version (built on the farm; no host cargo, rustc or cc is read), and writes
 `toolchains/rust_pins.bzl` first, because that build loads it.
+
+### The musl target
+
+`rust_binary(target_libc = "musl")` (default `"gnu"`) links a program statically against musl, for a program that must start where there is no C
+library. rustc compiles for `<arch>-unknown-linux-musl` and zig links for `<arch>-linux-musl`, `<arch>` being the target platform's CPU: `x86_64`,
+or `aarch64` on a linux aarch64 platform (`rules/matrix.bzl`, `linux_aarch64_at`; the compile runs on the linux x86_64 workers like every Rust
+compile). The program has no program interpreter and no DYNAMIC segment. Every `rust_library` it depends on is compiled for the same triple: a
+transition on the binary's `deps` sets the constraint `buildrules//platforms:rust_libc_musl`, which the libraries read. The musl standard library
+is an optional component of a version row of `rules/rust/pins.bzl` (`rust_std_musl`, per arch, docs/pins.md); the toolchain's sysroot then has a
+sub-target `[musl]`, the same compiler and glibc standard library with each musl one beside them under `lib/rustlib/<triple>/` (the glibc sysroot
+itself is unchanged). A version whose row has none for the arch, such as one pinned in `buildrules-pins.toml`, refuses the compile at analysis,
+naming the version and the pins file. The C library in the link is zig's own musl, 1.2.5 (the pinned zig 0.15.2's `crt1.o`, `libc.a` and libunwind; the version is `lib/libc/musl/src/internal/version.h` of its tarball), and rustc
+adds none of the self-contained `crt*.o` and `libc.a` of the musl standard library (`-C link-self-contained=no`), so a program links one C library,
+not two: zig cc adds its `crt1.o` to every static musl link, `-nostdlib` or not, so rustc's objects beside it would be a second C runtime, which lld
+refuses (`rules/rust/crt_static_test.zig` links each way and holds the result). The glibc target still refuses a static link by name (`-C target-feature=+crt-static`).
 
 ## 7. The `.buckconfig` that `init` writes **[chosen]**
 
