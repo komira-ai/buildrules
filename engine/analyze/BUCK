@@ -27,6 +27,7 @@ engine_module(
         "driver_test.zig",
         "kit_test.zig",
         "limits_test.zig",
+        "transitions_test.zig",
         "validity_test.zig",
     ],
     test_deps = [

@@ -53,6 +53,7 @@ engine_module(
         "subtarget_test.zig",
         "tag_test.zig",
         "test_info_test.zig",
+        "transition_info_test.zig",
         "writers_test.zig",
     ],
     shards = {
