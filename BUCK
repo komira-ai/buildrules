@@ -11,6 +11,7 @@ export_file(
     name = "RULES.toml",
     src = "RULES.toml",
     visibility = [
+        "//ci:",
         "//cli/convert_config:",
         "//engine/check_load:",
         "//engine/rules_toml:",
@@ -56,6 +57,13 @@ export_file(
 export_file(
     name = "farm-macos.yml",
     src = ".github/workflows/farm-macos.yml",
+    visibility = ["//ci:"],
+)
+
+# Read by the compare-nodes workflow check (ci/BUCK).
+export_file(
+    name = "compare-nodes.yml",
+    src = ".github/workflows/compare-nodes.yml",
     visibility = ["//ci:"],
 )
 
@@ -234,6 +242,7 @@ scrub_files(extra = [
     ".github/workflows/release.yml",
     ".github/workflows/beta.yml",
     ".github/workflows/blackbox.yml",
+    ".github/workflows/compare-nodes.yml",
     ".github/workflows/farm-macos.yml",
     ".github/workflows/advisories.yml",
     ".github/workflows/lintian.yml",

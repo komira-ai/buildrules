@@ -1,4 +1,5 @@
-//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]`: every
+//! `buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
+//! [--summary FILE [--name NAME]]`: every
 //! package of a checkout evaluated through the engine (evaluate.zig), and its targets compared with those `buck2 uquery //...
 //! --output-all-attributes --json` printed for the same checkout (compare.zig), each difference looked up in the page of listed differences
 //! (listed.zig). The command line opens what the arguments name (`parse` reads them); `run` is handed what it opened.
@@ -10,6 +11,8 @@
 //! - `--config SECTION.KEY=VALUE`: a `-c` the query was run with; `read_config` answers these, and the default of any other key
 //!   (engine/rule's buck2_config.zig). RULES.toml's `[config]` is not read.
 //! - `--cell-dir CELL=DIR`: DIR holds the tree of the external cell CELL of RULES.toml, checked against its pin.
+//! - `--summary FILE`: the report is also written to FILE, appended, as Markdown for the page of a CI check (summary.zig).
+//! - `--name NAME`: the repository the summary names; without it, the `--repo` DIR as written.
 //! - `--allow-empty`: a run that compares no node passes. Without it such a run fails: Buck2's output names no target, so nothing was
 //!   compared, as when the query ran over the wrong directory or printed `{}`.
 //!
@@ -30,7 +33,7 @@
 //!
 //! Exit codes: 0 every difference is listed, no row is stale and a node was compared (or `--allow-empty` was given); 1 a difference is not
 //! listed, a row is stale, no node was compared without `--allow-empty`, or the checkout, the query's output or the page was refused (the
-//! reason on the error stream); 2 usage. A report that cannot be written does not change the code: it is the outcome of the comparison.
+//! reason on the error stream); 2 usage. A report or a summary that cannot be written does not change the code: it is the outcome of the comparison.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -42,6 +45,7 @@ const rule = @import("rule");
 const compare = @import("compare.zig");
 const evaluate = @import("evaluate.zig");
 const listed = @import("listed.zig");
+const summary = @import("summary.zig");
 
 pub const exit_ok: u8 = 0;
 pub const exit_fail: u8 = 1;
@@ -49,14 +53,16 @@ pub const exit_usage: u8 = 2;
 
 pub const usage_text =
     \\usage: buildrules check-corpus --repo DIR --against FILE [--listed FILE] [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--allow-empty]
+    \\                               [--summary FILE [--name NAME]]
     \\
     \\Evaluates every BUCK file of the checkout DIR (RULES.toml at its root) through the build engine and compares its
     \\targets with FILE, what `buck2 uquery //... --output-all-attributes --json` printed for the same checkout: one
     \\line per difference (an extra target, a missing target, an attribute whose values differ, a package the engine
     \\could not evaluate), each `listed` when the page of listed differences (--listed) has its row, then the counts.
-    \\--config gives each -c the query was run with; --cell-dir the tree of an external cell. Exit 0 when every
-    \\difference is listed, every row of the page lists one and FILE names a target, 1 otherwise; --allow-empty lets a
-    \\FILE that names no target pass.
+    \\--config gives each -c the query was run with; --cell-dir the tree of an external cell. --summary appends the
+    \\report to FILE as Markdown, a table with the repository (--name, else DIR), the package, the target and the
+    \\attribute of each difference. Exit 0 when every difference is listed, every row of the page lists one and FILE
+    \\names a target, 1 otherwise; --allow-empty lets a FILE that names no target pass.
     \\
 ;
 
@@ -70,6 +76,8 @@ pub const Args = struct {
     listed: ?[]const u8 = null,
     config: []const rule.buck2_config.Setting = &.{},
     cell_dirs: []const CellDir = &.{},
+    summary: ?[]const u8 = null,
+    name: ?[]const u8 = null,
     /// `--allow-empty`: a run that compares no node passes.
     allow_empty: bool = false,
 };
@@ -81,6 +89,8 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
     var repo: ?[]const u8 = null;
     var against: ?[]const u8 = null;
     var page: ?[]const u8 = null;
+    var to: ?[]const u8 = null;
+    var name: ?[]const u8 = null;
     var settings: std.ArrayList(rule.buck2_config.Setting) = .empty;
     var cells: std.ArrayList(CellDir) = .empty;
     var allow_empty = false;
@@ -92,13 +102,22 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
             allow_empty = true;
             continue;
         }
-        const known = [_][]const u8{ "--repo", "--against", "--listed", "--config", "--cell-dir" };
-        for (known) |k| {
-            if (std.mem.eql(u8, flag, k)) break;
-        } else return .{ .usage = try std.mem.concat(a, u8, &.{ "unknown argument ", flag }) };
+        // The flags given once each hold their value in a slot; `--config` and `--cell-dir` are given as often as needed.
+        const slots = [_]struct { []const u8, *?[]const u8 }{ .{ "--repo", &repo }, .{ "--against", &against }, .{ "--listed", &page }, .{ "--summary", &to }, .{ "--name", &name } };
+        var slot: ?*?[]const u8 = null;
+        for (slots) |x| {
+            if (std.mem.eql(u8, flag, x[0])) slot = x[1];
+        }
+        if (slot == null and !std.mem.eql(u8, flag, "--config") and !std.mem.eql(u8, flag, "--cell-dir"))
+            return .{ .usage = try std.mem.concat(a, u8, &.{ "unknown argument ", flag }) };
         if (i + 1 == argv.len) return .{ .usage = try std.mem.concat(a, u8, &.{ flag, " needs a value" }) };
         i += 1;
         const value = argv[i];
+        if (slot) |held| {
+            if (held.* != null) return .{ .usage = try std.mem.concat(a, u8, &.{ flag, " given twice" }) };
+            held.* = value;
+            continue;
+        }
         if (std.mem.eql(u8, flag, "--config")) {
             const eq = std.mem.indexOfScalar(u8, value, '=');
             const dot = std.mem.indexOfScalar(u8, value[0 .. eq orelse 0], '.');
@@ -107,18 +126,13 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
             try settings.append(a, .{ .section = value[0..dot.?], .key = value[dot.? + 1 .. eq.?], .value = value[eq.? + 1 ..] });
             continue;
         }
-        if (std.mem.eql(u8, flag, "--cell-dir")) {
-            const eq = std.mem.indexOfScalar(u8, value, '=') orelse 0;
-            if (eq == 0 or eq + 1 == value.len) return .{ .usage = try std.mem.concat(a, u8, &.{ "--cell-dir takes CELL=DIR, not ", value }) };
-            for (cells.items) |c| {
-                if (std.mem.eql(u8, c.cell, value[0..eq])) return .{ .usage = try std.mem.concat(a, u8, &.{ "--cell-dir names the cell ", c.cell, " twice" }) };
-            }
-            try cells.append(a, .{ .cell = value[0..eq], .dir = value[eq + 1 ..] });
-            continue;
+        // `--cell-dir`, the one flag left.
+        const eq = std.mem.indexOfScalar(u8, value, '=') orelse 0;
+        if (eq == 0 or eq + 1 == value.len) return .{ .usage = try std.mem.concat(a, u8, &.{ "--cell-dir takes CELL=DIR, not ", value }) };
+        for (cells.items) |c| {
+            if (std.mem.eql(u8, c.cell, value[0..eq])) return .{ .usage = try std.mem.concat(a, u8, &.{ "--cell-dir names the cell ", c.cell, " twice" }) };
         }
-        const slot = if (std.mem.eql(u8, flag, "--repo")) &repo else if (std.mem.eql(u8, flag, "--against")) &against else &page;
-        if (slot.* != null) return .{ .usage = try std.mem.concat(a, u8, &.{ flag, " given twice" }) };
-        slot.* = value;
+        try cells.append(a, .{ .cell = value[0..eq], .dir = value[eq + 1 ..] });
     }
     return .{ .args = .{
         .repo = repo orelse return .{ .usage = "give the checkout: --repo DIR" },
@@ -126,9 +140,14 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
         .listed = page,
         .config = settings.items,
         .cell_dirs = cells.items,
+        .summary = to,
+        .name = name,
         .allow_empty = allow_empty,
     } };
 }
+
+/// Where the summary goes (`--summary`), and the repository it names (`--name`).
+pub const Summary = struct { writer: *Writer, name: []const u8 };
 
 /// The tree of an external cell, opened from `--cell-dir`.
 pub const CellTree = struct { cell: []const u8, tree: tree.Tree };
@@ -150,6 +169,8 @@ pub const Io = struct {
     cells: []const CellTree = &.{},
     /// `--config`.
     config: []const rule.buck2_config.Setting = &.{},
+    /// `--summary` and `--name`; null: no summary.
+    summary: ?Summary = null,
     /// The machine `host_info()` describes: the command line's own.
     machine: rule.load_natives.Machine = .{},
     /// `--allow-empty`.
@@ -224,8 +245,9 @@ pub fn runIn(a: Allocator, io: Io) Allocator.Error!u8 {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => return fail(io.err, &.{why}),
     };
-    const code = try report(a, io.out, got.packages, result, rows);
-    if (result.nodes != 0 or io.allow_empty) return code;
+    const no_node = result.nodes == 0 and !io.allow_empty;
+    const code = try report(a, io.out, io.summary, no_node, got.packages, result, rows);
+    if (!no_node) return code;
     const named = try std.fmt.allocPrint(a, "packages {d}, nodes 0, differences {d}", .{ got.packages, result.differences.len });
     return fail(io.err, &.{ "the run compared no node (", named, "): Buck2's output names no target; give --allow-empty when the checkout is meant to have none" });
 }
@@ -235,25 +257,36 @@ fn line(w: *Writer, comptime fmt: []const u8, args: anytype) void {
     w.print(fmt, args) catch return;
 }
 
-/// Writes the report the file comment shows, and answers the exit code.
-fn report(a: Allocator, w: *Writer, packages: usize, result: compare.Result, rows: []const listed.Row) Allocator.Error!u8 {
+/// Writes the report the file comment shows, and the summary when `to` is given (`no_node`: the run compared no node and fails for it);
+/// answers the exit code of the comparison.
+fn report(a: Allocator, w: *Writer, to: ?Summary, no_node: bool, packages: usize, result: compare.Result, rows: []const listed.Row) Allocator.Error!u8 {
     const used = try a.alloc(bool, rows.len);
     @memset(used, false);
+    // The rows of the summary: each difference, then each stale row of the page, in the report's order.
+    const lines = try a.alloc(summary.Row, result.differences.len + rows.len);
     var unlisted: usize = 0;
-    for (result.differences) |d| {
+    for (result.differences, lines[0..result.differences.len]) |d, *s| {
         const at = listed.find(rows, d);
         if (at) |i| used[i] = true else unlisted += 1;
-        line(w, "{s}: {s}\n", .{ if (at == null) "unlisted" else "listed", try listed.row(a, d) });
+        s.* = .{ .difference = d, .status = if (at == null) .unlisted else .listed };
+        line(w, "{s}: {s}\n", .{ @tagName(s.status), try listed.row(a, d) });
     }
     var stale: usize = 0;
     for (rows, used) |r, u| {
         if (u) continue;
+        lines[result.differences.len + stale] = .{ .difference = r.difference, .status = .stale };
         stale += 1;
         line(w, "stale: {s} {s} |\n", .{ try listed.row(a, r.difference), r.question });
     }
     const n = result.differences.len;
-    line(w, "packages {d}, nodes {d}, differences {d} (listed {d}, unlisted {d}, stale {d})\n", .{ packages, result.nodes, n, n - unlisted, unlisted, stale });
+    const counts = try std.fmt.allocPrint(a, "packages {d}, nodes {d}, differences {d} (listed {d}, unlisted {d}, stale {d})", .{ packages, result.nodes, n, n - unlisted, unlisted, stale });
+    line(w, "{s}\n", .{counts});
     w.flush() catch {};
+    if (to) |s| summary.write(a, s.writer, s.name, counts, no_node, lines[0 .. n + stale]) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // A summary that cannot be written is dropped, as a line of the report is.
+        error.WriteFailed => {},
+    };
     return if (unlisted == 0 and stale == 0) exit_ok else exit_fail;
 }
 

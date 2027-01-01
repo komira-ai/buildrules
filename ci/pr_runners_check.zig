@@ -20,6 +20,7 @@ const workflows = [_][]const u8{
     "beta.yml",
     "blackbox.yml",
     "ci.yml",
+    "compare-nodes.yml",
     "farm-macos.yml",
     "lintian.yml",
     "mopm-pin.yml",
