@@ -36,6 +36,13 @@ RUST_VERSIONS = {
         # A version without these has no `:rust_src_<v>` / `:rust_analyzer_<v>`.
         "rust_src": {"sha256": "98548815569318eb60afe7189ace6bca4ba6e4ae59a54f111d276ab78d6ddd10", "size": 5823939},
         "rust_analyzer": {"sha256": "7809a7f622bda16abe6e18cbaf94bd98d5c496ec25b8c5ec93e4bdfb80ca5f54", "size": 14476394},
+        # Optional (the `rust-std` component of `<arch>-unknown-linux-musl`, per arch of MUSL_ARCHES): the standard library a
+        # `rust_binary(target_libc = "musl")` links statically (rules/rust/rust.bzl). A version without it, or without an arch, has no musl target
+        # for that arch, and such a binary is refused by name.
+        "rust_std_musl": {
+            "aarch64": {"sha256": "03fd4be4c4a504cc7d14482b1f1563807b08dfb037f776526d58be7f5dca4b59", "size": 42065644},
+            "x86_64": {"sha256": "ff2564c0a8d85ae355ee9aa4b3e0378e19f82e2407ed3c19480dab7714842364", "size": 66755625},
+        },
     },
     # The oldest supported: edition 2024 needs 1.85.
     "1.85.0": {
@@ -44,6 +51,10 @@ RUST_VERSIONS = {
         "cargo": {"sha256": "e27ffcafa0c7a8eee305085155530974ba62edf5278548ba6de4e0674f55c372", "size": 12817517},
         "clippy": {"sha256": "fe8fd47014b7c240e84d658057d1296c75f75717e00c58990871bb0fa8c1122c", "size": 4573789},
         "rustfmt": {"sha256": "a90de11ca6d86290fd7dddd6e27685ca1a7c4aa7d8e5fb622827902ef54f1b25", "size": 3665005},
+        "rust_std_musl": {
+            "aarch64": {"sha256": "fcc4bbdd9bdc326dc5fd7fc573acbf5e4f9d5915d343c177188abe9098b4db8b", "size": 43047695},
+            "x86_64": {"sha256": "7f42d43feaf78ec253cc6bc82c4ab3f69f260db2b3bf987395e543a4d36004af", "size": 67331775},
+        },
     },
 }
 
@@ -64,6 +75,29 @@ _NO_TRIPLE = ["rust_src"]
 def vname(version):
     """The suffix of a version's targets: `1.85.0` -> `1_85_0`."""
     return version.replace(".", "_")
+
+# The arches a version row may pin the musl standard library of (`rust_std_musl`), as the first part of the triple `<arch>-unknown-linux-musl`.
+MUSL_ARCHES = ["aarch64", "x86_64"]
+
+def musl_triple(arch):
+    """The Rust triple of the musl target of `arch` (one of MUSL_ARCHES): `x86_64` -> `x86_64-unknown-linux-musl`."""
+    return arch + "-unknown-linux-musl"
+
+def zig_musl_target(arch):
+    """The zig target a musl link of `arch` is for (the launcher's cc target): `x86_64` -> `x86_64-linux-musl`. It names no `-gnu`, so the
+    launcher's refusal of a static glibc link (rules/rust/rustc_launch.zig) does not apply to it."""
+    return arch + "-linux-musl"
+
+def musl_component(version, row, arch):
+    """The musl standard library of `arch` in a version row as the `pinned_file` arguments: name, url, sha256, size."""
+    f = "rust-std-{}-{}.tar.gz".format(version, musl_triple(arch))
+    pin = row["rust_std_musl"][arch]
+    return {
+        "name": f,
+        "url": "https://static.rust-lang.org/dist/{}".format(f),
+        "sha256": pin["sha256"],
+        "size": pin["size"],
+    }
 
 def component(version, row, role):
     """One component of a version row as the `pinned_file` arguments: name, url, sha256, size."""

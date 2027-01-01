@@ -30,6 +30,19 @@ channel manifest (`channel-rust-1.95.0.toml`) lists. rust-src is one tarball for
 not a pin of its own: it is `libexec/rust-analyzer-proc-macro-srv` of the rustc tarball, so it is the release that compiled the proc-macros it loads.
 Host floor: a Linux x86_64 kernel, glibc >= 2.34, and `libgcc_s.so.1` (rustc's driver needs it; it is not pinned yet).
 
+The musl standard library (`rust_std_musl` of a row, for `rust_binary(target_libc = "musl")`, docs/contract.md section 6): `rust-std-<version>-<arch>-unknown-linux-musl.tar.gz`
+from the same versioned URLs, each downloaded, `sha256sum`/`stat` computed and the sha256 compared with the `.sha256` file beside it:
+
+| version | arch | size (bytes) | sha256 | musl of its `libc.a` |
+|---|---|---|---|---|
+| 1.95.0 | x86_64 | 66755625 | ff2564c0a8d85ae355ee9aa4b3e0378e19f82e2407ed3c19480dab7714842364 | 1.2.5 |
+| 1.95.0 | aarch64 | 42065644 | 03fd4be4c4a504cc7d14482b1f1563807b08dfb037f776526d58be7f5dca4b59 | 1.2.5 |
+| 1.85.0 | x86_64 | 67331775 | 7f42d43feaf78ec253cc6bc82c4ab3f69f260db2b3bf987395e543a4d36004af | 1.2.3 |
+| 1.85.0 | aarch64 | 43047695 | fcc4bbdd9bdc326dc5fd7fc573acbf5e4f9d5915d343c177188abe9098b4db8b | 1.2.3 |
+
+The musl version is the string musl's `libc.a` carries (`lib/rustlib/<triple>/lib/self-contained/libc.a`, `strings | grep -E '^1\.[0-9]\.[0-9]+$'`);
+a musl link does not take that `libc.a` and its `crt*.o`: its C runtime is the pinned zig's musl (docs/contract.md section 6). They decompress to 228121088, 140639232, 218567680 and 134992384 bytes.
+
 ## mopm 0.0.48
 
 mopm 0.0.48 is the published release, https://github.com/komira-ai/mopm/releases/tag/v0.0.48, pinned in `rules/mopm/pins.bzl`. Its linux-x86_64 asset

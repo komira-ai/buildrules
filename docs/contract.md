@@ -66,7 +66,7 @@ uses, an override may drop: section 2.11 of `docs/how.md`); a registry crate's s
 dropped run is simply absent. It carries `:check` as a validation. For a table whose Rust version does not pin both components it is
 a target that fails naming why when built, and that a wildcard skips. `buildrules rust-project develop` (section 8) builds it.
 
-### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {})` **[p7]**
+### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {}, build_script_files = {})` **[p7]**
 Called once per member, in the member's own package. `path` is the member directory relative to the BUCK
 file (`.`). `table` is the generated table as a dict; `third_party` is the package holding registry
 units; `check` overrides the label of the workspace `:check` (default `//:check`); `extra_srcs` are files or directories that its sources (`#[path]`,
@@ -74,7 +74,10 @@ units; `check` overrides the label of the workspace `:check` (default `//:check`
 `export_file(mode = "reference")`, and a copy made by a rule is refused at analysis naming that fix. `stamp_env` and `stamp_rustc_env` map a name
 to the label of a text file (`stamp_file`), an input of the runs of the package's build script only: `stamp_env` sets the variable to the
 file's trimmed text, `stamp_rustc_env` replaces the value the script prints for that `rustc-env` name (or sets it). They give a commit in place
-of `git rev-parse`, which a build script cannot run here (its `PATH` is an empty directory). `coverage_branches = False` builds the member's
+of `git rev-parse`, which a build script cannot run here (its `PATH` is an empty directory). `build_script_files` maps a variable name to the label
+of a target whose output the build script reads, which may be made by a rule (a program, section 6 "The musl target"): each run of the package's
+build script has that output as an input and its absolute path as the variable's value (`{"FIXTURE_STATIC_INIT": "//examples/musl:hello_static"}`; the script
+copies the file rather than compiling the program itself). `extra_srcs` stays a list of files of the tree. `coverage_branches = False` builds the member's
 `:coverage` without branch counters (lines only; its floor is then `lines NN.NN` alone), for a member whose branch records the pinned llvm-cov
 cannot read: `examples/crates/crates/protos` is one, and its BUCK file says why. `refuse` is what a refused table calls with the reason (default `fail`, which stops the load; the tests of the refusal pass a recorder,
 `rules/rust/refusal.bzl`). `actions` names actions for the derived form only (the key `cargo_units = dynamic`,
@@ -411,6 +414,21 @@ is part of `MANIFEST_SHA256`); the rules compare the table with the pins. `sync`
 `toolchains//:sysroot_<v>` for the chosen version (built on the farm; no host cargo, rustc or cc is read), and writes
 `toolchains/rust_pins.bzl` first, because that build loads it.
 
+### The musl target
+
+`rust_binary(target_libc = "musl")` (default `"gnu"`) links a program statically against musl, for a program that must start where there is no C
+library. rustc compiles for `<arch>-unknown-linux-musl` and zig links for `<arch>-linux-musl`, `<arch>` being the target platform's CPU: `x86_64`,
+or `aarch64` on a linux aarch64 platform (`rules/matrix.bzl`, `linux_aarch64_at`; the compile runs on the linux x86_64 workers like every Rust
+compile). The program has no program interpreter and no DYNAMIC segment. Every `rust_library` it depends on is compiled for the same triple: a
+transition on the binary's `deps` sets the constraint `buildrules//platforms:rust_libc_musl`, which the libraries read. The musl standard library
+is an optional component of a version row of `rules/rust/pins.bzl` (`rust_std_musl`, per arch, docs/pins.md); the toolchain's sysroot then has a
+sub-target `[musl]`, the same compiler and glibc standard library with each musl one beside them under `lib/rustlib/<triple>/` (the glibc sysroot
+itself is unchanged). A version whose row has none for the arch, such as one pinned in `buildrules-pins.toml`, refuses the compile at analysis,
+naming the version and the pins file. The C library in the link is zig's own musl, 1.2.5 (the pinned zig 0.15.2's `crt1.o`, `libc.a` and libunwind; the version is `lib/libc/musl/src/internal/version.h` of its tarball), and rustc
+adds none of the self-contained `crt*.o` and `libc.a` of the musl standard library (`-C link-self-contained=no`), so a program links one C library,
+not two: zig cc adds its `crt1.o` to every static musl link, `-nostdlib` or not, so rustc's objects beside it would be a second C runtime, which lld
+refuses (`rules/rust/crt_static_test.zig` links each way and holds the result). The glibc target still refuses a static link by name (`-C target-feature=+crt-static`).
+
 ## 7. The `.buckconfig` that `init` writes **[chosen]**
 
 (`CELL` is `--cell`, default `root`.)
@@ -460,6 +478,7 @@ limit (section 12.8). It is not `124`, which is a killed compiler deadlock that 
 | `check-corpus --repo R --against F [--listed P] [--config S.K=V]... [--cell-dir C=D]... [--allow-empty] [--summary S [--name N]]` | evaluates every `BUCK` file of the root cell of the checkout `R` through the build engine and compares its targets with `F`, what `buck2 uquery //... --output-all-attributes --json` printed for `R`: one line per difference (a package the engine failed, a missing or an extra target, an attribute whose values differ), each `listed` or `unlisted` by the page `P` (docs/corpus-differences.md), then each row of `P` no difference matches, then the counts; `--config` gives each `-c` of the query, `--cell-dir` the tree of an external cell; `--summary` appends the report to `S` as Markdown, one row per difference with the repository (`N`, else `R`), the package, the target and the attribute; exit 1 when a difference is unlisted, a row is stale, or `F` names no target (no node compared: the error stream names the counts) without `--allow-empty` | `S`, appended |
 | `check-load --cell C [--cell-dir D]` | loads every `.bzl` file of the cell `C` of RULES.toml through the build engine and prints one line per file (`ok`, or the error after the place it was raised), then `loaded N/M`, the natives the engine does not implement yet (`docs/prelude-stubs.md`) and the rules the files define; for an external cell, `D` holds its tree, checked against the pin; exit 1 when a file fails to load | nothing |
 | `convert [--check] [DIR...]` | beside each BUCK file below each DIR (the working directory when none is given) a RULES file, and beside each PACKAGE file a RULES.defaults file, with the same bytes; refuses, writing nothing, a file that uses a construct the build engine does not read as Buck2 does (cli/convert/README.md), a BUCK or PACKAGE file that is a symbolic link, and a copy already there with other bytes. `--check` writes nothing: exit 1 when a copy is missing, differs from its file (with the line of the first difference) or has no file beside it | nothing |
+| `convert-config` | prints the RULES.toml that `.buckconfig` maps to, with a `[config]` key for each key a `read_config` of the repository's build files reads, and comments listing each declared key and how it was typed and each section, key or read that did not map with the reason (cli/convert_config/README.md); never copies a value of `[buck2]`, `[http]`, `[buck2_re_client]` or `[buildrules_re]`; exit 1 when `.buckconfig` is missing or malformed | nothing |
 | `rust-project develop [--dir D] [--buck2 B] [--inputs I] [--project F]` | builds `//:rust_analyzer_inputs` into an emptied `buck-out/buildrules/ra` (`buck2 build --out`; with `--inputs I`, reads `I` and builds nothing) and writes `rust-project.json` (or `F`), below | `buck2` |
 | `rust-project check [--dir D] [--buck2 B] TARGET` | builds `TARGET` (a member's `:flycheck`) into an emptied `buck-out/buildrules/flycheck` and prints its diagnostics | `buck2` |
 

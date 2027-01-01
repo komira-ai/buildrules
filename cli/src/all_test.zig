@@ -28,6 +28,7 @@ test {
     _ = @import("check_load_cmd_test.zig");
     _ = @import("contract_test.zig");
     _ = @import("convert_cmd_test.zig");
+    _ = @import("convert_config_cmd_test.zig");
     _ = @import("ctx_test.zig");
     _ = @import("failclosed_test.zig");
     _ = @import("fetch_test.zig");

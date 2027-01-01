@@ -53,8 +53,14 @@ def make_graph(ctx, scope, excluded):
         key = "universe " + " ".join(sites)
         if key not in state:
             docs = ["attrfilter(labels, {}, {})".format(DOCS_SITE_LABEL, p) for p in sites]
-            state[key] = uq.eval("(({})) - {}".format(" + ".join([scope_expr] + docs), excluded))
-        return [_label(t) for t in uq.rdeps(state[key], seeds)]
+            universe = uq.eval("(({})) - {}".format(" + ".join([scope_expr] + docs), excluded))
+            state[key] = struct(targets = universe, labels = {_label(t): True for t in universe})
+
+        # Buck2 answers rdeps over the universe's dependency closure, which holds the dependencies of the universe that its patterns do
+        # not name (the aggregate's package among them, when a target of the universe depends on it): only the universe's own targets
+        # are answered.
+        u = state[key]
+        return [label for label in [_label(t) for t in uq.rdeps(u.targets, seeds)] if label in u.labels]
 
     return struct(exists = exists, owners = owners, package_targets = package_targets, including = including, rdeps = rdeps)
 

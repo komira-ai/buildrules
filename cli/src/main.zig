@@ -11,6 +11,7 @@ const check = @import("check.zig");
 const check_corpus_cmd = @import("check_corpus_cmd.zig");
 const check_load_cmd = @import("check_load_cmd.zig");
 const convert = @import("convert");
+const convert_config = @import("convert_config");
 const graph_build_cmd = @import("graph_build_cmd.zig");
 const graph_cmd = @import("buck2_graph").cmd;
 const query_command = @import("query").command;
@@ -54,6 +55,8 @@ pub const usage_text =
     \\          the count loaded, the natives not implemented yet and the rules the files define
     \\  convert  beside each BUCK file a RULES file and beside each PACKAGE file a RULES.defaults file, byte for byte;
     \\          `convert --check`: each copy still equal to its BUCK or PACKAGE file
+    \\  convert-config  the RULES.toml of the repository from its .buckconfig and the read_config calls of its build files,
+    \\          on standard output, with what did not map listed for review
     \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (attrs, targets, edges, edges_rev, files)
     \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers;
     \\          `graph build`: the same tables made by the build engine's own evaluation of a checkout, or of the packages
@@ -111,7 +114,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
-        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "check-corpus")) check_corpus_cmd.usage_text else if (std.mem.eql(u8, cmd, "check-load")) check_load_cmd.usage_text else if (std.mem.eql(u8, cmd, "convert")) convert.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (std.mem.eql(u8, cmd, "log")) log_cmd.usage_text else if (isQuery(cmd)) query_command.usage_text else if (build_cmd.verbOf(cmd)) |v| build_cmd.usageText(v) else null;
+        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "check-corpus")) check_corpus_cmd.usage_text else if (std.mem.eql(u8, cmd, "check-load")) check_load_cmd.usage_text else if (std.mem.eql(u8, cmd, "convert")) convert.usage_text else if (std.mem.eql(u8, cmd, "convert-config")) convert_config.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (std.mem.eql(u8, cmd, "log")) log_cmd.usage_text else if (isQuery(cmd)) query_command.usage_text else if (build_cmd.verbOf(cmd)) |v| build_cmd.usageText(v) else null;
         if (text) |t| {
             ctx.say("{s}", .{t});
             return ctxm.exit_ok;
@@ -124,6 +127,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "check-corpus")) return check_corpus_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "check-load")) return check_load_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "convert")) return convert.run(.{ .arena = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
+    if (std.mem.eql(u8, cmd, "convert-config")) return convert_config.run(.{ .arena = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (isGraphBuild(cmd, rest)) return graph_build_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest[1..]);
     if (std.mem.eql(u8, cmd, "graph")) return graph_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (isQuery(cmd)) return query_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, cmd, rest);
