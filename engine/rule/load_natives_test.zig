@@ -198,11 +198,11 @@ test "load natives: get_path_without_materialization and get_paths_without_mater
     try expectRun("error: `get_paths_without_materialization()` needs a `bxl.Context`, and the build engine runs no BXL script", "get_paths_without_materialization(1, 2)\n");
 }
 
-test "load natives: the stubs load, and fail when called with the name and the page that lists them" {
-    try expectRun("ok\n", "def f():\n    return call_stack(), __internal__.sub_packages()\n\nprint(\"ok\")\n");
-    try expectRun("error: `call_stack()` is not implemented by the build engine yet (docs/prelude-stubs.md)", "call_stack()\n");
+test "load natives: no native is a stub: the list of stubs is empty, and call_stack, the last one the engine implemented, is its own" {
+    try t.expectEqual(@as(usize, 0), rule.stubs.all.len);
     try t.expectEqual(rule.stubs.names.len, rule.stubs.all.len);
-    try t.expectEqualStrings("call_stack", rule.stubs.all[rule.stubs.all.len - 1]);
+    try t.expectEqual(@as(usize, 0), rule.stubs.globals.len);
+    try expectRun("ok\n", "def f():\n    return call_stack(), __internal__.sub_packages()\n\nprint(\"ok\")\n");
 }
 
 test "load natives: __buck2_builtins__ holds every global but starlark-rust's standard ones" {

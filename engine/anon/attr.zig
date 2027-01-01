@@ -32,7 +32,7 @@
 //! | `source` | a promise artifact (any assertion it carries kept), or a source or bound output artifact | it, without its associated artifacts (Buck2's `get_bound_artifact`) |
 //! | `arg` | a `ResolvedStringWithMacros` of an `attrs.arg(anon_target_compatible = True)` (else ``Arg attribute must have `anon_target_compatible` set to `True` ``), or a string | it |
 //! | `label` | a `ProvidersLabel` or a `TargetLabel` | a `ProvidersLabel` |
-//! | any other (`transition_dep`, `query`, `plugin_dep`) | nothing: ``Attr value of type `<type>` not supported`` | |
+//! | any other (`transition_dep`, `configured_dep`, `query`, `plugin_dep`) | nothing: ``Attr value of type `<type>` not supported`` | |
 //!
 //! Buck2 takes any other value for `any` as its `str()`, reporting `Cannot coerce value of type ... to any` as a deprecation only; the engine
 //! takes the same text, which the digest names as it names a string.
@@ -350,7 +350,7 @@ const Coercer = struct {
                 c.str(analysis.label.Label.fromValue(made).?.text);
                 return made;
             },
-            .transition_dep, .query, .plugin_dep => return ev.fail("Attr value of type `{}` not supported", &.{.{ .s = try typeText(ev, ty) }}),
+            .transition_dep, .configured_dep, .query, .plugin_dep => return ev.fail("Attr value of type `{}` not supported", &.{.{ .s = try typeText(ev, ty) }}),
         }
         return typeError(ev, switch (ty.*) {
             .bool => "bool",

@@ -125,34 +125,6 @@ fn parse(a: Allocator, argv: []const []const u8, f: *Failure) error{ Refused, Ou
     return args;
 }
 
-/// The suffix of the files of the project directory that Buck2's package rules would take for packages of the repository (`BUCK.fixture`): the copy
-/// in the work directory names them without it.
-const fixture_suffix = ".fixture";
-
-fn withoutSuffix(path: []const u8) []const u8 {
-    return if (std.mem.endsWith(u8, path, fixture_suffix)) path[0 .. path.len - fixture_suffix.len] else path;
-}
-
-/// Copies the files and directories below `source` into `<work>/project`, a file `X.fixture` as `X`.
-fn copyProject(a: Allocator, f: *Failure, source: []const u8, work: []const u8) error{ Refused, OutOfMemory }!void {
-    const cwd = std.fs.cwd();
-    const to = try std.fs.path.join(a, &.{ work, "project" });
-    var dest = cwd.makeOpenPath(to, .{}) catch |e| return f.refuse(a, "cannot make the directory {s}: {s}", .{ to, @errorName(e) });
-    defer dest.close();
-    var src = cwd.openDir(source, .{ .iterate = true }) catch |e| return f.refuse(a, "cannot read the project {s}: {s}", .{ source, @errorName(e) });
-    defer src.close();
-    var walker = try src.walk(a);
-    defer walker.deinit();
-    while (walker.next() catch |e| return f.refuse(a, "cannot read the project {s}: {s}", .{ source, @errorName(e) })) |entry_| {
-        const copied = switch (entry_.kind) {
-            .directory => dest.makePath(entry_.path),
-            .file => src.copyFile(entry_.path, dest, withoutSuffix(entry_.path), .{}),
-            else => return f.refuse(a, "cannot copy {s} of the project {s}: a {s} is neither a file nor a directory", .{ entry_.path, source, @tagName(entry_.kind) }),
-        };
-        copied catch |e| return f.refuse(a, "cannot copy {s} into {s}: {s}", .{ entry_.path, to, @errorName(e) });
-    }
-}
-
 /// The first line of `stream` that holds `Missing`, without the time before it and the blanks around it.
 fn missingLine(stream: []const u8) ?[]const u8 {
     var lines = std.mem.splitScalar(u8, stream, '\n');
@@ -178,7 +150,7 @@ fn run(a: Allocator, argv: []const []const u8, f: *Failure) error{ Refused, OutO
         const end: []const u8 = if (text.len == 0 or text[text.len - 1] == '\n') "" else "\n";
         break :config try std.mem.concat(a, u8, &.{ text, end, build_config });
     };
-    try copyProject(a, f, args.project, args.work);
+    try run_buck2.copyProject(a, f, args.project, args.work);
     var s = try run_buck2.stage(a, f, .{ .buck2 = args.buck2, .prelude = args.prelude, .roots = args.roots, .work = args.work }, config, &.{.{ .sub_path = "aquery.bxl", .data = bxl }});
 
     var parts: std.ArrayList([]const u8) = .empty;

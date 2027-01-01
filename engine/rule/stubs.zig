@@ -11,10 +11,8 @@ const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
 
-/// The stubs that are globals, sorted by name.
-pub const names = [_][]const u8{
-    "call_stack",
-};
+/// The stubs that are globals, sorted by name: none, now that the engine implements every native of Buck2 the prelude names.
+pub const names = [_][]const u8{};
 
 /// Every stub as docs/prelude-stubs.md names it.
 pub const all = names;

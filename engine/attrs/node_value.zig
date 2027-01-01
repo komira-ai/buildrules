@@ -17,10 +17,10 @@
 //!
 //! The kinds of the dependency attributes (deps.zig makes them) display as Buck2 does: a label in double quotes (`"root//foo:bar[sub]"`),
 //! a source file as its package and path (`"root//foo/a.c"`, and `"root///a.c"` in the root package, as Buck2 writes it), an arg as
-//! Buck2's text of it in double quotes (its macros with their labels in full: macros.zig), a query as its reprint in double quotes (reprint.zig: the text of the parsed expression, which holds its literals), and a
-//! transition dependency as its label with no quotes. The canonical text names the kind, so a dependency is never equal to a label of the
+//! Buck2's text of it in double quotes (its macros with their labels in full: macros.zig), a query as its reprint in double quotes (reprint.zig: the text of the parsed expression, which holds its literals), a
+//! transition dependency as its label with no quotes, and a configured dependency as `(<label>, <platform>)` with no quotes. The canonical text names the kind, so a dependency is never equal to a label of the
 //! same text: `dep("root//foo:bar")`, `exec_dep(...)` and `toolchain_dep(...)` with `providers = [...]` when it requires any,
-//! `transition_dep(<label>, <transition label or None>, providers = [...])`, `label(...)`, `source_label(...)`, `source(<package>,
+//! `transition_dep(<label>, <transition label or None>, providers = [...])`, `configured_dep(<label>, <platform>, providers = [...])`, `label(...)`, `source_label(...)`, `source(<package>,
 //! <path>)`, `source_dir(<package>, <path>, [<file>, ...])`, `arg(<part>, ...)` (macros.zig), `query(...)` and `plugin_dep(...)`.
 
 const std = @import("std");
@@ -55,6 +55,8 @@ pub const NodeValue = union(enum) {
     dep: *const Dep,
     /// A value of `attrs.transition_dep`.
     transition_dep: *const TransitionDep,
+    /// A value of `attrs.configured_dep`.
+    configured_dep: *const ConfiguredDep,
     /// A value of `attrs.label`.
     label: *const LabelValue,
     /// A value of `attrs.source` that is the label of a target.
@@ -101,6 +103,8 @@ pub const NodeValue = union(enum) {
             .dep => |x| x.kind == b.dep.kind and x.target.eql(b.dep.target) and providersEql(x.providers, b.dep.providers),
             .transition_dep => |x| x.target.eql(b.transition_dep.target) and optionalLabelEql(x.transition, b.transition_dep.transition) and
                 providersEql(x.providers, b.transition_dep.providers),
+            .configured_dep => |x| x.target.eql(b.configured_dep.target) and x.platform.eql(b.configured_dep.platform) and
+                providersEql(x.providers, b.configured_dep.providers),
             .label => |x| x.eql(b.label.*),
             .source_label => |x| x.eql(b.source_label.*),
             .plugin_dep => |x| x.eql(b.plugin_dep.*),
@@ -138,6 +142,11 @@ pub const NodeValue = union(enum) {
                     h.update(&.{1});
                     feedBytes(h, tr.text);
                 } else h.update(&.{0});
+                feedProviders(h, d.providers);
+            },
+            .configured_dep => |d| {
+                feedBytes(h, d.target.text);
+                feedBytes(h, d.platform.text);
                 feedProviders(h, d.providers);
             },
             .label, .source_label, .plugin_dep => |l| feedBytes(h, l.text),
@@ -265,6 +274,14 @@ pub const NodeValue = union(enum) {
                 try writeProviders(w, d.providers);
                 try w.writeByte(')');
             } else try w.writeAll(d.target.text),
+            .configured_dep => |d| if (form == .canonical) {
+                try w.writeAll("configured_dep(");
+                try writeString(w, d.target.text, form);
+                try w.writeAll(", ");
+                try writeString(w, d.platform.text, form);
+                try writeProviders(w, d.providers);
+                try w.writeByte(')');
+            } else try w.print("({s}, {s})", .{ d.target.text, d.platform.text }),
             .label => |l| try writeKindLabel(w, "label", l.text, form),
             .source_label => |l| try writeKindLabel(w, "source_label", l.text, form),
             .plugin_dep => |l| try writeKindLabel(w, "plugin_dep", l.text, form),
@@ -363,6 +380,15 @@ pub const TransitionDep = struct {
     split: bool = false,
     /// The target whose `TransitionInfo` is the transition, when the attribute's `cfg` is a label.
     cfg: ?labels.Label = null,
+};
+
+/// A value of `attrs.configured_dep`: the label of the dependency (a sub-target too), the label of the target of the platform it is built
+/// for (no sub-target), and the providers the dependency must give. Once configured it is a `Dep` of the kind `dep`, its label the
+/// dependency's configured label (engine/config).
+pub const ConfiguredDep = struct {
+    target: LabelValue,
+    platform: LabelValue,
+    providers: []const types.ProviderId = &.{},
 };
 
 /// A file or a directory of a package, a value of `attrs.source`: its package (`cell//path`), its path below the package (empty for the

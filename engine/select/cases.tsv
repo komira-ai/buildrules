@@ -68,6 +68,10 @@ dep_list_concat	ok	attrs.list(attrs.dep())	[":lib"] + select({":cfg[sub]": [":a"
 transition_dep_cfg_select	ok	attrs.transition_dep(cfg = "//cfg:t")	select({"DEFAULT": ":a"})	select({"DEFAULT": root//foo:a})
 transition_dep_pair_select	canonical	attrs.transition_dep()	select({":x": (":a", "//cfg:t")})	select({"root//foo:x": transition_dep("root//foo:a", "root//cfg:t")})
 transition_dep_concat_refused	error	attrs.transition_dep(cfg = "//cfg:t")	":a" + select({"DEFAULT": ":b"})	addition not supported for this attribute type `attrs.transition_dep()`, got `":a" + select({"DEFAULT": ":b"})`.
+configured_dep_select	ok	attrs.configured_dep()	select({":x": (":a", "//cfg:p"), "DEFAULT": ("//b:b", "//cfg:q")})	select({"root//foo:x": (root//foo:a, root//cfg:p), "DEFAULT": (root//b:b, root//cfg:q)})
+configured_dep_select_canonical	canonical	attrs.configured_dep()	select({":x": (":a", "//cfg:p")})	select({"root//foo:x": configured_dep("root//foo:a", "root//cfg:p")})
+configured_dep_branch_refused	error	attrs.configured_dep()	select({"DEFAULT": ":a"})	Error coercing ":a": Expected `(str, str)`, but got `string (repr: ":a")`
+configured_dep_concat_refused	error	attrs.configured_dep()	(":a", ":p") + select({"DEFAULT": (":b", ":p")})	addition not supported for this attribute type `attrs.configured_dep()`, got `(":a", ":p") + select({"DEFAULT": (":b", ":p")})`.
 source_select	ok	attrs.source()	select({":x": "a.c", "DEFAULT": ":gen"})	select({"root//foo:x": "root//foo/a.c", "DEFAULT": "root//foo:gen"})
 source_dir_select	ok	attrs.source(allow_directory = True)	select({"DEFAULT": "dir"})	select({"DEFAULT": "root//foo/dir"})
 source_branch_refused	error	attrs.source()	select({"DEFAULT": "missing.c"})	Error coercing "missing.c": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.

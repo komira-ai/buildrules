@@ -84,16 +84,30 @@ test "configuration_label is a dependency with no providers and no default, as B
     try kit.expectError("attrs.configuration_label(default = \":t\")", "attrs.configuration_label: unexpected keyword argument \"default\"");
 }
 
-test "configured_dep is a pair of a dependency and the label of its platform" {
+test "configured_dep is a type of its own: a dependency, a sub-target too, and the target of the platform it is built for, shown as Buck2 shows them" {
     try kit.expectRuns(
         \\cd = attrs.configured_dep(providers = [RunInfo], default = ("//foo:t", "//p:p"))
-        \\assert_eq(repr(cd), 'attrs.tuple(attrs.dep(), attrs.label(), default=("root//foo:t", "root//p:p"))')
-        \\assert_eq(canonical(attrs.configured_dep(), (":t", ":p")), '(dep("root//foo:t"), label("root//foo:p"))')
-        \\assert_eq(repr(attrs.list(attrs.configured_dep(), default = [])), 'attrs.list(attrs.tuple(attrs.dep(), attrs.label()), default=[])')
+        \\assert_eq(repr(cd), 'attrs.configured_dep(default=(root//foo:t, root//p:p))')
+        \\assert_eq(repr(attrs.configured_dep()), 'attrs.configured_dep()')
+        \\assert_eq(repr(attrs.list(attrs.configured_dep(), default = [])), 'attrs.list(attrs.configured_dep(), default=[])')
+        \\assert_eq(repr(attrs.option(attrs.configured_dep(), default = None)), 'attrs.option(attrs.configured_dep(), default=None)')
+        \\assert_eq(coerced(attrs.configured_dep(), (":t[s]", "@o//p:p")), '(root//foo:t[s], other//p:p)')
+        \\assert_eq(canonical(attrs.configured_dep(), (":t", ":p")), 'configured_dep("root//foo:t", "root//foo:p")')
+        \\assert_eq(canonical(cd, (":t", ":p")), 'configured_dep("root//foo:t", "root//foo:p", providers = [("", "RunInfo")])')
     );
-    try kit.expectError(
-        \\coerced(attrs.configured_dep(), ":t")
-    , "Error coercing \":t\": Expected `tuple`, but got `string (repr: \":t\")`");
+}
+
+test "configured_dep takes a tuple of two strings alone, the dependency a label and the platform a target with no sub-target, refused with Buck2's texts" {
+    try kit.expectError("coerced(attrs.configured_dep(), \":t\")", "Error coercing \":t\": Expected `(str, str)`, but got `string (repr: \":t\")`");
+    try kit.expectError("coerced(attrs.configured_dep(), [\":t\", \":p\"])", "Error coercing [\":t\", \":p\"]: Expected `(str, str)`, but got `list (repr: [\":t\", \":p\"])`");
+    try kit.expectError("coerced(attrs.configured_dep(), (\":t\",))", "Error coercing (\":t\",): Expected `(str, str)`, but got `tuple (repr: (\":t\",))`");
+    try kit.expectError("coerced(attrs.configured_dep(), (\":t\", \":p\", \":q\"))", "Error coercing (\":t\", \":p\", \":q\"): Expected `(str, str)`, but got `tuple (repr: (\":t\", \":p\", \":q\"))`");
+    try kit.expectError("coerced(attrs.configured_dep(), (\":t\", 1))", "Error coercing (\":t\", 1): Expected `(str, str)`, but got `tuple (repr: (\":t\", 1))`");
+    try kit.expectError("coerced(attrs.configured_dep(), (1, \":p\"))", "Error coercing (1, \":p\"): Expected `(str, str)`, but got `tuple (repr: (1, \":p\"))`");
+    try kit.expectError("coerced(attrs.configured_dep(), (\"//foo:\", \":p\"))", "Error coercing (\"//foo:\", \":p\"): Expected a label, got the pattern `//foo:`.");
+    try kit.expectError("coerced(attrs.configured_dep(), (\":t\", \"//foo/...\"))", "Error coercing (\":t\", \"//foo/...\"): Expected a label, got the pattern `//foo/...`.");
+    try kit.expectError("coerced(attrs.configured_dep(), (\":t\", \":p[s]\"))", "Error coercing (\":t\", \":p[s]\"): Expected target label without name. Got `:p[s]`");
+    try kit.expectError("attrs.configured_dep(default = \":t\")", "Error coercing attribute default: Error coercing \":t\": Expected `(str, str)`, but got `string (repr: \":t\")`");
 }
 
 test "toolchain_dep records the toolchain marker" {
@@ -225,6 +239,8 @@ test "each allocation of a dependency coercion refused stops it with out of memo
     try kit.expectRuns(
         \\assert_eq(each_refused(attrs.dep(providers = [RunInfo]), "@o//x:y[s]"), '"other//x:y[s]"')
         \\assert_eq(each_refused(attrs.transition_dep(), (":a", ":t")), "root//foo:a")
+        \\assert_eq(each_refused(attrs.configured_dep(providers = [RunInfo]), (":a[s]", "@o//p:p")), "(root//foo:a[s], other//p:p)")
+        \\assert_eq(each_refused(attrs.configured_dep(), (":a", ":p[s]")), "Error coercing attribute `x` of type `attrs.configured_dep()`: Error coercing (\":a\", \":p[s]\"): Expected target label without name. Got `:p[s]`")
         \\assert_eq(each_refused(attrs.source(allow_directory = True), "dir"), '"root//foo/dir"')
         \\assert_eq(each_refused(attrs.source(), "./dir/y/z.c"), '"root//foo/dir/y/z.c"')
         \\assert_eq(each_refused(attrs.source(), ":gen"), '"root//foo:gen"')
@@ -275,6 +291,13 @@ test "equal dependency values hash alike, and values of different kinds or parts
         \\assert_eq(same(attrs.transition_dep(cfg = "//c:t"), ":a", t, (":a", ":t")), False)
         \\assert_eq(same(attrs.transition_dep(cfg = "//c:t"), ":a", attrs.transition_dep(cfg = "//c:u"), ":a"), True)
         \\assert_eq(same(t, (":a", ":t"), attrs.transition_dep(providers = [RunInfo]), (":a", ":t")), False)
+        \\c = attrs.configured_dep()
+        \\assert_eq(same(c, (":a", ":p"), c, ("//foo:a", "//foo:p")), True)
+        \\assert_eq(same(c, (":a", ":p"), c, (":a", ":q")), False)
+        \\assert_eq(same(c, (":a", ":p"), c, (":b", ":p")), False)
+        \\assert_eq(same(c, (":a", ":p"), attrs.configured_dep(providers = [RunInfo]), (":a", ":p")), False)
+        \\assert_eq(same(c, (":a", ":p"), t, (":a", ":p")), False)
+        \\assert_eq(same(c, (":a", ":p"), attrs.tuple(attrs.dep(), attrs.label()), (":a", ":p")), False)
         \\assert_eq(same(attrs.dep(providers = [RunInfo]), ":a", attrs.dep(providers = [FooInfo]), ":a"), False)
         \\assert_eq(same(attrs.dep(providers = [RunInfo]), ":a", attrs.dep(providers = [RunInfo]), ":a"), True)
     );

@@ -28,6 +28,7 @@ engine_module(
     ],
     test_srcs = [
         "cells_test.zig",
+        "configured_dep_test.zig",
         "configured_execution_test.zig",
         "configured_groups_test.zig",
         "configured_kit_test.zig",

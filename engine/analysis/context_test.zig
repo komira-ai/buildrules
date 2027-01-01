@@ -191,6 +191,26 @@ test "ctx: an attribute holding a value the analysis does not resolve yet is ref
     try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `transition_dep`, which the analysis does not resolve yet");
 }
 
+test "ctx: a configured_dep is a Dependency on its target built for the configuration of the platform it names, with that target's providers" {
+    const fs = pt.files(
+        \\OutInfo = provider(fields = ["out"])
+        \\def _leaf(ctx):
+        \\    return [DefaultInfo(), OutInfo(out = repr(ctx.label))]
+        \\def _impl(ctx):
+        \\    c = ctx.attrs.c
+        \\    return [DefaultInfo(), OutInfo(out = [type(c), repr(c.label), c[OutInfo].out, repr(ctx.attrs.d.label), ctx.attrs.none])]
+        \\leaf = rule(impl = _leaf, attrs = {})
+        \\r = rule(impl = _impl, attrs = {"c": attrs.configured_dep(), "d": attrs.dep(), "none": attrs.option(attrs.configured_dep(), default = None)})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "leaf", "r")
+        \\leaf(name = "b")
+        \\r(name = "t", c = (":b", "//cfg:exec"), d = ":b")
+        \\
+    );
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[\"Dependency\", \"root//pkg:b ({E})\", \"root//pkg:b ({E})\", \"root//pkg:b ({L})\", None])])");
+}
+
 /// A rule `out` whose default outputs are its sources `srcs`, targets `//pkg:none`, `//pkg:one` and `//pkg:two` of none, one and two of
 /// them, and `//pkg:t` (rule `r`) whose attributes name them as sources; `//pkg:t` returns `OutInfo(out = <expr>)`.
 fn sourcesOf(comptime t_attrs: []const u8, comptime expr: []const u8) [4][2][]const u8 {

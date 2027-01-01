@@ -89,6 +89,7 @@ test "json: each kind of value is written as Buck2 writes it" {
     try expectWritten("\"root//a:a\"", .{ .dep = &.{ .target = dep_a, .kind = .exec_dep } });
     try expectWritten("\"root//a:a\"", .{ .transition_dep = &.{ .target = dep_a } });
     try expectWritten("[\"root//a:a\",\"root//b:b[sub]\"]", .{ .transition_dep = &.{ .target = dep_a, .transition = dep_b } });
+    try expectWritten("[\"root//b:b[sub]\",\"root//q:q\"]", .{ .configured_dep = &.{ .target = dep_b, .platform = dep_q } });
     try expectWritten("\"root//b:b[sub]\"", .{ .label = &dep_b });
     try expectWritten("\"root//b:b[sub]\"", .{ .source_label = &dep_b });
     try expectWritten("\"root//a:a\"", .{ .plugin_dep = &dep_a });
@@ -122,6 +123,7 @@ test "json: a dict is an object sorted by key, a key of the same text kept once 
     try expectWritten("{}", .{ .dict = &.{} });
     try t.expectError(error.NonStringKey, written(.{ .dict = &.{.{ .key = one, .value = one }} }));
     try t.expectError(error.NonStringKey, written(.{ .dict = &.{.{ .key = .{ .one_of = .{ .value = &one, .index = 0 } }, .value = one }} }));
+    try t.expectError(error.NonStringKey, written(.{ .dict = &.{.{ .key = .{ .configured_dep = &.{ .target = dep_a, .platform = dep_q } }, .value = one }} }));
     try t.expectEqualStrings("Cannot serialize dict attr with non-string key type", rule.json.non_string_key);
 }
 
@@ -236,6 +238,25 @@ test "json: buck.deps tells transition objects apart by file and name, an unname
     try t.expect(std.mem.indexOf(u8, out.written(), "\"buck.deps\":[\"root//a:a\",\"root//a:a\",\"root//a:a\"],") != null);
     // Naming each transition allocates: with each allocation refused in turn, the target runs out of memory or is written whole.
     try expectFailures(out.written(), &node, writeNode);
+}
+
+test "json: buck.deps holds a configured_dep's target with the plain dependencies, once each, and not its platform" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try handRule(a, "other//defs.bzl", &.{ "name", "x", "y", "z" });
+    const given = try a.dupe(?NodeValue, &.{
+        .{ .string = "n" },
+        .{ .configured_dep = &.{ .target = dep_b, .platform = dep_q } },
+        .{ .dep = &.{ .target = dep_a, .kind = .dep } },
+        .{ .configured_dep = &.{ .target = dep_a, .platform = dep_q } },
+    });
+    const node: rule.Node = .{ .label = .{ .cell = "root", .package = "p", .name = "n" }, .text = "root//p:n", .rule = r, .given = given };
+    var out: std.Io.Writer.Allocating = .init(a);
+    try rule.json.writeTarget(a, &out.writer, &node);
+    try expectFailures(out.written(), &node, writeNode);
+    try t.expect(std.mem.indexOf(u8, out.written(), "\"buck.deps\":[\"root//b:b\",\"root//a:a\"],") != null);
+    try t.expect(std.mem.indexOf(u8, out.written(), "\"x\":[\"root//b:b[sub]\",\"root//q:q\"],") != null);
 }
 
 test "json: the target of each macro of an arg is in buck.deps by the macro's kind, and a $(source) file in buck.inputs" {

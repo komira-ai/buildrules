@@ -10,7 +10,7 @@
 //!
 //! A use is an identifier token of the name, as the engine's own lexer gives the tokens: a name in a string or a comment is not a use,
 //! and a name in an f-string's expression is. Every identifier is a use, whether it is called, read, or the field of a struct
-//! (`native.call_stack`): the scan errs toward refusing a file, never toward copying one that builds differently.
+//! (`native.TransitionInfo`): the scan errs toward refusing a file, never toward copying one that builds differently.
 
 const std = @import("std");
 const syntax = @import("starlark_syntax");

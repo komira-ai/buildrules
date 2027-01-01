@@ -21,7 +21,7 @@
 //! - configured.zig: a target configured with its dependencies: its compatibility, its execution platform and each named execution group's,
 //!   each `exec_dep` and `toolchain_dep` configured for its group's, each target literal of a query a `dep`, the plugins of each kind its
 //!   rule uses, its rule's incoming transition and each `transition_dep` and `split_transition_dep`, a transition a target defines
-//!   (`TransitionInfo`) given by the host that analyses;
+//!   (`TransitionInfo`) given by the host that analyses, and the dependency of each `configured_dep` for its platform's configuration;
 //! - plugins.zig: a target's plugin lists: its plugin dependencies and the plugins its dependencies push to it, by kind;
 //! - cquery.zig: `cquery` and `ctargets` over a tree, configured targets printed as `buck2 cquery` and `buck2 ctargets` print them.
 

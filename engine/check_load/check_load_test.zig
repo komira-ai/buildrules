@@ -8,6 +8,7 @@ test "check_load: the module answers to the name engine/modules.bzl lists it by"
 }
 
 test {
+    _ = @import("call_stack_test.zig");
     _ = @import("command_test.zig");
     _ = @import("corpus_test.zig");
     _ = @import("stubs_test.zig");
