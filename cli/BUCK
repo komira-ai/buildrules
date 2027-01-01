@@ -210,10 +210,32 @@ zig_test(
     zig = _ZIG,
 )
 
+# The cases of :all_unit that run the real sandbox (`Case.real`, cli/src/sandbox_bridge_kit_test.zig), which cannot run under kcov: the sandbox's init
+# makes itself not dumpable (engine/sandbox/linux.zig, `prctl(PR_SET_DUMPABLE, 0)`) and then runs code whose breakpoints it inherited from the test's
+# memory. kcov traces it, as it traces every process the test starts, but can no longer write its memory to take a breakpoint away, so the init traps
+# on the same breakpoint for ever and the run never ends. They run in :all_unit and their own *_unit targets as every other case does; only the
+# coverage run leaves them out (rules/coverage/zig_cover.bzl, `not_under_kcov`). Each name is the runner's: `<file>.test.<the test's string>`.
+_SANDBOX_NOT_UNDER_KCOV = "runs the real sandbox, whose init makes itself not dumpable, so kcov cannot take away the breakpoints it hits and the run never ends"
+
+_REAL_SANDBOX_CASES = [
+    "sandbox_bridge_test.test.sandbox bridge: HOME and TMPDIR of the request are dropped, the sandbox sets them, and the command starts in the project's root (defect: a request's HOME reaching the command)",
+    "sandbox_bridge_test.test.sandbox bridge: a command ended by a signal gives the signal (defect: a signal read as an exit code)",
+    "sandbox_bridge_test.test.sandbox bridge: a command reads a file, a directory and a link of its inputs and writes a file and a directory, which come back (defect: an input not laid out or an output not read)",
+    "sandbox_bridge_test.test.sandbox bridge: a command that exits nonzero gives its status and logs and no output, and its run directory is removed (defect: outputs of a failed run kept, a run directory left behind)",
+    "sandbox_bridge_test.test.sandbox bridge: a command whose request names a working directory starts in it, below the project's root, so a relative path of its environment resolves from there (defect: every command started at the root, an npm script's relative PATH read from the wrong directory)",
+    "sandbox_bridge_test.test.sandbox bridge: an output declared either way that is a directory is read as a directory, and one declared a file or a directory that is the other is missing (defect: a directory output of no declared type refused)",
+    "sandbox_bridge_writable_test.test.sandbox bridge: an npm_scripts command starts in its package's directory holding the start tree's files, writes there, reads the links beside it, finds node through its relative PATH, and gives the directory back without HOME and TMPDIR",
+]
+
 # The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. The tests of
 # the files themselves and the shared test kit are not counted, nor is contract.zig, which holds constants and no code.
 zig_coverage(
     test_targets = [":all_unit", ":version_unit"],
+    # :all_unit's run under kcov is long on the build farm: its whole action (the instrumented compile and the run) took 1554 s there
+    # (ActionExecution wall_time of zig_cover all_unit in a farm build of this change), so it sets a limit above the default (1800 s). A hang still
+    # ends here, with the report, before the executor's own limit (3000 s).
+    timeout_seconds = 2100,
+    not_under_kcov = {"all_unit": {name: _SANDBOX_NOT_UNDER_KCOV for name in _REAL_SANDBOX_CASES}},
     expect = ["cli/" + f for f in glob(["src/*.zig"], exclude = ["src/*_test.zig", "src/testkit.zig", "src/contract.zig"])],
 )
 

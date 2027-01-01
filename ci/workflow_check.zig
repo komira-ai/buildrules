@@ -36,15 +36,17 @@ const t = std.testing;
 /// every run but a pull request's, and for a pull request whose change it cannot narrow.
 const aggregate = "//ci:all";
 
-/// How a run comes to what it builds, each a command of its own and in this order: the files of the change (a pull request's checkout is its
+/// How a run comes to what it builds, each a command of its own and in this order: the job count the runner's memory holds (ci/runner_limits.zig,
+/// which the build reads: buck2's default of one action per CPU took a hosted runner down), the files of the change (a pull request's checkout is its
 /// merge commit, whose first parent is the base it merges into; a path as it is, not quoted), the targets ci/pr_targets.bxl selects from them for
 /// the event of the run and the shard of the job (ci/shards.bzl), and the build of those targets (with nothing skipped: a selected target that is incompatible fails, as it fails the build
 /// of //ci:all). A part missing, or out of order, is a run that builds something else than the selection, or selects from something else than the
 /// change.
 const selection = [_]struct { cmd: []const u8, does: []const u8 }{
+    .{ .cmd = "./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- plan --per-job-mib 4096 --out \"$RUNNER_TEMP/jobs.args\"", .does = "write the job count the runner's memory holds" },
     .{ .cmd = "git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"", .does = "write the files of its change" },
     .{ .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"", .does = "select the targets it builds" },
-    .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=local @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
+    .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=local @\"$RUNNER_TEMP/jobs.args\" @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
 };
 
 /// Whether the command `cmd` (an element of `commands`) is `want` itself, written alone or as the value of a `run:` key.
@@ -65,6 +67,12 @@ const completeness_jobs = [_]struct { job: []const u8, cmd: []const u8, does: []
     .{ .job = "completeness", .cmd = completeness, .does = "the completeness check, on a runner of its own" },
     .{ .job = "cli_checks", .cmd = completeness_cli, .does = "the rows of the completeness check that build the command line, and the side-by-side check that runs it, on a runner of their own" },
 };
+
+/// The report of the runner after a shard's build (ci/runner_limits.zig): the lines of its step after the name. It runs whatever the build ended
+/// with (`if: always()`), so a run that loses memory or disk says so.
+const report_step =
+    "        if: always()\n" ++
+    "        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- report\n";
 
 /// The build of what other repositories build of buildrules, from a repository that has it as a git external cell (tests/external_cell/README.md):
 /// the lines of its step after the name. Without `working-directory`, buck2 builds this repository, whose own cells are all declared.
@@ -775,6 +783,11 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
                 try add(a, f, "the `shard` job does not {s}: another job does", .{part.does});
             } else if (try stepHasIf(a, job, part.cmd)) try add(a, f, "the step of the `shard` job that does {s} has an `if:`: a shard that skips it is green with nothing built", .{part.does});
         }
+        // the report of the runner after the build, whatever the build ended with (the build is the one step that reads the selected targets)
+        if (std.mem.indexOf(u8, job, report_step)) |at| {
+            const built = std.mem.indexOf(u8, job, "@\"$RUNNER_TEMP/targets.txt\"") orelse at;
+            if (at < built) try add(a, f, "the `shard` job reports the runner's peak memory and disk before its build, not after it", .{});
+        } else try add(a, f, "the `shard` job does not report the runner's peak memory and disk after its build, whatever the build ended with: want a step of\n{s}", .{report_step});
     } else try add(a, f, "the `shard` job is missing (one job per shard of ci/shards.bzl: select its labels, then build them)", .{});
 
     for (completeness_jobs) |cj| {
@@ -1127,6 +1140,8 @@ const fixture_wf =
     \\        with:
     \\          path: buck-out
     \\          key: buck-out-${{ runner.os }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock') }}
+    \\      - name: The runner's limits and the build's job count
+    \\        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- plan --per-job-mib 4096 --out "$RUNNER_TEMP/jobs.args"
     \\      # //ci:mojo is not built: its packages need a mirror.
     \\      - name: The files of the change
     \\        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
@@ -1135,7 +1150,11 @@ const fixture_wf =
     \\      - name: Build and test
     \\        run: |
     \\          ./buck2 build --console simple -c buildrules_re.mode=local \
+    \\            @"$RUNNER_TEMP/jobs.args" \
     \\            @"$RUNNER_TEMP/targets.txt"
+    \\      - name: The runner's peak memory and disk
+    \\        if: always()
+    \\        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- report
     \\      - name: Stop buck2
     \\        if: always()
     \\        run: ./buck2 kill
@@ -1431,6 +1450,18 @@ test "a run that does not read its change, select its targets from it, or build 
     try expectFinding(a, r, late_select, "does not build the targets it selected after it does select the targets it builds");
     const late_change = try mutate(a, try mutate(a, r.wf, change_step, ""), select_step, select_step ++ change_step);
     try expectFinding(a, r, late_change, "does not select the targets it builds after it does write the files of its change");
+    // the build at buck2's default of one action per CPU (no job count), the job count never written, or written after the build reads it
+    try expectFinding(a, r, try mutate(a, r.wf, "            @\"$RUNNER_TEMP/jobs.args\" \\\n", ""), build);
+    const plan_step = "      - name: The runner's limits and the build's job count\n        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- plan --per-job-mib 4096 --out \"$RUNNER_TEMP/jobs.args\"\n";
+    try expectFinding(a, r, try mutate(a, r.wf, plan_step, ""), "the workflow does not write the job count the runner's memory holds");
+    const late_plan = try mutateLast(a, try mutate(a, r.wf, plan_step, ""), "      - name: Stop buck2\n", plan_step ++ "      - name: Stop buck2\n");
+    try expectFinding(a, r, late_plan, "does not write the files of its change after it does write the job count the runner's memory holds");
+    // the report of the runner dropped, run only when the build passed (no `if: always()`, so a lost-memory run says nothing), or before the build
+    const report = "      - name: The runner's peak memory and disk\n" ++ report_step;
+    const no_report = "the `shard` job does not report the runner's peak memory and disk after its build";
+    try expectFinding(a, r, try mutate(a, r.wf, report, ""), no_report);
+    try expectFinding(a, r, try mutate(a, r.wf, report, "      - name: The runner's peak memory and disk\n        run: ./buck2 run --console simple -c buildrules_re.mode=local //ci:runner_limits -- report\n"), no_report);
+    try expectFinding(a, r, try mutate(a, try mutate(a, r.wf, report, ""), "      - name: Build and test\n", report ++ "      - name: Build and test\n"), "reports the runner's peak memory and disk before its build");
     // each finding is its own: the fixture's other parts stay green
     const f = try check(a, try mutate(a, r.wf, "git -c core.quotePath=false diff --no-renames", "git -c core.quotePath=false diff"), r.ds, r.cb, r.sb);
     try t.expectEqual(@as(usize, 1), f.items.len);
@@ -1576,7 +1607,7 @@ test "every shard of ci/shards.bzl is a job that selects its own labels, and the
     try expectFinding(a, r, try mutate(a, r.wf, " --shard \"$SHARD\"", ""), "the workflow does not select the targets it builds");
     // the selection or the build in another job than the one with the matrix: it would run once, for no shard
     try expectFinding(a, r, try mutate(a, r.wf, "  shard:\n", "  shards:\n"), "the `shard` job is missing");
-    const build_step = "      - name: Build and test\n        run: |\n          ./buck2 build --console simple -c buildrules_re.mode=local \\\n            @\"$RUNNER_TEMP/targets.txt\"\n";
+    const build_step = "      - name: Build and test\n        run: |\n          ./buck2 build --console simple -c buildrules_re.mode=local \\\n            @\"$RUNNER_TEMP/jobs.args\" \\\n            @\"$RUNNER_TEMP/targets.txt\"\n";
     const moved_build = try mutate(a, try mutate(a, r.wf, build_step, ""), "      - name: The completeness check passed\n", build_step ++ "      - name: The completeness check passed\n");
     try expectFinding(a, r, moved_build, "the `shard` job does not build the targets it selected: another job does");
     // the completeness check moved into the shard job, which runs it once per shard and gives the check no job of its own
