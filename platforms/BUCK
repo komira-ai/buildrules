@@ -174,6 +174,16 @@ constraint_setting(name = "rust_version", visibility = ["PUBLIC"])
     for v in RUST_VERSIONS
 ]
 
+# ---- The C library of a Rust binary (rules/rust/rust.bzl) ----------------------------------------------
+# No value: glibc. `rust_libc_musl` is set on the dependencies of a `rust_binary(target_libc = "musl")` by a transition on its `deps`, and a
+# `rust_library` configured with it compiles for the musl triple of the binary, so a binary and its libraries never mix targets. It is never set by a
+# platform of its own: a library is musl only as the dependency of a musl binary.
+constraint_setting(name = "rust_libc", visibility = ["PUBLIC"])
+
+constraint_value(name = "rust_libc_musl", constraint_setting = ":rust_libc", visibility = ["PUBLIC"])
+
+config_setting(name = "rust_libc_is_musl", constraint_values = [":rust_libc_musl"], visibility = ["PUBLIC"])
+
 # ---- Mojo versions (rules/mojo/version_names.bzl) ----------------------------------------------------
 # `buck2 build --target-platforms buildrules//platforms:linux_x86_64_mojo_1_2_0 //pkg:lib` builds a Mojo package, and every package it imports, from the unit graph of
 # that version with that version's toolchain (`toolchains//:mojo_1_2_0`); a platform without the constraint builds the default version of each package (its `MOJO`).
