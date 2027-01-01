@@ -36,7 +36,7 @@ same comparison, in the `cli_checks` job of ci.yml, with the command line that j
 A repository that runs both build systems calls the workflow from one of its own workflows. In the call, OWNER is the owner of this
 repository, https://github.com/komira-ai/buildrules:
 
-```yaml
+```text
 jobs:
   nodes:
     uses: OWNER/buildrules/.github/workflows/compare-nodes.yml@<full commit>
