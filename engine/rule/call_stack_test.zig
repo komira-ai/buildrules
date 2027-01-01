@@ -1,7 +1,7 @@
 //! `call_stack()` (call_stack.zig): the text of the calls being run, in Buck2's form, from a `.bzl` file loaded by `evalModules`
 //! (modules_test.zig's `World`) and from a build file, compared whole; each file named from the root of the repository, in each kind of
 //! cell; frames a builtin made; `strip_frames` and each refusal of it; the line of a call cut, and the blanks at its ends taken off, as
-//! Buck2 does; the outermost frame left out when the host made it; and every allocation refused in turn.
+//! Buck2 does; the outermost frame left out when the host made it; every allocation refused in turn; and a writer out of room at each byte.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -300,4 +300,30 @@ test "call_stack: each allocation refused in turn stops the text with out of mem
         try t.expect(std.mem.startsWith(u8, printed.written(), "Traceback (most recent call last):\n  * defs/x.bzl:7, in <module>\n"));
         break;
     }
+}
+
+test "call_stack: a writer that runs out of room at any byte of the text stops it with its error" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const repo = try repo_kit.Repo.init(a, &.{}, repo_kit.rules_src);
+    // A frame from code whose line is cut, a partial's call from code, its function's frame, and a frame a builtin made.
+    const m = module("other//lib.bzl", "other", "lib.bzl", "g()  # " ++ "a" ** 80 ++ "\n");
+    const g: eval.interp.Call = .{ .callee = .none, .site = &m, .span = .{ .begin = 0, .end = 3 }, .parent = null };
+    const p: eval.interp.Call = .{ .callee = .{ .partial = undefined }, .site = &m, .span = .{ .begin = 0, .end = 3 }, .parent = &g };
+    const by_partial: eval.interp.Call = .{ .callee = .none, .site = &m, .span = null, .parent = &p };
+    const by_builtin: eval.interp.Call = .{ .callee = .none, .site = &m, .span = null, .parent = &by_partial };
+    var whole: std.Io.Writer.Allocating = .init(a);
+    try call_stack.write(a, &whole.writer, &by_builtin, 0, repo.resolver);
+    const line = "      g()  # " ++ "a" ** 70 ++ "...\n";
+    try t.expectEqualStrings("Traceback (most recent call last):\n  * other/lib.bzl:1, in <module>\n" ++ line ++ "  * other/lib.bzl:1, in NoneType\n" ++ line ++
+        "  * starlark-rust/starlark/src/stdlib/partial.rs:231, in partial\n      <native>\n  File <builtin>, in NoneType\n", whole.written());
+    const buf = try a.alloc(u8, whole.written().len);
+    for (0..buf.len) |n| {
+        var short: std.Io.Writer = .fixed(buf[0..n]);
+        try t.expectError(error.WriteFailed, call_stack.write(a, &short, &by_builtin, 0, repo.resolver));
+    }
+    var room: std.Io.Writer = .fixed(buf);
+    try call_stack.write(a, &room, &by_builtin, 0, repo.resolver);
+    try t.expectEqualStrings(whole.written(), buf);
 }
