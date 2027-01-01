@@ -72,6 +72,45 @@ fn fakePlatform(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Ar
 
 const fake_platform_builtin: eval.value.Builtin = .{ .name = "fake_platform", .call = fakePlatform };
 
+/// A label another module made: its attributes (`cell`, `package`, `name`, and `sub_target` when it has one) and its key.
+const FakeLabel = struct { fields: eval.value.Struct, key: []const u8 };
+
+/// The attribute `name` of a `FakeLabel`; reading one whose value is the string `"!fail"` fails.
+fn fakeLabelAttr(ev: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.interp.Error!?eval.value.Value {
+    const l: *const FakeLabel = @ptrCast(@alignCast(ptr));
+    const v = l.fields.field(name) orelse return null;
+    if (v == .string and std.mem.eql(u8, v.string, "!fail")) return ev.fail("the fake label's `{}` cannot be read", &.{.{ .s = name }});
+    return v;
+}
+
+fn fakeLabelKey(ptr: *const anyopaque) []const u8 {
+    const l: *const FakeLabel = @ptrCast(@alignCast(ptr));
+    return l.key;
+}
+
+/// The other module's label kinds, one of a name engine/config does not read as a label, and one named as a label with no attributes.
+const fake_label_kinds = [_]eval.value.HostKind{
+    .{ .name = "TargetLabel", .repr = fakeRepr, .attr = fakeLabelAttr, .key = fakeLabelKey },
+    .{ .name = "ProvidersLabel", .repr = fakeRepr, .attr = fakeLabelAttr, .key = fakeLabelKey },
+    .{ .name = "Label", .repr = fakeRepr, .attr = fakeLabelAttr, .key = fakeLabelKey },
+    .{ .name = "TargetLabel", .repr = fakeRepr, .key = fakeLabelKey },
+};
+
+/// `fake_label(kind, cell, package, name[, sub_target])`: a label of `fake_label_kinds[kind]` whose attributes are the arguments, the
+/// fifth its `sub_target` when given; its key is `cell//package:name`.
+fn fakeLabel(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    const p = args.positional;
+    const l = try ev.arena.create(FakeLabel);
+    const names: []const []const u8 = &.{ "cell", "package", "name", "sub_target" };
+    const n: usize = @min(p.len - 1, 4);
+    var key: std.Io.Writer.Allocating = .init(ev.arena);
+    for (p[1..@min(p.len, 4)], 0..) |x, i| key.writer.print("{s}{s}", .{ if (i == 1) "//" else if (i == 2) ":" else "", if (x == .string) x.string else "?" }) catch return ev.oom();
+    l.* = .{ .fields = .{ .names = names[0..n], .values = try ev.arena.dupe(eval.value.Value, p[1 .. 1 + n]) }, .key = key.written() };
+    return .{ .host = .{ .kind = &fake_label_kinds[@intCast(eval.int.toI64(p[0].int).?)], .ptr = l } };
+}
+
+const fake_label_builtin: eval.value.Builtin = .{ .name = "fake_label", .call = fakeLabel };
+
 /// The other module's `ConstraintSettingInfo` as a type: its callable names it, and it admits the values of providers.zig's.
 const fake_type: eval.types.Type = .{ .custom = &.{ .name = "ConstraintSettingInfo", .id = 0, .matches = fakeMatches } };
 
@@ -92,8 +131,9 @@ fn byName(_: void, x: eval.value.Named, y: eval.value.Named) bool {
 /// providers.zig's natives with `fake_platform` and `fake_index` (the other module's `ConstraintSettingInfo` as a provider).
 fn fakeNatives(a: Allocator) !@import("rule").package.Natives {
     var n = try config.providers.natives(a);
-    const globals = try a.alloc(eval.value.Named, n.globals.len + 6);
+    const globals = try a.alloc(eval.value.Named, n.globals.len + 7);
     @memcpy(globals[0..n.globals.len], n.globals);
+    globals[n.globals.len + 6] = .{ .name = "fake_label", .value = .{ .builtin = &fake_label_builtin } };
     globals[n.globals.len + 2] = .{ .name = "fake_setting", .value = .{ .builtin = &fake_setting_builtin } };
     globals[n.globals.len + 3] = .{ .name = "fake_value", .value = .{ .builtin = &fake_value_builtin } };
     globals[n.globals.len + 4] = .{ .name = "fake_bare", .value = .{ .host = .{ .kind = &fake_bare_kind, .ptr = &fake_bare_struct } } };
@@ -238,4 +278,56 @@ test "transition adoption: a dict whose two entries are itself is refused as the
 
 test "transition adoption: a ref's providers are indexed by a provider, not by a string" {
     try expectWithFakesRefused("def _tr(platform, refs):\n    return refs.p[\"x\"]\n", "The providers of `root//cfg:linux_x86_64` are indexed by a provider, not \"x\"");
+}
+
+/// A transition `TR` that moves the target to a configuration whose one constraint is keyed by the label `setting` and valued by the
+/// label `value` (each a `fake_label(...)` call), all of another module's making.
+fn labelDefs(comptime setting: []const u8, comptime value: []const u8) []const u8 {
+    return fx.rule_impl ++ "def _tr(platform, refs):\n    s = " ++ setting ++ "\n    return fake_platform(\"fl\", {}, {s: fake_value(fake_setting(s, None), " ++ value ++ ")})\n" ++
+        "TR = transition(impl = _tr, refs = {})\nt = rule(impl = _r, attrs = {}, cfg = TR)\n";
+}
+
+test "transition adoption: a TargetLabel and a ProvidersLabel another module made, with or without a sub-target, are read as labels of their cell, package and name" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &.{}, kit.rules_src);
+    const os = try kit.label(&repo, a, "//cfg:os");
+    const macos = try config.Configuration.of(a, "fl", &.{.{ .setting = os, .value = try kit.label(&repo, a, "//cfg:macos") }});
+    try expectDefsWithFakes(labelDefs("fake_label(0, \"root\", \"cfg\", \"os\")", "fake_label(1, \"root\", \"cfg\", \"macos\", None)"), try macos.text(a), true, true);
+    const sub = try config.Configuration.of(a, "fl", &.{.{ .setting = os, .value = try kit.label(&repo, a, "//cfg:macos[m]") }});
+    try expectDefsWithFakes(labelDefs("fake_label(0, \"root\", \"cfg\", \"os\")", "fake_label(1, \"root\", \"cfg\", \"macos\", [\"m\"])"), try sub.text(a), true, true);
+}
+
+test "transition adoption: a host value that is not a label another module made stays as it is, and is refused where a label is read" {
+    const why = "a key of the `constraints` of a `ConfigurationInfo` must be a `TargetLabel`, not fake";
+    const value = "fake_label(1, \"root\", \"cfg\", \"macos\", None)";
+    inline for (.{
+        // Of a name that is no label's, or with no attributes.
+        "fake_label(2, \"root\", \"cfg\", \"os\")",
+        "fake_label(3, \"root\", \"cfg\", \"os\")",
+        // An attribute that is not there (a `fake_label` of one argument too few has no `name`), or not a string.
+        "fake_label(0, \"root\", \"cfg\")",
+        "fake_label(0, \"root\", 1, \"os\")",
+        // A sub-target that is neither None nor a list of strings.
+        "fake_label(1, \"root\", \"cfg\", \"os\", \"m\")",
+        "fake_label(1, \"root\", \"cfg\", \"os\", [1])",
+    }) |setting| try expectDefsRefusedWithFakes(labelDefs(setting, value), why);
+}
+
+test "transition adoption: an attribute of a label another module made that fails to be read refuses the transition with that error" {
+    const value = "fake_label(1, \"root\", \"cfg\", \"macos\", None)";
+    try expectDefsRefusedWithFakes(labelDefs("fake_label(0, \"!fail\", \"cfg\", \"os\")", value), "the fake label's `cell` cannot be read");
+    try expectDefsRefusedWithFakes(labelDefs("fake_label(0, \"root\", \"cfg\", \"os\", \"!fail\")", value), "the fake label's `sub_target` cannot be read");
+}
+
+/// Expects the file `defs` to be refused with a message that holds `why`.
+fn expectDefsRefusedWithFakes(defs: []const u8, why: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try withFakes(arena.allocator(), defs, false, false);
+    if (!std.mem.startsWith(u8, got, "error: Error computing transition `root//pkg/defs.bzl:TR (") or std.mem.indexOf(u8, got, why) == null) {
+        std.debug.print("got: {s}\nwant it to hold: {s}\n", .{ got, why });
+        return error.TestUnexpectedResult;
+    }
 }

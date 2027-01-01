@@ -370,14 +370,16 @@ pub const Dep = struct {
 
 /// A value of `attrs.transition_dep` or `attrs.split_transition_dep`: the label, the transition the value names (`(dep, transition)`,
 /// when the attribute names none), and the providers it requires; and the transition object the attribute names (its `cfg`), if it
-/// names one, with whether it is split. The object is the attribute's, not part of the value: equality, hashing and the texts leave it
-/// out.
+/// names one, with whether it is split, or the label of the target whose `TransitionInfo` it names. The object and the label are the
+/// attribute's, not part of the value: equality, hashing and the texts leave them out.
 pub const TransitionDep = struct {
     target: LabelValue,
     transition: ?LabelValue = null,
     providers: []const types.ProviderId = &.{},
     object: ?*const Transition = null,
     split: bool = false,
+    /// The target whose `TransitionInfo` is the transition, when the attribute's `cfg` is a label.
+    cfg: ?labels.Label = null,
 };
 
 /// A value of `attrs.configured_dep`: the label of the dependency (a sub-target too), the label of the target of the platform it is built

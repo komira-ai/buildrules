@@ -16,7 +16,8 @@
 //!   the query's result in result order, each with the providers `DepProviders` gives for it, the result `Inputs.queries` gives
 //!   (without it the attribute is refused, and so is a result `DepProviders` has no providers for); an `attrs.plugin_dep` value the
 //!   `TargetLabel` of its target (Buck2's). A value of a kind the analysis does not resolve yet (a `transition_dep` whose transition a
-//!   target gives) is refused naming the attribute, the target and the kind.
+//!   target gives, which engine/config keeps as it is when no host that analyses gives it that transition) is refused naming the
+//!   attribute, the target and the kind.
 //! - `ctx.label`: the target's `Label`.
 //! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
 //!   whose one attribute is `declare_output` (outputs.zig).

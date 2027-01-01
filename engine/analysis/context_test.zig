@@ -175,7 +175,8 @@ fn aloneRun(_: void, a: Allocator, refused: bool) !void {
 }
 
 test "ctx: an attribute holding a value the analysis does not resolve yet is refused naming the attribute, the target and the kind" {
-    // A `transition_dep` whose transition is the `TransitionInfo` of a target keeps its value when configured.
+    // A `transition_dep` whose transition is the `TransitionInfo` of a target keeps its value when configured in a graph to which no host
+    // that analyses gives that transition, as this kit's.
     const fs = pt.files(
         \\def _impl(ctx):
         \\    return [DefaultInfo()]

@@ -1,4 +1,3 @@
 # The prelude's other rules of the fixture project whose actions in the engine do not match Buck2's yet, one per line: `<target>: <reason>`.
 # langs_test.zig fails when a rule listed here matches, or one not listed does not.
 root//erlang_release:r: Buck2 has no listing of it at the pin: its analysis runs a dynamic action whose input is built by running `erlc` (the toolchain's erlang_erts extracts the ERTS with it, erlang_erts.bzl), which the fixture does not install, so aquery fails; :buck2_langs_actions does not list it
-root//modify_constraints_transition:t: `TransitionInfo` is a stub of the engine (docs/prelude-stubs.md, the work of transitions defined by a target): the rule's implementation, which returns one, fails when it calls it
