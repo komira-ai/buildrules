@@ -345,7 +345,7 @@ fn printTargets(a: Allocator, io: Io, p: *aquery.Project) Allocator.Error!u8 {
 /// The target platform of the configured label `label`, `cell//pkg:name (<platform>#<hash>)`: `<platform>`; null when it has none, or
 /// when its configuration is one of Buck2's own, spelled in angle brackets (`<unspecified>`, a target with no platform): the engine then
 /// gives the target the platform it gives it by default, as Buck2 did.
-fn platformOf(label: []const u8) ?[]const u8 {
+pub fn platformOf(label: []const u8) ?[]const u8 {
     const open_at = std.mem.indexOf(u8, label, " (") orelse return null;
     const rest = label[open_at + 2 ..];
     const end = std.mem.indexOfAny(u8, rest, "#)") orelse return null;
@@ -369,10 +369,12 @@ pub fn parseSample(a: Allocator, f: File, why: *[]const u8) Error![]const bxl.Ta
         n += 1;
         const l = std.mem.trim(u8, raw, " \t\r");
         if (l.len == 0 or l[0] == '#') continue;
-        var words = std.mem.tokenizeAny(u8, l, " \t");
-        const label = words.next().?;
+        // `l` is trimmed and not empty: its label is its text up to the first blank.
+        const label = l[0 .. std.mem.indexOfAny(u8, l, " \t") orelse l.len];
+        var words = std.mem.tokenizeAny(u8, l[label.len..], " \t");
         const platform = words.next();
-        if (!isLabel(label) or (platform != null and !isLabel(platform.?)) or words.next() != null) {
+        const platform_ok = if (platform) |p| isLabel(p) else true;
+        if (!isLabel(label) or !platform_ok or words.next() != null) {
             why.* = try std.fmt.allocPrint(a, "{s}:{d}: a line of the sample is a label `cell//pkg:name`, then the label of a target platform or nothing, not `{s}`", .{ f.name, n, l });
             return error.Refused;
         }
@@ -428,6 +430,9 @@ fn kindsMissing(a: Allocator, sample: []const bxl.Target, k: File, out: *std.Arr
         why.* = try std.mem.concat(a, u8, &.{ k.name, ": the uquery output is not an object of targets" });
         return error.Refused;
     }
+    // The kind of each target of the checkout, and each kind once.
+    const Of = struct { target: []const u8, kind: []const u8 };
+    var of: std.ArrayList(Of) = .empty;
     var kinds: std.ArrayList([]const u8) = .empty;
     var it = v.object.iterator();
     while (it.next()) |e| {
@@ -435,6 +440,7 @@ fn kindsMissing(a: Allocator, sample: []const bxl.Target, k: File, out: *std.Arr
             why.* = try std.mem.concat(a, u8, &.{ k.name, ": the target `", e.key_ptr.*, "` has no `buck.type`" });
             return error.Refused;
         };
+        try of.append(a, .{ .target = e.key_ptr.*, .kind = kind });
         for (kinds.items) |x| {
             if (std.mem.eql(u8, x, kind)) break;
         } else try kinds.append(a, kind);
@@ -442,11 +448,13 @@ fn kindsMissing(a: Allocator, sample: []const bxl.Target, k: File, out: *std.Arr
     var sampled: std.ArrayList([]const u8) = .empty;
     for (sample) |target| {
         const s = target.label;
-        const node = v.object.get(s) orelse {
+        const kind = for (of.items) |x| {
+            if (std.mem.eql(u8, x.target, s)) break x.kind;
+        } else {
             why.* = try std.mem.concat(a, u8, &.{ k.name, ": the sample's target `", s, "` is not a target of the checkout" });
             return error.Refused;
         };
-        try sampled.append(a, kindOf(node).?);
+        try sampled.append(a, kind);
     }
     std.mem.sort([]const u8, kinds.items, {}, lessText);
     for (kinds.items) |kind| {

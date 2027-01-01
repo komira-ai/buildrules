@@ -90,3 +90,38 @@ test "canonical: a line that cannot be written is the writer's error" {
     const x: canonical.Target = .{ .label = "root//pkg:t", .actions = &.{.{ .category = "c", .identifier = "i" }} };
     try t.expectError(error.WriteFailed, canonical.write(&w, x));
 }
+
+test "canonical: lines the writer takes only part of are the writer's error, wherever the writer stops; all of them are written whole" {
+    const x: canonical.Target = .{ .label = "root//pkg:t", .actions = &.{
+        .{ .category = "cc", .identifier = "t.o", .argv = "[cc]", .inputs = &.{"$OUT(root//pkg:h)/h.h"}, .outputs = &.{"$OUT(root//pkg:t)/t.o"} },
+        .{ .category = "write", .identifier = "h.h", .contents = "x", .outputs = &.{"$OUT(root//pkg:t)/h.h"} },
+    } };
+    const whole =
+        \\{"target":"root//pkg:t","category":"cc","identifier":"t.o","argv":"[cc]","contents":null,"inputs":["$OUT(root//pkg:h)/h.h"],"outputs":["$OUT(root//pkg:t)/t.o"]}
+        \\{"target":"root//pkg:t","category":"write","identifier":"h.h","argv":null,"contents":"x","inputs":[],"outputs":["$OUT(root//pkg:t)/h.h"]}
+        \\
+    ;
+    var b: [whole.len]u8 = undefined;
+    // A writer that holds `n` bytes and fails when a write does not fit, for each `n` short of the whole: each field, each bracket, each newline.
+    for (0..whole.len) |n| {
+        var w = kit.failingWriter(b[0..n]);
+        try t.expectError(error.WriteFailed, canonical.write(&w, x));
+        // What it holds is the start of the lines, no more than `n` bytes of it.
+        try t.expect(std.mem.startsWith(u8, whole, w.buffered()));
+    }
+    var w = std.Io.Writer.fixed(&b);
+    try canonical.write(&w, x);
+    try t.expectEqualStrings(whole, w.buffered());
+}
+
+fn engineUnconfigured(a: Allocator) !void {
+    // A label with no configuration: no directory to resolve a relative path from, as on Buck2's side.
+    const got = try canonical.fromEngine(a, "root//pkg:t", &.{}, &.{});
+    try t.expectEqualStrings("root//pkg:t", got.label);
+    try t.expectEqual(@as(usize, 0), got.actions.len);
+    try t.expectEqual(@as(?[]const u8, null), got.failed);
+}
+
+test "canonical: the engine's target of a label with no configuration keeps its label and has no directory" {
+    try kit.sweep(engineUnconfigured);
+}

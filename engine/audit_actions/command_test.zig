@@ -42,6 +42,70 @@ fn fileOf(files: []const [2][]const u8, name: ?[]const u8) ?command.File {
     return .{ .name = n, .text = "" };
 }
 
+/// Buffers of the three streams of `runFixed`.
+const Buffers = [3][1 << 14]u8;
+
+/// `runArgs` with every allocation made from `a`, the command's own too (`command.runIn`), and each stream written to its buffer of `b`,
+/// which allocates nothing: a refused allocation fails the run with `error.OutOfMemory` and cannot drop a line of it unseen.
+fn runFixed(a: Allocator, b: *Buffers, repo: tree.Tree, cells: []const command.CellTree, argv: []const []const u8, files: []const [2][]const u8) !Run {
+    var out = std.Io.Writer.fixed(&b[0]);
+    var err = std.Io.Writer.fixed(&b[1]);
+    var sum = std.Io.Writer.fixed(&b[2]);
+    const args = switch (try command.parse(a, argv)) {
+        .usage => |why| return .{ .code = command.usage(&err, why), .out = out.buffered(), .err = err.buffered(), .summary = "" },
+        .args => |x| x,
+    };
+    const code = try command.runIn(a, .{
+        .gpa = a,
+        .out = &out,
+        .err = &err,
+        .args = args,
+        .repo = repo,
+        .cells = cells,
+        .against = fileOf(files, args.against),
+        .listed = fileOf(files, args.listed),
+        .sample = fileOf(files, args.sample),
+        .kinds = fileOf(files, args.kinds),
+        .summary = if (args.summary != null) .{ .writer = &sum, .name = args.name orelse args.repo } else null,
+    });
+    return .{ .code = code, .out = out.buffered(), .err = err.buffered(), .summary = sum.buffered() };
+}
+
+/// A run the command refuses before it analyses a target: its checkout (the kit's; with `rules`, the kit's files under that RULES.toml,
+/// or, without `files`, that RULES.toml alone, none when it is empty), the external cell `ext` as a `--cell-dir` tree when `cell`, the
+/// arguments and the files they name; and what the error stream holds after `buildrules: audit-actions: `, its whole line (then the usage,
+/// when `usage`) or, with `prefix`, its start, and the exit code.
+const Refusal = struct {
+    rules: ?[]const u8 = null,
+    files: bool = true,
+    cell: bool = false,
+    argv: []const []const u8,
+    named: []const [2][]const u8 = &.{},
+    err: []const u8,
+    prefix: bool = false,
+    usage: bool = false,
+};
+
+/// Runs `c` with `a` (kit_test.zig's `sweepRuns` refuses its allocations in turn): nothing on the output stream, the refusal on the error
+/// stream, exit 1, or 2 for a usage error.
+fn refuses(c: Refusal, a: Allocator, _: bool) !void {
+    var b: Buffers = undefined;
+    const repo = if (c.rules) |rules| blk: {
+        const m = try a.create(tree.MemTree);
+        m.* = try tree.MemTree.init(a);
+        if (rules.len != 0) try m.addFile("RULES.toml", rules);
+        if (c.files) for (kit.files) |f| try m.addFile(f[0], f[1]);
+        break :blk m.tree();
+    } else try kit.checkout(a, null);
+    var ext = try tree.MemTree.init(a);
+    const one = [_]command.CellTree{.{ .cell = "ext", .tree = ext.tree() }};
+    const r = try runFixed(a, &b, repo, if (c.cell) &one else &.{}, c.argv, c.named);
+    const want = try std.mem.concat(a, u8, &.{ "buildrules: audit-actions: ", c.err, if (c.prefix) "" else "\n", if (c.usage) command.usage_text else "" });
+    try t.expectEqualStrings("", r.out);
+    if (c.prefix) try t.expect(std.mem.startsWith(u8, r.err, want)) else try t.expectEqualStrings(want, r.err);
+    try t.expectEqual(if (c.usage) command.exit_usage else command.exit_fail, r.code);
+}
+
 /// `runArgs` over the kit's checkout (its `pkg/BUCK` replaced by `pkg` when given), in an arena of the testing allocator.
 fn runKit(a: Allocator, pkg: ?[]const u8, argv: []const []const u8, files: []const [2][]const u8) !Run {
     return runArgs(a, t.allocator, try kit.checkout(a, pkg), argv, files);
@@ -212,6 +276,27 @@ test "audit_actions command: an equal run's summary has the heading and the coun
     try t.expectEqualStrings("### The actions of .: the build engine's against Buck2's\n\n" ++ equal_counts ++ "\n", r.summary);
 }
 
+test "audit_actions command: a stale row of the field analysis names no action in the report or the summary" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const page = "|---|\n| analysis | `root//pkg:t` | | it fails in the engine |\n";
+    const r = try runKit(a, null, &.{ "--against", "l.txt", "--listed", "p.md", "--summary", "s.md" }, &.{ .{ "l.txt", kit.listing_text }, .{ "p.md", page } });
+    const counts = "targets 2 (failed in both 0), actions 2/2 equal, differences 0 (listed 0, unlisted 0, stale 1)";
+    try t.expectEqualStrings("stale: | analysis | `root//pkg:t` | | it fails in the engine |\n" ++ counts ++ "\n", r.out);
+    try t.expectEqualStrings("### The actions of .: the build engine's against Buck2's\n\n" ++ counts ++ "\n" ++
+        "\n| field | target | action | Buck2 | engine | status |\n|---|---|---|---|---|---|\n| analysis | `root//pkg:t` |  | | | stale: it fails in the engine |\n\n", r.summary);
+    try t.expectEqual(command.exit_fail, r.code);
+}
+
+test "audit_actions command: the platform of a configured label is its configuration's label; none without one, or for one of Buck2's own" {
+    try t.expectEqualStrings("root//cfg:linux", command.platformOf("root//pkg:t (root//cfg:linux#0123456789abcdef)").?);
+    try t.expectEqualStrings("root//cfg:linux", command.platformOf("root//pkg:t (root//cfg:linux)").?);
+    try t.expectEqual(@as(?[]const u8, null), command.platformOf("root//pkg:t"));
+    try t.expectEqual(@as(?[]const u8, null), command.platformOf("root//pkg:t (root//cfg:linux"));
+    try t.expectEqual(@as(?[]const u8, null), command.platformOf("root//pkg:t (<unspecified>)"));
+}
+
 test "audit_actions command: a text of the summary longer than a cell shows is cut, and a backquote or `|` in one is fenced and escaped" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -291,9 +376,9 @@ const sample_text =
     \\
 ;
 
-/// Buck2's uquery output for the checkout: the kinds of its targets.
+/// Buck2's uquery output for the checkout: the kinds of its targets, `cc` twice.
 const kinds_text =
-    \\{"root//pkg:t": {"buck.type": "cc"}, "root//pkg:h": {"buck.type": "hdr"}, "root//pkg:f": {"buck.type": "failing"}}
+    \\{"root//pkg:t": {"buck.type": "cc"}, "root//pkg:h": {"buck.type": "hdr"}, "root//pkg:f": {"buck.type": "failing"}, "root//pkg:u": {"buck.type": "cc"}}
 ;
 
 test "audit_actions command: a rule kind the sample has no target of is a difference of the field `kind`, which the page may list" {
@@ -332,9 +417,6 @@ test "audit_actions command: a row of a target the listing does not hold is pass
 }
 
 test "audit_actions command: a listing that is not of the sample's targets, a sample or uquery output it cannot read, is refused by name" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
     const cases = [_]struct { sample: []const u8, kinds: []const u8, listing: []const u8, err: []const u8 }{
         .{ .sample = "root//pkg:t\nroot//pkg:h\nroot//pkg:f\n", .kinds = kinds_text, .listing = kit.listing_text, .err = "Buck2's listing has no target `root//pkg:f` of the sample: Buck2 leaves out a target incompatible with its platform, and the sample holds only targets it lists" },
         .{ .sample = "root//pkg:t\n", .kinds = kinds_text, .listing = kit.listing_text, .err = "Buck2's listing has the target `root//pkg:h`, which is not in the sample" },
@@ -357,72 +439,51 @@ test "audit_actions command: a listing that is not of the sample's targets, a sa
         .{ .sample = sample_text, .kinds = "{\"root//pkg:t\": {\"buck.type\": 1}}", .listing = kit.listing_text, .err = "k.json: the target `root//pkg:t` has no `buck.type`" },
         .{ .sample = sample_text, .kinds = "{\"root//pkg:t\": {\"buck.type\": \"cc\"}}", .listing = kit.listing_text, .err = "k.json: the sample's target `root//pkg:h` is not a target of the checkout" },
     };
-    for (cases) |c| {
-        const r = try runKit(a, null, &.{ "--against", "l.txt", "--sample", "s.txt", "--kinds", "k.json" }, &.{ .{ "l.txt", c.listing }, .{ "s.txt", c.sample }, .{ "k.json", c.kinds } });
-        try t.expectEqualStrings("", r.out);
-        try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ "buildrules: audit-actions: ", c.err, "\n" }), r.err);
-        try t.expectEqual(command.exit_fail, r.code);
-    }
+    // Each with every allocation refused in turn: a refusal is said whole, or the run fails with OutOfMemory.
+    for (cases) |c| try kit.sweepRuns(Refusal{
+        .argv = &.{ "--against", "l.txt", "--sample", "s.txt", "--kinds", "k.json" },
+        .named = &.{ .{ "l.txt", c.listing }, .{ "s.txt", c.sample }, .{ "k.json", c.kinds } },
+        .err = c.err,
+    }, refuses);
 }
 
-test "audit_actions command: a listing that names no target, one that does not read, a page that does not, and a checkout it cannot open fail" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const none = try runKit(a, null, &.{ "--against", "l.txt" }, &.{.{ "l.txt", "# Buck2 printed nothing\n" }});
-    try t.expectEqualStrings("buildrules: audit-actions: the run compared no target: l.txt names none\n", none.err);
-    try t.expectEqual(command.exit_fail, none.code);
-    const bad = try runKit(a, null, &.{ "--against", "l.txt" }, &.{.{ "l.txt", "target \"x\"\nwhat\n" }});
-    try t.expectEqualStrings("buildrules: audit-actions: l.txt:2: an unknown line\n", bad.err);
-    const page = try runKit(a, null, &.{ "--against", "l.txt", "--listed", "p.md" }, &.{ .{ "l.txt", kit.listing_text }, .{ "p.md", "|---|\n| argv |\n" } });
-    try t.expectEqualStrings("buildrules: audit-actions: p.md:2: a row has 4 cells, and this one has 1\n", page.err);
-
-    var e = try tree.MemTree.init(a);
-    const no_rules = try runArgs(a, t.allocator, e.tree(), &.{"root//pkg:t"}, &.{});
-    try t.expect(std.mem.startsWith(u8, no_rules.err, "buildrules: audit-actions: cannot read RULES.toml: "));
-    try t.expectEqual(command.exit_fail, no_rules.code);
-    var broken = try tree.MemTree.init(a);
-    try broken.addFile("RULES.toml", "[cells\n");
-    const bad_rules = try runArgs(a, t.allocator, broken.tree(), &.{"root//pkg:t"}, &.{});
-    try t.expect(std.mem.startsWith(u8, bad_rules.err, "buildrules: audit-actions: RULES.toml:1: "));
-    var no_root = try tree.MemTree.init(a);
-    try no_root.addFile("RULES.toml", "[cells]\nother = \"other\"\n");
-    const no_root_cell = try runArgs(a, t.allocator, no_root.tree(), &.{"root//pkg:t"}, &.{});
-    try t.expect(std.mem.startsWith(u8, no_root_cell.err, "buildrules: audit-actions: "));
-    try t.expectEqual(command.exit_fail, no_root_cell.code);
+test "audit_actions command: a listing that names no target, one that does not read, a page that does not, a checkout it cannot open, and a --cell-dir of no external cell fail" {
+    const cases = [_]Refusal{
+        .{ .argv = &.{ "--against", "l.txt" }, .named = &.{.{ "l.txt", "# Buck2 printed nothing\n" }}, .err = "the run compared no target: l.txt names none" },
+        .{ .argv = &.{ "--against", "l.txt" }, .named = &.{.{ "l.txt", "target \"x\"\nwhat\n" }}, .err = "l.txt:2: an unknown line" },
+        .{ .argv = &.{ "--against", "l.txt", "--listed", "p.md" }, .named = &.{ .{ "l.txt", kit.listing_text }, .{ "p.md", "|---|\n| argv |\n" } }, .err = "p.md:2: a row has 4 cells, and this one has 1" },
+        .{ .rules = "", .files = false, .argv = &.{"root//pkg:t"}, .err = "cannot read RULES.toml: ", .prefix = true },
+        .{ .rules = "[cells\n", .files = false, .argv = &.{"root//pkg:t"}, .err = "RULES.toml:1: ", .prefix = true },
+        .{ .rules = "[cells]\nother = \"other\"\n", .files = false, .argv = &.{"root//pkg:t"}, .err = "", .prefix = true },
+        // RULES.toml pins the external cell `other`, and `--cell-dir` names another.
+        .{ .rules = kit.rules_src ++ "\n[external_cells.other]\ngit = \"https://example.com/other.git\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n", .cell = true, .argv = &.{ "--cell-dir", "ext=dir", "root//pkg:t" }, .err = "--cell-dir names `ext`, which is not an external cell of RULES.toml" },
+        // RULES.toml pins none.
+        .{ .cell = true, .argv = &.{ "--cell-dir", "ext=dir", "root//pkg:t" }, .err = "--cell-dir names `ext`, which is not an external cell of RULES.toml" },
+    };
+    for (cases) |c| try kit.sweepRuns(c, refuses);
 }
 
-test "audit_actions command: a --cell-dir of a cell RULES.toml does not pin as external is refused by name" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var out: std.Io.Writer.Allocating = .init(a);
-    var err: std.Io.Writer.Allocating = .init(a);
-    var ext = try tree.MemTree.init(a);
-    const args = (try command.parse(a, &.{ "--cell-dir", "ext=dir", "root//pkg:t" })).args;
-    const code = command.run(.{ .gpa = t.allocator, .out = &out.writer, .err = &err.writer, .args = args, .repo = try kit.checkout(a, null), .cells = &.{.{ .cell = "ext", .tree = ext.tree() }} });
-    try t.expectEqualStrings("buildrules: audit-actions: --cell-dir names `ext`, which is not an external cell of RULES.toml\n", err.written());
-    try t.expectEqual(command.exit_fail, code);
-}
-
-test "audit_actions command: an external cell of RULES.toml given with --cell-dir is mounted, checked against its pin" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
+fn mounts(_: void, a: Allocator, refused: bool) !void {
     var ext = try tree.MemTree.init(a);
     try ext.addFile("BUCK", "");
     // The tree of one empty file `BUCK`; the pin names another digest, so a package of the cell is refused, and the checkout's are not.
-    const rules = kit.rules_src ++ "\n[external_cells.ext]\ngit = \"https://example.com/ext.git\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+    // RULES.toml pins two external cells, `ext` the second.
+    const pin = "git = \"https://example.com/x.git\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+    const rules = kit.rules_src ++ "\n[external_cells.other]\n" ++ pin ++ "\n[external_cells.ext]\n" ++ pin;
     var repo = try tree.MemTree.init(a);
     try repo.addFile("RULES.toml", rules);
     for (kit.files) |f| try repo.addFile(f[0], f[1]);
-    var out: std.Io.Writer.Allocating = .init(a);
-    var err: std.Io.Writer.Allocating = .init(a);
-    const args = (try command.parse(a, &.{ "--cell-dir", "ext=dir", "--config", "sec.key=v", "root//pkg:h" })).args;
-    const code = command.run(.{ .gpa = t.allocator, .out = &out.writer, .err = &err.writer, .args = args, .repo = repo.tree(), .cells = &.{.{ .cell = "ext", .tree = ext.tree() }} });
-    try t.expectEqualStrings("", err.written());
-    try t.expectEqualStrings(h_line, out.written());
-    try t.expectEqual(command.exit_ok, code);
+    var b: Buffers = undefined;
+    const r = try runFixed(a, &b, repo.tree(), &.{.{ .cell = "ext", .tree = ext.tree() }}, &.{ "--cell-dir", "ext=dir", "--config", "sec.key=v", "root//pkg:h" }, &.{});
+    // A refused allocation of the interpreter fails the target's analysis: the refusal's outcome.
+    if (refused and r.code != command.exit_ok) return error.OutOfMemory;
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqualStrings(h_line, r.out);
+    try t.expectEqual(command.exit_ok, r.code);
+}
+
+test "audit_actions command: an external cell of RULES.toml given with --cell-dir is mounted, checked against its pin; each allocation refused in turn" {
+    try kit.sweepRuns({}, mounts);
 }
 
 test "audit_actions command: --bxl prints the script over the sample's targets, each with the platform its line names, else over every target" {
@@ -440,9 +501,6 @@ test "audit_actions command: --bxl prints the script over the sample's targets, 
 }
 
 test "audit_actions command: each usage error names what is wrong, then the usage, exit 2" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
     const cases = [_]struct { argv: []const []const u8, why: []const u8 }{
         .{ .argv = &.{}, .why = "give a TARGET, --bxl or --against FILE" },
         .{ .argv = &.{ "--bxl", "--bxl" }, .why = "--bxl given twice" },
@@ -465,11 +523,7 @@ test "audit_actions command: each usage error names what is wrong, then the usag
         .{ .argv = &.{ "--against", "f", "--kinds", "k" }, .why = "--kinds is given with --sample" },
         .{ .argv = &.{ "--against", "f", "--name", "n" }, .why = "--name is given with --summary" },
     };
-    for (cases) |c| {
-        const r = try runKit(a, null, c.argv, &.{});
-        try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ "buildrules: audit-actions: ", c.why, "\n", command.usage_text }), r.err);
-        try t.expectEqual(command.exit_usage, r.code);
-    }
+    for (cases) |c| try kit.sweepRuns(Refusal{ .argv = c.argv, .err = c.why, .usage = true }, refuses);
 }
 
 test "audit_actions command: a report, a summary or canonical lines that cannot be written do not change the exit code" {
@@ -488,6 +542,36 @@ test "audit_actions command: a report, a summary or canonical lines that cannot 
     const printed = (try command.parse(a, &.{ "root//pkg:t", "root//pkg:f" })).args;
     try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &out, .err = &err, .args = printed, .repo = try kit.checkout(a, null) }));
     try t.expectEqual(command.exit_usage, command.usage(&err, "x"));
+    // A report with a listed, an unlisted and a stale difference, and its summary: each of its lines fails.
+    const differing = (try command.parse(a, &.{ "--against", "l.txt", "--listed", "p.md", "--sample", "s.txt", "--kinds", "k.json", "--summary", "s.md" })).args;
+    const page = "|---|\n| kind | `failing` | | its one target fails |\n| argv | `root//pkg:h` | `$OUT(root//pkg:h)/h.h` | stale |\n";
+    const io: command.Io = .{
+        .gpa = t.allocator,
+        .out = &out,
+        .err = &err,
+        .args = differing,
+        .repo = try kit.checkout(a, try kit.replaced(a, kit.pkg_buck, "\"-c\", ", "")),
+        .against = .{ .name = "l.txt", .text = kit.listing_text },
+        .listed = .{ .name = "p.md", .text = page },
+        .sample = .{ .name = "s.txt", .text = sample_text },
+        .kinds = .{ .name = "k.json", .text = kinds_text },
+        .summary = .{ .writer = &sum, .name = "x" },
+    };
+    try t.expectEqual(command.exit_fail, command.run(io));
+    // Streams that take every line into their buffers and fail when they are flushed: the same exit codes.
+    var big: [3][1 << 14]u8 = undefined;
+    var f_out = kit.failingWriter(&big[0]);
+    var f_err = kit.failingWriter(&big[1]);
+    var f_sum = kit.failingWriter(&big[2]);
+    var flushed = io;
+    flushed.out = &f_out;
+    flushed.err = &f_err;
+    flushed.summary = .{ .writer = &f_sum, .name = "x" };
+    try t.expectEqual(command.exit_fail, command.run(flushed));
+    try t.expect(f_out.buffered().len != 0 and f_sum.buffered().len != 0);
+    try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &f_out, .err = &f_err, .args = printed, .repo = try kit.checkout(a, null) }));
+    try t.expect(std.mem.indexOf(u8, f_err.buffered(), "root//pkg:f: ") != null);
+    try t.expectEqual(command.exit_usage, command.usage(&f_err, "x"));
 }
 
 /// The report of a comparison with a listed, an unlisted and a stale difference, written to buffers that allocate nothing (so that a refused

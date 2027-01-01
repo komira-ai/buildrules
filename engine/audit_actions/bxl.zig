@@ -81,15 +81,14 @@ const body =
 
 /// The script over `targets`, each a pair `(label, platform)` of TARGETS, the platform `None` when the target has none.
 pub fn script(a: Allocator, targets: []const Target) Allocator.Error![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    try out.appendSlice(a, head);
+    // The parts of the text, then the text in one allocation.
+    var parts: std.ArrayList([]const u8) = try .initCapacity(a, 2 + 5 * targets.len);
+    parts.appendAssumeCapacity(head);
     for (targets) |t| {
-        try out.appendSlice(a, "    (");
-        try out.appendSlice(a, try std.json.Stringify.valueAlloc(a, t.label, .{}));
-        try out.appendSlice(a, ", ");
-        try out.appendSlice(a, if (t.platform) |p| try std.json.Stringify.valueAlloc(a, p, .{}) else "None");
-        try out.appendSlice(a, "),\n");
+        const label = try std.json.Stringify.valueAlloc(a, t.label, .{});
+        const platform = if (t.platform) |p| try std.json.Stringify.valueAlloc(a, p, .{}) else "None";
+        parts.appendSliceAssumeCapacity(&.{ "    (", label, ", ", platform, "),\n" });
     }
-    try out.appendSlice(a, body);
-    return out.items;
+    parts.appendAssumeCapacity(body);
+    return std.mem.concat(a, u8, parts.items);
 }
