@@ -193,7 +193,11 @@ pub fn everyAllocationFails(comptime workload: anytype, extra: anytype) !void {
 
 /// `everyAllocationFails` for a workload whose threads allocate at once: its failing allocator is over the testing allocator with no
 /// arena between, so the count of allocations is the same whatever order the threads take (an arena's node grows in place only when it
-/// was the arena's last allocation, which the order decides), and the workload must free all it allocates, failing or not.
+/// was the arena's last allocation, which the order decides), and the workload must free all it allocates, failing or not. The count
+/// is the same, but which allocation is the n-th is not, unless the workload's threads allocate in one order: a workload whose thread
+/// allocates while another thread does fails a different allocation at the same index from run to run, and what its runs cover changes
+/// with the scheduling. So each workload here makes every allocation of the thread that hands out the work before the work is handed out,
+/// and none after (cli_test.zig `ping_cancel_call`, calls_test.zig `poolOnce`).
 pub fn everyAllocationFailsThreaded(comptime workload: anytype, extra: anytype) !void {
     var counting = t.FailingAllocator.init(t.allocator, .{});
     try @call(.auto, workload, .{counting.allocator()} ++ extra);

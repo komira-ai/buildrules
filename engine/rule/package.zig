@@ -19,7 +19,7 @@
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
 //! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs`, `exec_group` and `DefaultExecGroup` (engine/attrs), `plugins` (plugins.zig), `transition`
-//!   (transition.zig), the natives below and those of package_file.zig and load_natives.zig, the stubs of the natives the engine does not
+//!   (transition.zig), `call_stack` (call_stack.zig), the natives below and those of package_file.zig and load_natives.zig, the stubs of the natives the engine does not
 //!   implement yet (stubs.zig), `__buck2_builtins__` (the namespace of every global that is not one of starlark-rust's standard ones, nor `native` or `__internal__`), and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
@@ -507,7 +507,7 @@ pub const Host = struct {
         return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path }, .predeclared = if (outside) h.loaded_bzl.?.predeclared else null };
     }
 
-    /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `host_info`, `native`, `rule`, `transition` and the natives, sorted.
+    /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `call_stack`, `host_info`, `native`, `rule`, `transition` and the natives, sorted.
     fn predeclared(h: *Host) Allocator.Error!eval.resolve.Predeclared {
         const a = h.a;
         const self = h.receiver();
@@ -526,6 +526,7 @@ pub const Host = struct {
         const rule_v = try bound(a, self, &b_rule);
         const transition_v = try bound(a, self, &b_transition);
         const host_info_v = try bound(a, self, &@import("load_natives.zig").b_host_info);
+        const call_stack_v = try bound(a, self, &@import("call_stack.zig").b_call_stack);
         const internal_names = try a.dupe([]const u8, &.{"sub_packages"});
         const internal_values = try a.dupe(Value, &.{try bound(a, self, &b_sub_packages)});
         const internal = try a.create(eval.value.Struct);
@@ -535,6 +536,7 @@ pub const Host = struct {
             .{ .name = "__internal__", .value = .{ .structure = internal } },
             .{ .name = "anon_rule", .value = anon_rule_v },
             .{ .name = "attrs", .value = attrs_ns.values[0] },
+            .{ .name = "call_stack", .value = call_stack_v },
             .{ .name = "exec_group", .value = exec_group_v },
             .{ .name = "host_info", .value = host_info_v },
             .{ .name = "native", .value = .{ .structure = ns } },

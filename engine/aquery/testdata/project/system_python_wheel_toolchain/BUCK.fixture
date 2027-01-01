@@ -1,0 +1,4 @@
+# The Python wheel toolchain of the prelude, with its defaults: a provider, no action.
+load("@prelude//toolchains:python.bzl", "system_python_wheel_toolchain")
+
+system_python_wheel_toolchain(name = "t")

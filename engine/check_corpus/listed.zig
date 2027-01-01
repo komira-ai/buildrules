@@ -97,8 +97,8 @@ pub fn row(a: Allocator, d: Difference) Allocator.Error![]const u8 {
     return std.mem.concat(a, u8, &.{ "| ", d.kind.word(), " | ", try span(a, d.node), " | ", attribute, " | ", try span(a, d.buck2), " | ", try span(a, d.engine), " |" });
 }
 
-/// `s` as a code span of a table cell (the file comment).
-fn span(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+/// `s` as a code span of a table cell (the file comment); summary.zig writes its cells so too.
+pub fn span(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
     var longest: usize = 0;
     var run: usize = 0;
     for (s) |c| {

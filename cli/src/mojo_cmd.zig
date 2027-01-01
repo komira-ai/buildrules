@@ -685,7 +685,8 @@ fn sync(ctx: *Ctx, given: []const []const u8, check_only: bool, mopm_path: ?[]co
         var extras = std.ArrayList(lockm.SubGraph).empty;
         var extra_tcs = std.ArrayList(lockm.Tc).empty;
         if (!(try plan.committedExtras(ctx, pkg, tc.mojo, tc.mopm, extra_runs, &extras, &extra_tcs, &code))) continue;
-        const vs = (try versions.planVersions(ctx, &sub, pkg, mopm, tc.mopm, listed, tc.mojo, g.closure_sha256, rooted, &code)) orelse continue;
+        var vs = (try versions.planVersions(ctx, &sub, pkg, mopm, tc.mopm, listed, tc.mojo, g.closure_sha256, rooted, &code)) orelse continue;
+        const unavailable = try versions.settleUnavailable(ctx, pkg, planned.unavailable, &extras, &extra_tcs, &vs);
         const text = try lockm.render(a, .{
             .schema = contract.mojo_schema,
             .mopm_version = tc.mopm,
@@ -698,6 +699,7 @@ fn sync(ctx: *Ctx, given: []const []const u8, check_only: bool, mopm_path: ?[]co
             .extra = extras.items,
             .mojos = vs.entries,
             .mojo_blocks = vs.blocks,
+            .unavailable = unavailable,
         });
         try tcs.append(a, .{ .mojo = g.mojo, .toolchain = g.toolchain });
         try tcs.appendSlice(a, extra_tcs.items);
@@ -705,12 +707,13 @@ fn sync(ctx: *Ctx, given: []const []const u8, check_only: bool, mopm_path: ?[]co
         code |= try ensureExport(ctx, tc, check_only, &pend);
         const lock_path = try inDir(a, pkg, contract.mojo_lock_file);
         const bzl_path = try inDir(a, pkg, contract.mojo_bzl_file);
+        const glue = contract.mojoBzlFor(extras.items.len > 0, vs.entries.len > 0, unavailable.len > 0);
         if (check_only) {
             code |= compareOne(ctx, lock_path, text);
-            code |= compareOne(ctx, bzl_path, contract.mojoBzlForMojos(extras.items.len > 0, vs.entries.len > 0));
+            code |= compareOne(ctx, bzl_path, glue);
         } else {
             try queue(a, &pend, .{ .path = lock_path, .text = text });
-            try queue(a, &pend, .{ .path = bzl_path, .text = contract.mojoBzlForMojos(extras.items.len > 0, vs.entries.len > 0) });
+            try queue(a, &pend, .{ .path = bzl_path, .text = glue });
         }
     }
 
@@ -899,6 +902,7 @@ fn checkPackage(ctx: *Ctx, pkg: []const u8, bad: *usize, tcs: *std.ArrayList(loc
     // The Mojo versions of mopm.toml's `[package] mojo = [...]`: the table holds one graph for each when it lists several, and no more.
     const listed = try plan.listedMojos(a, (try ctx.readOpt(try inDir(a, pkg, "mopm.toml"))) orelse "");
     try versions.checkMojos(ctx, lock_path, l, listed, bad, tcs);
+    versions.checkUnavailable(ctx, lock_path, l, bad);
 
     // Every file the table was made from.
     for (l.manifests) |m| {
@@ -937,7 +941,7 @@ fn checkPackage(ctx: *Ctx, pkg: []const u8, bad: *usize, tcs: *std.ArrayList(loc
     // The glue and the BUCK file.
     const bzl_path = try inDir(a, pkg, contract.mojo_bzl_file);
     if (try ctx.readOpt(bzl_path)) |b| {
-        const want_bzl = contract.mojoBzlForMojos(l.extra.len > 0, l.mojos.len > 0);
+        const want_bzl = contract.mojoBzlFor(l.extra.len > 0, l.mojos.len > 0, l.unavailable.len > 0);
         if (!std.mem.eql(u8, b, want_bzl)) stale(ctx, bad, "{s} is not what sync writes (first difference at line {d}): {s}", .{ bzl_path, firstDifference(b, want_bzl), fix });
     } else {
         _ = ctx.fail("{s} is missing: {s}", .{ bzl_path, fix });

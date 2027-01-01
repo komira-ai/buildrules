@@ -1,0 +1,18 @@
+# A worker tool over a fake executable that holds two flags in a fixed order and one the target platform's OS selects, its own arguments the
+# same: its arguments are written to a file.
+worker_tool(
+    name = "w",
+    exe = "toolchains//:fake_worker",
+    args = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--worker-linux"],
+        "config//os:macos": ["--worker-macos"],
+    }),
+    visibility = ["PUBLIC"],
+)
+
+# A genrule that runs the worker tool: the worker's command line, with the executable's two flags and the platform's flag, is the action's.
+genrule(
+    name = "g",
+    out = "out.txt",
+    cmd = "$(exe :w) > $OUT",
+)

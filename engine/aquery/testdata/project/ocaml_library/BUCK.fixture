@@ -1,0 +1,14 @@
+# An OCaml library of two modules over a prebuilt OCaml library, two compiler flags in a fixed order and one the target platform's OS selects.
+ocaml_library(
+    name = "l",
+    srcs = [
+        "greet.ml",
+        "join.ml",
+    ],
+    compiler_flags = ["--first-flag", "--second-flag"] + select({
+        "config//os:linux": ["--ocaml-linux"],
+        "config//os:macos": ["--ocaml-macos"],
+    }),
+    deps = ["//prebuilt_ocaml_library:p"],
+    visibility = ["PUBLIC"],
+)

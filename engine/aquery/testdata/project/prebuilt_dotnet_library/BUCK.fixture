@@ -1,0 +1,6 @@
+# A prebuilt .NET assembly, passed through with no action.
+prebuilt_dotnet_library(
+    name = "p",
+    assembly = "p.dll",
+    visibility = ["PUBLIC"],
+)

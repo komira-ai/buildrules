@@ -279,6 +279,15 @@ test "within_view: every kind of dependency Buck2's traversal reaches is read, a
     try t.expectEqualStrings("root//bad:x", try outside(a, &any, .{ .transition_dep = &tr_target }, null));
     const tr_none: nv.TransitionDep = .{ .target = good };
     try t.expectEqualStrings("", try outside(a, &any, .{ .transition_dep = &tr_none }, null));
+    // A configured_dep: its target first, then its platform (Buck2 traverses the dependency, then the platform as a configuration
+    // dependency).
+    const bad_y = lv("root", "bad", "y");
+    const cd_both: nv.ConfiguredDep = .{ .target = bad, .platform = bad_y };
+    try t.expectEqualStrings("root//bad:x", try outside(a, &any, .{ .configured_dep = &cd_both }, null));
+    const cd_platform: nv.ConfiguredDep = .{ .target = good, .platform = bad_y };
+    try t.expectEqualStrings("root//bad:y", try outside(a, &any, .{ .configured_dep = &cd_platform }, null));
+    const cd_none: nv.ConfiguredDep = .{ .target = good, .platform = mine };
+    try t.expectEqualStrings("", try outside(a, &any, .{ .configured_dep = &cd_none }, null));
     // Containers, each element read in order.
     try t.expectEqualStrings("root//bad:x", try outside(a, &any, .{ .list = &.{ d_good, d_bad } }, null));
     try t.expectEqualStrings("", try outside(a, &any, .{ .list = &.{ d_good, d_mine } }, null));

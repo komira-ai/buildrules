@@ -18,7 +18,7 @@ const RenderCall = struct {
     }
 };
 
-// Catches an allocation failure while writing any part of the mojo table (graphs per subdir, the MOJOS table) being swallowed, so a truncated table is written and passes for a table.
+// Catches an allocation failure while writing any part of the mojo table (graphs per subdir, the MOJOS table, UNAVAILABLE) being swallowed, so a truncated table is written and passes for a table.
 test "render: every allocation that fails is an error and never a table, for graphs of every length" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
@@ -34,6 +34,7 @@ test "render: every allocation that fails is an error and never a table, for gra
             .{ .mojo = "1.2.0", .subdir = "linux-64", .graph_json = word },
             .{ .mojo = "1.2.0", .subdir = "linux-aarch64", .graph_json = "{}" },
         };
+        const unavailable = [_]lockm.Unavailable{.{ .subdir = "osx-arm64", .why = try std.fmt.allocPrint(a, "\"{s}\\", .{word}) }};
         const full = lockm.Lock{
             .schema = 7,
             .mopm_version = "0.9.0",
@@ -46,12 +47,14 @@ test "render: every allocation that fails is an error and never a table, for gra
             .extra = &extra,
             .mojos = &mojos,
             .mojo_blocks = &blocks,
+            .unavailable = &unavailable,
         };
         try kit.sweepOomPinned(RenderCall{ .lock = full });
         var plain = full;
         plain.extra = &.{};
         plain.mojos = &.{};
         plain.mojo_blocks = &.{};
+        plain.unavailable = &.{};
         plain.workspace_root = false;
         try kit.sweepOomPinned(RenderCall{ .lock = plain });
     }

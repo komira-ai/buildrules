@@ -5,8 +5,8 @@
 //! | type | text | attributes | methods |
 //! |---|---|---|---|
 //! | `Label` (`ctx.label`, `dep.label`, an `attrs.label` value) | `cell//pkg:name[sub] (cfg)` | `name`, `package`, `cell`, `sub_target` (None, or the list of sub-target names), `path` | `raw_target()`, `configured_target()` |
-//! | `ConfiguredTargetLabel` | `cell//pkg:name (cfg)`, and ` (exec)` for a toolchain | `name`, `package`, `cell`, `path` | `raw_target()`, `config()` |
-//! | `TargetLabel` | `cell//pkg:name` | `name`, `package`, `cell`, `path` | |
+//! | `ConfiguredTargetLabel` | `cell//pkg:name (cfg)`, and ` (exec)` for a toolchain | `name`, `package`, `cell`, `path` | `raw_target()`, `config()`, `with_sub_target()` |
+//! | `TargetLabel` | `cell//pkg:name` | `name`, `package`, `cell`, `path` | `with_sub_target()` |
 //! | `ProvidersLabel` (`ConstraintValueInfo.label`) | `cell//pkg:name[sub]` | `name`, `package`, `cell`, `sub_target`, `path` | `raw_target()` |
 //! | `CellPath` (`path`) | `cell//pkg` | | |
 //! | `CellRoot` (`cell_root`) | `cell//` | | |
@@ -21,6 +21,11 @@
 //!
 //! A `Label` does not print the execution configuration of a toolchain (Buck2's `ConfiguredProvidersLabel`); its
 //! `configured_target()` does.
+//!
+//! `with_sub_target(subtarget_name = [])` makes the label of a sub-target of the target: a `TargetLabel`'s a `ProvidersLabel`, a
+//! `ConfiguredTargetLabel`'s a `Label` (the prelude's `constraint` rule names its default value so). `subtarget_name` is one name or a list
+//! of names, one for each level of sub-target; none names the target's default providers. A name is refused as Buck2's `ProviderName`
+//! refuses it: empty, or holding a byte other than a letter, a digit or one of `_\/.=,+-`.
 //!
 //! A `Configuration` (Buck2's app/buck2_interpreter/src/types/configuration.rs) is the configuration of the target, never the execution
 //! configuration of a toolchain. Its `hash` is the 16 hexadecimal digits of the configuration (the prelude's Rust rules write it in
@@ -149,6 +154,7 @@ fn labelJson(_: *Eval, ptr: *const anyopaque) Error!Value {
 const b_raw_target: eval.value.Builtin = .{ .name = "raw_target", .call = rawTarget };
 const b_configured_target: eval.value.Builtin = .{ .name = "configured_target", .call = configuredTarget };
 const b_config: eval.value.Builtin = .{ .name = "config", .call = config };
+const b_with_sub_target: eval.value.Builtin = .{ .name = "with_sub_target", .call = withSubTarget };
 
 fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
     const l = labelOf(ptr);
@@ -170,6 +176,7 @@ fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
     if (l.form != .target and std.mem.eql(u8, name, "raw_target")) return try bound(ev, ptr, l, &b_raw_target);
     if (l.form == .providers and std.mem.eql(u8, name, "configured_target")) return try bound(ev, ptr, l, &b_configured_target);
     if (l.form == .configured_target and std.mem.eql(u8, name, "config")) return try bound(ev, ptr, l, &b_config);
+    if ((l.form == .target or l.form == .configured_target) and std.mem.eql(u8, name, "with_sub_target")) return try bound(ev, ptr, l, &b_with_sub_target);
     if (!std.mem.eql(u8, name, "sub_target")) return null;
     // A sub-target is read from a `Label` or a `ProvidersLabel` only.
     if (l.form != .providers and l.form != .unconfigured) return null;
@@ -188,8 +195,8 @@ fn bound(ev: *Eval, ptr: *const anyopaque, l: *const Label, method: *const eval.
 fn labelAttrNames(_: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
     return switch (labelOf(ptr).form) {
         .providers => &.{ "cell", "cell_root", "configured_target", "name", "package", "path", "project_root", "raw_target", "sub_target" },
-        .configured_target => &.{ "cell", "config", "name", "package", "path", "raw_target" },
-        .target => &.{ "cell", "name", "package", "path" },
+        .configured_target => &.{ "cell", "config", "name", "package", "path", "raw_target", "with_sub_target" },
+        .target => &.{ "cell", "name", "package", "path", "with_sub_target" },
         .unconfigured => &.{ "cell", "name", "package", "path", "raw_target", "sub_target" },
     };
 }
@@ -202,6 +209,41 @@ fn rawTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
 fn configuredTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try args.count(ev, "configured_target", 0, 0);
     return make(ev.arena, .configured_target, Label.fromValue(self.?).?.of);
+}
+
+/// `with_sub_target(subtarget_name = [])` of a `TargetLabel` (a `ProvidersLabel`) or a `ConfiguredTargetLabel` (a `Label`): see the file
+/// comment.
+fn withSubTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var given: [1]?Value = undefined;
+    try eval.args.bind(ev, "with_sub_target", args, &.{.{ .name = "subtarget_name" }}, &given);
+    const l = Label.fromValue(self.?).?;
+    var one: [1]Value = undefined;
+    const names: []const Value = if (given[0]) |v| switch (v) {
+        .string => one: {
+            one[0] = v;
+            break :one &one;
+        },
+        .list => |x| x.items.items,
+        else => return eval.args.wrongType(ev, "with_sub_target", "subtarget_name", v, "list[str] | str"),
+    } else &.{};
+    const sub = try ev.arena.alloc([]const u8, names.len);
+    for (names, sub) |n, *s| {
+        if (n != .string) return eval.args.wrongType(ev, "with_sub_target", "subtarget_name", given[0].?, "list[str] | str");
+        if (!providerName(n.string)) return ev.fail("Invalid provider name `{}`. Inner providers names can only contain non-empty alpha numeric characters, and symbols `,`, `=`, `-`, `/`, `+` and `_`. No other characters are allowed.", &.{.{ .s = n.string }});
+        s.* = n.string;
+    }
+    var of = l.of;
+    of.label.sub = sub;
+    return make(ev.arena, if (l.form == .target) .unconfigured else .providers, of);
+}
+
+/// Whether `name` is a name of a sub-target Buck2's `ProviderName` takes: not empty, each byte a letter, a digit or one of `_\/.=,+-`.
+fn providerName(name: []const u8) bool {
+    if (name.len == 0) return false;
+    for (name) |c| {
+        if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "_\\/.=,+-", c) == null) return false;
+    }
+    return true;
 }
 
 fn config(ev: *Eval, self: ?Value, args: Args) Error!Value {

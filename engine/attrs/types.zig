@@ -15,7 +15,7 @@
 //!
 //! The types of the dependency kinds show no argument, as Buck2's do: `attrs.dep()` for `attrs.dep`, `attrs.exec_dep` and
 //! `attrs.toolchain_dep` alike (the kind is kept in the type and in each value, never shown), `attrs.transition_dep()`,
-//! `attrs.split_transition_dep()`, `attrs.source()`,
+//! `attrs.split_transition_dep()`, `attrs.configured_dep()`, `attrs.source()`,
 //! `attrs.label()`, `attrs.arg()`, `attrs.query()` and `attrs.plugin_dep()`, each with `default=` when there is one.
 
 const std = @import("std");
@@ -128,6 +128,9 @@ pub const AttrType = union(enum) {
     /// `attrs.transition_dep` and `attrs.split_transition_dep`: a label, built in the configuration (or, split, each configuration) a
     /// transition gives (recorded here; engine/config applies the transition).
     transition_dep: TransitionDep,
+    /// `attrs.configured_dep`: a pair of the label of a dependency and the label of the platform it is built for (engine/config reads
+    /// the platform and configures the dependency for it); the providers it must give are kept in the type and in each value.
+    configured_dep: ConfiguredDep,
     /// `attrs.source`: a file of the package (a directory too when `allow_directory`), or a label of a target that makes one.
     source: Source,
     /// `attrs.label`: a label, which is not a dependency.
@@ -179,6 +182,11 @@ pub const AttrType = union(enum) {
         pub fn named(d: TransitionDep) bool {
             return d.cfg != null or d.transition != null;
         }
+    };
+
+    pub const ConfiguredDep = struct {
+        /// The providers the dependency must give, in the order they were named.
+        providers: []const ProviderId = &.{},
     };
 
     pub const Source = struct { allow_directory: bool };
@@ -267,6 +275,7 @@ pub const AttrType = union(enum) {
             },
             .dep => try simple(w, "dep", default),
             .transition_dep => |d| try simple(w, if (d.split) "split_transition_dep" else "transition_dep", default),
+            .configured_dep => try simple(w, "configured_dep", default),
             .source => try simple(w, "source", default),
             .label => try simple(w, "label", default),
             .arg => try simple(w, "arg", default),

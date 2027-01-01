@@ -2,6 +2,7 @@
 # prelude's apple_tools target (prelude//apple/tools:apple-tools) leaves its ad hoc code signing tool unset in the open-source build, so
 # that it fails its analysis: `fake_apple_tools` gives its provider over fake tools.
 load("@prelude//apple:apple_toolchain_types.bzl", "AppleToolsInfo")
+load("@prelude//js:worker_tool.bzl", "WorkerToolInfo")
 
 def _fake_tool_impl(ctx):
     return [DefaultInfo(), RunInfo(args = cmd_args(ctx.attrs.tool))]
@@ -64,6 +65,16 @@ def _fake_empty_impl(_ctx):
 
 fake_empty = rule(
     impl = _fake_empty_impl,
+    attrs = {},
+)
+
+# The worker of the prelude's JS rules: a fake tool as their worker reads it. The prelude's own worker_tool puts its runner, an output of
+# the prelude, in the command, and Buck2 refuses that input in js_library's actions, which expect content-based paths only.
+def _fake_worker_tool_impl(_ctx):
+    return [DefaultInfo(), RunInfo(args = cmd_args("fake-worker")), WorkerToolInfo(command = cmd_args("fake-worker", "--worker-flag"))]
+
+fake_worker_tool = rule(
+    impl = _fake_worker_tool_impl,
     attrs = {},
 )
 

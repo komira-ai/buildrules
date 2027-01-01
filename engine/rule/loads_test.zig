@@ -14,7 +14,7 @@ const files = [_][2][]const u8{
     .{ "rules/globals.bzl", "G = 1\n" },
     .{ "rules/b.bzl", "b = 1\n" },
     .{ "rules/a.bzl", "load(\":b.bzl\", \"b\")\na = b\n" },
-    .{ "pkg/PACKAGE", "load(\"//rules:b.bzl\", \"b\")\n" },
+    .{ "pkg/RULES.defaults", "load(\"//rules:b.bzl\", \"b\")\n" },
     .{ "pkg/RULES", "load(\"//rules:a.bzl\", \"a\")\nload(\"//rules:b.bzl\", \"b\")\nload(\"//rules:a.bzl\", a2 = \"a\")\n" },
     .{ "bare/RULES", "x = 1\n" },
 };
@@ -43,7 +43,7 @@ test "loads: the build file's load of the globals file first, then each load the
     defer arena.deinit();
     try t.expectEqualStrings(
         \\root//pkg/RULES -> root//rules/globals.bzl
-        \\root//pkg/PACKAGE -> root//rules/b.bzl
+        \\root//pkg/RULES.defaults -> root//rules/b.bzl
         \\root//pkg/RULES -> root//rules/a.bzl
         \\root//rules/a.bzl -> root//rules/b.bzl
         \\root//pkg/RULES -> root//rules/b.bzl
@@ -55,7 +55,7 @@ test "loads: with no globals file there is no edge for it, and a build file that
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expectEqualStrings(
-        \\root//pkg/PACKAGE -> root//rules/b.bzl
+        \\root//pkg/RULES.defaults -> root//rules/b.bzl
         \\root//pkg/RULES -> root//rules/a.bzl
         \\root//rules/a.bzl -> root//rules/b.bzl
         \\root//pkg/RULES -> root//rules/b.bzl
@@ -79,7 +79,7 @@ test "loads: a package evaluated for its package files alone has the loads of th
         .package_files_only = true,
     }, &failure);
     defer p.deinit();
-    try t.expectEqualStrings("root//pkg/PACKAGE -> root//rules/b.bzl\n", try text(arena.allocator(), &p));
+    try t.expectEqualStrings("root//pkg/RULES.defaults -> root//rules/b.bzl\n", try text(arena.allocator(), &p));
 }
 
 test "loads: a package whose load fails is refused, and has no edges" {

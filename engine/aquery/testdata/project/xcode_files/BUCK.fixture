@@ -1,0 +1,5 @@
+# A list of files for Xcode: the target writes the JSON of its Xcode data.
+xcode_files(
+    name = "x",
+    files = ["a.txt"],
+)

@@ -1,0 +1,6 @@
+# A constraint of two values, whose default is the first.
+constraint(
+    name = "c",
+    default = "first",
+    values = ["first", "second"],
+)

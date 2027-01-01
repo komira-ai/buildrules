@@ -1,0 +1,7 @@
+# A Lua library of one source: the prelude's rule registers no action.
+lua_library(
+    name = "l",
+    srcs = ["util.lua"],
+    base_module = "foo",
+    visibility = ["PUBLIC"],
+)

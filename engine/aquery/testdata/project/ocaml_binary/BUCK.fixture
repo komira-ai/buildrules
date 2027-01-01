@@ -1,0 +1,11 @@
+# An OCaml binary of a module and a lexer, over an OCaml library, with a compiler flag and a linker flag.
+ocaml_binary(
+    name = "b",
+    srcs = [
+        "main.ml",
+        "lex.mll",
+    ],
+    compiler_flags = ["-opaque"],
+    linker_flags = ["-lm"],
+    deps = ["//ocaml_library:l"],
+)

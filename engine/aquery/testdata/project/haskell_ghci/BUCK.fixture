@@ -1,0 +1,6 @@
+# A GHCi session script over a Haskell library, with a compiler flag; the toolchain gives the templates and tools (srcs stay empty: the prelude relativizes their package to a path beginning fbcode).
+haskell_ghci(
+    name = "g",
+    compiler_flags = ["--ghci-flag"],
+    deps = ["//haskell_library:l"],
+)

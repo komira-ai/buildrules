@@ -30,11 +30,25 @@ test "ctx: its label, attrs, actions and plugins, each written as Buck2 writes i
 test "ctx: ctx.label is the target's label: its name, package, cell, sub-target and path, raw and configured" {
     try expectShows("[ctx.label.name, ctx.label.package, ctx.label.cell, ctx.label.sub_target, repr(ctx.label.path), type(ctx.label.path), type(ctx.label)]", "[\"t\", \"pkg\", \"root\", None, \"root//pkg\", \"CellPath\", \"Label\"]");
     try expectShows("[repr(ctx.label.raw_target()), type(ctx.label.raw_target()), repr(ctx.label.configured_target()), type(ctx.label.configured_target())]", "[\"root//pkg:t\", \"TargetLabel\", \"root//pkg:t ({L})\", \"ConfiguredTargetLabel\"]");
-    try expectShows("[dir(ctx.label), dir(ctx.label.configured_target()), dir(ctx.label.raw_target())]", "[[\"cell\", \"cell_root\", \"configured_target\", \"name\", \"package\", \"path\", \"project_root\", \"raw_target\", \"sub_target\"], [\"cell\", \"config\", \"name\", \"package\", \"path\", \"raw_target\"], [\"cell\", \"name\", \"package\", \"path\"]]");
+    try expectShows("[dir(ctx.label), dir(ctx.label.configured_target()), dir(ctx.label.raw_target())]", "[[\"cell\", \"cell_root\", \"configured_target\", \"name\", \"package\", \"path\", \"project_root\", \"raw_target\", \"sub_target\"], [\"cell\", \"config\", \"name\", \"package\", \"path\", \"raw_target\", \"with_sub_target\"], [\"cell\", \"name\", \"package\", \"path\", \"with_sub_target\"]]");
     try expectShows("[ctx.label.configured_target().raw_target() == ctx.label.raw_target(), ctx.label == ctx.label.raw_target(), hasattr(ctx.label.raw_target(), \"raw_target\"), hasattr(ctx.label.configured_target(), \"sub_target\"), hasattr(ctx.label, \"nope\")]", "[True, False, False, False, False]");
     try expectShows("[json.encode([ctx.label, ctx.label.path]), len({ctx.label: 1, ctx.label.path: 2, ctx.label.raw_target(): 3})]", "[\"[\\\"root//pkg:t ({L})\\\",\\\"root//pkg\\\"]\", 3]");
     try expectShowsRefused("ctx.label.raw_target(1)", "raw_target: got 1 arguments, want at most 0");
     try expectShowsRefused("ctx.label.configured_target(1)", "configured_target: got 1 arguments, want at most 0");
+}
+
+test "ctx: with_sub_target() of a target label is a ProvidersLabel of the sub-target, of a configured target label a Label; a name Buck2 refuses is refused" {
+    // As Buck2's target_label.rs: one name or a list of names, one a level; none (or an empty list) names the default providers.
+    const r = "ctx.label.raw_target()";
+    const c = "ctx.label.configured_target()";
+    try expectShows("[repr(" ++ r ++ ".with_sub_target()), type(" ++ r ++ ".with_sub_target(\"a\")), repr(" ++ r ++ ".with_sub_target(\"a\")), " ++ r ++ ".with_sub_target([\"a\", \"b\"]).sub_target, " ++ r ++ ".with_sub_target(subtarget_name = []).sub_target]", "[\"root//pkg:t\", \"ProvidersLabel\", \"root//pkg:t[a]\", [\"a\", \"b\"], None]");
+    try expectShows("[repr(" ++ c ++ ".with_sub_target(\"x_1/y.z=+,-\")), type(" ++ c ++ ".with_sub_target()), " ++ c ++ ".with_sub_target() == ctx.label, " ++ r ++ ".with_sub_target(\"a\").raw_target() == " ++ r ++ "]", "[\"root//pkg:t[x_1/y.z=+,-] ({L})\", \"Label\", True, True]");
+    try expectShows("[hasattr(ctx.label, \"with_sub_target\"), hasattr(" ++ r ++ ".with_sub_target(), \"with_sub_target\")]", "[False, False]");
+    try expectShowsRefused(r ++ ".with_sub_target(\"\")", "Invalid provider name ``. Inner providers names can only contain non-empty alpha numeric characters, and symbols `,`, `=`, `-`, `/`, `+` and `_`. No other characters are allowed.");
+    try expectShowsRefused(r ++ ".with_sub_target([\"a\", \"b c\"])", "Invalid provider name `b c`. Inner providers names can only contain non-empty alpha numeric characters, and symbols `,`, `=`, `-`, `/`, `+` and `_`. No other characters are allowed.");
+    try expectShowsRefused(r ++ ".with_sub_target(1)", "with_sub_target: for parameter subtarget_name: got int, want list[str] | str");
+    try expectShowsRefused(r ++ ".with_sub_target([1])", "with_sub_target: for parameter subtarget_name: got list, want list[str] | str");
+    try expectShowsRefused(r ++ ".with_sub_target(\"a\", \"b\")", "with_sub_target: got 2 arguments, want at most 1");
 }
 
 test "ctx: a configured target label's config() is the target's configuration, its name the platform's label and its hash the 16 digits after `#`" {
@@ -174,6 +188,26 @@ test "ctx: an attribute holding a value the analysis does not resolve yet is ref
         \\
     );
     try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `transition_dep`, which the analysis does not resolve yet");
+}
+
+test "ctx: a configured_dep is a Dependency on its target built for the configuration of the platform it names, with that target's providers" {
+    const fs = pt.files(
+        \\OutInfo = provider(fields = ["out"])
+        \\def _leaf(ctx):
+        \\    return [DefaultInfo(), OutInfo(out = repr(ctx.label))]
+        \\def _impl(ctx):
+        \\    c = ctx.attrs.c
+        \\    return [DefaultInfo(), OutInfo(out = [type(c), repr(c.label), c[OutInfo].out, repr(ctx.attrs.d.label), ctx.attrs.none])]
+        \\leaf = rule(impl = _leaf, attrs = {})
+        \\r = rule(impl = _impl, attrs = {"c": attrs.configured_dep(), "d": attrs.dep(), "none": attrs.option(attrs.configured_dep(), default = None)})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "leaf", "r")
+        \\leaf(name = "b")
+        \\r(name = "t", c = (":b", "//cfg:exec"), d = ":b")
+        \\
+    );
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[\"Dependency\", \"root//pkg:b ({E})\", \"root//pkg:b ({E})\", \"root//pkg:b ({L})\", None])])");
 }
 
 /// A rule `out` whose default outputs are its sources `srcs`, targets `//pkg:none`, `//pkg:one` and `//pkg:two` of none, one and two of

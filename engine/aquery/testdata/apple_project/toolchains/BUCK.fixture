@@ -1,11 +1,12 @@
 # The toolchains cell of the Apple project: the prelude's own apple_toolchain, swift_toolchain and required_reasons_tools over fake tools
 # (toolchains.bzl) that no action of these fixtures runs, an SDK and a platform named by paths no action reads, and the darwin C/C++
-# toolchain they build with.
+# toolchain they build with, and the Android SDK and toolchain the prelude's js_bundle reads.
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:android.bzl", "android_sdk_tools", "system_android_toolchain_rule")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
 load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
-load(":toolchains.bzl", "fake_apple_tools", "fake_empty_toolchain", "fake_tool")
+load(":toolchains.bzl", "fake_apple_tools", "fake_empty_toolchain", "fake_tool", "fake_worker_tool")
 
 [
     fake_tool(
@@ -14,6 +15,7 @@ load(":toolchains.bzl", "fake_apple_tools", "fake_empty_toolchain", "fake_tool")
     )
     for n in [
         "actool",
+        "android_tool",
         "ar",
         "as",
         "cc",
@@ -38,6 +40,12 @@ load(":toolchains.bzl", "fake_apple_tools", "fake_empty_toolchain", "fake_tool")
         "xctest",
     ]
 ]
+
+# The worker of the JS fixtures (toolchains.bzl).
+fake_worker_tool(
+    name = "fake_worker",
+    visibility = ["PUBLIC"],
+)
 
 # The C/C++ toolchain of the Apple toolchain: the prelude's own cxx_toolchain over the fake tools, a darwin linker and a BSD archiver, an
 # Apple platform name and a minimum OS version (the prelude's Apple rules read both), and a compiler flag the target platform's OS selects.
@@ -156,5 +164,69 @@ remote_test_execution_toolchain(
 
 noop_test_toolchain(
     name = "test",
+    visibility = ["PUBLIC"],
+)
+
+# The Android SDK: the prelude's own android_sdk_tools, its directory a path no action reads (its links to the SDK's files are actions no
+# fixture builds).
+android_sdk_tools(
+    name = "android_sdk",
+    android_sdk_path = "fake-android-sdk",
+    build_tools_version = "35.0.0",
+    compile_sdk_version = "android-35",
+)
+
+# The Android toolchain of the prelude's js_bundle (the Android platform of a bundle compiles its resources with aapt2 and mini_aapt): the
+# prelude's own system_android_toolchain_rule over the SDK's android.jar and a fake tool for each other tool.
+system_android_toolchain_rule(
+    name = "android",
+    aapt2 = ":fake_android_tool",
+    aapt2_filter_resources = ":fake_android_tool",
+    aar_builder = ":fake_android_tool",
+    adb = ":fake_android_tool",
+    android_jar = ":android_sdk[android.jar]",
+    android_optional_jars = [],
+    apk_builder = ":fake_android_tool",
+    apk_module_graph = ":fake_android_tool",
+    app_without_resources_stub = "AppWithoutResourcesStub.java",
+    bundle_apks_builder = ":fake_android_tool",
+    bundle_builder = ":fake_android_tool",
+    collect_perfetto = False,
+    combine_native_library_dirs = ":fake_android_tool",
+    copy_string_resources = ":fake_android_tool",
+    cross_module_native_deps_check = True,
+    d8_command = ":fake_android_tool",
+    exo_resources_rewriter = ":fake_android_tool",
+    filter_dex_class_names = ":fake_android_tool",
+    filter_prebuilt_native_library_dir = ":fake_android_tool",
+    filter_resources = ":fake_android_tool",
+    generate_build_config = ":fake_android_tool",
+    generate_manifest = ":fake_android_tool",
+    installer = ":fake_android_tool",
+    instrumentation_test_can_run_locally = True,
+    instrumentation_test_runner_classpath = [],
+    instrumentation_test_runner_main_class = "com.facebook.buck.testrunner.InstrumentationMain",
+    jar_splitter_command = ":fake_android_tool",
+    jdk_system_image = "jdk-system-image.zip",
+    manifest_utils = ":fake_android_tool",
+    merge_android_resource_sources = ":fake_android_tool",
+    merge_android_resources = ":fake_android_tool",
+    merge_assets = ":fake_android_tool",
+    mergemap_tool = ":fake_android_tool",
+    mini_aapt = ":fake_android_tool",
+    multi_dex_command = ":fake_android_tool",
+    native_libs_as_assets_metadata = ":fake_android_tool",
+    optimized_proguard_config = ":android_sdk[optimized_proguard_config]",
+    package_meta_inf_version_files = False,
+    package_strings_as_assets = ":fake_android_tool",
+    proguard_config = ":android_sdk[proguard_config]",
+    proguard_jar = ":android_sdk[proguard.jar]",
+    r_dot_java_weight_factor = 8,
+    replace_application_id_placeholders = ":fake_android_tool",
+    secondary_dex_compression_command = ":fake_android_tool",
+    secondary_dex_weight_limit = 1024,
+    sort_pre_dexed_files = ":fake_android_tool",
+    unpack_aar = ":fake_android_tool",
+    zipalign = ":fake_android_tool",
     visibility = ["PUBLIC"],
 )

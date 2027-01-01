@@ -1,0 +1,9 @@
+# A Java worker of a jar and a main class, run by the bootstrap Java toolchain: a worker info, no action.
+load("@prelude//toolchains/android/tools/build_rules:worker.bzl", "worker")
+
+worker(
+    name = "w",
+    class_loader_bootstrapper = "bootstrapper.jar",
+    exe = "worker.jar",
+    main_class = "com.example.WorkerMain",
+)

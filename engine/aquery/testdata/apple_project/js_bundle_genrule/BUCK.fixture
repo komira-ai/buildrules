@@ -1,0 +1,7 @@
+# A genrule over the JS bundle: the prelude's js_bundle_genrule runs its command over each profile's bundle with the bundle's directories in
+# its environment.
+js_bundle_genrule(
+    name = "g",
+    cmd = "cp -r $JS_DIR $OUT",
+    js_bundle = "//js_bundle:b",
+)

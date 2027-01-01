@@ -1,0 +1,7 @@
+# A git fetch whose repository and git binary arguments are two flags in a fixed order: the fetch's command line holds `--repo=...` then `--git=...`.
+git_fetch(
+    name = "g",
+    git = "--second-flag",
+    repo = "--first-flag",
+    rev = "0123456789abcdef0123456789abcdef01234567",
+)

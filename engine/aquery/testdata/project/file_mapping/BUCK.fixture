@@ -1,0 +1,7 @@
+# A file mapping that links one file into a directory.
+load("@prelude//erlang:erlang_utils.bzl", "file_mapping")
+
+file_mapping(
+    name = "m",
+    mapping = {"data": ["data.txt"]},
+)

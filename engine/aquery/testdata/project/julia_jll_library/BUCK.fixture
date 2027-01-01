@@ -1,0 +1,8 @@
+# A Julia wrapper of a C library, mapping one Julia library name to a C++ library.
+julia_jll_library(
+    name = "j",
+    jll_name = "Fake_jll",
+    lib_mapping = {"libfake": "//cxx_library:l"},
+    uuid = "00000000-0000-0000-0000-000000000000",
+    visibility = ["PUBLIC"],
+)

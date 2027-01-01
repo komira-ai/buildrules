@@ -11,8 +11,8 @@
 //! - `buck.deps`: the targets of its dependencies, as Buck2 collects them over every attribute in the rule's order, defaults included:
 //!   `attrs.dep` and source labels, then transition dependencies, then execution dependencies, then toolchain dependencies, then plugin
 //!   dependencies, each list without repeats, but a transition dependency once per target and transition; the target of a macro of an
-//!   `attrs.arg` is in the list of its kind (attrs' macros.zig), and
-//!   each target literal of a query (an `attrs.query`, or a query macro) is an `attrs.dep`;
+//!   `attrs.arg` is in the list of its kind (attrs' macros.zig), the target of an `attrs.configured_dep` is an `attrs.dep` (its
+//!   platform is not a dependency), and each target literal of a query (an `attrs.query`, or a query macro) is an `attrs.dep`;
 //! - `buck.inputs`: the source files of its attributes (`cell//path`), those of a `$(source ...)` macro too, in the same walk, repeats
 //!   kept;
 //! - `buck.package`: `cell//path`;
@@ -23,7 +23,7 @@
 //! a dict an object, its keys sorted byte for byte (Buck2's `serde_json` map) and each key a string (another key is refused:
 //! `Cannot serialize dict attr with non-string key type`); a `one_of` the value it took; a dependency, a label, a source label and a
 //! plugin dependency the label's text; a transition dependency its label, or `[label, transition]` when the value names its
-//! transition; a source file `cell//package/path`; a `select()` `{"__type":"selector","entries":{...}}` (its default under
+//! transition; a configured dependency `[label, platform]`; a source file `cell//package/path`; a `select()` `{"__type":"selector","entries":{...}}` (its default under
 //! `DEFAULT`); a `concat` `{"__type":"concat","items":[...]}`; `select_fail` and `select_incompatible`
 //! `{"__type":...,"message":...}`. A string is escaped as `serde_json` escapes it: `\"`, `\\`, `\n`, `\r`, `\t`, `\b`, `\f`, and `\u00XX`
 //! for the other control characters; the rest as it is.
@@ -177,6 +177,7 @@ pub const Walk = struct {
             .dep => |d| try walk.dep(bucketOf(d.kind), d.target),
             .source_label => |l| try walk.dep(.dep, l.*),
             .transition_dep => |d| try walk.depVia(.transition_dep, d.target, try walk.transitionId(d)),
+            .configured_dep => |d| try walk.dep(.dep, d.target),
             .plugin_dep => |l| try walk.dep(.plugin_dep, l.*),
             .source_file => |s| try walk.sourceFile(s),
             .arg => |arg| for (arg.parts) |p| switch (p) {
@@ -240,6 +241,13 @@ pub fn writeValue(a: Allocator, w: *Writer, v: NodeValue) Error!void {
             try writeString(w, tr.text);
             try w.writeByte(']');
         } else try writeString(w, d.target.text),
+        .configured_dep => |d| {
+            try w.writeByte('[');
+            try writeString(w, d.target.text);
+            try w.writeByte(',');
+            try writeString(w, d.platform.text);
+            try w.writeByte(']');
+        },
         .label, .source_label, .plugin_dep => |l| try writeString(w, l.text),
         .source_file => |s| try writeString(w, try std.fmt.allocPrint(a, "{s}//{s}/{s}", .{ s.package.cell, s.package.path, s.path })),
     }

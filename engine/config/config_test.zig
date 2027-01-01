@@ -9,6 +9,7 @@ test "config: the module answers to the name engine/modules.bzl lists it by" {
 
 test {
     _ = @import("cells_test.zig");
+    _ = @import("configured_dep_test.zig");
     _ = @import("configured_execution_test.zig");
     _ = @import("configured_test.zig");
     _ = @import("cquery_test.zig");

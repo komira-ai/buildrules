@@ -1,0 +1,4 @@
+# A toolchain that gives no toolchain provider.
+load("@prelude//toolchains:no_toolchain.bzl", "no_toolchain")
+
+no_toolchain(name = "t")

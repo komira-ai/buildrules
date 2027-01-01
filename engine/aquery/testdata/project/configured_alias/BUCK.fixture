@@ -1,0 +1,14 @@
+# A configured alias of an exported file, configured for a macOS platform of its own package.
+configured_alias(
+    name = "a",
+    actual = "//export_file:e",
+    platform = ":macos",
+)
+
+platform(
+    name = "macos",
+    constraint_values = [
+        "prelude//os/constraints:os[macos]",
+        "prelude//cpu/constraints:cpu[arm64]",
+    ],
+)

@@ -1,0 +1,11 @@
+# A git fetch whose git binary argument is a flag the target platform's operating system selects.
+git_fetch(
+    name = "g",
+    git = select({
+        "config//os:linux": "--git-linux",
+        "config//os:macos": "--git-macos",
+    }),
+    repo = "https://example.invalid/fixture.git",
+    rev = "0123456789abcdef0123456789abcdef01234567",
+    sub_targets = ["sub"],
+)

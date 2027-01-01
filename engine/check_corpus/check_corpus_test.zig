@@ -13,4 +13,5 @@ test {
     _ = @import("evaluate_test.zig");
     _ = @import("listed_test.zig");
     _ = @import("page_test.zig");
+    _ = @import("summary_test.zig");
 }

@@ -32,6 +32,17 @@ zig_test(
 )
 
 zig_test(
+    name = "prelude_prints_unit",
+    src = "prelude_prints_test.zig",
+    imports = [
+        "buck2_run.zig",
+        "prelude_prints.zig",
+    ],
+    exec_tools = {"BUCK2_STAND_IN": ":prelude_prints_stand_in"},
+    zig = _ZIG,
+)
+
+zig_test(
     name = "prelude_actions_unit",
     src = "prelude_actions_test.zig",
     imports = [
@@ -64,6 +75,13 @@ zig_exe(
     zig = _ZIG,
 )
 
+# What prelude_prints_unit runs in place of Buck2.
+zig_exe(
+    name = "prelude_prints_stand_in",
+    src = "prelude_prints_stand_in.zig",
+    zig = _ZIG,
+)
+
 # What prelude_rules_unit runs in place of Buck2.
 zig_exe(
     name = "prelude_rules_stand_in",
@@ -76,24 +94,27 @@ group(
     deps = [
         ":pin_unit",
         ":prelude_actions_unit",
+        ":prelude_prints_unit",
         ":prelude_rules_unit",
         ":sys_unit",
     ],
     visibility = ["PUBLIC"],
 )
 
-# main.zig, prelude_rules_main.zig and prelude_actions_main.zig only forward their arguments and streams to `entry`, and are compiled into no
-# unit test.
+# main.zig, prelude_rules_main.zig, prelude_actions_main.zig and prelude_prints_main.zig only forward their arguments and streams to `entry`,
+# and are compiled into no unit test.
 zig_coverage(
     test_targets = [
         ":pin_unit",
         ":prelude_actions_unit",
+        ":prelude_prints_unit",
         ":prelude_rules_unit",
         ":sys_unit",
     ],
     expect = [
         "tools/buck2_cases/buck2_run.zig",
         "tools/buck2_cases/prelude_actions.zig",
+        "tools/buck2_cases/prelude_prints.zig",
         "tools/buck2_cases/prelude_rules.zig",
         "tools/buck2_cases/sys.zig",
     ],
@@ -169,6 +190,20 @@ zig_exe(
         "prelude_actions.zig",
     ],
     unit_tests = [":prelude_actions_unit", _ZIG_VERSION],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The program that writes what the build files of a fixture project print as Buck2 loads them (prelude_prints.zig), built only when its unit
+# tests passed; it runs the same release. engine/check_load's `:buck2_call_stack` runs it (defs.bzl's `prelude_prints`).
+zig_exe(
+    name = "prelude_prints",
+    src = "prelude_prints_main.zig",
+    imports = [
+        "buck2_run.zig",
+        "prelude_prints.zig",
+    ],
+    unit_tests = [":prelude_prints_unit", _ZIG_VERSION],
     zig = _ZIG,
     visibility = ["PUBLIC"],
 )

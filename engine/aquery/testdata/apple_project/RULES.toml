@@ -1,6 +1,7 @@
-# The project of the prelude's Apple rules (engine/aquery/BUCK, apple_test.zig): the project of testdata/project, but with a cell
-# `config` of its own (config/) where that project aliases `config` to the prelude. The transitions of the Apple rules name targets of
-# `config//` that the prelude's open-source build does not hold; config/ declares them, each an alias of the prelude's where it has one.
+# The project of the prelude's Apple rules (engine/aquery/BUCK, apple_test.zig) and of its JS rules (langs_test.zig): the project of
+# testdata/project, but with a cell `config` of its own (config/) where that project aliases `config` to the prelude. The transitions of the
+# Apple rules and the defaults of the JS rules' attributes name targets of `config//` and `fbsource//` that the prelude's open-source build
+# does not hold; config/ and fbsource/ declare them, each an alias of the prelude's where it has one.
 # buckconfig.txt is the same project in Buck2's syntax.
 
 build_file_name = "BUCK"

@@ -1,0 +1,2 @@
+# A Lua library without its required `name`: the package fails to load.
+lua_library(srcs = ["a.lua"])

@@ -70,6 +70,15 @@ test "nodes: a source is its package then its path, as Buck2 displays it, three 
     try expectValue(.{ .text = "root//pkg/sub/b.c" }, .{ .source_file = &.{ .package = .{ .cell = "root", .path = "pkg" }, .path = "sub/b.c" } });
 }
 
+test "nodes: an unconfigured configured_dep is the pair of its target and its platform, as Buck2 writes it" {
+    const pair: attrs.node_value.ConfiguredDep = .{
+        .target = .{ .label = .{ .cell = "root", .package = "pkg", .name = "x", .sub = &.{"s"} }, .text = "root//pkg:x[s]" },
+        .platform = .{ .label = .{ .cell = "root", .package = "cfg", .name = "p" }, .text = "root//cfg:p" },
+    };
+    const want = [_]graph.Value{ .{ .text = "root//pkg:x[s]" }, .{ .text = "root//cfg:p" } };
+    try expectValue(.{ .tuple = &want }, .{ .configured_dep = &pair });
+}
+
 test "nodes: a list, a tuple, a concatenation and a dict hold their members' values in order" {
     const xs = [_]NV{ .{ .int = 1 }, .{ .string = "s" } };
     const want = [_]graph.Value{ .{ .int = 1 }, .{ .string = "s" } };
@@ -98,6 +107,7 @@ test "nodes: every variant of a value is read, and each allocation of the readin
     const inner: NV = .{ .int = 7 };
     const d: NV = .{ .list = &.{.{ .string = "d" }} };
     const target: attrs.node_value.TransitionDep = .{ .target = .{ .label = .{ .cell = "root", .package = "pkg", .name = "x" }, .text = "root//pkg:x (cfg)" } };
+    const pair: attrs.node_value.ConfiguredDep = .{ .target = target.target, .platform = .{ .label = .{ .cell = "root", .package = "cfg", .name = "p" }, .text = "root//cfg:p" } };
     const branches = [_]attrs.node_value.Select.Branch{
         .{ .condition = "root//cfg:x", .value = .{ .string = "one" } },
         .{ .condition = "root//cfg:y", .value = .{ .list = &.{.{ .int = 2 }} } },
@@ -113,6 +123,7 @@ test "nodes: every variant of a value is read, and each allocation of the readin
         .{ .select_incompatible = "i" },
         .{ .dict = &.{.{ .key = .{ .list = &.{.{ .string = "k" }} }, .value = .{ .select = &sel } }} },
         .{ .transition_dep = &target },
+        .{ .configured_dep = &pair },
         .{ .concat = &.{ .{ .string = "a" }, .{ .string = "b" } } },
     };
     const Run = struct {

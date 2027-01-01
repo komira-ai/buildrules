@@ -1,0 +1,4 @@
+# The source listing of this package: its files, as the prelude's source_listing macro gathers them.
+load("@prelude//utils:source_listing.bzl", "source_listing")
+
+source_listing()

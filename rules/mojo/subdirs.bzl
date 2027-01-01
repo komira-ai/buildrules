@@ -11,6 +11,10 @@ repository that does not know buildrules has, or in both; `SUBDIR_PAIRS` names t
 the branches of a `select` for each vocabulary (platforms/BUCK has the config settings). A platform that states neither is in no subdir. A table with the
 graph of linux-64 alone is built for every platform exactly as it was before, so a repository that has not synced again keeps building. A table with several
 graphs is built for the platforms of its subdirs, and for any other platform the package's `:check` fails analysis and says so.
+
+A subdir the package's mopm.lock records but mopm cannot plan, because a dependency is not in the lock for it, has no graph: `sync` records it in `UNAVAILABLE`
+(`{subdir: mopm's reason}`), and on a platform of that subdir the package's `:check` fails analysis with the package's name and mopm's reason, which names the
+missing package (`unavailable_refusal`). The other subdirs are built as they would be without it.
 """
 
 load("//rules/core:platform.bzl", "os_cpu_keys")
@@ -48,6 +52,26 @@ def table_graphs(table, refuse = fail):
         refuse("buildrules.mojo.lock.bzl holds graphs for {} and none for {}: run `buildrules mojo sync`".format(", ".join(sorted(graphs.keys())), BASE_SUBDIR))
     return graphs
 
+def table_unavailable(table, graphs, refuse = fail):
+    """`{subdir: mopm's reason}` of a table: the subdirs mopm cannot plan from the lock. A table without `UNAVAILABLE` has none. A subdir these rules do not
+    know, linux-64 (whose graph every table holds) and a subdir the table also has a graph of are refused: the table was edited by hand."""
+    unavailable = table.get("UNAVAILABLE", {})
+    for sd in sorted(unavailable.keys()):
+        if sd not in SUBDIR_SETTINGS or sd == BASE_SUBDIR:
+            refuse("buildrules.mojo.lock.bzl records {} as unavailable, which is not a subdir `buildrules mojo sync` plans with --subdir ({}): run `buildrules mojo sync` with a matching buildrules".format(
+                sd,
+                ", ".join([x for x in sorted(SUBDIR_SETTINGS.keys()) if x != BASE_SUBDIR]),
+            ))
+        elif sd in graphs:
+            refuse("buildrules.mojo.lock.bzl records {} as unavailable and holds a unit graph for it: the file was edited by hand; run `buildrules mojo sync`".format(sd))
+    return unavailable
+
+def unavailable_refusal(who, package, subdir, why, graphs):
+    """What the package's `:check` says on a platform of a subdir mopm cannot plan: the package, the subdir, mopm's reason and the subdirs that do build."""
+    return ("{}: {} cannot be built for {}: mopm cannot plan this subdir from the package's mopm.lock, and `buildrules mojo sync` recorded its reason in " +
+            "buildrules.mojo.lock.bzl: {}. Builds for {} are not affected. Once the missing package is published for {}, run `mopm lock`, then " +
+            "`buildrules mojo sync`.").format(who, package, subdir, why, ", ".join(sorted(graphs.keys())), subdir)
+
 def check_same_units(graphs, refuse = fail):
     """Every graph names the units of the linux-64 one, and the same dependencies between them: a subdir changes how a unit is built, never what the package is."""
     base = {u["id"]: u["deps"] for u in graphs[BASE_SUBDIR]["units"]}
@@ -65,22 +89,24 @@ def by_subdir(graphs, values):
     branches["DEFAULT"] = values[BASE_SUBDIR]
     return select(branches)
 
-def unsupported_branches(graphs, who):
+def unsupported_branches(graphs, who, unavailable = {}, package = ""):
     """`{config setting or "DEFAULT": refusal}` of `unsupported_platform`. A table with one graph (linux-64) refuses the Arm platforms and nothing else: its x86_64
-    toolchain would run on an Arm host. A table with several refuses the platforms that match none of its subdirs."""
+    toolchain would run on an Arm host. A table with several refuses the platforms that match none of its subdirs. A platform of a subdir in `unavailable`
+    (`table_unavailable`) is refused with mopm's reason and the name of the package (`unavailable_refusal`), whatever else the table holds."""
     have = sorted(graphs.keys())
     if len(graphs) == 1:
         arm = ("{}: buildrules.mojo.lock.bzl holds a unit graph for linux-64 only, and this target platform is Arm ({{}}). The toolchain of linux-64 is x86_64 and " +
                "would run on an Arm host. The package needs `buildrules mojo sync` with a mopm that records the graph of that platform's subdir.").format(who)
         branches = _branches(["linux-aarch64", "osx-arm64"], arm.format)
         branches["DEFAULT"] = ""
-        return branches
-    branches = _branches(have, lambda sd: "")
-    branches["DEFAULT"] = ("{}: buildrules.mojo.lock.bzl has no unit graph for this target platform. It holds graphs for {}, chosen by the OS and the CPU of " +
-                           "the target platform (linux-64: linux x86_64, linux-aarch64: linux aarch64, osx-arm64: macOS aarch64), and this platform is none " +
-                           "of those. Build for one of them; mopm plans for no other subdir.").format(who, ", ".join(have))
+    else:
+        branches = _branches(have, lambda sd: "")
+        branches["DEFAULT"] = ("{}: buildrules.mojo.lock.bzl has no unit graph for this target platform. It holds graphs for {}, chosen by the OS and the CPU of " +
+                               "the target platform (linux-64: linux x86_64, linux-aarch64: linux aarch64, osx-arm64: macOS aarch64), and this platform is none " +
+                               "of those. Build for one of them; mopm plans for no other subdir.").format(who, ", ".join(have))
+    branches.update(_branches(sorted(unavailable.keys()), lambda sd: unavailable_refusal(who, package, sd, unavailable[sd], graphs)))
     return branches
 
-def unsupported_platform(graphs, who):
+def unsupported_platform(graphs, who, unavailable = {}, package = ""):
     """What the package's `:check` is given as `unsupported`: empty on a platform that has a graph, else the refusal."""
-    return select(unsupported_branches(graphs, who))
+    return select(unsupported_branches(graphs, who, unavailable, package))

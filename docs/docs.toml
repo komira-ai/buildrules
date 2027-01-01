@@ -58,6 +58,12 @@ pages = ["docs/corpus-differences.md"]
 name = "Graph differences"
 pages = ["docs/graph-differences.md"]
 
+# The two build systems side by side: the workflow that compares the engine's target nodes with Buck2's in each repository, and the table
+# of the repositories, edited by hand.
+[[section]]
+name = "Side by side"
+pages = ["docs/side-by-side.md"]
+
 # What the rules cost on a farm, measured: each page names its runs, its commands and what the numbers do not show.
 [[section]]
 name = "Measurements"

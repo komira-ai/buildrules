@@ -1,0 +1,6 @@
+# The includes-only target of an Erlang application: one public header.
+erlang_app_includes(
+    name = "i",
+    app_name = "fx_inc",
+    includes = ["fx_inc.hrl"],
+)

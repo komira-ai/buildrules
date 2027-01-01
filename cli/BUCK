@@ -38,9 +38,11 @@ zig_module(
 # The engine's `job` module is the target job that `buildrules job-build` runs; its `events` module the events a job writes and
 # `buildrules log` reads. `buildrules build`, `test` and `run` are cli/build's module, which hands their targets to a runner: the local runner
 # of the engine's `client` module. The engine's `fetch` module fetches the pinned downloads, of the local runner and of a target job.
+# `buildrules convert` is cli/convert's module.
 _DEPS = [
     ":buildrules_version",
     "//cli/build:build_cmd",
+    "//cli/convert:convert",
     "//engine/check_corpus:check_corpus",
     "//engine/check_load:check_load",
     "//engine/client:client",
@@ -114,6 +116,7 @@ _TESTS = [
     "check_corpus_cmd",
     "check_load_cmd",
     "contract",
+    "convert_cmd",
     "ctx",
     "fetch",
     "git",
@@ -136,6 +139,7 @@ _TESTS = [
     "mojo_lock",
     "mojo_lock_oom",
     "mojo_subdir",
+    "mojo_unavailable",
     "mojo_versions",
     "mojo_toolchains",
     "mopm_pins",
