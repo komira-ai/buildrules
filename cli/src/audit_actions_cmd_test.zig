@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const kit = @import("testkit.zig");
+const audit_actions_cmd = @import("audit_actions_cmd.zig");
 const t = std.testing;
 
 /// A checkout of one package whose one target writes a file, Buck2's listing of it, a sample, Buck2's uquery output and a page.
@@ -77,6 +78,19 @@ test "audit_actions_cmd: a directory that cannot be opened, a file that cannot b
     try t.expectEqual(@as(u8, 1), summary.code);
 }
 
+test "audit_actions_cmd: out of memory before anything is opened is said on the error stream, exit 1" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var err: std.Io.Writer.Allocating = .init(t.allocator);
+    defer err.deinit();
+    const code = audit_actions_cmd.run(.{ .gpa = failing.allocator(), .dir = h.tmp.dir, .out = &out.writer, .err = &err.writer }, &.{"--bxl"});
+    try t.expectEqualStrings("buildrules: audit-actions: out of memory\n", err.written());
+    try t.expectEqual(@as(u8, 1), code);
+}
+
 test "audit_actions_cmd: --bxl prints the script over the sample file's targets" {
     const h = try kit.Harness.create();
     defer h.destroy();
@@ -89,9 +103,9 @@ test "audit_actions_cmd: --bxl prints the script over the sample file's targets"
 test "audit_actions_cmd: an argument the command does not take is a usage error, and exits 2; --help prints the usage" {
     const h = try kit.Harness.create();
     defer h.destroy();
-    const r = h.run(&.{ "audit-actions", "-x" });
+    const r = h.run(&.{ "audit-actions", "--x" });
     try t.expectEqual(@as(u8, 2), r.code);
-    try t.expect(std.mem.startsWith(u8, r.err, "buildrules: audit-actions: unknown argument -x\nusage: buildrules audit-actions "));
+    try t.expect(std.mem.startsWith(u8, r.err, "buildrules: audit-actions: unknown argument --x\nusage: buildrules audit-actions "));
     const help = h.run(&.{ "audit-actions", "--help" });
     try t.expectEqual(@as(u8, 0), help.code);
     try t.expect(std.mem.startsWith(u8, help.out, "usage: buildrules audit-actions [--repo DIR]"));

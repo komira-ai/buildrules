@@ -15,6 +15,7 @@ fn writesTargets(a: Allocator) !void {
         try t.expect(std.mem.indexOf(u8, s, word) != null);
     }
     try t.expect(std.mem.indexOf(u8, s, "ctx.aquery().deps([action], 1)") != null);
+    try t.expect(std.mem.indexOf(u8, s, "output.short_path if owner else get_path_without_materialization(output, ctx)") != null);
     try t.expect(std.mem.indexOf(u8, s, "ctx.configured_targets([label], target_platform = platform)") != null);
     try t.expect(std.mem.endsWith(u8, s, "main = bxl_main(impl = _impl, cli_args = {})\n"));
     const every = try bxl.script(a, &.{bxl.every_target});

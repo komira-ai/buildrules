@@ -94,6 +94,32 @@ test "audit_actions command: Buck2's paths and the engine's, spelled in their ow
     try t.expectEqual(command.exit_ok, r.code);
 }
 
+test "audit_actions command: a target Buck2 configured as `<unspecified>` is analysed for the engine's default platform, not for that name" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var text: []const u8 = kit.listing_text;
+    while (std.mem.indexOf(u8, text, "(root//cfg:linux#0123456789abcdef)") != null) text = try kit.replaced(a, text, "(root//cfg:linux#0123456789abcdef)", "(<unspecified>)");
+    const r = try runKit(a, null, &.{ "--against", "l.txt" }, &.{.{ "l.txt", text }});
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqualStrings(equal_counts, r.out);
+    try t.expectEqual(command.exit_ok, r.code);
+}
+
+test "audit_actions command: out of memory in the command's own arena is said on the error stream, exit 1" {
+    var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    const args = (try command.parse(a, &.{ "--bxl", "--sample", "s.txt" })).args;
+    const code = command.run(.{ .gpa = failing.allocator(), .out = &out.writer, .err = &err.writer, .args = args, .repo = try kit.checkout(a, null), .sample = .{ .name = "s.txt", .text = sample_text } });
+    try t.expectEqualStrings("buildrules: audit-actions: out of memory\n", err.written());
+    try t.expectEqualStrings("", out.written());
+    try t.expectEqual(command.exit_fail, code);
+}
+
 test "audit_actions command: a rule whose flags are in another order than Buck2's is an argv difference (defect: only the sets of words compared)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

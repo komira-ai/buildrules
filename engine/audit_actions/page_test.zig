@@ -37,5 +37,5 @@ test "audit_actions page: ci/action_sample.txt reads as the sample, each target 
         std.debug.print("{s}\n", .{why});
         return e;
     };
-    for (sample) |s| try t.expect(std.mem.startsWith(u8, s, "buildrules//"));
+    for (sample) |s| try t.expect(std.mem.startsWith(u8, s.label, "buildrules//"));
 }

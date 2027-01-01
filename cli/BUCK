@@ -94,6 +94,7 @@ _STAMPS = [
 group(name = "version_stamps", deps = _STAMPS, visibility = ["PUBLIC"])
 
 _TESTS = [
+    "audit_actions_cmd",
     "autopin_api",
     "autopin_check",
     "autopin_compute",
@@ -107,7 +108,6 @@ _TESTS = [
     "autopin_verify",
     "autopin_table",
     "autopin_zip",
-    "audit_actions_cmd",
     "cargo_cmd",
     "cargo_graph",
     "cargo_platforms",

@@ -9,6 +9,8 @@
 //!     owner <configured label>                         the target its outputs belong to
 //!     output <short path>                              for each output
 //!     input <configured label> <short path>            for each output of each action of its `aquery().deps(.., 1)`, but itself
+//!     input "" <path>                                  for such an output that has no owning target (an anon target's): its path below
+//!                                                      the project, `buck-out/v2/art-anon/...`, as the command line spells it
 //!     end
 //!
 //! and, for a target whose analysis fails, `failed <first line of the error>` after its `target` line, in the place of its actions. Every
@@ -54,7 +56,9 @@ const body =
     \\        if str(dep) == key or dep.action() == None:
     \\            continue
     \\        for output in dep.action().outputs():
-    \\            ctx.output.print("input " + json.encode(_owner(output)) + " " + json.encode(output.short_path))
+    \\            owner = _owner(output)
+    \\            path = output.short_path if owner else get_path_without_materialization(output, ctx)
+    \\            ctx.output.print("input " + json.encode(owner) + " " + json.encode(path))
     \\    ctx.output.print("end")
     \\
     \\def _impl(ctx):

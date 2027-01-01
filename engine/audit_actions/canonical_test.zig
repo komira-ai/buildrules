@@ -73,6 +73,17 @@ test "canonical: a target whose analysis failed keeps its error and writes no li
     try kit.sweep(failedHasNoLine);
 }
 
+fn ownerlessInput(a: Allocator) !void {
+    // An output of an anon target has no owner in BXL: the script prints its whole path, which is normalised as the engine's is.
+    const got = try canonical.fromBuck2(a, .{ .label = label, .platform = "", .actions = &.{.{ .attrs = &.{}, .outputs = &.{"o"}, .inputs = &.{.{ .owner = "", .path = "buck-out/v2/art-anon/anonoutput_artifacts/__args__/a.txt" }} }} });
+    try t.expectEqual(@as(usize, 1), got.actions[0].inputs.len);
+    try t.expectEqualStrings("$OUT(anon//:args)/a.txt", got.actions[0].inputs[0]);
+}
+
+test "canonical: an input with no owner (an anon target's output, its path printed whole) is normalised to its `$OUT`" {
+    try kit.sweep(ownerlessInput);
+}
+
 test "canonical: a line that cannot be written is the writer's error" {
     var b: [4]u8 = undefined;
     var w = kit.failingWriter(&b);

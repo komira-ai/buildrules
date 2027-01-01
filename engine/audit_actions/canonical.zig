@@ -59,7 +59,8 @@ pub const Target = struct {
 };
 
 /// Buck2's listing of one target (listing.zig's `parse`) in the canonical form. An output is its owner's (the action's `owner`, else the
-/// target's) `$OUT(...)` and its short path; an input, its owner's and its short path.
+/// target's) `$OUT(...)` and its short path; an input, its owner's and its short path, or, when it has no owner (an anon target's output,
+/// whose path the script prints whole), that path normalised as a word of a command line is (engine/aquery's `listing.normalize`).
 pub fn fromBuck2(a: Allocator, t: listing.Target) Allocator.Error!Target {
     const label = listing.unconfigured(t.label);
     if (t.failed) |why| return .{ .label = label, .failed = why };
@@ -71,7 +72,7 @@ pub fn fromBuck2(a: Allocator, t: listing.Target) Allocator.Error!Target {
         const outputs = try a.alloc([]const u8, x.outputs.len);
         for (x.outputs, outputs) |o, *p| p.* = try outPath(a, owner, o);
         const inputs = try a.alloc([]const u8, x.inputs.len);
-        for (x.inputs, inputs) |i, *p| p.* = try outPath(a, listing.unconfigured(i.owner), i.path);
+        for (x.inputs, inputs) |i, *p| p.* = if (i.owner.len == 0) try listing.normalize(a, i.path) else try outPath(a, listing.unconfigured(i.owner), i.path);
         y.* = try action(a, x, inputs, outputs);
     }
     sortActions(out);

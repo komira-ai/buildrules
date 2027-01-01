@@ -342,11 +342,14 @@ fn printTargets(a: Allocator, io: Io, p: *aquery.Project) Allocator.Error!u8 {
     return code;
 }
 
-/// The target platform of the configured label `label`, `cell//pkg:name (<platform>#<hash>)`: `<platform>`; null when it has none.
+/// The target platform of the configured label `label`, `cell//pkg:name (<platform>#<hash>)`: `<platform>`; null when it has none, or
+/// when its configuration is one of Buck2's own, spelled in angle brackets (`<unspecified>`, a target with no platform): the engine then
+/// gives the target the platform it gives it by default, as Buck2 did.
 fn platformOf(label: []const u8) ?[]const u8 {
     const open_at = std.mem.indexOf(u8, label, " (") orelse return null;
     const rest = label[open_at + 2 ..];
     const end = std.mem.indexOfAny(u8, rest, "#)") orelse return null;
+    if (std.mem.startsWith(u8, rest, "<")) return null;
     return rest[0..end];
 }
 

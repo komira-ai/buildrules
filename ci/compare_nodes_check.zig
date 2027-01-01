@@ -224,7 +224,8 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8, archiv
         try std.fmt.allocPrint(a, "        run: test \"$(sha256sum \"$RUNNER_TEMP/buck2-source.tar.gz\")\" = \"{s}  $RUNNER_TEMP/buck2-source.tar.gz\"\n", .{p.archive_sha256}),
         try std.fmt.allocPrint(a, "        run: tar --extract --gzip --file \"$RUNNER_TEMP/buck2-source.tar.gz\" --directory \"$RUNNER_TEMP\" {s}\n", .{prelude}),
     };
-    const actions_compare = try std.fmt.allocPrint(a, actions_if ++ "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo . --against \"$RUNNER_TEMP/actions.txt\" --listed docs/action-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"'\n", .{prelude});
+    // actions_if is not a format string: its `${{` and `}}` would print as single braces.
+    const actions_compare = try std.mem.concat(a, u8, &.{ actions_if, try std.fmt.allocPrint(a, "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo . --against \"$RUNNER_TEMP/actions.txt\" --listed docs/action-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"'\n", .{prelude}) });
     const compare = try std.fmt.allocPrint(a, "        run: '\"$RUNNER_TEMP/buildrules\" check-corpus --repo . --against \"$RUNNER_TEMP/nodes.json\" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"'\n", .{prelude});
 
     // The steps in their order: buck2, the command line (this checkout's, then the release's), the prelude, the query, the comparison, the actions, buck2 stopped.
