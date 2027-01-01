@@ -2019,6 +2019,13 @@ group(name = "all", deps = [
 # farm that books no VM yet it is incompatible, this group is empty, and the rest of //ci:all builds.
 group(name = "blackbox_vm_tests", deps = ["//rules/blackbox/tests:toy_vm"] if vm_booking_configured() else [])
 
+# The sample of `buildrules audit-actions` on a pull request: engine/audit_actions's tests read it as `--sample` does.
+export_file(
+    name = "action_sample.txt",
+    src = "action_sample.txt",
+    visibility = ["//engine/audit_actions:"],
+)
+
 # Read by //ci/negative:negative_check, which holds the known defect's files to each other.
 export_file(
     name = "negative.bzl",

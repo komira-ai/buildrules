@@ -52,6 +52,12 @@ pages = ["docs/prelude-stubs.md"]
 name = "Corpus differences"
 pages = ["docs/corpus-differences.md"]
 
+# The differences between Buck2's actions and the engine's for the same targets, and the canonical form both are compared in:
+# `buildrules audit-actions --listed` reads the table, and engine/audit_actions's tests check its rows.
+[[section]]
+name = "Action differences"
+pages = ["docs/action-differences.md"]
+
 # The two build systems side by side: the workflow that compares the engine's target nodes with Buck2's in each repository, and the table
 # of the repositories, edited by hand.
 [[section]]

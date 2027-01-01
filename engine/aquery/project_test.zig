@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
+const rule = @import("rule");
 const project = @import("project.zig");
 const kit = @import("kit_test.zig");
 const t = std.testing;
@@ -25,6 +26,10 @@ const rules_src =
     \\[platforms]
     \\exec = "root//cfg:exec"
     \\linux = "root//cfg:linux"
+    \\
+    \\[[platform_detectors]]
+    \\path = "."
+    \\platform = "linux"
     \\
 ;
 
@@ -93,13 +98,40 @@ const defs_bzl =
     \\
     \\uses = rule(impl = _uses, attrs = {})
     \\
+    \\def _two(ctx):
+    \\    x = ctx.actions.declare_output("x.txt")
+    \\    y = ctx.actions.declare_output("y.txt")
+    \\    ctx.actions.run(cmd_args("make", x.as_output(), y.as_output()), category = "two")
+    \\    return [DefaultInfo(default_outputs = [x])]
+    \\
+    \\two = rule(impl = _two, attrs = {})
+    \\
+    \\def _d(ctx, artifacts, outputs):
+    \\    ctx.actions.write(list(outputs.values())[0], "d")
+    \\
+    \\def _reads(ctx):
+    \\    o = ctx.actions.declare_output("r.txt")
+    \\    d = ctx.actions.declare_output("d.txt")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [d.as_output()], f = _d)
+    \\    hidden = ctx.attrs.dep[DefaultInfo].default_outputs + ctx.attrs.srcs + [d, ctx.actions.anon_target(an, {}).artifact("out")]
+    \\    ctx.actions.run(cmd_args("tool", o.as_output(), hidden = hidden), category = "reads")
+    \\    return [DefaultInfo(default_outputs = [o])]
+    \\
+    \\reads = rule(impl = _reads, attrs = {"dep": attrs.dep(), "srcs": attrs.list(attrs.source(), default = [])})
+    \\
+    \\def _said(ctx):
+    \\    ctx.actions.write("s.txt", ctx.attrs.text)
+    \\    return [DefaultInfo()]
+    \\
+    \\said = rule(impl = _said, attrs = {"text": attrs.string()})
+    \\
 ;
 
 const repository = [_][2][]const u8{
     .{ "prelude/prelude.bzl", prelude_bzl },
     .{ "defs.bzl", defs_bzl },
     .{ "cfg/RULES", "constraint_setting(name = \"os\")\nconstraint_value(name = \"linux_os\", constraint_setting = \":os\")\nconstraint_value(name = \"exec_os\", constraint_setting = \":os\")\nplatform(name = \"linux\", constraint_values = [\":linux_os\"])\nplatform(name = \"exec\", constraint_values = [\":exec_os\"])\n" },
-    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\", \"fwd\", \"gen\", \"proj\", \"uses\")\ngen(name = \"g\")\nfwd(name = \"fw\", dep = \":g\")\nproj(name = \"pj\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\nfiles(name = \"v\", deps = [\":g\"])\nuses(name = \"an\")\n" },
+    .{ "pkg/RULES", "load(\"//:defs.bzl\", \"failing\", \"files\", \"fwd\", \"gen\", \"proj\", \"reads\", \"said\", \"two\", \"uses\")\ntwo(name = \"tw\")\nreads(name = \"rd\", dep = \":tw\", srcs = [\"a.txt\"])\nsaid(name = \"rc\", text = read_config(\"sec\", \"key\", \"dflt\"))\ngen(name = \"g\")\nfwd(name = \"fw\", dep = \":g\")\nproj(name = \"pj\")\nfiles(name = \"t\", srcs = [\"a.txt\"], deps = [\"ext//:x\", \"other//:y\"])\nfiles(name = \"u\", deps = [\"ext//:x\"])\nfailing(name = \"f\")\nfiles(name = \"c\", target_compatible_with = [\"//cfg:exec_os\"])\nfiles(name = \"v\", deps = [\":g\"])\nuses(name = \"an\")\n" },
     .{ "pkg/a.txt", "a" },
     .{ "other_dir/RULES", "load(\"@root//:defs.bzl\", \"files\")\nfiles(name = \"y\", srcs = [\"c.txt\"], visibility = [\"PUBLIC\"])\n" },
     .{ "other_dir/c.txt", "c" },
@@ -114,6 +146,11 @@ const ext_files = [_][2][]const u8{
 
 /// The project, made in `a`, its sessions from `a` too.
 fn open(a: Allocator, p: *project.Project) !void {
+    return openWith(a, p, null);
+}
+
+/// `open`, with `read_config` answering `config` (null: RULES.toml's `[config]`).
+fn openWith(a: Allocator, p: *project.Project, config: ?[]const rule.buck2_config.Setting) !void {
     var refusal: rules_toml.Refusal = .{};
     const rules = try a.create(rules_toml.Rules);
     rules.* = try rules_toml.load(a, "RULES.toml", rules_src, &refusal);
@@ -129,7 +166,7 @@ fn open(a: Allocator, p: *project.Project) !void {
     for (ext_files) |f| try ext.addFile(f[0], f[1]);
     const mounts = try a.alloc(tree.loader.Mount, 1);
     mounts[0] = .{ .cell = "ext", .tree = ext.tree() };
-    p.init(a, .{ .gpa = a, .rules = rules, .resolver = resolver, .repository = repo.tree(), .external = mounts, .natives = try project.natives(a) });
+    p.init(a, .{ .gpa = a, .rules = rules, .resolver = resolver, .repository = repo.tree(), .external = mounts, .natives = try project.natives(a), .buck2_config = config });
 }
 
 /// What `target` for `platform` gives: `label`, a line, then the contents of each write, a line each; or `failed: ` and the message.
@@ -257,4 +294,66 @@ test "project: a package that loads has no failure; one that does not gives its 
         }
     };
     try kit.sweepRuns({}, Run.run);
+}
+
+/// The outputs each record of `target` (configured for `platform`, null for the one its detector gives) reads from, a line per record: its
+/// category, then each path, a space before each.
+fn readsOf(a: Allocator, target: []const u8, platform: ?[]const u8, config: ?[]const rule.buck2_config.Setting) ![]const u8 {
+    var p: project.Project = undefined;
+    try openWith(a, &p, config);
+    defer p.deinit();
+    var failure: project.Failure = .{};
+    const r = p.analyseFor(target, platform, &failure) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Failed => return std.mem.concat(a, u8, &.{ "failed: ", failure.message }),
+    };
+    var out: std.Io.Writer.Allocating = .init(a);
+    try out.writer.print("{s}\n", .{r.label});
+    for (r.actions) |x| {
+        try out.writer.print("{s}", .{x.category});
+        for (try p.inputOutputs(x)) |path| try out.writer.print(" {s}", .{path});
+        if (x.payload == .write) try out.writer.print(" = {s}", .{x.payload.write.content});
+        try out.writer.print("\n", .{});
+    }
+    return out.written();
+}
+
+/// Expects `readsOf(target, platform, config)` to hold each of `parts`, in order, as `expect` does.
+fn expectReads(target: []const u8, platform: ?[]const u8, config: ?[]const rule.buck2_config.Setting, parts: []const []const u8) !void {
+    const Run = struct {
+        target: []const u8,
+        platform: ?[]const u8,
+        config: ?[]const rule.buck2_config.Setting,
+        parts: []const []const u8,
+        fn run(r: @This(), a: Allocator, refused: bool) !void {
+            const got = try readsOf(a, r.target, r.platform, r.config);
+            if (holds(got, r.parts)) return;
+            if (refused and std.mem.startsWith(u8, got, "failed: ")) return;
+            std.debug.print("got:\n{s}\n", .{got});
+            return error.TestUnexpectedResult;
+        }
+    };
+    try kit.sweepRuns(Run{ .target = target, .platform = platform, .config = config, .parts = parts }, Run.run);
+}
+
+test "project: an action reads every output of each action whose output it reads, hidden ones too; a dynamic step's and an anon target's output by its own path; no source" {
+    // `rd` reads `x.txt` of `tw`, whose one action also writes `y.txt`; `a.txt` is a source; `d.txt` a dynamic step's; the anon target's `a.txt`.
+    try expectReads("root//pkg:rd", "linux", null, &.{
+        "root//pkg:rd (root//cfg:linux#",
+        ")\nreads out/root/pkg/tw__",
+        "/x.txt out/root/pkg/tw__",
+        "/y.txt out/root/pkg/rd__",
+        "/d.txt out/anon/an__",
+        "/a.txt\n",
+    });
+}
+
+test "project: with no platform named, a target is configured for the platform of RULES.toml's detector of its package" {
+    try expectReads("root//pkg:tw", null, null, &.{ "root//pkg:tw (root//cfg:linux#", ")\ntwo\n" });
+}
+
+test "project: read_config answers the Buck2 settings the project is given, else the default" {
+    const given = [_]rule.buck2_config.Setting{.{ .section = "sec", .key = "key", .value = "given" }};
+    try expectReads("root//pkg:rc", "linux", &given, &.{"write = given\n"});
+    try expectReads("root//pkg:rc", "linux", &.{}, &.{"write = dflt\n"});
 }

@@ -39,10 +39,12 @@ zig_module(
 # `buildrules log` reads. `buildrules build`, `test` and `run` are cli/build's module, which hands their targets to a runner: the local runner
 # of the engine's `client` module. The engine's `fetch` module fetches the pinned downloads, of the local runner and of a target job.
 # `buildrules convert` is cli/convert's module.
+# `buildrules audit-actions` is the engine's `audit_actions` module.
 _DEPS = [
     ":buildrules_version",
     "//cli/build:build_cmd",
     "//cli/convert:convert",
+    "//engine/audit_actions:audit_actions",
     "//engine/check_corpus:check_corpus",
     "//engine/check_load:check_load",
     "//engine/client:client",
@@ -105,6 +107,7 @@ _TESTS = [
     "autopin_verify",
     "autopin_table",
     "autopin_zip",
+    "audit_actions_cmd",
     "cargo_cmd",
     "cargo_graph",
     "cargo_platforms",

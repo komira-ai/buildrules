@@ -62,7 +62,7 @@ fn refusedLine(a: Allocator, text: []const u8) ![]const u8 {
 fn refusesEachMalformedLine(a: Allocator) !void {
     const cases = [_][2][]const u8{
         .{ "end\n", "1: `end` outside an action" },
-        .{ "target \"x\"\naction 0\nother\n", "3: an action holds `attr` and `output` lines, then `end`" },
+        .{ "target \"x\"\naction 0\nother\n", "3: an action holds `attr`, `owner`, `output` and `input` lines, then `end`" },
         .{ "target \"x\"\naction 0\n", "3: an action with no `end`" },
         .{ "platform \"p\"\n", "1: `platform` before a `target`" },
         .{ "action 0\n", "1: `action` before a `target`" },
@@ -86,6 +86,13 @@ fn refusesEachMalformedLine(a: Allocator) !void {
         .{ "target \"x\"\nplatform p\n", "2: a JSON string is expected" },
         .{ "fails p\n", "1: a JSON string is expected" },
         .{ "fails \"p\" l\n", "1: a JSON string is expected" },
+        .{ "failed \"boom\"\n", "1: `failed` before a `target`" },
+        .{ "target \"x\"\nfailed \"boom\" z\n", "2: text after the last JSON string" },
+        .{ "target \"x\"\naction 0\nowner x\n", "3: a JSON string is expected" },
+        .{ "target \"x\"\naction 0\nowner \"o\" z\n", "3: text after the last JSON string" },
+        .{ "target \"x\"\naction 0\ninput \"o\"\n", "3: two JSON strings are separated by a space" },
+        .{ "target \"x\"\naction 0\ninput \"o\" p\n", "3: a JSON string is expected" },
+        .{ "target \"x\"\naction 0\ninput \"o\" \"p\" z\n", "3: text after the last JSON string" },
     };
     for (cases) |c| try t.expectEqualStrings(c[1], try refusedLine(a, c[0]));
 }
@@ -103,6 +110,43 @@ fn parsesOneTarget(a: Allocator) !void {
 
 test "listing: a listing of one target gives that target with its action" {
     try sweep(parsesOneTarget);
+}
+
+fn parsesOwnersInputsAndFailures(a: Allocator) !void {
+    var r: listing.Refusal = .{};
+    const text =
+        \\target "root//pkg:t (p#0123456789abcdef)"
+        \\action 0
+        \\attr "kind" "run"
+        \\owner "root//pkg:g (p#0123456789abcdef)"
+        \\output "o"
+        \\input "root//pkg:h (p#0123456789abcdef)" "h.txt"
+        \\input "root//pkg:h (p#0123456789abcdef)" "i.txt"
+        \\end
+        \\action 1
+        \\output "p"
+        \\end
+        \\target "root//pkg:f (p#0123456789abcdef)"
+        \\failed "error: boom"
+        \\
+    ;
+    const l = try listing.parse(a, text, &r);
+    try t.expectEqual(@as(usize, 2), l.targets.len);
+    const x = l.targets[0].actions[0];
+    try t.expectEqualStrings("root//pkg:g (p#0123456789abcdef)", x.owner);
+    try t.expectEqual(@as(usize, 2), x.inputs.len);
+    try t.expectEqualStrings("root//pkg:h (p#0123456789abcdef)", x.inputs[1].owner);
+    try t.expectEqualStrings("i.txt", x.inputs[1].path);
+    // An action with no `owner` line has none: the owner of one action is not carried to the next.
+    try t.expectEqualStrings("", l.targets[0].actions[1].owner);
+    try t.expectEqual(@as(usize, 0), l.targets[0].actions[1].inputs.len);
+    try t.expectEqual(@as(?[]const u8, null), l.targets[0].failed);
+    try t.expectEqualStrings("error: boom", l.targets[1].failed.?);
+    try t.expectEqual(@as(usize, 0), l.targets[1].actions.len);
+}
+
+test "listing: an action's owner and the outputs it reads, and a target whose analysis failed, are read from their lines" {
+    try sweep(parsesOwnersInputsAndFailures);
 }
 
 fn parsesNoTarget(a: Allocator) !void {

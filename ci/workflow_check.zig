@@ -132,6 +132,15 @@ const corpus = [_][]const u8{
     "./ci-buildrules check-corpus --repo . --against \"$RUNNER_TEMP/corpus_buildrules.json\" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$GITHUB_REPOSITORY\"",
 };
 
+/// The engine-actions check (docs/action-differences.md): the BXL script over the sample written into the checkout, Buck2's actions of the
+/// sample, and the engine's compared with them, with the sample held to every rule kind of Buck2's targets of the engine-corpus check. In
+/// `cli_checks`, after the engine-corpus check, whose tree of the prelude and targets it reads; the steps pass files to each other.
+const actions = [_][]const u8{
+    "./ci-buildrules audit-actions --bxl --sample ci/action_sample.txt > ci/audit_actions.bxl",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > \"$RUNNER_TEMP/actions_buildrules.txt\"",
+    "./ci-buildrules audit-actions --repo . --against \"$RUNNER_TEMP/actions_buildrules.txt\" --listed docs/action-differences.md --sample ci/action_sample.txt --kinds \"$RUNNER_TEMP/corpus_buildrules.json\" --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$GITHUB_REPOSITORY\"",
+};
+
 /// A command of the workflow and the job it runs in.
 const Step = struct { job: []const u8, cmd: []const u8 };
 
@@ -298,6 +307,10 @@ const graph_check_local = "--buck2-config " ++ mode_key ++ "=local";
 const corpus_check = "check-corpus ";
 const corpus_check_local = "--config " ++ mode_key ++ "=local";
 
+/// The command line's `audit-actions` analyses the targets of the checkout as Buck2 does (docs/action-differences.md), its `read_config`
+/// answering each `--config KEY=VALUE` as `check-corpus`'s does; `audit-actions --bxl` only prints a script, and reads no package.
+const actions_check = "audit-actions ";
+
 /// `./buck2` subcommands that load no graph, so no execution platform is analysed and no mode is needed. Everything else is held to
 /// local mode (an allow-list of the exempt, so a subcommand this parser has not heard of, or a global flag before it, is not exempt).
 const no_graph = [_][]const u8{ "kill", "--version" };
@@ -439,9 +452,9 @@ pub fn pinnedUses(a: std.mem.Allocator, f: *Findings, workflow: []const u8, loca
     return uses;
 }
 
-/// The local-mode rules for every `./buck2` command, every `buildrules graph check` and every `buildrules check-corpus` of `workflow`: the flag
-/// on each command that loads the graph, `--buck2-config buildrules_re.mode=local` on each graph check and `--config buildrules_re.mode=local`
-/// on each corpus check (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run
+/// The local-mode rules for every `./buck2` command, every `buildrules graph check`, every `buildrules check-corpus` and every `buildrules
+/// audit-actions` of `workflow`: the flag on each command that loads the graph, `--buck2-config buildrules_re.mode=local` on each graph check
+/// and `--config buildrules_re.mode=local` on each corpus check and each audit of actions but `--bxl` (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run
 /// any way but the literal `./buck2`, and no
 /// remote-execution endpoint. Returns the number of `./buck2 build` commands.
 pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usize {
@@ -478,8 +491,16 @@ pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usiz
             mode_on_graph += std.mem.count(u8, inv, mode_key);
             if (!hasArgs(inv, corpus_check_local)) try add(a, f, "a `buildrules check-corpus` evaluates the packages without `{s}`: {s}", .{ corpus_check_local, cmd });
         }
+        from = 0;
+        while (std.mem.indexOfPos(u8, cmd, from, actions_check)) |i| {
+            const inv = untilSeparator(cmd[i..]);
+            from = i + actions_check.len;
+            if (std.mem.startsWith(u8, inv[actions_check.len..], "--bxl ")) continue;
+            mode_on_graph += std.mem.count(u8, inv, mode_key);
+            if (!hasArgs(inv, corpus_check_local)) try add(a, f, "a `buildrules audit-actions` analyses the targets without `{s}`: {s}", .{ corpus_check_local, cmd });
+        }
     }
-    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`", .{mode_key});
+    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph, a `buildrules graph check`, a `buildrules check-corpus` or a `buildrules audit-actions`", .{mode_key});
     var mit = std.mem.splitScalar(u8, workflow, '\n');
     while (mit.next()) |line| {
         var from: usize = 0;
@@ -772,6 +793,7 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
     for (side_by_side) |step| try inJob(a, f, workflow, all, step, "the side-by-side check");
     for (blackbox_candidate) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the check of which package a black-box test runs");
     for (corpus) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the engine-corpus check");
+    for (actions) |cmd| try inJob(a, f, workflow, all, .{ .job = "cli_checks", .cmd = cmd }, "the engine-actions check");
 
     const needed = [_][]const u8{ "completeness", "cli_checks", "shard" };
     if (jobBlock(workflow, "build", &buf)) |job| {
@@ -873,6 +895,7 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     var ran_completeness = [_]bool{false} ** completeness_jobs.len;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
     var ran_corpus = [_]bool{false} ** corpus.len;
+    var ran_actions = [_]bool{false} ** actions.len;
     var ran_selection = [_]?usize{null} ** selection.len;
     var ran_selection_run = [_]bool{false} ** selection_runs.len;
     var ran_side_by_side = [_]bool{false} ** side_by_side.len;
@@ -882,6 +905,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
         }
         for (corpus, 0..) |want, k| {
             if (runs(cmd, want)) ran_corpus[k] = true;
+        }
+        for (actions, 0..) |want, k| {
+            if (runs(cmd, want)) ran_actions[k] = true;
         }
         for (selection, 0..) |part, k| {
             if (ran_selection[k] == null and runs(cmd, part.cmd)) ran_selection[k] = at;
@@ -914,6 +940,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     }
     for (corpus, ran_corpus) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not run the engine-corpus check of this checkout, `{s}`", .{want});
+    }
+    for (actions, ran_actions) |want, ran| {
+        if (!ran) try add(a, &f, "the workflow does not run the engine-actions check of the sample, `{s}`", .{want});
     }
     for (side_by_side, ran_side_by_side) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not run the side-by-side check of a BXL script and the program that replaces it, `{s}`", .{want.cmd});
@@ -1047,6 +1076,12 @@ const fixture_wf =
     \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > "$RUNNER_TEMP/corpus_buildrules.json"
     \\      - name: Corpus, step 3
     \\        run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
+    \\      - name: Actions, step 1
+    \\        run: ./ci-buildrules audit-actions --bxl --sample ci/action_sample.txt > ci/audit_actions.bxl
+    \\      - name: Actions, step 2
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > "$RUNNER_TEMP/actions_buildrules.txt"
+    \\      - name: Actions, step 3
+    \\        run: ./ci-buildrules audit-actions --repo . --against "$RUNNER_TEMP/actions_buildrules.txt" --listed docs/action-differences.md --sample ci/action_sample.txt --kinds "$RUNNER_TEMP/corpus_buildrules.json" --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
     \\      - name: Side by side, step 3
     \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4
@@ -1655,7 +1690,34 @@ test "the engine-corpus check runs in cli_checks, each step as written: one drop
     const mode = " --config buildrules_re.mode=local";
     try expectFinding(a, r, try mutate(a, r.wf, mode, ""), "a `buildrules check-corpus` evaluates the packages without `--config buildrules_re.mode=local`");
     // the mode moved to a command after the corpus check, an echo, is outside every command that loads the graph
-    try expectFinding(a, r, try mutate(a, r.wf, mode ++ " --cell-dir", " --cell-dir prelude=x && echo" ++ mode ++ " --cell-dir"), "appears outside a `./buck2` command that loads the graph, a `buildrules graph check` or a `buildrules check-corpus`");
+    try expectFinding(a, r, try mutate(a, r.wf, mode ++ " --cell-dir", " --cell-dir prelude=x && echo" ++ mode ++ " --cell-dir"), "appears outside a `./buck2` command that loads the graph, a `buildrules graph check`, a `buildrules check-corpus` or a `buildrules audit-actions`");
+}
+
+test "the engine-actions check runs in cli_checks, each step as written: one dropped or moved to another job is found" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    for (actions, 0..) |want, k| {
+        const line = try std.mem.concat(a, u8, &.{ "        run: ", want, "\n" });
+        const dropped = try check(a, try mutate(a, r.wf, line, "        run: true\n"), r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), dropped.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "the workflow does not run the engine-actions check of the sample, `{s}`", .{want}), dropped.items[0]);
+        const whole = try std.fmt.allocPrint(a, "      - name: Actions, step {d}\n{s}", .{ k + 1, line });
+        const moved = try mutateLast(a, try mutate(a, r.wf, whole, ""), "      - name: Stop buck2\n", try std.mem.concat(a, u8, &.{ whole, "      - name: Stop buck2\n" }));
+        const f = try check(a, moved, r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), f.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "a step of the engine-actions check runs outside the `cli_checks` job, whose other steps write the files it reads or read the files it writes: `{s}`", .{want}), f.items[0]);
+    }
+    // the comparison with no page of listed differences, or with no sample: every difference fails, or the listing is held to no target
+    try expectFinding(a, r, try mutate(a, r.wf, "--listed docs/action-differences.md ", ""), "the engine-actions check");
+    try expectFinding(a, r, try mutate(a, r.wf, "--listed docs/action-differences.md --sample ci/action_sample.txt ", "--listed docs/action-differences.md "), "the engine-actions check");
+    // the engine analysing the targets in another mode than Buck2's analysis: the platforms of local mode are not those it reads
+    const mode = " --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$GITHUB_REPOSITORY\"\n";
+    const without = try mutateLast(a, r.wf, mode, mode[" --config buildrules_re.mode=local".len..]);
+    try expectFinding(a, r, without, "a `buildrules audit-actions` analyses the targets without `--config buildrules_re.mode=local`");
+    // the script printed with the mode given is an audit that reads no package: the mode there is outside every command that loads the graph
+    try expectFinding(a, r, try mutate(a, r.wf, "audit-actions --bxl --sample", "audit-actions --bxl --config buildrules_re.mode=local --sample"), "appears outside a `./buck2` command that loads the graph");
 }
 
 test "each step of a side-by-side check runs in the job whose steps write the files it reads" {
@@ -1679,14 +1741,14 @@ test "each step of a side-by-side check runs in the job whose steps write the fi
     const candidate = "      - name: The pinned package, with no candidate\n        run: " ++ blackbox_candidate[0] ++ "\n";
     const moved = try mutate(a, try mutate(a, r.wf, candidate, ""), "      - name: Coverage side by side, step 1\n", candidate ++ "      - name: Coverage side by side, step 1\n");
     try expectFinding(a, r, moved, "a step of the check of which package a black-box test runs " ++ outside ++ "cli_checks` job");
-    // with no `cli_checks` job, every step of it is outside its job: those of the side-by-side checks, the black-box candidate and the
-    // engine-corpus check
+    // with no `cli_checks` job, every step of it is outside its job: those of the side-by-side checks, the black-box candidate, the
+    // engine-corpus check and the engine-actions check
     const gone = try check(a, try mutate(a, r.wf, "  cli_checks:\n", "  command_line:\n"), r.ds, r.cb, r.sb);
     var outside_count: usize = 0;
     for (gone.items) |m| {
         if (std.mem.indexOf(u8, m, outside ++ "cli_checks` job") != null) outside_count += 1;
     }
-    var want: usize = blackbox_candidate.len + corpus.len;
+    var want: usize = blackbox_candidate.len + corpus.len + actions.len;
     for (side_by_side) |step| {
         if (std.mem.eql(u8, step.job, "cli_checks")) want += 1;
     }

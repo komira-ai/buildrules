@@ -10,3 +10,5 @@ __pycache__/
 .zig-cache/
 # What `buildrules rust-project develop` writes for rust-analyzer (its downloaded inputs are under buck-out/).
 rust-project.json
+# The BXL script the engine-actions steps of ci.yml and compare-nodes.yml print over their targets before buck2 runs it (docs/action-differences.md).
+/ci/audit_actions.bxl

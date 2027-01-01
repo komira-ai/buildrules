@@ -21,7 +21,9 @@
 //!  - a prelude other than the one Buck2 bundles: the archive downloaded and checked is the one engine/rules_toml/BUCK pins (url and sha256), of the commit
 //!    RULES.toml pins for the cell `prelude`, and its `prelude/` is the `--cell-dir` of the comparison;
 //!  - the comparison changed: Buck2's query of `//...` in local mode, then `check-corpus` against it with the repository's page of listed differences, the
-//!    summary to the check's page naming the repository, and buck2 stopped whatever happened.
+//!    summary to the check's page naming the repository, and buck2 stopped whatever happened;
+//!  - the comparison of the actions changed or moved: after the nodes, in this repository only and whatever the nodes' comparison ended with, the BXL script
+//!    over `//...` printed, Buck2's actions in local mode, and `audit-actions` against them with docs/action-differences.md, its summary on the check's page.
 const std = @import("std");
 const wc = @import("workflow_check.zig");
 const rc = @import("release_check.zig");
@@ -67,6 +69,11 @@ const release_steps = [_][]const u8{
 const chmod_cli = "      - run: chmod +x \"$RUNNER_TEMP/buildrules\"\n";
 const query = "        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json '//...' > \"$RUNNER_TEMP/nodes.json\"\n";
 const kill = "        if: always()\n        run: ./buck2 kill\n";
+
+/// The comparison of the actions: in this repository only (no version given), whatever the comparison of the nodes ended with.
+const actions_if = "        if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n";
+const actions_bxl = actions_if ++ "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --bxl > ci/audit_actions.bxl'\n";
+const actions_buck2 = actions_if ++ "        run: ./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > \"$RUNNER_TEMP/actions.txt\"\n";
 
 fn has(hay: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, hay, needle) != null;
@@ -217,19 +224,22 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8, archiv
         try std.fmt.allocPrint(a, "        run: test \"$(sha256sum \"$RUNNER_TEMP/buck2-source.tar.gz\")\" = \"{s}  $RUNNER_TEMP/buck2-source.tar.gz\"\n", .{p.archive_sha256}),
         try std.fmt.allocPrint(a, "        run: tar --extract --gzip --file \"$RUNNER_TEMP/buck2-source.tar.gz\" --directory \"$RUNNER_TEMP\" {s}\n", .{prelude}),
     };
+    const actions_compare = try std.fmt.allocPrint(a, actions_if ++ "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo . --against \"$RUNNER_TEMP/actions.txt\" --listed docs/action-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"'\n", .{prelude});
     const compare = try std.fmt.allocPrint(a, "        run: '\"$RUNNER_TEMP/buildrules\" check-corpus --repo . --against \"$RUNNER_TEMP/nodes.json\" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"'\n", .{prelude});
 
-    // The steps in their order: buck2, the command line (this checkout's, then the release's), the prelude, the query, the comparison, buck2 stopped.
-    const order = [_][]const u8{ decompress, own_if, build_cli, release_if ++ release_steps[0], release_if ++ release_steps[1], release_if ++ release_steps[2], chmod_cli, prelude_steps[0], prelude_steps[1], prelude_steps[2], query, compare, kill };
+    // The steps in their order: buck2, the command line (this checkout's, then the release's), the prelude, the query, the comparison, the actions, buck2 stopped.
+    const order = [_][]const u8{ decompress, own_if, build_cli, release_if ++ release_steps[0], release_if ++ release_steps[1], release_if ++ release_steps[2], chmod_cli, prelude_steps[0], prelude_steps[1], prelude_steps[2], query, compare, actions_bxl, actions_buck2, actions_compare, kill };
     var at: usize = 0;
     for (order) |m| {
         const i = std.mem.indexOfPos(u8, wf, at, m) orelse {
-            try add(a, &f, "{s}: no `{s}` after the step before it (order: buck2, this checkout's command line, the release's, the prelude, the query, the comparison, buck2 stopped)", .{ file, std.mem.trim(u8, m, " \n") });
+            try add(a, &f, "{s}: no `{s}` after the step before it (order: buck2, this checkout's command line, the release's, the prelude, the query, the comparison, the actions, buck2 stopped)", .{ file, std.mem.trim(u8, m, " \n") });
             break;
         };
         at = i + m.len;
     }
     if (std.mem.count(u8, wf, " check-corpus ") != 1) try add(a, &f, "{s}: the comparison does not run exactly once", .{file});
+    if (std.mem.count(u8, wf, " audit-actions ") != 2) try add(a, &f, "{s}: the comparison of the actions does not print its script and compare exactly once each", .{file});
+    if (std.mem.count(u8, wf, actions_if) != 3) try add(a, &f, "{s}: a step other than the three of the comparison of the actions runs under its condition, or one of them under another", .{file});
     return f;
 }
 
@@ -419,4 +429,31 @@ test "a prelude other than the one Buck2 bundles, or the comparison changed or m
     const swapped = try std.mem.concat(a, u8, &.{ r.wf[0..q_at], r.wf[c_at..k_at], r.wf[q_at..c_at], r.wf[k_at..] });
     try expectFindingIn(a, r, swapped, "no `run: '\"$RUNNER_TEMP/buildrules\" check-corpus");
     try expectDefect(a, r, kill, "        run: ./buck2 kill\n", "no `if: always()");
+}
+
+test "the comparison of the actions changed, moved, run twice, run in a caller's repository or after the nodes' comparison only when it passed, is found" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try real(a);
+    const compare_run = "audit-actions --repo . --against";
+    // without the page, the summary or the name, with another prelude, or the engine in another mode than Buck2's analysis
+    try expectDefect(a, r, " --listed docs/action-differences.md", "", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo .");
+    try expectDefect(a, r, "--listed docs/action-differences.md --config buildrules_re.mode=local", "--listed docs/action-differences.md", "audit-actions --repo .");
+    try expectDefect(a, r, compare_run, "audit-actions --repo x --against", "audit-actions --repo .");
+    // Buck2's side over part of the checkout, or outside local mode
+    try expectDefect(a, r, "audit-actions --bxl >", "audit-actions --bxl --sample ci/action_sample.txt >", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --bxl");
+    try expectDefect(a, r, "./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions", "./buck2 bxl //ci:audit_actions", "does not pass `-c buildrules_re.mode=local`");
+    // under the condition of this checkout's command line (skipped when the nodes' comparison fails), or in a caller's repository too
+    try expectDefect(a, r, "        if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./buck2 bxl", own_if ++ "        run: ./buck2 bxl", "is not a part of the build of the command line");
+    try expectDefect(a, r, "        if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./buck2 bxl", "        if: ${{ !cancelled() }}\n        run: ./buck2 bxl", "runs under its condition, or one of them under another");
+    // the condition on another step
+    try expectDefect(a, r, "      - name: Stop buck2\n", "      - name: Stop buck2\n" ++ actions_if, "runs under its condition, or one of them under another");
+    // twice, or after buck2 is stopped
+    try expectDefect(a, r, kill, "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo .'\n" ++ kill, "does not print its script and compare exactly once each");
+    const s_at = std.mem.indexOf(u8, r.wf, "      # The actions of every target").?;
+    const k_at = std.mem.indexOf(u8, r.wf, "      - name: Stop buck2\n").?;
+    const e_at = std.mem.indexOf(u8, r.wf[k_at..], "./buck2 kill\n").? + k_at + "./buck2 kill\n".len;
+    const swapped = try std.mem.concat(a, u8, &.{ r.wf[0..s_at], r.wf[k_at..e_at], "\n", r.wf[s_at..k_at], r.wf[e_at..] });
+    try expectFindingIn(a, r, swapped, "no `if: always()");
 }

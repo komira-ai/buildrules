@@ -57,6 +57,8 @@ pub const Options = struct {
     /// The machine `host_info()` describes.
     machine: rule.load_natives.Machine = .{},
     natives: rule.package.Natives,
+    /// What `read_config` answers, as Buck2's `-c` settings (engine/config's `Options.buck2_config`); null: RULES.toml's `[config]`.
+    buck2_config: ?[]const rule.buck2_config.Setting = null,
 };
 
 /// Why a call failed: the message.
@@ -82,7 +84,7 @@ pub const Project = struct {
     pub fn init(p: *Project, a: Allocator, o: Options) void {
         p.* = .{
             .a = a,
-            .g = config.Graph.init(a, .{ .gpa = o.gpa, .rules = o.rules, .resolver = o.resolver, .repository = o.repository, .external = o.external, .machine = o.machine, .natives = o.natives }),
+            .g = config.Graph.init(a, .{ .gpa = o.gpa, .rules = o.rules, .resolver = o.resolver, .repository = o.repository, .external = o.external, .machine = o.machine, .natives = o.natives, .buck2_config = o.buck2_config }),
             .targets = undefined,
         };
         p.targets = config.configured.Targets.init(&p.g);
@@ -95,6 +97,12 @@ pub const Project = struct {
     /// The target `target` (a label of the root cell's, as `root//pkg:name` or `//pkg:name`) configured for the target platform `platform`
     /// (a name of RULES.toml's `[platforms]`, or a label), analysed after its dependencies.
     pub fn analyse(p: *Project, target: []const u8, platform: []const u8, failure: *Failure) Error!Analysed {
+        return p.analyseFor(target, platform, failure);
+    }
+
+    /// `analyse`, with no platform named (null) configuring the target for the platform engine/config's `platformFor` gives it: its
+    /// `default_target_platform`, else RULES.toml's `[[platform_detectors]]`, as `buck2 aquery` with no `--target-platforms` does.
+    pub fn analyseFor(p: *Project, target: []const u8, platform: ?[]const u8, failure: *Failure) Error!Analysed {
         return p.analyseOr(target, platform) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Refused => {
@@ -108,7 +116,7 @@ pub const Project = struct {
         };
     }
 
-    fn analyseOr(p: *Project, target: []const u8, platform: []const u8) (config.graph.Error || analyze.driver.Error)!Analysed {
+    fn analyseOr(p: *Project, target: []const u8, platform: ?[]const u8) (config.graph.Error || analyze.driver.Error)!Analysed {
         const g = &p.g;
         const at: labels.cells.Context = .{ .cell = g.o.resolver.root };
         var lf: labels.Failure = .{};
@@ -116,11 +124,14 @@ pub const Project = struct {
             error.OutOfMemory => return error.OutOfMemory,
             error.InvalidLabel => return g.refuse("`{s}`: {s}", &.{ target, lf.message }),
         };
-        const named = try config.platform.named(g, platform);
-        const flag = if (named) |l| l else g.o.resolver.label(p.a, platform, .absolute, at, &lf) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.InvalidLabel => return g.refuse("the platform `{s}`: {s}", &.{ platform, lf.message }),
-        };
+        var flag: ?labels.Label = null;
+        if (platform) |given| {
+            const named = try config.platform.named(g, given);
+            flag = if (named) |l| l else g.o.resolver.label(p.a, given, .absolute, at, &lf) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.InvalidLabel => return g.refuse("the platform `{s}`: {s}", &.{ given, lf.message }),
+            };
+        }
         const n = try g.node(label);
         // As `buck2 aquery --target-platforms` configures a target: for the platform, then as the root package's modifiers say.
         const cfg = try p.a.create(config.Configuration);
@@ -154,6 +165,26 @@ pub const Project = struct {
         const out = try p.a.alloc(actions.record.Record, found.items.len);
         for (found.items, out) |x, *y| y.* = x.*;
         return out;
+    }
+
+    /// The outputs of each action the record `r` of an analysed target reads an output of, each once, in the order they are met: for
+    /// an input that is an output of an analysed target's action, every output of that action (as Buck2's `aquery` deps of an action
+    /// are the actions that produce its inputs); for one whose action is not among the analysed targets' (an anon target's, a dynamic
+    /// step's), the input's own path. Sources are not among them: no action produces one. Each a path below the project's root.
+    pub fn inputOutputs(p: *Project, r: actions.record.Record) Allocator.Error![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (r.inputs) |in| {
+            switch (in.base) {
+                .source => {},
+                .output => |o| {
+                    if (p.done.get(o.owner)) |done| {
+                        for (done.actions[o.action].outputs) |x| try once(p.a, &out, x.path);
+                    } else try once(p.a, &out, o.path);
+                },
+                .dynamic => |d| try once(p.a, &out, d.path),
+            }
+        }
+        return out.items;
     }
 
     /// The record of an analysed target that has the output `path`, or null.
@@ -198,6 +229,12 @@ pub const Project = struct {
         return null;
     }
 };
+
+/// Adds `path` to `out` unless it is there.
+fn once(a: Allocator, out: *std.ArrayList([]const u8), path: []const u8) Allocator.Error!void {
+    for (out.items) |x| if (std.mem.eql(u8, x, path)) return;
+    try out.append(a, path);
+}
 
 /// Adds `x` to `found` unless it is there.
 fn include(a: Allocator, found: *std.ArrayList(*const actions.record.Record), x: *const actions.record.Record) Allocator.Error!void {
