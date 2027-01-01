@@ -126,7 +126,7 @@ default = ""
 doc = "Change the value to run every test again."
 ```
 
-and give a new value: `buildrules test //... --config rerun=2`. `rerun` is the one configuration key that the local runner takes.
+and give a new value: `buildrules test //:hello_unit --config rerun=2`. `rerun` is the one configuration key that the local runner takes.
 
 ## 4. Limits
 
