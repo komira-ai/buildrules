@@ -74,7 +74,7 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 | `:cov_summary` | with `--blocks`, the branch listing after the line listing; a block counts as hit when any test hit it |
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
 
-**The time limit.** Each run under kcov has one: `zig_coverage(timeout_seconds = N)`, default `TIMEOUT_SECONDS` in `zig_cover.bzl`, a few times the longest run
+**The time limit.** Each run under kcov has one: `zig_coverage(timeout_seconds = N)`, default `TIMEOUT_SECONDS` in `zig_cover.bzl` (the 1800 s hang limit of every welded test, `rules/core/hang_limit.bzl`), more than the longest run
 a package takes. A test never waits on time, so a run that has not ended by its limit hung. zig_cover runs kcov under the supervisor of the gate
 runner (`rules/gate/supervise.zig`), in a process group of its own, and when the limit passes it first prints what the run was doing, read from
 /proc before anything is killed (`tools/hang_report.zig`): the hang line every hang limit of these rules prints, naming the target and the part,

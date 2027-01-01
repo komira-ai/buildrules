@@ -225,7 +225,7 @@ _REAL_SANDBOX_CASES = [
 zig_coverage(
     test_targets = [":all_unit", ":version_unit"],
     # :all_unit's run under kcov is long on the build farm: its whole action (the instrumented compile and the run) took 1554 s there
-    # (ActionExecution wall_time of zig_cover all_unit in a farm build of this change), so the default limit (600 s) would stop it. A hang still
+    # (ActionExecution wall_time of zig_cover all_unit in a farm build of this change), so it sets a limit above the default (1800 s). A hang still
     # ends here, with the report, before the executor's own limit (3000 s).
     timeout_seconds = 2100,
     not_under_kcov = {"all_unit": {name: _SANDBOX_NOT_UNDER_KCOV for name in _REAL_SANDBOX_CASES}},
