@@ -69,10 +69,28 @@ built with LLVM's code generator and block counters, run under kcov, in one acti
 
 | target | what |
 |---|---|
-| `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov, writes the Cobertura report (cov_normalize) and the block report |
+| `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov with a time limit, writes the Cobertura report (cov_normalize) and the block report |
 | `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block; with `--shard=<k>/<n>`, the runner of a `zig_test` with `shards` too, which runs every n-th case |
 | `:cov_summary` | with `--blocks`, the branch listing after the line listing; a block counts as hit when any test hit it |
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
+
+**The time limit.** Each run under kcov has one: `zig_coverage(timeout_seconds = N)`, default `TIMEOUT_SECONDS` in `zig_cover.bzl` (the 1800 s hang limit of every welded test, `rules/core/hang_limit.bzl`), more than the longest run
+a package takes. A test never waits on time, so a run that has not ended by its limit hung. zig_cover runs kcov under the supervisor of the gate
+runner (`rules/gate/supervise.zig`), in a process group of its own, and when the limit passes it first prints what the run was doing, read from
+/proc before anything is killed (`tools/hang_report.zig`): the hang line every hang limit of these rules prints, naming the target and the part,
+the test the runner last announced and did not end, every process below kcov with its state, its `TracerPid` and its wchan, indented by
+generation, and the last output of the run. Then it kills the group and exits 125. A hang under kcov ends in minutes and says where it was,
+where the executor's own limit would end it after an hour with no output. Never lower the limit to make a run pass.
+
+**Cases that cannot run under kcov.** kcov traces the test and every process it starts, and a child starts with the breakpoints of the test's
+memory that no process has hit yet. A child that makes itself not dumpable (the init of the sandbox does: `prctl(PR_SET_DUMPABLE, 0)` in
+`engine/sandbox/linux.zig`) can no longer have its memory written by its tracer, so kcov cannot take away a breakpoint it hits: it puts the
+program counter back on the breakpoint and lets it go on, and the child traps on the same one for ever. On the build farm that held
+`//cli:coverage` until the executor's limit. Such a case is listed in the package's `zig_coverage(not_under_kcov = {"<test target>": {"<case
+name>": "<reason>"}})`, the one place that says which cases are left out and why: the runner does not run it in the coverage run (it prints
+`NOT UNDER KCOV` and counts it), the run fails when a listed name is no case of the program, and the case still runs in the ordinary test action
+of its target. A name is the runner's, `<file>.test.<the test's string>`; a part of a `split` is given only the cases its filter builds.
+`zig_cover_exe_test` holds it with a test whose forked child does what the sandbox's init does.
 
 **Lines** are kcov's. They need `-fllvm`: with zig's own x86_64 backend kcov finds no line of the sources. The executable's debug information names the sources by
 absolute path, so the build and the run are one action. kcov is told the top-level directory of each included file, once each (`engine`, not every `engine/*`;
