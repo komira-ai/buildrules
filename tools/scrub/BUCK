@@ -47,6 +47,7 @@ scrub_test(
     "//:scrub_files",
     "//beta:scrub_files",
     "//ci/affected_fixture/agg:scrub_files",
+    "//ci/affected_fixture/plus:scrub_files",
     "//ci/affected_fixture:scrub_files",
     "//ci/cargo_run:scrub_files",
     "//ci/mojo_data:scrub_files",
