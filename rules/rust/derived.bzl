@@ -7,7 +7,7 @@ for the engine). With `dynamic`, `cargo_package` (cargo.bzl) ignores the table i
 in the member's package:
 
     :sources   the package's files, at the paths the table form's filegroup has them, and the arguments of its `cargo_package()` line a
-               unit reads (`extra_srcs`, `stamp_env`, `stamp_rustc_env`): a unit of this member that another member needs is asked for with them
+               unit reads (`extra_srcs`, `stamp_env`, `stamp_rustc_env`, `build_script_files`): a unit of this member that another member needs is asked for with them
     :lib       the library of `cargo build -p <member>` (or its proc macro), in the directory `lib/`
     :bin       its binaries, in `bin/`: always declared, and empty for a member with none (question 5 (a))
     :debug     the library and the binaries, as `cargo build -p <member>`, in `debug/`
@@ -110,6 +110,8 @@ def derived_paths(d, third_party):
 
 # A member's `:sources` in the derived form: its files, and the arguments of its `cargo_package()` line that its units read.
 CargoMemberInfo = provider(fields = {
+    # The line's `build_script_files`: variable name -> the target whose output the build script reads.
+    "build_script_files": provider_field(typing.Any, default = {}),
     # The line's `coverage_branches`: whether its coverage twins are built with branch counters.
     "coverage_branches": provider_field(typing.Any),
     # The line's `extra_srcs`, artifacts.
@@ -143,12 +145,13 @@ def _sources_impl(ctx):
     return [
         # One directory holding the package's files at their paths, as the table form's filegroup gives it (`:cargo_shape` and the sync read it).
         DefaultInfo(default_output = ctx.actions.copied_dir(ctx.label.name, files)),
-        CargoMemberInfo(files = files, extra_srcs = extra_srcs, stamp_env = ctx.attrs.stamp_env, stamp_rustc_env = ctx.attrs.stamp_rustc_env, coverage_branches = ctx.attrs.coverage_branches),
+        CargoMemberInfo(files = files, extra_srcs = extra_srcs, build_script_files = ctx.attrs.build_script_files, stamp_env = ctx.attrs.stamp_env, stamp_rustc_env = ctx.attrs.stamp_rustc_env, coverage_branches = ctx.attrs.coverage_branches),
     ]
 
 _member_sources = rule(
     impl = _sources_impl,
     attrs = {
+        "build_script_files": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "coverage_branches": attrs.bool(default = True),
         # The entries of the line's `extra_srcs` that are files of the package, then those that name a target (`_is_label`), as dependencies
         # whose one output is the source: the engine does not resolve an `attrs.source` that names a target, and every member target
@@ -376,6 +379,8 @@ def _member_unit_attrs(ctx, j, uid, made, twin = None, conf_dir = None, coverage
             kw["stamp_env"] = dict(info.stamp_env)
         if info.stamp_rustc_env:
             kw["stamp_rustc_env"] = dict(info.stamp_rustc_env)
+        if info.build_script_files:
+            kw["build_script_files"] = dict(info.build_script_files)
     return kw
 
 def _unit(ctx, kw, name):
@@ -656,7 +661,7 @@ def check_actions(actions, targets):
             if step not in targets:
                 fail("cargo_package: the action {} names {}, which is not a target of the member (an action builds some of: {})".format(act, step, ", ".join(targets)))
 
-def cargo_package_derived(path, third_party, extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {}):
+def cargo_package_derived(path, third_party, extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True, actions = {}, build_script_files = {}):
     """The targets of one member in the derived form (see the module comment); the arguments are `cargo_package`'s."""
     ws, rel = derived_paths(member_dir(path), third_party)
 
@@ -671,6 +676,7 @@ def cargo_package_derived(path, third_party, extra_srcs = [], stamp_env = {}, st
         extra_targets = [s for s in extra_srcs if _is_label(s)],
         stamp_env = stamp_env,
         stamp_rustc_env = stamp_rustc_env,
+        build_script_files = build_script_files,
         coverage_branches = coverage_branches,
         visibility = ["PUBLIC"],
     )

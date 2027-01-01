@@ -15,6 +15,7 @@ engine_module(
     ],
     srcs = [
         "buck2_config.zig",
+        "call_stack.zig",
         "json.zig",
         "load_natives.zig",
         "modules.zig",
@@ -29,6 +30,7 @@ engine_module(
         "visibility.zig",
     ],
     test_srcs = [
+        "call_stack_test.zig",
         "cells_test.zig",
         "exec_groups_test.zig",
         "host_test.zig",

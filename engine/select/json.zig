@@ -11,7 +11,7 @@
 //!   `select_incompatible(msg)` `{"__type": "select_incompatible", "message": msg}`.
 //! - A dependency, a label, a source label and a plugin dependency are the text of the label; a source file its package and path
 //!   (`root//foo/a.c`); an arg and a query their text; a transition dependency the text of its label, or `[label, transition]` when the
-//!   value named its transition.
+//!   value named its transition; a configured dependency `[label, platform]`, which is not a dict's key.
 //!
 //! The keys of an object are sorted by their bytes, and a key given twice keeps its last value, as serde_json's `Map` (a `BTreeMap`)
 //! keeps them. A string escapes `"`, `\`, and the control characters below 0x20 (`\b`, `\t`, `\n`, `\f`, `\r` by name, the others as
@@ -92,6 +92,14 @@ const Json = struct {
                 try j.string(tr.text);
                 try j.close(']');
             } else try j.string(d.target.text),
+            .configured_dep => |d| {
+                try j.open('[');
+                try j.item(true);
+                try j.string(d.target.text);
+                try j.item(false);
+                try j.string(d.platform.text);
+                try j.close(']');
+            },
         }
     }
 
@@ -185,7 +193,7 @@ fn textOf(a: Allocator, k: NodeValue) Allocator.Error!?[]const u8 {
         .source_file => |s| try sourceText(a, s),
         .transition_dep => |d| if (d.transition == null) d.target.text else null,
         .one_of => |o| try textOf(a, o.value.*),
-        .none, .bool, .int, .list, .tuple, .dict, .select, .concat, .select_fail, .select_incompatible => null,
+        .none, .bool, .int, .list, .tuple, .dict, .select, .concat, .select_fail, .select_incompatible, .configured_dep => null,
     };
 }
 

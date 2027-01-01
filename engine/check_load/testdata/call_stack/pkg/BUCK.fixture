@@ -1,0 +1,6 @@
+load(":defs.bzl", "fixture", "nested", "show")
+
+show("build_file", call_stack())
+nested()
+
+fixture(name = "f")

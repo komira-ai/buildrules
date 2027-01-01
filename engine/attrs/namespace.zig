@@ -8,7 +8,7 @@
 //! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False, exec_group=None` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` is checked and not used, `anon_target_compatible` kept in the type for engine/anon, `exec_group` the group of the tools its macros name) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
 //! | `configuration_label` | `*, doc=""` | `attrs.dep()` with no providers, and no default (as Buck2 makes it) |
-//! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.tuple(attrs.dep(), attrs.label())`: a pair `(dep, platform)`, the dependency built for the platform (Buck2 coerces the same pair of strings) |
+//! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.configured_dep()`: a pair `(dep, platform)` of labels, the dependency built for the configuration of the platform (engine/config) |
 //! | `default_only` | `inner, /, *, doc=""` | `inner` with its default, which a target may not set |
 //! | `dep` | `*, providers=[], pulls_plugins=[], pulls_and_pushes_plugins=[], default, doc=""` | `attrs.dep()`: a label, built in the target's configuration |
 //! | `dict` | `key, value, *, sorted=False, default, doc=""` | `attrs.dict(key, value, sorted=...)` |
@@ -424,10 +424,7 @@ fn configuredDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
     const doc = try docOf(ev, out[2]);
     const ids = try providerIds(ev, env, providers);
-    const pair = try ev.arena.alloc(*const AttrType, 2);
-    pair[0] = try new(ev, .{ .dep = .{ .kind = .dep, .providers = ids } });
-    pair[1] = try new(ev, .label);
-    return make(ev, env, .{ .tuple = pair }, out[1], doc);
+    return make(ev, env, .{ .configured_dep = .{ .providers = ids } }, out[1], doc);
 }
 
 fn transitionDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
