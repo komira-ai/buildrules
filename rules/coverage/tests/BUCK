@@ -2,7 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The refusals of the coverage rules: the one made while the graph is analysed (rules/coverage/checks.bzl, called by zig_cover.bzl) as an analysis test
 # (rules/rust/refusal.bzl), and those of the tools, which are run as processes over files the test writes (floor_refuse_test.zig).
 load("//rules/core:platform.bzl", "LINUX_X86_64")
-load("//rules/coverage:checks.bzl", "check_limit", "check_not_under_kcov", "check_skips_given", "check_test_targets")
+load("//rules/coverage:checks.bzl", "check_limit", "check_not_under_kcov", "check_skips_given", "check_sweep_shares", "check_test_targets")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
 load("//rules/zig:zig.bzl", "zig_test")
@@ -42,6 +42,24 @@ _ALL.append(accepts("not_under_kcov_case_given_to_a_part_is_accepted", check_ski
 _ALL.append(refuses("not_under_kcov_case_given_to_no_part_is_refused", check_skips_given, ["//rules/pkg:coverage", "a_unit", ["a_test.test.x", "b_test.test.y"], ["a_test.test.x"]], ["//rules/pkg:coverage", "not_under_kcov[\"a_unit\"] names \"b_test.test.y\", which no part of the test builds"]))
 
 _ALL.append(refuses("not_under_kcov_without_blocks_is_refused", check_not_under_kcov, ["//rules/pkg:coverage", {"a_unit": {"a_test.test.x": "why"}}, ["a_unit"], False], ["not_under_kcov needs blocks = True"]))
+
+# The parts of a test whose sweeps are run in shares under coverage (`sweep_shares`): each names a part that the test does not spread over shards, 2 or
+# more shares, in a build with block counters.
+_ALL.append(accepts("coverage_sweep_shares_none_is_accepted", check_sweep_shares, ["//rules/pkg:coverage", {}, {"a_unit": 1}, False]))
+
+_ALL.append(accepts("coverage_sweep_shares_of_a_part_are_accepted", check_sweep_shares, ["//rules/pkg:coverage", {"all_unit": 8}, {"a_unit.langs_test": 6, "all_unit": 1}, True]))
+
+_ALL.append(refuses("coverage_sweep_shares_of_no_part_are_refused", check_sweep_shares, ["//rules/pkg:coverage", {"b_unit": 3}, {"a_unit": 1, "a_unit.x_test": 1}, True], ["//rules/pkg:coverage", "sweep_shares names \"b_unit\", which is no part of the test targets (a_unit, a_unit.x_test)"]))
+
+_ALL.append(refuses("coverage_sweep_shares_of_a_sharded_part_are_refused", check_sweep_shares, ["//rules/pkg:coverage", {"a_unit.langs_test": 2}, {"a_unit.langs_test": 6}, True], ["sweep_shares names \"a_unit.langs_test\", whose cases the test spreads over 6 shards"]))
+
+_ALL.append(refuses("coverage_one_sweep_share_is_refused", check_sweep_shares, ["//rules/pkg:coverage", {"a_unit": 1}, {"a_unit": 1}, True], ["sweep_shares[\"a_unit\"] is 1: a part is spread over 2 shares or more"]))
+
+_ALL.append(refuses("coverage_sweep_shares_zero_is_refused", check_sweep_shares, ["//rules/pkg:coverage", {"a_unit": 0}, {"a_unit": 1}, True], ["sweep_shares[\"a_unit\"] is 0: a part is spread over 2 shares or more"]))
+
+_ALL.append(refuses("coverage_sweep_shares_text_is_refused", check_sweep_shares, ["//rules/pkg:coverage", {"a_unit": "4"}, {"a_unit": 1}, True], ["sweep_shares[\"a_unit\"] is \"4\": a part is spread over 2 shares or more"]))
+
+_ALL.append(refuses("coverage_sweep_shares_without_blocks_are_refused", check_sweep_shares, ["//rules/pkg:coverage", {"a_unit": 2}, {"a_unit": 1}, False], ["sweep_shares needs blocks = True"]))
 
 # cov_floor and cov_summary as the processes the public targets hand out: a floor file that is malformed, a floor the coverage does not meet, coverage that
 # measured nothing, a jest summary that is not one, a source that no report names, a bad command line. The first case of the file is the control that a floor

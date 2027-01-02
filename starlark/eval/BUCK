@@ -84,6 +84,7 @@ _TESTS = [
     "str_methods",
     "strings",
     "structs",
+    "sweep",
     "unpack",
     "writers",
 ]
@@ -117,10 +118,14 @@ group(
 )
 
 # The coverage of the evaluator's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. eval.zig only
-# re-exports the files and holds no code; the tests and their kit are not counted.
+# re-exports the files and holds no code; the tests and their kit are not counted. Every program a test runs is swept, run once for each
+# allocation it makes (testkit.zig), and the sweeps are most of the time of :all_unit under coverage: on the build farm 2232 s of the sweep of
+# recursion_test.zig's "a recursive function evaluates" (5555 runs) and 485 s of all its other cases. So :all_unit runs in 8 actions, each
+# every case and an eighth of the runs of each sweep, whose counters add up to one run's (zig_cover.bzl, `sweep_shares`).
 zig_coverage(
     test_targets = [":all_unit", ":int_unit"],
     expect = ["starlark/eval/" + f for f in _SRCS],
+    sweep_shares = {"all_unit": 8},
 )
 
 scrub_files()

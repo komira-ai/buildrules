@@ -406,6 +406,7 @@ zig_test(
         "tools/fixtures/zig_cover/split_both_test.zig",
         "tools/fixtures/zig_cover/split_one_test.zig",
         "tools/fixtures/zig_cover/split_two_test.zig",
+        "tools/fixtures/zig_cover/sweep_test.zig",
         "tools/fixtures/zig_cover/wrap_test.zig",
         "tools/zig_cov_runner.zig",
     ],

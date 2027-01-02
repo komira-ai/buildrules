@@ -37,3 +37,18 @@ def check_skips_given(who, target, cases, given, refuse = fail):
     for case in sorted(cases):
         if case not in given:
             refuse("{}: not_under_kcov[{}] names {}, which no part of the test builds (its file's filter is in no part): correct or remove the entry".format(who, repr(target), repr(case)))
+
+def check_sweep_shares(who, sweep_shares, parts, blocks, refuse = fail):
+    """`sweep_shares` (`{"<part name>": n}`) names parts of the test targets (`parts`: each name with the number of the test's `shards` for it), each with
+    2 or more shares, none a part the test spreads over shards already, in a build with block counters: only the coverage runner runs a share, and only
+    a share's counters merge as one program."""
+    if sweep_shares and not blocks:
+        refuse("{}: sweep_shares needs blocks = True: zig's own test runner makes every run".format(who))
+    for part in sorted(sweep_shares.keys()):
+        if part not in parts:
+            refuse("{}: sweep_shares names {}, which is no part of the test targets ({})".format(who, repr(part), ", ".join(sorted(parts.keys()))))
+        elif parts[part] > 1:
+            refuse("{}: sweep_shares names {}, whose cases the test spreads over {} shards: the coverage runs it in those; spread its cases or its sweeps, not both".format(who, repr(part), parts[part]))
+        n = sweep_shares[part]
+        if type(n) != "int" or n < 2:
+            refuse("{}: sweep_shares[{}] is {}: a part is spread over 2 shares or more".format(who, repr(part), repr(n)))

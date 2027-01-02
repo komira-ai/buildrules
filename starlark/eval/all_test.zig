@@ -35,6 +35,7 @@ test {
     _ = @import("str_methods_test.zig");
     _ = @import("strings_test.zig");
     _ = @import("structs_test.zig");
+    _ = @import("sweep_test.zig");
     _ = @import("unpack_test.zig");
     _ = @import("writers_test.zig");
 }

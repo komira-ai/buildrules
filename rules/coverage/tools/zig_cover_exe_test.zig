@@ -23,6 +23,7 @@ const split = @embedFile("fixtures/zig_cover/split.zig");
 const split_one_test = @embedFile("fixtures/zig_cover/split_one_test.zig");
 const split_two_test = @embedFile("fixtures/zig_cover/split_two_test.zig");
 const split_both_test = @embedFile("fixtures/zig_cover/split_both_test.zig");
+const sweep_test = @embedFile("fixtures/zig_cover/sweep_test.zig");
 const runner = @embedFile("zig_cov_runner.zig");
 
 fn tool(a: std.mem.Allocator, name: []const u8) ![]const u8 {
@@ -43,7 +44,7 @@ fn lineOf(text: []const u8, needle: []const u8) !usize {
     return error.TestUnexpectedResult;
 }
 
-const Run = struct { code: u8, stderr: []const u8, lines: ?[]const u8, blocks: ?[]const u8 };
+const Run = struct { code: u8, stderr: []const u8, lines: ?[]const u8, blocks: ?[]const u8, counters: ?[]const u8 = null };
 
 /// The standard library's cache of the cases, one per zig (a cache is not shared between versions).
 var shared_cache = [2]?[]const u8{ null, null };
@@ -115,10 +116,14 @@ fn coverCode(a: std.mem.Allocator, zig: []const u8, code_name: []const u8, code_
         .stderr = r.stderr,
         .lines = tmp.dir.readFileAlloc(a, "out/lines.xml", 1 << 20) catch null,
         .blocks = tmp.dir.readFileAlloc(a, "out/blocks", 1 << 20) catch null,
+        .counters = tmp.dir.readFileAlloc(a, "out/counters", 1 << 22) catch null,
     };
 }
 
 const BLOCKS = [_][]const u8{ "--runner", "zig_cov_runner.zig", "--out-blocks", "out/blocks" };
+
+/// A share's options: its counters in place of the block report.
+const COUNTERS = [_][]const u8{ "--runner", "zig_cov_runner.zig", "--out-counters", "out/counters" };
 
 /// The `<class>` of `file` in a normalized report.
 fn classOf(xml: []const u8, file: []const u8) ![]const u8 {
@@ -466,4 +471,140 @@ fn countAt(rows: []const Row, line: usize, column: usize) Count {
         total += r.total;
     }
     return .{ .hit = hit, .total = total };
+}
+
+/// The shares `runs` of one program, each run by `coverCode` with `flag` k/n (`--shard` or `--sweep-share`); a share that fails fails the case.
+fn coverShares(a: std.mem.Allocator, code_name: []const u8, code: []const u8, test_source: []const u8, flag: []const u8, runs: []Run) !void {
+    for (runs, 1..) |*r, k| {
+        const share = try std.fmt.allocPrint(a, "{d}/{d}", .{ k, runs.len });
+        r.* = try coverCode(a, "PINNED_ZIG", code_name, code, test_source, &(COUNTERS ++ [_][]const u8{ flag, share }));
+        if (r.code != 0 or r.counters == null or r.blocks != null) {
+            std.debug.print("share {s}: exit {d}; stderr:\n{s}\n", .{ share, r.code, r.stderr });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+/// `zig_cover merge` over the counters of `runs`, in a directory of its own: its exit status, stderr and block report.
+fn mergeRuns(a: std.mem.Allocator, runs: []const Run, include: []const u8) !Run {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var argv = std.ArrayList([]const u8).empty;
+    try argv.appendSlice(a, &.{ try tool(a, "ZIG_COVER"), "merge", "--out-blocks", "merged", "--include", include });
+    for (runs, 0..) |r, i| {
+        const name = try std.fmt.allocPrint(a, "share{d}.counters", .{i});
+        try tmp.dir.writeFile(.{ .sub_path = name, .data = r.counters orelse return error.TestUnexpectedResult });
+        try argv.append(a, name);
+    }
+    const r = try std.process.Child.run(.{ .allocator = a, .argv = argv.items, .cwd_dir = tmp.dir });
+    return .{ .code = if (r.term == .Exited) r.term.Exited else 255, .stderr = r.stderr, .lines = null, .blocks = tmp.dir.readFileAlloc(a, "merged", 1 << 20) catch null };
+}
+
+/// The line numbers `<line number=... hits=...>` of `file`'s class in a normalized report, each with whether it was hit.
+fn lineTable(a: std.mem.Allocator, xml: []const u8, file: []const u8) ![]const [2]usize {
+    const class = try classOf(xml, file);
+    var out = std.ArrayList([2]usize).empty;
+    var at: usize = 0;
+    const needle = "<line number=\"";
+    while (std.mem.indexOfPos(u8, class, at, needle)) |i| {
+        const rest = class[i + needle.len ..];
+        const line = try std.fmt.parseInt(usize, rest[0 .. std.mem.indexOfScalar(u8, rest, '"') orelse return error.TestUnexpectedResult], 10);
+        const hits = lineHits(class, line) orelse return error.TestUnexpectedResult;
+        try out.append(a, .{ line, @intFromBool(!std.mem.eql(u8, hits, "0")) });
+        at = i + needle.len;
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// The line report of `shares` taken together, as cov_summary counts several reports (a line is hit when any report hit it), is the line report
+/// of `whole`: the same lines of `file`, each hit or not alike.
+fn expectLinesOfWhole(a: std.mem.Allocator, whole: Run, shares: []const Run, file: []const u8) !void {
+    const want = try lineTable(a, whole.lines orelse return error.TestUnexpectedResult, file);
+    try std.testing.expect(want.len > 0);
+    const got = try a.dupe([2]usize, try lineTable(a, shares[0].lines orelse return error.TestUnexpectedResult, file));
+    for (shares[1..]) |s| {
+        const more = try lineTable(a, s.lines orelse return error.TestUnexpectedResult, file);
+        try std.testing.expectEqual(got.len, more.len);
+        for (got, more) |*g, m| {
+            try std.testing.expectEqual(g[0], m[0]);
+            g[1] |= m[1];
+        }
+    }
+    try std.testing.expectEqualSlices([2]usize, want, got);
+}
+
+test "a program run in shares of its cases (--shard), merged, counts what one run of it counts, in lines and in blocks, where two block reports merged by position would count one of two" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const whole = try coverCode(a, "PINNED_ZIG", "split.zig", split, split_both_test, &BLOCKS);
+    if (whole.code != 0) {
+        std.debug.print("exit {d}; stderr:\n{s}\n", .{ whole.code, whole.stderr });
+        return error.TestUnexpectedResult;
+    }
+    var shares: [2]Run = undefined;
+    try coverShares(a, "split.zig", split, split_both_test, "--shard", &shares);
+    // Each share ran one of the two cases.
+    for (shares, [_][]const u8{ "1/2 t_test.test.one name is not kept...OK", "2/2 t_test.test.the first of two names is kept...OK" }) |s, ran| {
+        try std.testing.expect(std.mem.indexOf(u8, s.stderr, ran) != null);
+        try std.testing.expect(std.mem.indexOf(u8, s.stderr, "All 1 tests passed.") != null);
+    }
+    const merged = try mergeRuns(a, &shares, "fx/split.zig");
+    if (merged.code != 0) {
+        std.debug.print("merge exit {d}; stderr:\n{s}\n", .{ merged.code, merged.stderr });
+        return error.TestUnexpectedResult;
+    }
+    std.debug.print("blocks of split.zig, whole:\n{s}merged:\n{s}", .{ whole.blocks.?, merged.blocks.? });
+    try std.testing.expectEqualStrings(whole.blocks.?, merged.blocks.?);
+    // The position both cases reach, each one of its two blocks, reads two of two.
+    const at = try blocksOn(merged.blocks.?, try lineOf(split, "if (names.len < 2) return;"));
+    try std.testing.expect(at.total >= 2);
+    try std.testing.expectEqual(at.total, at.hit);
+    try expectLinesOfWhole(a, whole, &shares, "fx/split.zig");
+}
+
+test "a program run in shares of its sweeps (--sweep-share) makes a bounded share of the runs in each, and merged counts what one run of it counts, in lines and in blocks" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const whole = try cover(a, "PINNED_ZIG", sweep_test, &BLOCKS);
+    if (whole.code != 0) {
+        std.debug.print("exit {d}; stderr:\n{s}\n", .{ whole.code, whole.stderr });
+        return error.TestUnexpectedResult;
+    }
+    try std.testing.expect(std.mem.indexOf(u8, whole.stderr, "runs made: 10\n") != null);
+    var shares: [3]Run = undefined;
+    try coverShares(a, "mini.zig", mini, sweep_test, "--sweep-share", &shares);
+    // The runs 0, 3, 6 and 9; 1, 4 and 7; 2, 5 and 8: ten in all, none twice, and no share more than a third of them rounded up.
+    for (shares, [_][]const u8{ "runs made: 4\n", "runs made: 3\n", "runs made: 3\n" }) |s, made| try std.testing.expect(std.mem.indexOf(u8, s.stderr, made) != null);
+    // The first share alone makes neither run 2 nor run 7: it misses the negative and the zero arm, which the others make.
+    const first = try classOf(shares[0].lines.?, "fx/mini.zig");
+    try std.testing.expectEqualStrings("0", lineHits(first, try lineOf(mini, "return \"negative\"")) orelse "missing");
+    try std.testing.expectEqualStrings("0", lineHits(first, try lineOf(mini, "return \"zero\"")) orelse "missing");
+    const merged = try mergeRuns(a, &shares, "fx/mini.zig");
+    if (merged.code != 0) {
+        std.debug.print("merge exit {d}; stderr:\n{s}\n", .{ merged.code, merged.stderr });
+        return error.TestUnexpectedResult;
+    }
+    try std.testing.expectEqualStrings(whole.blocks.?, merged.blocks.?);
+    // Every block of classify ran in the whole sweep: its entry and the two arms of each of its two conditions.
+    const totals = try blockTotals(merged.blocks.?);
+    try std.testing.expectEqual(@as(usize, 5), totals.total);
+    try std.testing.expectEqual(@as(usize, 5), totals.hit);
+    try expectLinesOfWhole(a, whole, &shares, "fx/mini.zig");
+}
+
+test "merge refuses the counters of shares of two programs, naming the files, and writes no report" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var one: [2]Run = undefined;
+    try coverShares(a, "split.zig", split, split_both_test, "--shard", &one);
+    var other: [2]Run = undefined;
+    try coverShares(a, "mini.zig", mini, sweep_test, "--sweep-share", &other);
+    const merged = try mergeRuns(a, &.{ one[0], other[1] }, "fx/split.zig");
+    try std.testing.expectEqual(@as(u8, 1), merged.code);
+    try std.testing.expect(std.mem.indexOf(u8, merged.stderr, "share1.counters") != null);
+    try std.testing.expect(std.mem.indexOf(u8, merged.stderr, "the shares did not build one executable") != null);
+    try std.testing.expect(merged.blocks == null);
 }

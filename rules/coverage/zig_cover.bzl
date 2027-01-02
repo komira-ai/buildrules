@@ -13,6 +13,12 @@ Set it, per package, to a few times the longest run the package's coverage takes
 
 A case that cannot run under kcov is listed in `not_under_kcov`, with the reason, and is left out of the coverage run only: see the attribute.
 
+A part whose cases take long runs in shares, as its ordinary test does: the test's `shards` for the file spread its cases over that many actions
+(the runner's `--shard`), and `sweep_shares` spreads the runs of each sweep instead, for a part one case of which is a long sweep (the runner's
+`--sweep-share`; starlark/eval/testkit.zig asks for it). The shares build one executable; each writes the counter of every block, and one action
+adds them up (`zig_cover merge`) into the block report one run of the whole part writes, so the figures are those of one run. Their line reports
+go to the summary as they are: a line is hit when any report hit it, which is what one run's report says.
+
 Block counters need the zig 0.15 of `rules/pins:zig_next` (0.12 has no `-ffuzz`); a package whose tests are built by 0.12 sets `blocks = False` and has lines
 only. linux x86_64 only.
 """
@@ -20,7 +26,7 @@ only. linux x86_64 only.
 load("@buildrules//rules/core:hang_limit.bzl", "HANG_LIMIT_S")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/zig:zig.bzl", "ZigTestInfo")
-load(":checks.bzl", "check_limit", "check_not_under_kcov", "check_skips_given", "check_test_targets")
+load(":checks.bzl", "check_limit", "check_not_under_kcov", "check_sweep_shares", "check_skips_given", "check_test_targets")
 
 # The default time limit, in seconds, of one run under kcov: the hang limit of every welded test (rules/core/hang_limit.bzl, 1800 s). A run of
 # starlark/eval's tests under kcov on a hosted runner takes more than 600 s; a package whose run is longer still sets `timeout_seconds`.
@@ -34,12 +40,13 @@ def _skips(cases, filters):
     those whose name holds one of the filters (zig's `--test-filter`). The runner refuses a skip that names no case, so each part gets only its own."""
     return [c for c in sorted(cases.keys()) if not filters or [f for f in filters if f in c]]
 
-def _cover(ctx, info, part, skips, reports, blocks, stamps):
-    """Runs one part of a test (`ZigTestInfo.parts`) under coverage, leaving out the cases `skips`; its reports are added to `reports` and `blocks`,
-    its stamp to `stamps`."""
-    name = part.name
+def _cover(ctx, info, part, skips, reports, stamps, share = None):
+    """Runs one part of a test (`ZigTestInfo.parts`) under coverage, leaving out the cases `skips`, or one share of it (`share`: the flag of zig_cover,
+    `--shard` or `--sweep-share`, the share's number `k` and the number of shares `n`). Its line report is added to `reports`, its stamp to `stamps`;
+    returns its block report, or a share's counters (None without blocks)."""
+    name = part.name if share == None else "{}.{}{}of{}".format(part.name, "sweep" if share.flag == "--sweep-share" else "", share.k, share.n)
     lines = ctx.actions.declare_output(name + ".cobertura.xml")
-    blk = ctx.actions.declare_output(name + ".blocks") if ctx.attrs.blocks else None
+    blk = ctx.actions.declare_output(name + (".blocks" if share == None else ".counters")) if ctx.attrs.blocks else None
 
     # zig_launch's own stamp: written when the tool succeeded, a file nothing reads.
     stamp = ctx.actions.declare_output(name + ".cover_ok")
@@ -78,8 +85,10 @@ def _cover(ctx, info, part, skips, reports, blocks, stamps):
         "--label",
         "{} ({})".format(ctx.label.raw_target(), name),
     )
-    if ctx.attrs.blocks:
+    if ctx.attrs.blocks and share == None:
         cmd.add("--runner", ctx.attrs._runner, "--out-blocks", blk.as_output())
+    elif ctx.attrs.blocks:
+        cmd.add("--runner", ctx.attrs._runner, "--out-counters", blk.as_output(), share.flag, "{}/{}".format(share.k, share.n))
     else:
         cmd.add("--no-blocks")
     for f in part.filters:
@@ -90,9 +99,30 @@ def _cover(ctx, info, part, skips, reports, blocks, stamps):
         cmd.add("--include", s)
     ctx.actions.run(cmd_args(cmd, hidden = info.hidden), category = "zig_cover", identifier = name, env = info.env)
     reports.append(lines)
-    if blk != None:
-        blocks.append(blk)
     stamps.append(stamp)
+    return blk
+
+def _cover_part(ctx, info, part, skips, reports, blocks, stamps):
+    """Runs one part under coverage: whole, or in the shares of its cases (the test's `shards` for the file) or of its sweeps (`sweep_shares`), whose
+    counters one action merges into the part's block report (zig_cover.zig `merge`), the report one run of the whole part writes."""
+    n = part.shards if ctx.attrs.blocks else 1
+    flag = "--shard"
+    if part.name in ctx.attrs.sweep_shares:
+        n = ctx.attrs.sweep_shares[part.name]
+        flag = "--sweep-share"
+    if n == 1:
+        blk = _cover(ctx, info, part, skips, reports, stamps)
+        if blk != None:
+            blocks.append(blk)
+        return
+    counters = [_cover(ctx, info, part, skips, reports, stamps, struct(flag = flag, k = k + 1, n = n)) for k in range(n)]
+    blk = ctx.actions.declare_output(part.name + ".blocks")
+    cmd = cmd_args(_file(ctx.attrs._cover), "merge", "--out-blocks", blk.as_output())
+    for s in info.sources:
+        cmd.add("--include", s)
+    cmd.add(counters)
+    ctx.actions.run(cmd, category = "zig_cover_merge", identifier = part.name)
+    blocks.append(blk)
 
 def _impl(ctx):
     who = ctx.label.raw_target()
@@ -102,17 +132,18 @@ def _impl(ctx):
     blocks = []
     stamps = []
     check_test_targets(ctx.label.raw_target(), ctx.attrs.test_targets)
-    for test in ctx.attrs.test_targets:
-        info = test[ZigTestInfo]
 
-        # The whole test is one program: its `src` with every file that imports, no filter.
-        parts = [struct(name = test.label.name, src = info.src, root = info.root, filters = [])] if ctx.attrs.whole else info.parts
+    # The whole test is one program: its `src` with every file that imports, no filter.
+    programs = [(test, test[ZigTestInfo]) for test in ctx.attrs.test_targets]
+    programs = [(test, info, [struct(name = test.label.name, src = info.src, root = info.root, filters = [], shards = 1)] if ctx.attrs.whole else info.parts) for test, info in programs]
+    check_sweep_shares(who, ctx.attrs.sweep_shares, {p.name: p.shards for prog in programs for p in prog[2]}, ctx.attrs.blocks)
+    for test, info, parts in programs:
         cases = ctx.attrs.not_under_kcov.get(test.label.name, {})
         given = []
         for part in parts:
             skips = _skips(cases, part.filters)
             given.extend(skips)
-            _cover(ctx, info, part, skips, reports, blocks, stamps)
+            _cover_part(ctx, info, part, skips, reports, blocks, stamps)
         check_skips_given(who, test.label.name, cases.keys(), given)
     out = ctx.actions.declare_output("coverage.txt")
     cmd = cmd_args(ctx.attrs._summary[RunInfo], "--out", out.as_output())
@@ -140,6 +171,11 @@ zig_coverage_rule = rule(
         # "<reason>"}}. They are not run in the coverage run (the runner prints NOT UNDER KCOV for each, and fails when a name is no case of the
         # program), and they still run in the ordinary test action of their target. Every other case is measured.
         "not_under_kcov": attrs.dict(attrs.string(), attrs.dict(attrs.string(), attrs.string()), default = {}),
+        # How many actions the runs of the sweeps of a part are spread over, by the part's name (a test target's name, or `<target>.<file stem>`
+        # for a file of its `split`): every case runs in each, and a test kit that sweeps (starlark/eval/testkit.zig) makes only its share of
+        # the sweep's runs in each (zig_cov_runner.zig, `--sweep-share`). For a part one of whose cases alone, a long sweep, takes long. 2 or
+        # more; not for a file the test spreads over `shards`, whose cases the coverage spreads so already.
+        "sweep_shares": attrs.dict(attrs.string(), attrs.int(), default = {}),
         "test_targets": attrs.list(attrs.dep(providers = [ZigTestInfo])),
         # Run each test as one program, in one action, whatever its `split`: for cases that do not run under kcov on their own. The `src`
         # must import every file of the `split`, or its cases are not in the figure.

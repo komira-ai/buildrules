@@ -5,6 +5,17 @@
 //!             --kcov <dir> --normalize <exe> --out-lines <cobertura.xml> --out-blocks <file>
 //!             --must-contain <repository path> --include <repository path>... --limit-s <seconds> --label <text>
 //!             [--no-blocks] [--test-filter <text>]... [--skip <test name>]...
+//!             [--shard <k>/<n> | --sweep-share <k>/<n>] [--out-counters <file>, in place of --out-blocks]
+//!   zig_cover merge --out-blocks <file> --include <repository path>... <counters file>...
+//!
+//! `--shard` and `--sweep-share` run one share of the program: the k-th of n shares of its cases, or every case with the k-th of n shares of the
+//! runs of each sweep (zig_cov_runner.zig says which runs). A share writes, with `--out-counters` (which it needs), the counter of each block of
+//! the executable instead of the report: the runner's rows in repository paths (`# counters v1 <rows>`, then `<file> TAB <line> TAB <column> TAB <hits>
+//! TAB <function>` per block, in the runner's order; `?` for a file outside the tree), so that `merge` can add up the shares block by block. The n
+//! shares build the same executable (the same root, filters and zig), so the blocks are the same rows in the same order in each. `merge` checks that
+//! they are (a report whose rows differ is refused, naming the row), takes a block as run when any share ran it, and writes the report one run of
+//! the whole program writes. Merged as reports instead (cov_summary, the most of each position that any report ran), two shares that each ran
+//! another instantiation of a generic function at one position would count one of them.
 //!
 //! `--skip` is a case the coverage rule lists as one that cannot run under kcov (zig_cover.bzl, `not_under_kcov`, with the reason): the runner
 //! does not run it, prints `NOT UNDER KCOV` for it, and fails when the name is no case of the program (zig_cov_runner.zig). zig's own runner has
@@ -59,6 +70,11 @@ pub const Args = struct {
     normalize: []const u8 = "",
     out_lines: []const u8 = "",
     out_blocks: []const u8 = "",
+    /// `--out-counters`: the counters of a share, written in place of the block report.
+    out_counters: []const u8 = "",
+    /// `--shard` and `--sweep-share`, as given (`<k>/<n>`); empty when not given.
+    shard: []const u8 = "",
+    sweep_share: []const u8 = "",
     must_contain: []const u8 = "",
     includes: []const []const u8 = &.{},
     filters: []const []const u8 = &.{},
@@ -73,6 +89,15 @@ pub const Args = struct {
 };
 
 pub const UsageError = error{Usage};
+
+/// `<k>/<n>`, two decimal numbers with 1 <= k <= n (what zig_cov_runner.zig takes for `--shard` and `--sweep-share`); null for any other text.
+pub fn parseShare(text: []const u8) ?struct { k: usize, n: usize } {
+    const slash = std.mem.indexOfScalar(u8, text, '/') orelse return null;
+    const k = std.fmt.parseUnsigned(usize, text[0..slash], 10) catch return null;
+    const n = std.fmt.parseUnsigned(usize, text[slash + 1 ..], 10) catch return null;
+    if (k == 0 or k > n) return null;
+    return .{ .k = k, .n = n };
+}
 
 pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) (UsageError || std.mem.Allocator.Error)!Args {
     var r = Args{};
@@ -109,6 +134,14 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
             r.out_lines = v;
         } else if (std.mem.eql(u8, flag, "--out-blocks")) {
             r.out_blocks = v;
+        } else if (std.mem.eql(u8, flag, "--out-counters")) {
+            r.out_counters = v;
+        } else if (std.mem.eql(u8, flag, "--shard") or std.mem.eql(u8, flag, "--sweep-share")) {
+            if (parseShare(v) == null) {
+                diag.* = try std.fmt.allocPrint(a, "{s} {s} is not <k>/<n> with 1 <= k <= n", .{ flag, v });
+                return error.Usage;
+            }
+            if (std.mem.eql(u8, flag, "--shard")) r.shard = v else r.sweep_share = v;
         } else if (std.mem.eql(u8, flag, "--must-contain")) {
             r.must_contain = v;
         } else if (std.mem.eql(u8, flag, "--skip")) {
@@ -152,7 +185,6 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
         .{ .flag = "--kcov", .value = r.kcov, .only_blocks = false },
         .{ .flag = "--normalize", .value = r.normalize, .only_blocks = false },
         .{ .flag = "--out-lines", .value = r.out_lines, .only_blocks = false },
-        .{ .flag = "--out-blocks", .value = r.out_blocks, .only_blocks = true },
         .{ .flag = "--must-contain", .value = r.must_contain, .only_blocks = false },
         .{ .flag = "--label", .value = r.label, .only_blocks = false },
     };
@@ -162,8 +194,24 @@ pub fn parse(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) 
             return error.Usage;
         }
     }
-    if (!r.blocks and (r.runner.len != 0 or r.out_blocks.len != 0)) {
-        diag.* = "--no-blocks takes neither --runner nor --out-blocks";
+    if (!r.blocks and (r.runner.len != 0 or r.out_blocks.len != 0 or r.out_counters.len != 0)) {
+        diag.* = "--no-blocks takes neither --runner nor --out-blocks nor --out-counters";
+        return error.Usage;
+    }
+    if (r.blocks and (r.out_blocks.len == 0) == (r.out_counters.len == 0)) {
+        diag.* = "give one of --out-blocks and --out-counters: the report, or the counters of a share";
+        return error.Usage;
+    }
+    if (!r.blocks and (r.shard.len != 0 or r.sweep_share.len != 0)) {
+        diag.* = "--no-blocks takes neither --shard nor --sweep-share: zig's own test runner runs every case";
+        return error.Usage;
+    }
+    if (r.shard.len != 0 and r.sweep_share.len != 0) {
+        diag.* = "--shard and --sweep-share are two ways to split one program: give one";
+        return error.Usage;
+    }
+    if ((r.shard.len != 0 or r.sweep_share.len != 0) != (r.out_counters.len != 0)) {
+        diag.* = "a share (--shard or --sweep-share) writes --out-counters, for merge, and only a share does: the shares' block reports would merge as different programs";
         return error.Usage;
     }
     if (!r.blocks and skips.items.len != 0) {
@@ -264,22 +312,19 @@ fn lessBlock(_: void, x: Block, y: Block) bool {
     return x.k < y.k;
 }
 
-/// The blocks of `raw` (the runner's rows) that lie in the included files of the tree rooted at `cwd`, outside the test functions, counted
-/// per source position and `k` (a `Block` each, written as a six-field row by `render`), sorted. A runner row that is not five tab-separated
-/// fields is refused; so is a run that
-/// recorded no block of an included file, since a build whose instrumentation did nothing must not read as 0 of 0.
-pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: []const []const u8) BlocksError![]Block {
-    var list = std.ArrayList(Block).empty;
-    var index = std.StringArrayHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(Spot, usize)).empty;
-    // Per function, file and position: how many of its blocks there were before (the next block's `k`).
-    var seen = std.StringHashMapUnmanaged(u32).empty;
-    var rows = std.mem.splitScalar(u8, raw, '\n');
+/// One row of the runner's block report, or of a counters file: a block's position, how often it ran (0..255) and its function.
+pub const Row = struct { file: []const u8, line: u32, column: u32, hits: u8, function: []const u8 };
+
+/// The rows of `text`, whose first line that is not empty must start with `header`: each row five tab-separated fields, or the text is refused.
+fn rowsOf(a: std.mem.Allocator, text: []const u8, header: []const u8) error{ BadRow, OutOfMemory }![]Row {
+    var out = std.ArrayList(Row).empty;
+    var rows = std.mem.splitScalar(u8, text, '\n');
     var first = true;
     while (rows.next()) |row| {
         if (row.len == 0) continue;
         if (first) {
             first = false;
-            if (std.mem.startsWith(u8, row, "# sancov v1 ")) continue;
+            if (std.mem.startsWith(u8, row, header)) continue;
             return error.BadRow;
         }
         var f = std.mem.splitScalar(u8, row, '\t');
@@ -289,20 +334,107 @@ pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: 
         const hits_s = f.next() orelse return error.BadRow;
         const function = f.next() orelse return error.BadRow;
         if (f.next() != null) return error.BadRow;
-        const line = std.fmt.parseInt(u32, line_s, 10) catch return error.BadRow;
-        const column = std.fmt.parseInt(u32, col_s, 10) catch return error.BadRow;
-        const hits = std.fmt.parseInt(u8, hits_s, 10) catch return error.BadRow;
-        if (std.mem.eql(u8, file, "?")) continue;
-        if (!std.mem.startsWith(u8, file, cwd) or file.len <= cwd.len or file[cwd.len] != '/') continue;
-        const rel = file[cwd.len + 1 ..];
+        try out.append(a, .{
+            .file = file,
+            .line = std.fmt.parseInt(u32, line_s, 10) catch return error.BadRow,
+            .column = std.fmt.parseInt(u32, col_s, 10) catch return error.BadRow,
+            .hits = std.fmt.parseInt(u8, hits_s, 10) catch return error.BadRow,
+            .function = function,
+        });
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// `file` (a path the debug information gives) relative to the tree rooted at `cwd`; null for one outside it, or with no position (`?`).
+fn inTree(file: []const u8, cwd: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, file, cwd) or file.len <= cwd.len or file[cwd.len] != '/') return null;
+    return file[cwd.len + 1 ..];
+}
+
+/// The blocks of `raw` (the runner's rows) that lie in the included files of the tree rooted at `cwd`, outside the test functions, counted
+/// per source position and `k` (a `Block` each, written as a six-field row by `render`), sorted. A runner row that is not five tab-separated
+/// fields is refused; so is a run that
+/// recorded no block of an included file, since a build whose instrumentation did nothing must not read as 0 of 0.
+pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: []const []const u8) BlocksError![]Block {
+    const rows = try rowsOf(a, raw, sancov_header);
+    for (rows) |*row| row.file = inTree(row.file, cwd) orelse "?";
+    return count(a, rows, includes);
+}
+
+/// The first line of the runner's block report, before the number of its rows.
+const sancov_header = "# sancov v1 ";
+
+/// The first line of a counters file, before the number of its rows.
+pub const counters_header = "# counters v1 ";
+
+/// The counters file of a share (`--out-counters`): the runner's rows `raw`, each file in repository paths (relative to the tree rooted at `cwd`)
+/// or `?` outside the tree, in the runner's order, after a first line with their number. Refused as `blocks` refuses a malformed report.
+pub fn counters(a: std.mem.Allocator, raw: []const u8, cwd: []const u8) error{ BadRow, OutOfMemory }![]u8 {
+    const rows = try rowsOf(a, raw, sancov_header);
+    var o = std.ArrayList(u8).empty;
+    try o.print(a, "{s}{d}\n", .{ counters_header, rows.len });
+    for (rows) |row| try o.print(a, "{s}\t{d}\t{d}\t{d}\t{s}\n", .{ inTree(row.file, cwd) orelse "?", row.line, row.column, row.hits, row.function });
+    return o.toOwnedSlice(a);
+}
+
+pub const MergeError = error{ BadRow, NoShares, RowsDiffer, OutOfMemory };
+
+/// The rows of a counters file, refused (`BadRow`) unless its first line gives their number.
+fn countersOf(a: std.mem.Allocator, text: []const u8) error{ BadRow, OutOfMemory }![]Row {
+    const rows = try rowsOf(a, text, counters_header);
+    const head = std.mem.sliceTo(text, '\n');
+    const n = std.fmt.parseInt(usize, head[@min(head.len, counters_header.len)..], 10) catch return error.BadRow;
+    if (n != rows.len) return error.BadRow;
+    return rows;
+}
+
+/// Where the shares given to `merge` differ: the share (from 0, in the order given) and the row (from 1) that is not the first share's; row 0
+/// when the numbers of rows differ.
+pub const Differ = struct { share: usize = 0, row: usize = 0 };
+
+/// The rows of the counters files `shares` (`counters`' output, one per share of one program), added up: a block ran when it ran in any share.
+/// Every share must list the same blocks (file, line, column and function of each row, in order), since the shares build one executable; where
+/// they do not, the merge is refused and `differ` says where. The count of a block is the most any share counted (the report reads only whether
+/// it ran).
+pub fn merge(a: std.mem.Allocator, shares: []const []const u8, differ: *Differ) MergeError![]Row {
+    if (shares.len == 0) return error.NoShares;
+    const out = try countersOf(a, shares[0]);
+    for (shares[1..], 1..) |text, i| {
+        const rows = try countersOf(a, text);
+        if (rows.len != out.len) {
+            differ.* = .{ .share = i, .row = 0 };
+            return error.RowsDiffer;
+        }
+        for (out, rows, 1..) |*o, r, n| {
+            if (!std.mem.eql(u8, o.file, r.file) or o.line != r.line or o.column != r.column or !std.mem.eql(u8, o.function, r.function)) {
+                differ.* = .{ .share = i, .row = n };
+                return error.RowsDiffer;
+            }
+            o.hits = @max(o.hits, r.hits);
+        }
+    }
+    return out;
+}
+
+/// The blocks of `rows` (files in repository paths, `?` for none) that lie in the included files, outside the test functions, counted per
+/// source position and `k`, sorted; a run that recorded no block of an included file is refused. What `blocks` counts once the files are in
+/// repository paths, and what `merge`'s rows give.
+pub fn count(a: std.mem.Allocator, rows: []const Row, includes: []const []const u8) error{ NoBlocks, OutOfMemory }![]Block {
+    var list = std.ArrayList(Block).empty;
+    var index = std.StringArrayHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(Spot, usize)).empty;
+    // Per function, file and position: how many of its blocks there were before (the next block's `k`).
+    var seen = std.StringHashMapUnmanaged(u32).empty;
+    for (rows) |row| {
+        if (std.mem.eql(u8, row.file, "?")) continue;
+        const rel = row.file;
         var wanted = false;
         for (includes) |inc| wanted = wanted or std.mem.eql(u8, inc, rel);
         if (!wanted) continue;
-        if (isTestFunction(rel, function)) continue;
-        const which = try std.fmt.allocPrint(a, "{s}\x00{s}\x00{d}\x00{d}", .{ function, rel, line, column });
+        if (isTestFunction(rel, row.function)) continue;
+        const which = try std.fmt.allocPrint(a, "{s}\x00{s}\x00{d}\x00{d}", .{ row.function, rel, row.line, row.column });
         const before = try seen.getOrPut(a, which);
         if (!before.found_existing) before.value_ptr.* = 0;
-        const key: Spot = .{ .line = line, .column = column, .k = before.value_ptr.* };
+        const key: Spot = .{ .line = row.line, .column = row.column, .k = before.value_ptr.* };
         before.value_ptr.* += 1;
         const gop = try index.getOrPut(a, rel);
         if (!gop.found_existing) gop.value_ptr.* = .empty;
@@ -310,10 +442,10 @@ pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: 
         if (pos.found_existing) {
             const b = &list.items[pos.value_ptr.*];
             b.total += 1;
-            if (hits > 0) b.hit += 1;
+            if (row.hits > 0) b.hit += 1;
         } else {
             pos.value_ptr.* = list.items.len;
-            try list.append(a, .{ .file = rel, .line = line, .column = column, .k = key.k, .hit = @intFromBool(hits > 0), .total = 1 });
+            try list.append(a, .{ .file = rel, .line = row.line, .column = row.column, .k = key.k, .hit = @intFromBool(row.hits > 0), .total = 1 });
         }
     }
     if (list.items.len == 0) return error.NoBlocks;
@@ -345,12 +477,15 @@ fn run(a: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8) !u8 {
     };
 }
 
-/// The arguments of the test executable: for a block build, where the runner writes its blocks, and each case it does not run (`--skip`).
+/// The arguments of the test executable: for a block build, where the runner writes its blocks, each case it does not run (`--skip`), and the
+/// share of the program it runs (`--shard` or `--sweep-share`).
 pub fn runnerArgs(a: std.mem.Allocator, r: Args, raw_blocks: []const u8) ![]const []const u8 {
     if (!r.blocks) return &.{};
     var out = std.ArrayList([]const u8).empty;
     try out.append(a, try std.fmt.allocPrint(a, "--cov-out={s}", .{raw_blocks}));
     for (r.skips) |n| try out.append(a, try std.fmt.allocPrint(a, "--skip={s}", .{n}));
+    if (r.shard.len != 0) try out.append(a, try std.fmt.allocPrint(a, "--shard={s}", .{r.shard}));
+    if (r.sweep_share.len != 0) try out.append(a, try std.fmt.allocPrint(a, "--sweep-share={s}", .{r.sweep_share}));
     return out.toOwnedSlice(a);
 }
 
@@ -414,11 +549,128 @@ fn runLimited(a: std.mem.Allocator, argv: []const []const u8, cwd: []const u8, l
     return o.status;
 }
 
+/// `zig_cover merge`'s command line: the report to write, the included files, and the counters files of the shares.
+pub const MergeArgs = struct { out_blocks: []const u8 = "", includes: []const []const u8 = &.{}, shares: []const []const u8 = &.{} };
+
+pub fn parseMerge(a: std.mem.Allocator, argv: []const []const u8, diag: *[]const u8) (UsageError || std.mem.Allocator.Error)!MergeArgs {
+    var r = MergeArgs{};
+    var includes = std.ArrayList([]const u8).empty;
+    var shares = std.ArrayList([]const u8).empty;
+    var i: usize = 0;
+    while (i < argv.len) : (i += 1) {
+        const arg = argv[i];
+        if (!std.mem.startsWith(u8, arg, "--")) {
+            try shares.append(a, arg);
+            continue;
+        }
+        if (i + 1 >= argv.len) {
+            diag.* = try std.fmt.allocPrint(a, "{s} needs a value", .{arg});
+            return error.Usage;
+        }
+        i += 1;
+        if (std.mem.eql(u8, arg, "--out-blocks")) {
+            r.out_blocks = argv[i];
+        } else if (std.mem.eql(u8, arg, "--include")) {
+            try includes.append(a, argv[i]);
+        } else {
+            diag.* = try std.fmt.allocPrint(a, "merge: unknown option {s}", .{arg});
+            return error.Usage;
+        }
+    }
+    if (r.out_blocks.len == 0) {
+        diag.* = "merge: --out-blocks is required";
+        return error.Usage;
+    }
+    if (includes.items.len == 0) {
+        diag.* = "merge: at least one --include is required: nothing else is measured";
+        return error.Usage;
+    }
+    // One share is a program run whole, which writes its report itself.
+    if (shares.items.len < 2) {
+        diag.* = "merge: give the counters files of two shares or more";
+        return error.Usage;
+    }
+    r.includes = try includes.toOwnedSlice(a);
+    r.shares = try shares.toOwnedSlice(a);
+    return r;
+}
+
+/// `zig_cover merge` over the files of `dir`: the block report of a program run in shares, from their counters files, written to `--out-blocks`.
+/// False, with `diag` saying why, when the command line, a file or the shares are refused (exit 2 for the command line, 1 for the rest).
+pub fn runMerge(a: std.mem.Allocator, dir: std.fs.Dir, argv: []const []const u8, diag: *[]const u8, status: *u8) !bool {
+    status.* = 2;
+    const m = parseMerge(a, argv, diag) catch |e| switch (e) {
+        error.Usage => return false,
+        else => return e,
+    };
+    status.* = 1;
+    const texts = try a.alloc([]const u8, m.shares.len);
+    for (m.shares, texts) |path, *text| text.* = dir.readFileAlloc(a, path, 1 << 28) catch |e| {
+        diag.* = try std.fmt.allocPrint(a, "merge: cannot read {s}: {s}", .{ path, @errorName(e) });
+        return false;
+    };
+    var differ: Differ = .{};
+    const rows = merge(a, texts, &differ) catch |e| {
+        diag.* = switch (e) {
+            error.BadRow => "merge: a file given is not a share's counters file (zig_cover --out-counters)",
+            error.RowsDiffer => if (differ.row == 0)
+                try std.fmt.allocPrint(a, "merge: {s} lists another number of blocks than {s}: the shares did not build one executable", .{ m.shares[differ.share], m.shares[0] })
+            else
+                try std.fmt.allocPrint(a, "merge: row {d} of {s} is not row {d} of {s}: the shares did not build one executable", .{ differ.row, m.shares[differ.share], differ.row, m.shares[0] }),
+            error.NoShares, error.OutOfMemory => return e,
+        };
+        return false;
+    };
+    const bs = count(a, rows, m.includes) catch |e| switch (e) {
+        error.NoBlocks => {
+            diag.* = "merge: no block of an included file was recorded by the shares";
+            return false;
+        },
+        error.OutOfMemory => return e,
+    };
+    dir.writeFile(.{ .sub_path = m.out_blocks, .data = try render(a, bs) }) catch |e| {
+        diag.* = try std.fmt.allocPrint(a, "merge: cannot write {s}: {s}", .{ m.out_blocks, @errorName(e) });
+        return false;
+    };
+    return true;
+}
+
+/// What a run writes from the runner's rows `raw` in the tree rooted at `cwd`: the counters file of a share (`--out-counters`), or the block
+/// report. Null, with `diag` saying why, when the rows are not the runner's or no block of an included file was recorded.
+pub fn outputOf(a: std.mem.Allocator, r: Args, raw: []const u8, cwd: []const u8, diag: *[]const u8) !?[]u8 {
+    if (r.out_counters.len != 0) {
+        return counters(a, raw, cwd) catch |e| switch (e) {
+            error.BadRow => {
+                diag.* = "the runner's block report is not one";
+                return null;
+            },
+            error.OutOfMemory => return e,
+        };
+    }
+    const bs = blocks(a, raw, cwd, r.includes) catch |e| switch (e) {
+        error.NoBlocks => {
+            diag.* = try std.fmt.allocPrint(a, "no block of an included file was recorded: the executable was not built with block counters, or its debug information does not name the sources under {s}", .{cwd});
+            return null;
+        },
+        error.BadRow => {
+            diag.* = "the runner's block report is not one";
+            return null;
+        },
+        error.OutOfMemory => return e,
+    };
+    return try render(a, bs);
+}
+
 pub fn main() !void {
     var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     const a = arena_state.allocator();
     const argv = try std.process.argsAlloc(a);
     var diag: []const u8 = "";
+    if (argv.len > 1 and std.mem.eql(u8, argv[1], "merge")) {
+        var status: u8 = 0;
+        if (!try runMerge(a, std.fs.cwd(), argv[2..], &diag, &status)) die(status, "{s}", .{diag});
+        return;
+    }
     const r = parse(a, argv[1..], &diag) catch |e| switch (e) {
         error.Usage => die(2, "{s}", .{diag}),
         else => return e,
@@ -471,12 +723,8 @@ pub fn main() !void {
         return;
     }
     const raw = std.fs.cwd().readFileAlloc(a, raw_blocks, 1 << 28) catch |e| die(1, "the runner wrote no block report {s}: {s}", .{ raw_blocks, @errorName(e) });
-    const bs = blocks(a, raw, cwd, r.includes) catch |e| switch (e) {
-        error.NoBlocks => die(1, "no block of an included file was recorded: the executable was not built with block counters, or its debug information does not name the sources under {s}", .{cwd}),
-        error.BadRow => die(1, "{s} is not the runner's block report", .{raw_blocks}),
-        error.OutOfMemory => return e,
-    };
-    const text = try render(a, bs);
-    std.fs.cwd().writeFile(.{ .sub_path = r.out_blocks, .data = text }) catch |e| die(1, "cannot write {s}: {s}", .{ r.out_blocks, @errorName(e) });
+    const text = (try outputOf(a, r, raw, cwd, &diag)) orelse die(1, "{s} ({s})", .{ diag, raw_blocks });
+    const dest = if (r.out_counters.len != 0) r.out_counters else r.out_blocks;
+    std.fs.cwd().writeFile(.{ .sub_path = dest, .data = text }) catch |e| die(1, "cannot write {s}: {s}", .{ dest, @errorName(e) });
     std.fs.cwd().deleteTree(work) catch {};
 }

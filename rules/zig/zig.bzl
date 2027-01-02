@@ -56,8 +56,9 @@ ZigTestInfo = provider(fields = {
     # The compile's inputs other than the manifests: what the root names.
     "hidden": provider_field(list),
     # What the target runs, by file: structs of name (unique among them), src (the root source file's path from the repository root), root (the
-    # root the compile is given), filters (its `--test-filter`s; empty: every test) and passed (the files its actions write when they passed: one,
-    # or one per share of its `shards`). One struct, the whole test, unless the target has a `split`.
+    # root the compile is given), filters (its `--test-filter`s; empty: every test), shards (how many actions its cases are spread over: its
+    # `shards`, or 1) and passed (the files its actions write when they passed: one, or one per share of its `shards`). One struct, the whole test,
+    # unless the target has a `split`.
     "parts": provider_field(list),
     # The root the compile of the whole test is given, the cases of `split` files that `src` imports included: the source file, or the argument
     # file naming the modules.
@@ -428,7 +429,7 @@ def _zig_test_impl(ctx):
             shards = ctx.attrs.shards.get(f.short_path, 1)
             names = [name] if shards == 1 else ["{}.{}of{}".format(name, k + 1, shards) for k in range(shards)]
             stamps = [ctx.actions.declare_output("parts/" + n + ".passed") for n in names]
-            parts.append(struct(name = name, src = _repo_path(ctx.label.package, f), root = part_root, filters = [test_filter(f.short_path)], passed = stamps))
+            parts.append(struct(name = name, src = _repo_path(ctx.label.package, f), root = part_root, filters = [test_filter(f.short_path)], shards = shards, passed = stamps))
             for k in range(shards):
                 # zig's own runner takes no share of the cases; the coverage runner does, and zig starts a test program with arguments only so.
                 shard = [] if shards == 1 else ["--test-runner", ctx.attrs._runner, "--test-cmd-bin", "--test-cmd", "--shard={}/{}".format(k + 1, shards)]
@@ -436,7 +437,7 @@ def _zig_test_impl(ctx):
         out = ctx.actions.copied_dir(ctx.label.name + ".passed", {s.basename: s for p in parts for s in p.passed})
     else:
         out = ctx.actions.declare_output(ctx.label.name + (".json" if validation else ".passed"))
-        parts = [struct(name = ctx.label.name, src = src_path, root = root, filters = [], passed = [out])]
+        parts = [struct(name = ctx.label.name, src = src_path, root = root, filters = [], shards = 1, passed = [out])]
         run_part(parts[0], out, None)
     info = ZigTestInfo(
         busybox = bb,
