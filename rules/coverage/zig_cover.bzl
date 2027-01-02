@@ -26,7 +26,7 @@ only. linux x86_64 only.
 load("@buildrules//rules/core:hang_limit.bzl", "HANG_LIMIT_S")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/zig:zig.bzl", "ZigTestInfo")
-load(":checks.bzl", "check_limit", "check_not_under_kcov", "check_sweep_shares", "check_skips_given", "check_test_targets")
+load(":checks.bzl", "check_limit", "check_not_under_kcov", "check_skips_given", "check_sweep_shares", "check_test_targets")
 
 # The default time limit, in seconds, of one run under kcov: the hang limit of every welded test (rules/core/hang_limit.bzl, 1800 s). A run of
 # starlark/eval's tests under kcov on a hosted runner takes more than 600 s; a package whose run is longer still sets `timeout_seconds`.

@@ -554,7 +554,6 @@ test "a program run in shares of its cases (--shard), merged, counts what one ru
         std.debug.print("merge exit {d}; stderr:\n{s}\n", .{ merged.code, merged.stderr });
         return error.TestUnexpectedResult;
     }
-    std.debug.print("blocks of split.zig, whole:\n{s}merged:\n{s}", .{ whole.blocks.?, merged.blocks.? });
     try std.testing.expectEqualStrings(whole.blocks.?, merged.blocks.?);
     // The position both cases reach, each one of its two blocks, reads two of two.
     const at = try blocksOn(merged.blocks.?, try lineOf(split, "if (names.len < 2) return;"));
