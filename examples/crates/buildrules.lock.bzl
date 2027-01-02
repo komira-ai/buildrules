@@ -12,7 +12,7 @@ MANIFEST_SHA256 = {
     "crates/linked/Cargo.toml": "ddb2274f2c313ba78692d3e0de2af92bfc3f07466c44de015c89f9d20951006f",
     "crates/linkuser/Cargo.toml": "1ca8be7459832d57ac37a250ac775cb068069c96165935c758228dda59142236",
     "crates/macros/Cargo.toml": "312c86a7ab024cc0dfb610a3e3831f33f8faa835e2a585d79937d5b513cae707",
-    "crates/pgdemo/Cargo.toml": "1f4582ff90a01bc33318211954af19c95773566115c3c8d3a4155eed2955cfe2",
+    "crates/pgdemo/Cargo.toml": "b6f5dfc661867e3f42092d1fde0bad549646698b8be3f86c08ca0fe557f85eec",
     "crates/protos/Cargo.toml": "948b2b5546f8505678244e9e5f617bd212085fa8f1ea7c9a61e41623974a4c3e",
     "crates/selfdev/Cargo.toml": "f888f2de3e9128b6c25aae90f32610c8863e6e86c235d8dfb58299bec4a6408d",
     "crates/stamped/Cargo.toml": "434c44755cd1ee1e64a015aa58523d176bfde4c74cb2b274ea6c51e6e4c99f02",
@@ -129,7 +129,7 @@ PACKAGES = {
         "deny_warnings": True,
         "default_action": "ci",
         "postgres": {"url_env": "PGDEMO_URL"},
-        "test_timeouts": {"row": 900},
+        "test_timeouts": {"pgdemo": 600, "row": 900},
     },
     "protos": {
         "path": "crates/protos",

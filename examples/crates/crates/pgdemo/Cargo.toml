@@ -6,8 +6,9 @@ publish = false
 
 # The Postgres fixture: every test of this package runs with a private Postgres server, started for that one run and stopped after it,
 # its URL in PGDEMO_URL (buildrules' rules/postgres/README.md). std alone speaks to it (src/lib.rs), so the example needs no registry crate.
-# A time limit for one test target: the run of the integration test `row` (tests/row.rs), and its coverage run, are actions whose own
-# timeout is 900 seconds; the library's test passes none and runs under its executor's default.
+# A time limit for each test target: the run of the library's test (`pgdemo`) and its coverage run are actions whose own timeout is 600
+# seconds, those of the integration test `row` (tests/row.rs) 900. Both are named, as the derived form runs a member's tests in one action
+# and refuses a member that names some of them and not the others.
 [package.metadata.buildrules]
 postgres = { url-env = "PGDEMO_URL" }
-test-timeouts = { row = 900 }
+test-timeouts = { pgdemo = 600, row = 900 }

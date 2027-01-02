@@ -222,9 +222,9 @@ test "cargo_package derived: :coverage of every member of examples/crates builds
     try t.expectEqual(@as(usize, 19), seen.runs);
     try t.expectEqual(@as(usize, 9), seen.floors);
     try t.expect(seen.compiles > 0);
-    // One coverage run has a time limit, and it is the one its package names: pgdemo's `row` (`test-timeouts = { row = 900 }`), held to
-    // the table form's with the rest of its action text.
-    try t.expectEqual(@as(usize, 1), seen.limited);
+    // Two coverage runs have a time limit, each the one its package names: pgdemo's library test and `row` (`test-timeouts = { pgdemo =
+    // 600, row = 900 }`), held to the table form's with the rest of their action text.
+    try t.expectEqual(@as(usize, 2), seen.limited);
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var f: kit.Fixture = undefined;
@@ -233,7 +233,7 @@ test "cargo_package derived: :coverage of every member of examples/crates builds
     var n: usize = 0;
     for ((try cargo_kit.derived(&f, "//crates/pgdemo:coverage")).records) |r| if (std.mem.eql(u8, r.category, "rust_cov_test")) {
         const exe = r.payload.run.arguments[r.payload.run.arguments.len - 1];
-        try t.expectEqual(@as(?u32, if (std.mem.endsWith(u8, exe, "/row")) 900 else null), r.payload.run.timeout_seconds);
+        try t.expectEqual(@as(?u32, if (std.mem.endsWith(u8, exe, "/row")) 900 else 600), r.payload.run.timeout_seconds);
         n += 1;
     };
     try t.expectEqual(@as(usize, 2), n);

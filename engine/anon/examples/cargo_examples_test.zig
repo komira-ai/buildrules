@@ -480,17 +480,24 @@ fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.St
     return .{ .starts = starts.items, .inputs = try inputsOf(a, runs.items), .limits = limits.items };
 }
 
-/// The time limit of one action that runs, in turn, tests with the time limits `limits`: the sum of those that are set, null when none is.
-fn sumOfLimits(limits: []const Limit) ?u32 {
-    var total: ?u32 = null;
+/// The time limit of one action that runs, in turn, tests with the time limits `limits`: their sum when each has one, null when none has.
+/// A member that names some and not others is refused by the derived form (cargo_test_step_test.zig), so no example may be one.
+fn limitOfAll(limits: []const Limit) !?u32 {
+    var total: u32 = 0;
+    var named: usize = 0;
     for (limits) |l| if (l[1]) |n| {
-        total = (total orelse 0) + n;
+        total += n;
+        named += 1;
     };
+    if (named == 0) return null;
+    if (named != limits.len) return error.TestSomeTestsWithoutALimit;
     return total;
 }
 
-/// The time limits of examples/crates's tests (`test-timeouts` of their packages): pgdemo names its integration test `row`.
+/// The time limits of examples/crates's tests (`test-timeouts` of their packages): pgdemo names both of its test targets, its library
+/// `pgdemo` and its integration test `row`.
 const want_limits = [_]struct { []const u8, []const u8, u32 }{
+    .{ "crates/pgdemo", "pgdemo", 600 },
     .{ "crates/pgdemo", "row", 900 },
 };
 
@@ -552,14 +559,15 @@ fn expectTests(ex: Example) !usize {
             } else try inputs.append(a, in);
         }
         try expectSameLines(what, "input", inputs.items, table.inputs);
-        // Each table run has the limit its package names for its target, or none; the one derived command runs them all, so it has their sum.
+        // Each table run has the limit its package names for its target, or none; the one derived command runs them all, so it has their
+        // sum when each has one, and none when none has.
         for (table.limits) |l| {
             const want: ?u32 = for (want_limits) |w| {
                 if (std.mem.eql(u8, w[0], m.path) and std.mem.eql(u8, w[1], l[0])) break w[2];
             } else null;
             try t.expectEqual(want, l[1]);
         }
-        try t.expectEqual(sumOfLimits(table.limits), cmd.timeout_seconds);
+        try t.expectEqual(try limitOfAll(table.limits), cmd.timeout_seconds);
         compared += cmd.names.len;
     }
     return compared;
