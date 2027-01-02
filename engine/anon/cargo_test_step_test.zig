@@ -88,21 +88,36 @@ test "cargo_package derived: the one command of :test has the sum of the time li
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // Both test binaries of `a` are of the target `a` (its library's and tests/a.rs): two runs of 7200 seconds, one after the other.
-    for ([_]struct { []const u8, ?u32 }{
-        .{ ", \"test_timeouts\": {\"a\": 7200}", 14400 },
+    for ([_]struct { []const u8, []const u8, ?u32 }{
+        // Both test binaries of `a` are of the target `a` (its library's and tests/a.rs): two runs of 7200 seconds, one after the other.
+        .{ "a", ", \"test_timeouts\": {\"a\": 7200}", 14400 },
         // Two runs at the most one limit may be: the sum is held at the most an action's timeout holds, not passed on past it.
-        .{ ", \"test_timeouts\": {\"a\": 4294967295}", 4294967295 },
-        .{ ", \"test_timeouts\": {\"other\": 7200}", null },
-        .{ "", null },
+        .{ "a", ", \"test_timeouts\": {\"a\": 4294967295}", 4294967295 },
+        // The two binaries of two targets, each named: the one command has the two limits, one after the other.
+        .{ "it", ", \"test_timeouts\": {\"a\": 60, \"it\": 900}", 960 },
+        .{ "a", ", \"test_timeouts\": {\"other\": 7200}", null },
+        .{ "a", "", null },
     }) |c| {
         var f: kit.Fixture = undefined;
-        try pkg.smallFixture(a, &f, .{ .test_timeouts = c[0] });
+        try pkg.smallFixture(a, &f, .{ .integration_target = c[0], .test_timeouts = c[1] });
         defer f.deinit();
         const cmd = (try derivedCommand(a, (try cargo_kit.derived(&f, "//crates/a:test")).records)).?;
         try t.expectEqual(@as(usize, 2), cmd.starts.len);
-        try t.expectEqual(c[1], cmd.timeout_seconds);
+        try t.expectEqual(c[2], cmd.timeout_seconds);
     }
+}
+
+test "cargo_package derived: :test of a member whose row names a time limit for some of its test targets and not the others fails, naming the member and the targets without one, as its one action would cut those at the others' sum (defect: a test that had the executor's default run under another test's limit)" {
+    // `a`'s library test is of the target `a`, its integration test of `it`: naming one leaves the other without a limit.
+    try pkg.expectStepRefused(.{ .integration_target = "it", .test_timeouts = ", \"test_timeouts\": {\"it\": 900}" }, "//crates/a:test", "fail: root//crates/a:test: the derived form runs every test of a in one action: name a limit for each in test-timeouts (unnamed: a) or name none");
+    try pkg.expectStepRefused(.{ .integration_target = "it", .test_timeouts = ", \"test_timeouts\": {\"a\": 60}" }, "//crates/a:test", "fail: root//crates/a:test: the derived form runs every test of a in one action: name a limit for each in test-timeouts (unnamed: it) or name none");
+    // The refusal is :test's, whose one action runs them all: the member's other targets are declared and built as before.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try pkg.smallFixture(arena.allocator(), &f, .{ .integration_target = "it", .test_timeouts = ", \"test_timeouts\": {\"it\": 900}" });
+    defer f.deinit();
+    _ = try cargo_kit.derived(&f, "//crates/a:lib");
 }
 
 test "cargo_package derived: a test unit units.json refuses fails :test, naming it, and not :lib, which does not need it (defect: the test built, or the library failed)" {

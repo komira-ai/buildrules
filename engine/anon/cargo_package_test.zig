@@ -33,8 +33,8 @@ fn unitJson(comptime crate: []const u8, comptime source: []const u8, comptime ki
 
 /// The units.json of a workspace of two members, `a` (crates/a) and `b` (crates/b): `a`'s library depends on `b`'s and on the registry
 /// crate `reg`, whose build script and its run an override may drop; `b` has a binary too. `a` has two tests, of its library and an
-/// integration test, both of the name `a`; `b` has none. `{refused}`, `{overrides}`, `{schema}`, `{rustc}`, `{postgres}` and
-/// `{test_timeouts}` (members of `a`'s row) are filled by each test.
+/// integration test, both of the name `a` (a test may name the integration test otherwise, `Small.integration_target`); `b` has none.
+/// `{refused}`, `{overrides}`, `{schema}`, `{rustc}`, `{postgres}` and `{test_timeouts}` (members of `a`'s row) are filled by each test.
 const small_units =
     "{\"schema\": {schema}, \"rustc\": \"{rustc}\", \"toolchain\": {}, \"workspace\": {}, " ++
     "\"packages\": {\"a\": " ++ row_a ++ ", \"b\": " ++ row_b ++ "}, " ++
@@ -68,6 +68,8 @@ pub const Small = struct {
     overrides: []const u8 = "{}",
     postgres: []const u8 = "",
     test_timeouts: []const u8 = "",
+    /// The target name of `a`'s integration test (`a-0.1.0:eeeeeeeeee`), which is `a`, as its library's.
+    integration_target: []const u8 = "a",
     members: []const u8 = "[\"crates/a\", \"crates/b\"]",
     form: []const u8 = "dynamic",
     a_args: []const u8 = "",
@@ -101,6 +103,8 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
     var units: []const u8 = small_units;
     for ([_][2][]const u8{ .{ "{schema}", s.schema }, .{ "{rustc}", s.rustc }, .{ "{refused}", s.refused }, .{ "{overrides}", s.overrides }, .{ "{postgres}", s.postgres }, .{ "{test_timeouts}", s.test_timeouts } }) |r|
         units = try std.mem.replaceOwned(u8, a, units, r[0], r[1]);
+    // The one unit of the kind `test` is `a`'s integration test.
+    units = try std.mem.replaceOwned(u8, a, units, "\"target_kind\": [\"test\"], \"target_name\": \"a\"", try std.fmt.allocPrint(a, "\"target_kind\": [\"test\"], \"target_name\": \"{s}\"", .{s.integration_target}));
     try files.appendSlice(a, &.{
         .{ "units.json", units },
         .{ "RULES", try std.fmt.allocPrint(a,
