@@ -23,7 +23,8 @@ load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "VACUOUS", "WIDENED", "
 FIXTURE = "buildrules//ci/affected_fixture"
 _DIR = "ci/affected_fixture/"
 _AGG_PKG = "ci/affected_fixture/agg"
-_SCOPE = ["{}:{}".format(FIXTURE, n) for n in ["leaf_src", "lonely_src", "vendored_src", "leaf", "mid", "top", "lonely", "vendored"]]
+_PLUS = FIXTURE + "/plus"
+_SCOPE = ["{}:{}".format(FIXTURE, n) for n in ["leaf_src", "lonely_src", "vendored_src", "leaf", "mid", "top", "lonely", "vendored"]] + [_PLUS + ":"]
 _RULES = struct(
     widen = [(_DIR + "widen*", "a fixture row")],
     inert = [],
@@ -120,6 +121,14 @@ def affected_problems(ctx):
     # the owner query, then the reverse dependencies within the scope
     out += _real_case(g, "a leaf file selects its owner and every dependent, not the unrelated check", [_DIR + "leaf.txt"], AFFECTED, ["leaf", "leaf_src", "mid", "top"])
     out += _real_case(g, "the other leaf selects only its own chain", [_DIR + "lonely.txt"], AFFECTED, ["lonely", "lonely_src"])
+
+    # a label with a `+` (a crate's version with build metadata, `<crate>-<version>+<build>`) is a seed of the reverse-dependency query
+    # like any other: its file selects it, its dependent and the package's scrub_files (which reads every file of the package), and
+    # nothing of the other package
+    v = select(_RULES, [_DIR + "plus/versioned.txt"], g, _AGG_PKG)
+    want = [_PLUS + ":scrub_files", _PLUS + ":versioned+build", _PLUS + ":versioned+build_src"]
+    if v.kind != AFFECTED or v.targets != want:
+        out.append("a file owned by a target with a + in its name: {} {} (reason: {}), wanted AFFECTED {}".format(v.kind, v.targets, v.reason, want))
 
     # the build-file queries: a BUCK file and a file deleted from the package select the package; a .bzl, the packages that load it
     out += _real_case(g, "a BUCK file selects its whole package", [_DIR + "BUCK"], AFFECTED, both)

@@ -10,6 +10,15 @@ def unit_name(uid):
     """The target name of the unit `uid` (`<crate>-<version>:<10 hex>`): the id with `_` for `:`."""
     return uid.replace(":", "_")
 
+def test_timeout(row, u):
+    """The time limit in seconds of the run of the test unit `u` of the member whose package row is `row` (the table's PACKAGES, units.json's
+    `packages`): the value `buildrules sync` baked from the package's `test-timeouts` for the unit's cargo target name, or None, the run's own
+    default, for a unit that is not a test or a test the package names no limit for. The run passes it as its action's `timeout_seconds`
+    (test_run.bzl)."""
+    if u["mode"] != "test":
+        return None
+    return row.get("test_timeouts", {}).get(u["target_name"])
+
 def _strip_of(p):
     """The `strip` of a cargo profile as cargo_unit takes it: None for none, a name, or False for a value the table does not spell."""
     s = p["strip"]

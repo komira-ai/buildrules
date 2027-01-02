@@ -442,8 +442,8 @@ pub fn verbAt(argv: []const []const u8, word: []const u8) !usize {
 }
 
 /// The test command of a derived `:test`: the directory it writes, and of each test, in the order of the command line, its name and how it
-/// is started (`startText`).
-const Command = struct { out: []const u8, names: []const []const u8, starts: []const []const u8, inputs: []const []const u8 };
+/// is started (`startText`); and its action's time limit (`timeout_seconds`, null when it has none).
+const Command = struct { out: []const u8, names: []const []const u8, starts: []const []const u8, inputs: []const []const u8, timeout_seconds: ?u32 };
 
 /// The one `rust_test` action of `records` (a derived step's), read as `rust_tests --out DIR (--test NAME [FIXTURE...] CHECK run
 /// [OPTION...] (--env K=V)... -- BINARY)...`; null when the step has none.
@@ -481,7 +481,7 @@ pub fn derivedCommand(a: Allocator, records: []const record.Record) !?Command {
         try starts.append(a, try startText(a, group[0 .. k - 1], group[k - 1], group[k + 1 .. e], env.items, group[j + 1]));
         i = end;
     }
-    return .{ .out = argv[2], .names = names.items, .starts = starts.items, .inputs = try inputsOf(a, &.{r}) };
+    return .{ .out = argv[2], .names = names.items, .starts = starts.items, .inputs = try inputsOf(a, &.{r}), .timeout_seconds = r.payload.run.timeout_seconds };
 }
 
 /// The inputs of `rs`, each once, `plain`, sorted.

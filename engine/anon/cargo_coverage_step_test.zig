@@ -137,6 +137,24 @@ test "cargo_package derived: a member whose row declares postgres runs each inst
     try t.expectEqual(@as(usize, 2), n);
 }
 
+test "cargo_package derived: each instrumented test run has the time limit its row names for the test's target, and none when the row names another target or none (defect: a coverage run of a long test cut at the executor's default, or a limit on a test that named none)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]struct { []const u8, ?u32 }{
+        .{ ", \"test_timeouts\": {\"a\": 7200}", 7200 },
+        .{ ", \"test_timeouts\": {\"other\": 7200}", null },
+        .{ "", null },
+    }) |c| {
+        var n: usize = 0;
+        for (try smallRecords(a, .{ .test_timeouts = c[0] }, "//crates/a:coverage")) |r| if (std.mem.eql(u8, r.category, "rust_cov_test")) {
+            try t.expectEqual(c[1], r.payload.run.timeout_seconds);
+            n += 1;
+        };
+        try t.expectEqual(@as(usize, 2), n);
+    }
+}
+
 test "cargo_package derived: :coverage refuses, by name, a Rust release without pinned llvm-tools (and :lib of it builds), a test unit units.json refuses, and a member :cargo_members does not list (defect: a silent other answer)" {
     try pkg.expectStepRefused(.{ .rustc = "1.85.0" }, "//crates/a:coverage", "fail: root//crates/a:coverage: coverage needs the llvm-tools component (llvm-profdata, llvm-cov) of rustc 1.85.0, which rules/rust/pins.bzl does not pin");
     var arena = std.heap.ArenaAllocator.init(t.allocator);

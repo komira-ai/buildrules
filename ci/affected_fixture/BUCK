@@ -4,7 +4,7 @@
 #
 # `top`, `mid`, `leaf`, `lonely` and `vendored` stand for checks, declared by the macro of defs.bzl (which loads inner.bzl); the `_src` groups
 # own the files. vendored.bzl is a .bzl no BUCK file loads, held as data (as vendored test data is). `.unowned` and `.unowned.bzl` are
-# dotfiles, which no glob holds, so no target owns them. The aggregate is in agg/. `all` puts every target here in the closure of //ci:all.
+# dotfiles, which no glob holds, so no target owns them. The aggregate is in agg/; targets with a `+` in their names are in plus/. `all` puts every target here in the closure of //ci:all.
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("//rules:matrix.bzl", "group")
 load(":defs.bzl", "fixture_check")
@@ -25,6 +25,6 @@ fixture_check(name = "lonely", deps = [":lonely_src"])
 
 fixture_check(name = "vendored", deps = [":vendored_src"])
 
-group(name = "all", deps = [":top", ":lonely", ":vendored", "//ci/affected_fixture/agg:agg"], visibility = ["PUBLIC"])
+group(name = "all", deps = [":top", ":lonely", ":vendored", "//ci/affected_fixture/agg:agg", "//ci/affected_fixture/plus:versioned+build"], visibility = ["PUBLIC"])
 
 scrub_files()

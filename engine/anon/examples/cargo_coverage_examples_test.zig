@@ -30,7 +30,7 @@ const table_coverage_bzl =
     \\load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
     \\load("@buildrules//rules/rust:coverage.bzl", "instrumented", "nested_members", "rust_coverage")
     \\load("@buildrules//rules/rust:select.bzl", "llvm_tools_for", "rust_version_for")
-    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "unit_name")
+    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "test_timeout", "unit_name")
     \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
     \\
     \\def _closure(roots):
@@ -69,6 +69,7 @@ const table_coverage_bzl =
     \\            kw["run_data"] = native.glob(run_data_globs(mine))
     \\            if row.get("postgres"):
     \\                kw["postgres_url_env"] = row["postgres"]["url_env"]
+    \\            kw["timeout_seconds"] = test_timeout(row, u)
     \\        kw["coverage"] = True
     \\        if not coverage_branches:
     \\            kw["coverage_branches"] = False
@@ -94,10 +95,12 @@ const more: examples.More = .{ .files = &.{.{ "table_coverage.bzl", table_covera
 /// The categories of the actions that measure: the run of an instrumented test, the coverage of a member, and its floor check.
 const measures = [_][]const u8{ "rust_cov_test", "rust_coverage", "zig_cov_floor" };
 
-/// One action as text, one fact a line, each path `plain`: its program and arguments, its environment, its inputs sorted, its outputs.
+/// One action as text, one fact a line, each path `plain`: its time limit when it has one, its program and arguments, its environment, its
+/// inputs sorted, its outputs.
 fn actionText(a: Allocator, r: record.Record) ![]const u8 {
     const x = r.payload.run;
     var text: std.ArrayList(u8) = .empty;
+    if (x.timeout_seconds) |n| try text.print(a, "timeout_seconds {d}\n", .{n});
     for (x.exe) |s| try text.print(a, "exe {s}\n", .{try plain(a, s)});
     for (x.arguments) |s| try text.print(a, "arg {s}\n", .{try plain(a, s)});
     for (x.env) |p| try text.print(a, "env {s}={s}\n", .{ p.key, try plain(a, p.value) });
@@ -166,7 +169,7 @@ fn declared(f: *kit.Fixture, label: []const u8) !bool {
 }
 
 /// What holding `:coverage` and `:coverage_floor` of every member of an example to the table form saw.
-const Seen = struct { runs: usize = 0, floors: usize = 0, compiles: usize = 0 };
+const Seen = struct { runs: usize = 0, floors: usize = 0, compiles: usize = 0, limited: usize = 0 };
 
 /// Holds `:coverage` and `:coverage_floor` of each member of `ex` to the table form's (see the file comment).
 fn expectCoverage(ex: examples.Example) !Seen {
@@ -201,8 +204,10 @@ fn expectCoverage(ex: examples.Example) !Seen {
         try withoutExtraMeasures(a, m, &derived_measures);
         try examples.expectSameCompiles(a, what, derived_compiles, table_compiles);
         try examples.expectSameCompiles(a, what, derived_measures, table_measures);
-        for (derived_measures.keys()) |k| {
-            if (std.mem.startsWith(u8, k, "rust_cov_test ")) seen.runs += 1;
+        for (derived_measures.keys(), derived_measures.values()) |k, v| {
+            if (!std.mem.startsWith(u8, k, "rust_cov_test ")) continue;
+            seen.runs += 1;
+            if (std.mem.startsWith(u8, v, "timeout_seconds ")) seen.limited += 1;
         }
         try t.expect(derived_measures.contains("rust_coverage coverage"));
         seen.compiles += derived_compiles.count();
@@ -217,12 +222,28 @@ test "cargo_package derived: :coverage of every member of examples/crates builds
     try t.expectEqual(@as(usize, 19), seen.runs);
     try t.expectEqual(@as(usize, 9), seen.floors);
     try t.expect(seen.compiles > 0);
+    // Two coverage runs have a time limit, each the one its package names: pgdemo's library test and `row` (`test-timeouts = { pgdemo =
+    // 600, row = 900 }`), held to the table form's with the rest of their action text.
+    try t.expectEqual(@as(usize, 2), seen.limited);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try examples.exampleFixtureWith(arena.allocator(), &f, examples.crates, more);
+    defer f.deinit();
+    var n: usize = 0;
+    for ((try cargo_kit.derived(&f, "//crates/pgdemo:coverage")).records) |r| if (std.mem.eql(u8, r.category, "rust_cov_test")) {
+        const exe = r.payload.run.arguments[r.payload.run.arguments.len - 1];
+        try t.expectEqual(@as(?u32, if (std.mem.endsWith(u8, exe, "/row")) 900 else 600), r.payload.run.timeout_seconds);
+        n += 1;
+    };
+    try t.expectEqual(@as(usize, 2), n);
 }
 
 test "cargo_package derived: :coverage and :coverage_floor of the member of examples/gitcrates are the table form's (defect: a member whose dependencies are a git commit's packages measured otherwise)" {
     const seen = try expectCoverage(examples.gitcrates);
     try t.expectEqual(@as(usize, 1), seen.runs);
     try t.expectEqual(@as(usize, 1), seen.floors);
+    try t.expectEqual(@as(usize, 0), seen.limited);
 }
 
 test "cargo_package derived: the floor check of a member under its floor, run as the build runs it, fails naming each figure that fell, and passes at the floor (defect: :coverage_floor not held to :coverage, or to another floor)" {

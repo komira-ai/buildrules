@@ -1,0 +1,12 @@
+# Targets of the selector's fixture (see ../BUCK) with a `+` in their names, as a target named after a crate's version with build metadata
+# has (`<crate>-<version>+<build>`): `versioned+build` -> `versioned+build_src` (versioned.txt). The scope of the cases holds this package by
+# its pattern, so a `+` reaches the queries only in a label Buck2 answered. The check is a plain `group`: this package loads neither defs.bzl
+# nor inner.bzl, whose cases select the loaders of those.
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("//rules:matrix.bzl", "group")
+
+filegroup(name = "versioned+build_src", srcs = ["versioned.txt"], visibility = ["PUBLIC"])
+
+group(name = "versioned+build", deps = [":versioned+build_src"], visibility = ["PUBLIC"])
+
+scrub_files()

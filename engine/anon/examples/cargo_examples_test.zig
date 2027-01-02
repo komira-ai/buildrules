@@ -104,7 +104,7 @@ fn glueSources(a: Allocator, glue: []const u8) ![]const u8 {
 /// `outputs.json`.
 const table_form_bzl =
     \\load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
-    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "unit_name")
+    \\load("@buildrules//rules/rust:unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "run_data_globs", "test_timeout", "unit_name")
     \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
     \\
     \\def _step_impl(ctx):
@@ -134,6 +134,7 @@ const table_form_bzl =
     \\            kw["run_data"] = native.glob(run_data_globs(mine))
     \\            if row.get("postgres"):
     \\                kw["postgres_url_env"] = row["postgres"]["url_env"]
+    \\            kw["timeout_seconds"] = test_timeout(row, u)
     \\        if u["mode"] == "run-custom-build":
     \\            if stamp_env:
     \\                kw["stamp_env"] = dict(stamp_env)
@@ -438,9 +439,13 @@ const want_names = [_]struct { []const u8, []const []const u8 }{
     .{ "crates/gdemo", &.{"lib-gdemo"} },
 };
 
+/// A test run's time limit: the file name of its binary (`<target name>`), and its action's `timeout_seconds` (null: none).
+const Limit = struct { []const u8, ?u32 };
+
 /// The table form's `:table_test` of `path`: the compile actions of every unit it builds (into `compiles`), and its `test_run` actions,
-/// one per test, each read as `[FIXTURE...] CHECK marker --out MARKER --capture --stamp-log [OPTION...] -- BINARY` with its environment.
-fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.StringArrayHashMapUnmanaged([]const u8)) !struct { starts: []const []const u8, inputs: []const []const u8 } {
+/// one per test, each read as `[FIXTURE...] CHECK marker --out MARKER --capture --stamp-log [OPTION...] -- BINARY` with its environment, and
+/// the time limit of each by the file name of its binary (`<target name>`), null for a run without one.
+fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.StringArrayHashMapUnmanaged([]const u8)) !struct { starts: []const []const u8, inputs: []const []const u8, limits: []const Limit } {
     const label = try std.fmt.allocPrint(a, "//{s}:table_test", .{path});
     const d = f.analyse(label) catch |e| {
         std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
@@ -459,8 +464,10 @@ fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.St
         try todo.appendSlice(a, n.deps);
     }
     var starts: std.ArrayList([]const u8) = .empty;
+    var limits: std.ArrayList(Limit) = .empty;
     for (runs.items) |r| {
         const argv = try argvOf(a, r);
+        try limits.append(a, .{ std.fs.path.basename(argv[argv.len - 1]), r.payload.run.timeout_seconds });
         const k = try verbAt(argv, "marker");
         try t.expectEqualStrings("--out", argv[k + 1]);
         try t.expectEqualStrings("--capture", argv[k + 3]);
@@ -470,8 +477,29 @@ fn tableTests(a: Allocator, f: *kit.Fixture, path: []const u8, compiles: *std.St
         for (r.payload.run.env) |p| try env.append(a, .{ p.key, p.value });
         try starts.append(a, try startText(a, argv[0 .. k - 1], argv[k - 1], argv[k + 5 .. argv.len - 2], env.items, argv[argv.len - 1]));
     }
-    return .{ .starts = starts.items, .inputs = try inputsOf(a, runs.items) };
+    return .{ .starts = starts.items, .inputs = try inputsOf(a, runs.items), .limits = limits.items };
 }
+
+/// The time limit of one action that runs, in turn, tests with the time limits `limits`: their sum when each has one, null when none has.
+/// A member that names some and not others is refused by the derived form (cargo_test_step_test.zig), so no example may be one.
+fn limitOfAll(limits: []const Limit) !?u32 {
+    var total: u32 = 0;
+    var named: usize = 0;
+    for (limits) |l| if (l[1]) |n| {
+        total += n;
+        named += 1;
+    };
+    if (named == 0) return null;
+    if (named != limits.len) return error.TestSomeTestsWithoutALimit;
+    return total;
+}
+
+/// The time limits of examples/crates's tests (`test-timeouts` of their packages): pgdemo names both of its test targets, its library
+/// `pgdemo` and its integration test `row`.
+const want_limits = [_]struct { []const u8, []const u8, u32 }{
+    .{ "crates/pgdemo", "pgdemo", 600 },
+    .{ "crates/pgdemo", "row", 900 },
+};
 
 fn sortedCopy(a: Allocator, xs: []const []const u8) ![]const []const u8 {
     const c = try a.dupe([]const u8, xs);
@@ -531,6 +559,15 @@ fn expectTests(ex: Example) !usize {
             } else try inputs.append(a, in);
         }
         try expectSameLines(what, "input", inputs.items, table.inputs);
+        // Each table run has the limit its package names for its target, or none; the one derived command runs them all, so it has their
+        // sum when each has one, and none when none has.
+        for (table.limits) |l| {
+            const want: ?u32 = for (want_limits) |w| {
+                if (std.mem.eql(u8, w[0], m.path) and std.mem.eql(u8, w[1], l[0])) break w[2];
+            } else null;
+            try t.expectEqual(want, l[1]);
+        }
+        try t.expectEqual(try limitOfAll(table.limits), cmd.timeout_seconds);
         compared += cmd.names.len;
     }
     return compared;

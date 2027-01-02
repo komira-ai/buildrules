@@ -348,8 +348,44 @@ const PolicyCall = struct {
 // Catches an allocation failure while resolving a package's policy over the workspace's being swallowed, so a package gets the workspace's action in place of its own.
 test "policy: every allocation that fails is an error and never a policy" {
     const ws = "[buildrules.actions]\nci = [\"lint\", \"test\"]\n[buildrules]\ndefault-action = \"ci\"\n[buildrules.lint]\ndeny-warnings = true\n[buildrules.postgres]\nurl-env = \"PG_URL\"\n";
-    const pkg = "[buildrules.actions]\nship = [\"release\"]\n[buildrules]\ndefault-action = \"ship\"\n";
+    const pkg = "[buildrules.actions]\nship = [\"release\"]\n[buildrules]\ndefault-action = \"ship\"\n[buildrules.test-timeouts]\nrow = 7200\n";
     try kit.sweepOomPinned(PolicyCall{ .ws = ws, .pkg = pkg });
+}
+
+/// The units `testTimeoutsRow` reads: app's lib test (target app), its tests/row.rs (target row), its lib build, the test of a registry crate
+/// also named app (target reg, not the member's), and itoa's lib test, which is not app's.
+const timeout_units =
+    "{\"u1\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"test\", \"target_name\": \"app\"}, " ++
+    "\"u2\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"test\", \"target_name\": \"row\"}, " ++
+    "\"u3\": {\"crate\": \"app\", \"source\": \"path\", \"mode\": \"build\", \"target_name\": \"app\"}, " ++
+    "\"u5\": {\"crate\": \"app\", \"source\": \"registry\", \"mode\": \"test\", \"target_name\": \"reg\"}, " ++
+    "\"u4\": {\"crate\": \"itoa\", \"source\": \"registry\", \"mode\": \"test\", \"target_name\": \"itoa\"}}";
+
+const TimeoutsRowCall = struct {
+    timeouts: []const u8,
+    want: ?[]const u8,
+    pub fn call(self: @This(), alloc: std.mem.Allocator) !bool {
+        return self.run(alloc) catch |e| return asOom(e);
+    }
+    fn run(self: @This(), alloc: std.mem.Allocator) !bool {
+        var d = Diag.init(alloc);
+        const units = try val.parseLiteral(alloc, timeout_units);
+        const tt = try val.parseLiteral(alloc, self.timeouts);
+        const row = unitgen.testTimeoutsRow(alloc, &d, tt, units, "app", "p") catch |e| {
+            if (e == error.Refused and self.want == null) return false;
+            return e;
+        };
+        try t.expectEqualStrings(self.want.?, try val.litString(alloc, row.?, 0));
+        return true;
+    }
+};
+
+// Catches an allocation failure while a package's test time limits are checked against its test targets, or baked sorted into its row, giving a row
+// without them or with some of them, or a refusal that names the wrong targets.
+test "test-timeouts: every allocation that fails is an error and never a row" {
+    try kit.sweepOomPinned(TimeoutsRowCall{ .timeouts = "{\"row\": 7200, \"app\": 60}", .want = "{\"app\": 60, \"row\": 7200}" });
+    try kit.sweepOomRefusal(TimeoutsRowCall{ .timeouts = "{\"itoa\": 60}", .want = null });
+    try kit.sweepOomRefusal(TimeoutsRowCall{ .timeouts = "{\"reg\": 60}", .want = null });
 }
 
 const TomlCall = struct {

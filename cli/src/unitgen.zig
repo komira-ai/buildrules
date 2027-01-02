@@ -558,7 +558,10 @@ pub fn checkCfgFlags(a: std.mem.Allocator, features: []const []const u8) Error!V
     return val.strList(a, &.{ "--check-cfg", "cfg(docsrs,test)", "--check-cfg", try std.fmt.allocPrint(a, "cfg(feature, values({s}))", .{vals.items}) });
 }
 
-const policy_keys = [_][]const u8{ "actions", "default-action", "lint", "postgres" };
+const policy_keys = [_][]const u8{ "actions", "default-action", "lint", "postgres", "test-timeouts" };
+
+/// The most seconds `test-timeouts` takes: the largest timeout a Buck2 action holds (`ctx.actions.run`'s `timeout_seconds` is a u32).
+const max_test_timeout_s: i64 = std.math.maxInt(u32);
 
 /// `[A-Za-z_][A-Za-z0-9_]*`.
 fn isEnvName(s: []const u8) bool {
@@ -588,6 +591,28 @@ fn checkPostgres(a: std.mem.Allocator, d: *Diag, pg: Value, where: []const u8) E
     if (runSetsEnv(v.string)) return die(d, "{s}: postgres url-env '{s}' is a variable the test run sets itself; name another", .{ where, v.string });
 }
 
+/// `test-timeouts = { <test target> = <seconds> }`: the form of each entry, a test target's name and a whole number of seconds from 1 to
+/// `max_test_timeout_s`. Whether the package has the test target is for `testTimeoutsRow`, which knows its units.
+fn checkTestTimeouts(a: std.mem.Allocator, d: *Diag, tt: Value, where: []const u8) Error!void {
+    if (tt != .object) return die(d, "{s}: test-timeouts must be a table {{ <test target> = <seconds> }}", .{where});
+    for (tt.object.keys(), tt.object.values()) |k, v| {
+        if (v == .integer and v.integer >= 1 and v.integer <= max_test_timeout_s) continue;
+        const got = if (v == .integer) try std.fmt.allocPrint(a, "{d}", .{v.integer}) else kindOf(v);
+        return die(d, "{s}: test-timeouts '{s}' is {s}, not a whole number of seconds from 1 to {d}", .{ where, k, got, max_test_timeout_s });
+    }
+}
+
+/// What a TOML value that is not an integer is, as a message names it.
+fn kindOf(v: Value) []const u8 {
+    return switch (v) {
+        .float => "a float",
+        .string => "a string",
+        .bool => "a boolean",
+        .array => "an array",
+        else => "a table",
+    };
+}
+
 /// `[*.metadata.buildrules]`: policy only (which steps chain into which action, lint strictness). Unknown keys are refused.
 pub fn policyOf(a: std.mem.Allocator, d: *Diag, meta: ?Value, where: []const u8) Error!Value {
     const b = (if (meta) |m| val.get(m, "buildrules") else null) orelse return val.newObject(a);
@@ -602,9 +627,10 @@ pub fn policyOf(a: std.mem.Allocator, d: *Diag, meta: ?Value, where: []const u8)
     }
     if (bad.items.len != 0) {
         std.mem.sort([]const u8, bad.items, {}, lessStr);
-        return die(d, "{s}: unknown key(s) {s} in metadata.buildrules (known: ['actions', 'default-action', 'lint', 'postgres']); profiles and lints belong to cargo's own tables", .{ where, try pyList(a, bad.items) });
+        return die(d, "{s}: unknown key(s) {s} in metadata.buildrules (known: ['actions', 'default-action', 'lint', 'postgres', 'test-timeouts']); profiles and lints belong to cargo's own tables", .{ where, try pyList(a, bad.items) });
     }
     if (b.object.get("postgres")) |pg| try checkPostgres(a, d, pg, where);
+    if (b.object.get("test-timeouts")) |tt| try checkTestTimeouts(a, d, tt, where);
     return b;
 }
 
@@ -668,6 +694,24 @@ fn postgresRow(a: std.mem.Allocator, pg: Value) !Value {
     return row;
 }
 
+/// The baked row of a package's validated `test-timeouts` (`checkTestTimeouts`): `{<test target>: <seconds>}`, sorted, or null when it names
+/// none. Each name must be the target of a test unit of the package `crate` in `units` (cargo's name: the file stem of `tests/<name>.rs`, or the
+/// `[[test]]`/`[[bin]]`/`[lib]` name); a name that is the target of two test units (the library's and a binary's of one name) is both.
+pub fn testTimeoutsRow(a: std.mem.Allocator, d: *Diag, tt: Value, units: Value, crate: []const u8, where: []const u8) Error!?Value {
+    if (tt.object.count() == 0) return null;
+    var names = std.StringArrayHashMap(void).init(a);
+    for (units.object.values()) |u| {
+        if (std.mem.eql(u8, val.getStr(u, "crate").?, crate) and std.mem.eql(u8, val.getStr(u, "source").?, "path") and std.mem.eql(u8, val.getStr(u, "mode").?, "test"))
+            try names.put(val.getStr(u, "target_name").?, {});
+    }
+    for (tt.object.keys()) |k| if (!names.contains(k)) {
+        const have = try a.dupe([]const u8, names.keys());
+        std.mem.sort([]const u8, have, {}, lessStr);
+        return die(d, "{s}: test-timeouts names '{s}', which is not a test target of {s} (its test targets: {s})", .{ where, k, crate, try pyList(a, have) });
+    };
+    return try sortedObject(a, tt);
+}
+
 fn sortedObject(a: std.mem.Allocator, o: Value) !Value {
     const keys = try a.dupe([]const u8, o.object.keys());
     std.mem.sort([]const u8, keys, {}, lessStr);
@@ -697,6 +741,7 @@ fn packagesOf(a: std.mem.Allocator, d: *Diag, units: Value, root: []const u8) Er
     const wsdoc = try readToml(a, d, try std.fmt.allocPrint(a, "{s}/Cargo.toml", .{base}));
     const wsec = val.get(wsdoc, "workspace") orelse val.newObject(a);
     const wspol = try policyOf(a, d, val.get(wsec, "metadata"), "[workspace.metadata]");
+    if (val.get(wspol, "test-timeouts") != null) return die(d, "[workspace.metadata]: test-timeouts names the test targets of one package; set it in the [package.metadata.buildrules] of that package", .{});
     var entries = std.ArrayList(Value).empty;
     for (units.object.values()) |e| try entries.append(a, e);
     std.mem.sort(Value, entries.items, {}, lessUnit);
@@ -721,7 +766,8 @@ fn packagesOf(a: std.mem.Allocator, d: *Diag, units: Value, root: []const u8) Er
         }
         const feats = try declaredFeatures(a, doc);
         const pkg_meta = if (val.get(doc, "package")) |p| val.get(p, "metadata") else null;
-        const pol = try resolvePolicy(a, d, wspol, try policyOf(a, d, pkg_meta, try std.fmt.allocPrint(a, "[package.metadata] of {s}", .{where})), where);
+        const pkgpol = try policyOf(a, d, pkg_meta, try std.fmt.allocPrint(a, "[package.metadata] of {s}", .{where}));
+        const pol = try resolvePolicy(a, d, wspol, pkgpol, where);
         var row = val.newObject(a);
         try val.put(&row, "path", val.str(path));
         try val.put(&row, "version", val.str(val.getStr(e, "version").?));
@@ -729,6 +775,8 @@ fn packagesOf(a: std.mem.Allocator, d: *Diag, units: Value, root: []const u8) Er
         try val.put(&row, "lints", try lintFlags(a, d, tables, where));
         var pit = pol.object.iterator();
         while (pit.next()) |pe| try val.put(&row, pe.key_ptr.*, pe.value_ptr.*);
+        // `test-timeouts` is a package's own (a workspace's is refused above): the row has it only when the package names a test target.
+        if (val.get(pkgpol, "test-timeouts")) |tt| if (try testTimeoutsRow(a, d, tt, units, crate, where)) |r| try val.put(&row, "test_timeouts", r);
         try val.put(&out, crate, row);
     }
     // the workspace-level actions (a workspace may name an action no member overrides)

@@ -362,10 +362,18 @@ and the file.
 | `lint.deny-warnings` | clippy `-D warnings` for `:lint` |
 | `default-action` | recorded in the table (no target derives from it yet) |
 | `postgres` | `{ url-env = "NAME" }`: every test of the package runs with a private Postgres, its URL in `NAME` |
+| `test-timeouts` | `{ <test target> = <seconds> }`, a package's own: the run of each test target it names has that time limit on its action |
 
 `postgres = { url-env = "NAME" }` starts, for each test run, a server of the pinned Postgres (17, from conda-forge) on a Unix socket in the
 action's `TMPDIR` (in `/tmp` when that path is too long for a socket), sets `NAME=postgresql://postgres@<socket directory, percent-encoded>:5432/postgres` for the test, and stops the server after it
 (docs/contract.md section 5; rules/postgres/README.md). A package's `postgres` replaces the workspace's.
+
+`test-timeouts = { long_replay = 7200 }` in `[package.metadata.buildrules]` gives the test target `long_replay` (`tests/long_replay.rs`)
+a time limit of 7200 seconds: its run and its coverage run pass it as their action's `timeout_seconds`, the action's own timeout under remote
+execution, and every other test passes none. Under `cargo_units = dynamic`, which runs all of a package's tests in one action, name a limit
+for each test target or for none: `:test` of a package that names some and not the others fails, naming the targets without one. `sync`
+refuses a name that is not a test target of the package, a value that is not a whole number of seconds from 1 to 4294967295, and the key
+in `[workspace.metadata.buildrules]` (docs/contract.md section 5).
 
 Steps are `fmt`, `lint`, `typecheck`, `debug`, `test`, `release` and `coverage` (for Rust, a member's line and branch figures under llvm-cov; a `coverage_floor.txt` beside the member's BUCK file gives it `:coverage_floor`, which holds them to it).
 `init` writes a virtual workspace with `resolver = "3"` and `[profile.dev] incremental = false`.

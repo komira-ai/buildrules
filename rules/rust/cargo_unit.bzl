@@ -633,6 +633,9 @@ def cargo_unit(name, rustc = None, **kwargs):
             (test_run.bzl, rules/postgres/README.md). `cargo_package` passes it for every test of a package that declares
             `postgres = { url-env = "NAME" }` in [*.metadata.buildrules].
 
+        timeout_seconds: (mode `test` only) the time limit in seconds of the run's action (test_run.bzl); None, the default, sets none.
+            `cargo_package` passes it for every test whose target the package names in `test-timeouts` of [package.metadata.buildrules].
+
     The target platform's ISA level (rules/isa.bzl) becomes rustc flags for units that run on the TARGET (`side = "target"`, not a
     proc-macro), and on a platform with no level a unit for an x86_64 `triple` gets `DEFAULT_X86_64_LEVEL`'s (`rustc_isa_flags`); build
     scripts and proc-macros run on the build host and never get them. A unit in mode `test` is two targets: `<name>__bin`
@@ -648,6 +651,7 @@ def cargo_unit(name, rustc = None, **kwargs):
         # Given to the unit itself, which refuses it while the graph is analysed (`_impl`): only the run of a test starts a server.
         _cargo_unit(name = name, postgres_url_env = postgres_url_env, **kwargs)
         return
+    timeout_seconds = kwargs.pop("timeout_seconds", None)
     _cargo_unit(name = name + "__bin", **kwargs)
     run = cov_run if kwargs.get("coverage") else test_run
     run(
@@ -656,6 +660,7 @@ def cargo_unit(name, rustc = None, **kwargs):
         required_isa = required_isa(),
         exec_compatible_with = test_exec_compatible_with(),
         postgres_url_env = postgres_url_env,
+        timeout_seconds = timeout_seconds,
         visibility = kwargs.get("visibility", []),
     )
 
