@@ -328,9 +328,9 @@ the test of a binary; a name that is both the library's and a binary's is the li
 none, and its action is what it was before the key existed; a package that declares no `test-timeouts`, or an empty one, has the same table
 as without it. The derived form (`cargo_units = dynamic`) runs every test of a member in one action, whose limit is the sum of the limits
 the package names for the tests it runs, at most 4294967295, or none when it names none; a package that names a limit for some of its test
-targets and not the others fails that form's `:test`, naming the member and the targets without one (`<cell>//<path>:test: the derived form runs
-every test of <member> in one action: name a limit for each in test-timeouts (unnamed: <targets>) or name none`), as the one action would
-cut those tests at the others' sum. The table form runs each test in its own action, and a test without a limit there passes none. The
+targets and not the others fails that form's `:test`, naming the member and the targets without one, as the one action would cut those tests
+at the others' sum:
+`<cell>//<path>:test: the derived form runs every test of <member> in one action: name a limit for each in test-timeouts (unnamed: <targets>) or name none`. The table form runs each test in its own action, and a test without a limit there passes none. The
 limit is a time limit only: it does not change where a test runs, the
 hang limit of a welded Mojo run (section 12.8), or the default of any other action. `sync` refuses: a `test-timeouts` that is not a table,
 a value that is not a whole number of seconds from 1 to 4294967295 (the most a Buck2 action's `timeout_seconds` holds), naming the target and what the value is, a name that is not a test target of the package, listing
