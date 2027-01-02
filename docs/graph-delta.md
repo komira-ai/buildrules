@@ -3,7 +3,7 @@
 A build of a tree T that is a trunk plus some edits needs the build graph of T: which targets T holds, what each depends on, which
 targets the edits affect. Evaluating every package of T again gives that graph and costs as much as the trunk's own graph did. An
 **overlay** gives the same graph and evaluates only the packages the edits touch. It reads the stored graph of the trunk (the
-[build graph tables](../graphstore/docs/build-graph-tables.md) that `buildrules graph build` wrote), evaluates those packages at T,
+build graph tables that `buildrules graph build` wrote, `graphstore/docs/build-graph-tables.md`), evaluates those packages at T,
 and writes what changed as a **delta**: one table of rows per table that changed, tombstones among them. A manifest then lists the
 delta's tables before the trunk's own. A reader of that manifest reads the delta's row of a key where the delta has one, the trunk's row
 where it has none, and no row where the delta holds a tombstone.
@@ -47,7 +47,7 @@ follows Buck2's rule that a target's sources are files of its own package.
 
 ## The overlay manifest
 
-The manifest is the graphstore manifest of [manifest-and-head.md](../graphstore/docs/manifest-and-head.md). It holds:
+The manifest is the graphstore manifest of `graphstore/docs/manifest-and-head.md`. It holds:
 
 - the trunk graph's trunk, and no parent, because a parent is a trunk below;
 - the delta's tables, level 0, kind `delta`, one for each table with a row, then every table of the trunk graph;
