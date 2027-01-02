@@ -21,6 +21,7 @@ ENGINE_MODULES = [
     "analyze",
     "check_load",
     "aquery",
+    "audit_actions",
     "key",
     "store",
     "events",

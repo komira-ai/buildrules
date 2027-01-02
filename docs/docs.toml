@@ -69,6 +69,12 @@ pages = ["docs/prelude-stubs.md"]
 name = "Corpus differences"
 pages = ["docs/corpus-differences.md"]
 
+# The differences between Buck2's actions and the engine's for the same targets, and the canonical form both are compared in:
+# the program `audit-actions --listed` (engine/audit_actions, for the developers of the engine) reads the table, and its tests check its rows.
+[[section]]
+name = "Action differences"
+pages = ["docs/action-differences.md"]
+
 # The differences between the graph tables Buck2's graph gives and the build engine's for the same checkout that are listed with their cause;
 # `buildrules graph diff --listed` reads the table.
 [[section]]

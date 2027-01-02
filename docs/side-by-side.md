@@ -1,9 +1,11 @@
-# The two build systems side by side: the target nodes
+# The two build systems side by side: the target nodes and their actions
 
 Until the build engine replaces Buck2 in a repository, both run on it. The first comparison is of the target nodes: every `BUCK` file of the
 checkout evaluated by the engine, against what Buck2's query prints for the same checkout. `buildrules check-corpus` makes it
 (docs/corpus-differences.md). It is not the gate of the change of build system. It finds a rule or a native that the engine reads otherwise
-than Buck2 does, before anything is built.
+than Buck2 does, before anything is built. The second is of the actions that analysis gives each target: their command lines, inputs,
+outputs and categories, which the program `audit-actions` compares (engine/audit_actions, a program for the developers of the engine, not
+a command of `buildrules`; docs/action-differences.md).
 
 ## What runs it
 
@@ -17,6 +19,8 @@ target of the checkout. Its steps:
    is the prelude Buck2 bundles, and the engine gets it as the external cell `prelude` of RULES.toml;
 4. `buck2 uquery //... --output-all-attributes --json`;
 5. `buildrules check-corpus` against that output, with the repository's own docs/corpus-differences.md.
+6. in this repository only, whatever step 5 ended with: the actions of every target of the checkout, the engine's against Buck2's
+   (the program `audit-actions`, built from this checkout's engine/audit_actions, docs/action-differences.md).
 
 The log has a line for each difference. It ends with the counts:
 
@@ -30,7 +34,8 @@ the page does not list fails the job. So does a row of the page that no differen
 was compared; the summary says so after the counts).
 
 The workflow runs every day on main in this repository, and when it is started by hand. The pull request check of this repository runs the
-same comparison, in the `cli_checks` job of ci.yml, with the command line that job builds.
+same comparison, in the `cli_checks` job of ci.yml, with the command line that job builds, and the comparison of the actions of
+engine/audit_actions/action_sample.txt, a target of each rule kind, with the program that job builds.
 
 ## Adding a repository
 

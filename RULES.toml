@@ -2,8 +2,11 @@
 # .buckconfig, which buck2 reads, so that `buildrules check-corpus` evaluates each BUCK file as `buck2 uquery //...` does
 # (docs/corpus-differences.md); Buck2's prelude as an external cell, carried unchanged, pinned by commit and tree digest (docs/prelude-pin.md),
 # whose prelude.bzl every build file gets, as buck2 gives it; and the configuration key that chooses the form of cargo_package
-# (rules/rust/derived.bzl).
+# (rules/rust/derived.bzl). The target platform and the execution platform are .buckconfig's for the root cell
+# (`target_platform_detector_spec`, and the first platform of `buildrules//platforms/exec:exec`, rules/platforms.bzl), so that
+# the program `audit-actions` (engine/audit_actions) configures a target as buck2 does (docs/action-differences.md).
 
+execution_platforms = ["linux_x86_64"]
 globals = "prelude//prelude.bzl"
 ignore = [
     ".git",
@@ -21,6 +24,18 @@ gitcrates = "examples/gitcrates"
 none = "none"
 rootcell = "ci/rootcell"
 toolchains = "toolchains"
+
+[platforms]
+docs_consumer_host = "docs_consumer//platforms:host"
+linux_x86_64 = "buildrules//platforms:linux_x86_64"
+
+[[platform_detectors]]
+path = "tests/docs_consumer"
+platform = "docs_consumer_host"
+
+[[platform_detectors]]
+path = "."
+platform = "linux_x86_64"
 
 [cell_aliases]
 buck = "none"

@@ -19,8 +19,10 @@
 # run downloads the release it names and refuses it unless its sha256 is the one given. Buck2 is the release tools/buck2 pins, written over any
 # `./buck2` of the job's checkout, and the prelude it bundles is the `prelude/` of Buck2's source at that release's commit: the archive
 # engine/rules_toml/BUCK pins, downloaded and checked by its sha256, given to the engine as the external cell `prelude` of RULES.toml. The query
-# and the evaluation build nothing and run no action, so the job needs no farm: it runs on a hosted runner, its one build (the command line,
-# here) in local mode. ci/compare_nodes_check.zig (`//ci:compare_nodes_check`) holds this file to all of that.
+# and the evaluation build nothing and run no action, so the job needs no farm: it runs on a hosted runner, its builds in local mode. In this
+# repository the same job then builds the program `audit-actions` (engine/audit_actions) and compares the actions of every target, the
+# engine's against Buck2's (docs/action-differences.md), with Buck2's side printed by a BXL script; the pull request's comparison of a sample
+# of them is in the cli_checks job of ci.yml. ci/compare_nodes_check.zig (`//ci:compare_nodes_check`) holds this file to all of that.
 name: compare-nodes
 
 on:
@@ -110,6 +112,27 @@ jobs:
       # The count is the last line of the log and the head of the summary; each difference is a line of the log and a row of the summary.
       - name: The engine's targets of this checkout against Buck2's
         run: '"$RUNNER_TEMP/buildrules" check-corpus --repo . --against "$RUNNER_TEMP/nodes.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$REPOSITORY"'
+
+      # The actions of every target of this checkout, the engine's against Buck2's (docs/action-differences.md), in this repository only (a
+      # caller's run gives a version) and whatever the comparison of the nodes ended with. The program `audit-actions` (engine/audit_actions,
+      # a program of its own, not a command of the command line above) is built, prints the BXL script over `//...` into the checkout, Buck2
+      # runs it, and the last step prints a line per difference and `targets N (failed in both F), actions E/A equal, differences D`, failing
+      # on a difference docs/action-differences.md does not list and on a row of it, of a target compared, that lists none.
+      - name: The program that compares the actions
+        if: ${{ !cancelled() && inputs.buildrules-version == '' }}
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-audit-actions //engine/audit_actions:audit-actions
+      - name: Make the program executable
+        if: ${{ !cancelled() && inputs.buildrules-version == '' }}
+        run: chmod +x ci-audit-actions
+      - name: The BXL script over every target of this checkout
+        if: ${{ !cancelled() && inputs.buildrules-version == '' }}
+        run: ./ci-audit-actions --bxl > ci/audit_actions.bxl
+      - name: Buck2's actions of every target of this checkout
+        if: ${{ !cancelled() && inputs.buildrules-version == '' }}
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > "$RUNNER_TEMP/actions.txt"
+      - name: The engine's actions of every target of this checkout against Buck2's
+        if: ${{ !cancelled() && inputs.buildrules-version == '' }}
+        run: ./ci-audit-actions --repo . --against "$RUNNER_TEMP/actions.txt" --listed docs/action-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$REPOSITORY"
 
       - name: Stop buck2
         if: always()

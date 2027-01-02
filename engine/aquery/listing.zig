@@ -3,7 +3,11 @@
 //! **Buck2's listing** is what tools/buck2_cases/prelude_actions.zig writes (`parse` reads it): comment lines (`#`), then for each target
 //! a line `target <configured label>` and a line `platform <platform label>`, then for each of its actions `action <index>`, one line
 //! `attr <name> <value>` for each attribute of its query node, one line `output <short path>` for each output, and `end`; then a line
-//! `fails <pattern> <line>` for each package that fails to load. Every name, value, label and path is a JSON string.
+//! `fails <pattern> <line>` for each package that fails to load. Every name, value, label and path is a JSON string. The listing of
+//! `audit-actions` (engine/audit_actions's bxl.zig) has three more lines: in an action, `owner <configured label>`, the
+//! target its outputs belong to, and `input <configured label> <short path>` for each output of each action it reads an output of
+//! (Buck2's `aquery` deps of the action: the actions that produce its inputs, hidden ones too); after a `target`, `failed <line>`,
+//! the first line of the error its analysis failed with, in place of its actions. A listing without them reads as before.
 //!
 //! **The engine's listing** (`fromRecords`) gives each action record (engine/actions's record.zig) the attributes Buck2 gives the same
 //! action, of those this module compares (`compared`):
@@ -63,10 +67,16 @@ pub const compared = [_][]const u8{ "kind", "category", "identifier", "cmd", "co
 
 pub const Attr = struct { name: []const u8, value: []const u8 };
 
-/// One action: its attributes, and the short path of each of its outputs.
+/// An output of another action that an action reads: that output's configured target and its short path.
+pub const Input = struct { owner: []const u8, path: []const u8 };
+
+/// One action: its attributes, and the short path of each of its outputs; in a listing that has them (the file comment), the configured
+/// target its outputs belong to, and each output of each action it reads an output of.
 pub const Action = struct {
     attrs: []const Attr,
     outputs: []const []const u8,
+    owner: []const u8 = "",
+    inputs: []const Input = &.{},
 
     /// The value of the attribute `name`, or null when it has none.
     pub fn get(x: Action, name: []const u8) ?[]const u8 {
@@ -81,6 +91,8 @@ pub const Target = struct {
     label: []const u8,
     platform: []const u8,
     actions: []const Action,
+    /// The first line of the error its analysis failed with (a `failed` line), or null when it was analysed.
+    failed: ?[]const u8 = null,
 };
 
 /// A package that fails to load, and the line of its error that holds `Missing`.
@@ -122,6 +134,8 @@ pub fn parse(a: Allocator, text: []const u8, refusal: *Refusal) ParseError!Listi
     var acts: std.ArrayList(Action) = .empty;
     var attrs: std.ArrayList(Attr) = .empty;
     var outputs: std.ArrayList([]const u8) = .empty;
+    var inputs: std.ArrayList(Input) = .empty;
+    var owner: []const u8 = "";
     var target: ?Target = null;
     var in_action = false;
     var lines = std.mem.splitScalar(u8, text, '\n');
@@ -135,7 +149,8 @@ pub fn parse(a: Allocator, text: []const u8, refusal: *Refusal) ParseError!Listi
         const rest = if (space == line.len) "" else line[space + 1 ..];
         if (std.mem.eql(u8, word, "end")) {
             if (!in_action) return refuse(refusal, "`end` outside an action");
-            try acts.append(a, .{ .attrs = try attrs.toOwnedSlice(a), .outputs = try outputs.toOwnedSlice(a) });
+            try acts.append(a, .{ .attrs = try attrs.toOwnedSlice(a), .outputs = try outputs.toOwnedSlice(a), .owner = owner, .inputs = try inputs.toOwnedSlice(a) });
+            owner = "";
             in_action = false;
             continue;
         }
@@ -149,11 +164,20 @@ pub fn parse(a: Allocator, text: []const u8, refusal: *Refusal) ParseError!Listi
                 const path = try string(a, rest, refusal);
                 try ended(path.rest, refusal);
                 try outputs.append(a, path.value);
-            } else return refuse(refusal, "an action holds `attr` and `output` lines, then `end`");
+            } else if (std.mem.eql(u8, word, "owner")) {
+                const label = try string(a, rest, refusal);
+                try ended(label.rest, refusal);
+                owner = label.value;
+            } else if (std.mem.eql(u8, word, "input")) {
+                const label = try string(a, rest, refusal);
+                const path = try string(a, try after(label.rest, refusal), refusal);
+                try ended(path.rest, refusal);
+                try inputs.append(a, .{ .owner = label.value, .path = path.value });
+            } else return refuse(refusal, "an action holds `attr`, `owner`, `output` and `input` lines, then `end`");
             continue;
         }
         if (std.mem.eql(u8, word, "target")) {
-            if (target) |x| try targets.append(a, .{ .label = x.label, .platform = x.platform, .actions = try acts.toOwnedSlice(a) });
+            if (target) |x| try targets.append(a, .{ .label = x.label, .platform = x.platform, .actions = try acts.toOwnedSlice(a), .failed = x.failed });
             const label = try string(a, rest, refusal);
             try ended(label.rest, refusal);
             target = .{ .label = label.value, .platform = "", .actions = &.{} };
@@ -162,6 +186,11 @@ pub fn parse(a: Allocator, text: []const u8, refusal: *Refusal) ParseError!Listi
             const p = try string(a, rest, refusal);
             try ended(p.rest, refusal);
             target.?.platform = p.value;
+        } else if (std.mem.eql(u8, word, "failed")) {
+            if (target == null) return refuse(refusal, "`failed` before a `target`");
+            const why = try string(a, rest, refusal);
+            try ended(why.rest, refusal);
+            target.?.failed = why.value;
         } else if (std.mem.eql(u8, word, "action")) {
             if (target == null) return refuse(refusal, "`action` before a `target`");
             in_action = true;
@@ -173,7 +202,7 @@ pub fn parse(a: Allocator, text: []const u8, refusal: *Refusal) ParseError!Listi
         } else return refuse(refusal, "an unknown line");
     }
     if (in_action) return refuse(refusal, "an action with no `end`");
-    if (target) |x| try targets.append(a, .{ .label = x.label, .platform = x.platform, .actions = try acts.toOwnedSlice(a) });
+    if (target) |x| try targets.append(a, .{ .label = x.label, .platform = x.platform, .actions = try acts.toOwnedSlice(a), .failed = x.failed });
     return .{ .targets = targets.items, .fails = fails.items };
 }
 
@@ -499,7 +528,7 @@ pub fn targetDir(a: Allocator, label: []const u8, layout: Layout) Allocator.Erro
 /// The actions of one side made comparable: each compared attribute normalized, after a written file's relative paths are resolved from
 /// the directory of its output (`dir` and the output's short path give it) and a command line's from no directory of its own, each
 /// then from the target's outputs (`directories`).
-fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error![]Action {
+pub fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error![]Action {
     const out = try a.alloc(Action, xs.len);
     for (xs, out) |x, *y| {
         var attrs: std.ArrayList(Attr) = .empty;
@@ -507,7 +536,7 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
             var value = x.get(name) orelse continue;
             if (std.mem.eql(u8, name, "contents") and x.outputs.len != 0) {
                 const full = try std.mem.concat(a, u8, &.{ dir, "/", x.outputs[0] });
-                value = try resolveRelative(a, value, try directories(a, xs, full[0 .. std.mem.lastIndexOfScalar(u8, full, '/').?], dir));
+                value = try resolveRelative(a, value, try directories(a, xs, full[0..std.mem.lastIndexOfScalar(u8, full, '/').?], dir));
             } else if (std.mem.eql(u8, name, "cmd")) {
                 // A command line's relative path is taken from no directory of its own: one no output's directory makes an output path
                 // is left as it is (taken from the empty directory).
@@ -515,7 +544,7 @@ fn comparable(a: Allocator, xs: []const Action, dir: []const u8) Allocator.Error
             }
             try attrs.append(a, .{ .name = name, .value = try normalize(a, value) });
         }
-        y.* = .{ .attrs = attrs.items, .outputs = x.outputs };
+        y.* = .{ .attrs = attrs.items, .outputs = x.outputs, .owner = x.owner, .inputs = x.inputs };
     }
     return out;
 }
