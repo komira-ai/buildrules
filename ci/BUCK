@@ -1766,6 +1766,8 @@ group(name = "all", deps = [
     ":floors",
     ":docs_check",
     ":engine_names_check",
+    # The program that compares the engine's actions with Buck2's (engine/audit_actions), which no module imports.
+    "//engine/audit_actions:audit-actions",
     "//engine:modules",
     "//engine:tests",
     # The harness of Buck2's own test data (engine/testdata): its tests, the program and the run of each group.
@@ -2101,8 +2103,8 @@ zig_test(
 )
 
 # engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm, and no Zig
-# file of engine/ but its tests and three exact files (engine/tree/dir_tree.zig, engine/sandbox/os.zig, engine/sandbox/fixture/escape.zig)
-# names the parts of the standard library that reach files (engine/README.md):
+# file of engine/ but its tests and the exact files of `disk_files` in ci/engine_names_check.zig names the parts of the standard library
+# that reach files (engine/README.md):
 # ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. It also names each
 # test block in a file whose cases no action runs (engine/defs.bzl): a source, or a kit. Each rule is
 # also tested against an inline text.

@@ -4,7 +4,7 @@
 //! a line `target <configured label>` and a line `platform <platform label>`, then for each of its actions `action <index>`, one line
 //! `attr <name> <value>` for each attribute of its query node, one line `output <short path>` for each output, and `end`; then a line
 //! `fails <pattern> <line>` for each package that fails to load. Every name, value, label and path is a JSON string. The listing of
-//! `buildrules audit-actions` (engine/audit_actions's bxl.zig) has three more lines: in an action, `owner <configured label>`, the
+//! `audit-actions` (engine/audit_actions's bxl.zig) has three more lines: in an action, `owner <configured label>`, the
 //! target its outputs belong to, and `input <configured label> <short path>` for each output of each action it reads an output of
 //! (Buck2's `aquery` deps of the action: the actions that produce its inputs, hidden ones too); after a `target`, `failed <line>`,
 //! the first line of the error its analysis failed with, in place of its actions. A listing without them reads as before.

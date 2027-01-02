@@ -1,26 +1,51 @@
-//! `buildrules audit-actions` (the engine's `audit_actions` module, engine/audit_actions/command.zig): this file opens the directories and
-//! reads the files the arguments name (a relative path is under the context's directory) and hands them to the command, with the machine
-//! this program was built for. The summary file is opened to append, created when it does not exist (`$GITHUB_STEP_SUMMARY` is a file
-//! other steps write to as well); its repository is `--name`, else the `--repo` DIR as written.
+//! The program `audit-actions` (main/audit_actions_main.zig only gathers the process's arguments and streams and calls `run`): this file
+//! opens the directories and reads the files the arguments name (a relative path is under the working directory) and hands them to the
+//! command (command.zig), with the machine this program was built for. The summary file is opened to append, created when it does not exist
+//! (`$GITHUB_STEP_SUMMARY` is a file other steps write to as well); its repository is `--name`, else the `--repo` DIR as written.
 
 const std = @import("std");
-const audit_actions = @import("audit_actions");
-const tree = audit_actions.tree;
-const command = audit_actions.command;
-const this_machine = @import("check_load_cmd.zig").this_machine;
+const builtin = @import("builtin");
+const tree = @import("tree");
+const command = @import("command.zig");
+const Machine = @import("rule").load_natives.Machine;
 const Allocator = std.mem.Allocator;
 
-pub const usage_text = command.usage_text;
+/// The code `main` exits with when it cannot gather its arguments.
+pub const exit_fail = command.exit_fail;
 
 pub const Io = struct {
+    /// What the run's arena is made from; everything it opens and reads is kept there until `run` returns.
     gpa: Allocator,
     /// The working directory: a relative path of the arguments is under it.
     dir: std.fs.Dir,
     out: *std.Io.Writer,
     err: *std.Io.Writer,
-    /// What the packages' sessions are made from, each given back when its package is done: an allocator that frees. The context's `gpa`
-    /// is the program's arena, which keeps all it is given.
+    /// What the packages' sessions are made from, each given back when its package is done: an allocator that frees, where the run's
+    /// arena keeps all it is given.
     sessions: Allocator = std.heap.smp_allocator,
+};
+
+/// The machine this program was built for, as `host_info()` names it: an OS or architecture Buck2 does not name is `unknown`.
+pub const this_machine: Machine = .{
+    .system = switch (builtin.os.tag) {
+        .linux => .linux,
+        .macos => .macos,
+        .windows => .windows,
+        .freebsd => .freebsd,
+        else => .unknown,
+    },
+    .arch = switch (builtin.cpu.arch) {
+        .x86_64 => .x86_64,
+        .aarch64 => .aarch64,
+        .arm => .arm,
+        .riscv64 => .riscv64,
+        .x86 => .i386,
+        .mips => .mips,
+        .mips64 => .mips64,
+        .powerpc => .powerpc,
+        .powerpc64 => .ppc64,
+        else => .unknown,
+    },
 };
 
 /// The largest file the command reads: Buck2's listing of every target of a large checkout is tens of megabytes.

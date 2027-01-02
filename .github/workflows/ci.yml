@@ -223,7 +223,12 @@ jobs:
       - name: Build the linux-x86_64 command line the query checks read the graph with
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
 
-      - run: chmod +x ci-buildrules ci-query-checks
+      # The program that compares the engine's actions with Buck2's (engine/audit_actions, docs/action-differences.md): a program of its own
+      # for the developers of the engine, which the command line above does not import.
+      - name: Build the program that compares the actions
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-audit-actions //engine/audit_actions:audit-actions
+
+      - run: chmod +x ci-buildrules ci-query-checks ci-audit-actions
 
       # engine-corpus (docs/corpus-differences.md): every BUCK file of this checkout evaluated through the build engine, its targets compared
       # with Buck2's for the same checkout. The prelude's tree is the archive of the commit RULES.toml pins (engine/rules_toml/BUCK). The
@@ -240,18 +245,18 @@ jobs:
         run: ./ci-buildrules check-corpus --repo . --against "$RUNNER_TEMP/corpus_buildrules.json" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
 
       # engine-actions (docs/action-differences.md): for each target of engine/audit_actions/action_sample.txt, one of each rule kind of this checkout, the
-      # actions the build engine gives it compared with Buck2's. The command line prints the BXL script over the sample into the checkout
+      # actions the build engine gives it compared with Buck2's. The program built above prints the BXL script over the sample into the checkout
       # (BXL reads no file, so the sample is written into the script), Buck2 runs it, and the last step prints a line per difference and
       # `targets N (failed in both F), actions E/A equal, differences D`, failing on a difference the page does not list, on a target of
       # the sample Buck2 did not list, and on a rule kind of Buck2's targets above that the sample has no target of.
       - name: "engine-actions: the BXL script over the sample"
-        run: ./ci-buildrules audit-actions --bxl --sample engine/audit_actions/action_sample.txt > ci/audit_actions.bxl
+        run: ./ci-audit-actions --bxl --sample engine/audit_actions/action_sample.txt > ci/audit_actions.bxl
 
       - name: "engine-actions: Buck2's actions of the sample"
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > "$RUNNER_TEMP/actions_buildrules.txt"
 
       - name: "engine-actions: the engine's actions of the sample against Buck2's"
-        run: ./ci-buildrules audit-actions --repo . --against "$RUNNER_TEMP/actions_buildrules.txt" --listed docs/action-differences.md --sample engine/audit_actions/action_sample.txt --kinds "$RUNNER_TEMP/corpus_buildrules.json" --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
+        run: ./ci-audit-actions --repo . --against "$RUNNER_TEMP/actions_buildrules.txt" --listed docs/action-differences.md --sample engine/audit_actions/action_sample.txt --kinds "$RUNNER_TEMP/corpus_buildrules.json" --config buildrules_re.mode=local --cell-dir prelude="$RUNNER_TEMP/buck2-source/buck2-5b3b13d3eacefe325bf971369197e33c5f4b3968/prelude" --summary "$GITHUB_STEP_SUMMARY" --name "$GITHUB_REPOSITORY"
 
       - name: Buck2's graph of the packages the query checks read
         run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"

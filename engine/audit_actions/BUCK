@@ -1,6 +1,8 @@
 # The `audit_actions` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its
-# coverage and floor, and its files (engine/defs.bzl).
+# coverage and floor, and its files (engine/defs.bzl). `:audit-actions` is the program that runs it, for the developers of the engine.
 load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe")
 
 engine_module(
     deps = [
@@ -17,6 +19,7 @@ engine_module(
         "command.zig",
         "compare.zig",
         "listed.zig",
+        "program.zig",
     ],
     test_srcs = [
         "bxl_test.zig",
@@ -26,6 +29,7 @@ engine_module(
         "kit_test.zig",
         "listed_test.zig",
         "page_test.zig",
+        "program_test.zig",
     ],
     data = {
         # The page of listed differences, which page_test.zig reads as the command reads it, and the sample of targets, which it reads
@@ -33,6 +37,17 @@ engine_module(
         "action-differences.md": "//:action-differences.md",
         "action_sample.txt": "action_sample.txt",
     },
-    # The `buildrules` command line runs `audit-actions` (cli/src/audit_actions_cmd.zig).
-    visibility = ["//cli:"],
+)
+
+# The program `audit-actions` (docs/action-differences.md): main/audit_actions_main.zig gathers the process's arguments and streams and
+# calls the module's program.zig. It exists only if the module's tests passed. The comparison jobs of ci.yml and compare-nodes.yml build
+# and run it; the `buildrules` command line does not import this module.
+zig_exe(
+    name = "audit-actions",
+    exec_compatible_with = LINUX_X86_64,
+    src = "main/audit_actions_main.zig",
+    deps = [":audit_actions"],
+    zig = "buildrules//rules/pins:zig_next",
+    # //ci:all builds it.
+    visibility = ["//ci:"],
 )

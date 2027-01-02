@@ -4,7 +4,6 @@
 //! program of their own (BUCK), which is what gates the build.
 
 test {
-    _ = @import("audit_actions_cmd_test.zig");
     _ = @import("autopin_check_test.zig");
     _ = @import("autopin_gh_test.zig");
     _ = @import("autopin_http_test.zig");

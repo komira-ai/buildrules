@@ -70,7 +70,7 @@ name = "Corpus differences"
 pages = ["docs/corpus-differences.md"]
 
 # The differences between Buck2's actions and the engine's for the same targets, and the canonical form both are compared in:
-# `buildrules audit-actions --listed` reads the table, and engine/audit_actions's tests check its rows.
+# the program `audit-actions --listed` (engine/audit_actions, for the developers of the engine) reads the table, and its tests check its rows.
 [[section]]
 name = "Action differences"
 pages = ["docs/action-differences.md"]

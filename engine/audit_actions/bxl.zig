@@ -1,4 +1,4 @@
-//! The BXL script that prints Buck2's side of `buildrules audit-actions` (`buildrules audit-actions --bxl [--sample FILE]` prints it; run with
+//! The BXL script that prints Buck2's side of `audit-actions` (`audit-actions --bxl [--sample FILE]` prints it; run with
 //! `buck2 bxl //<file>:main`). Buck2's `aquery` command prints an action's attributes, its command line among them, but neither its outputs nor
 //! the outputs it reads; the script reads all three from Buck2's aquery through BXL (`ctx.aquery()`), and writes them as engine/aquery's
 //! listing.zig reads a listing:
@@ -32,7 +32,7 @@ pub const Target = struct { label: []const u8, platform: ?[]const u8 = null };
 pub const every_target: Target = .{ .label = "//..." };
 
 const head =
-    \\# Buck2's actions of the targets below, as `buildrules audit-actions --against` reads them (written by `buildrules audit-actions --bxl`).
+    \\# Buck2's actions of the targets below, as `audit-actions --against` reads them (written by `audit-actions --bxl`).
     \\TARGETS = [
     \\
 ;

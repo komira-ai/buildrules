@@ -17,7 +17,8 @@
 //! It holds a second rule, of the same shape: the engine reads files only through engine/tree (engine/README.md). A Zig file of engine/
 //! that is not a test (its name does not end in `_test.zig`) and is not one of `disk_files` (engine/tree/dir_tree.zig, the tree that is a
 //! directory; engine/sandbox/os.zig, the sandbox's one kernel seam; engine/sandbox/fixture/escape.zig, the program the sandbox tests run
-//! inside the sandbox) may not name the parts of the standard library that reach the operating system's files: a member `fs`, `posix`
+//! inside the sandbox; engine/audit_actions/program.zig and main/audit_actions_main.zig, the program `audit-actions`, which opens the
+//! directories and files its arguments name and hands them to its module as trees) may not name the parts of the standard library that reach the operating system's files: a member `fs`, `posix`
 //! or `os` after a `.`, of `std` or of any name for it (`std.fs`, `s.posix` with `const s = @import("std")`, `@import("std").os`), or
 //! `std.c`, each ending at a character that cannot continue a name: `disk_members`, `disk_words`. A test reads its data from disk, so
 //! tests are exempt. The rule reads text, a line at a time: `std.c` is found only as that text (not `s.c` for an alias `s`), and a name
@@ -66,7 +67,13 @@ pub const disk_words = [_][]const u8{"std.c"};
 /// a directory); engine/sandbox/os.zig, the sandbox's one kernel seam (raw system calls via std.os.linux; every other sandbox file goes
 /// through its `Os`, reads no file with std.fs, and is still ruled); engine/sandbox/fixture/escape.zig, the program the sandbox tests run
 /// inside the sandbox to probe the kernel (std.os.linux, environ, argv). Exact paths, not a directory: a new file there is a hit.
-pub const disk_files = [_][]const u8{ "engine/tree/dir_tree.zig", "engine/sandbox/os.zig", "engine/sandbox/fixture/escape.zig" };
+pub const disk_files = [_][]const u8{
+    "engine/audit_actions/main/audit_actions_main.zig",
+    "engine/audit_actions/program.zig",
+    "engine/sandbox/fixture/escape.zig",
+    "engine/sandbox/os.zig",
+    "engine/tree/dir_tree.zig",
+};
 
 /// What a hit is: a service of the farm, a word of the protocol, a call that reaches the disk around engine/tree, or a case no action runs.
 pub const Kind = enum { service, protocol, disk, case };
@@ -187,7 +194,7 @@ pub fn report(a: std.mem.Allocator, hits: []const Hit) ![]const u8 {
     for (hits, 0..) |h, i| {
         if (i != 0) try out.append('\n');
         switch (h.kind) {
-            .disk => try out.writer().print("{s}:{d}: names `{s}`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)", .{ h.path, h.line, h.word }),
+            .disk => try out.writer().print("{s}:{d}: names `{s}`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)", .{ h.path, h.line, h.word }),
             .case => try out.writer().print("{s}:{d}: a test block, which no action runs: engine_module's :unit runs the cases of the files named *_test.zig that are not *kit_test.zig (engine/defs.bzl)", .{ h.path, h.line }),
             .service, .protocol => {
                 const what = if (h.kind == .service) "a service of the farm" else "a word of the remote build protocol";
@@ -327,11 +334,11 @@ test "a Zig file of engine/ that names a part of the standard library reaching f
         \\const x = s.os.linux.getpid; const y = @import("std").fs; const z = std.c.read;
     ;
     try t.expectEqualStrings(
-        "engine/rule/rule.zig:2: names `posix`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)\n" ++
-            "engine/rule/rule.zig:3: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)\n" ++
-            "engine/rule/rule.zig:5: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)\n" ++
-            "engine/rule/rule.zig:5: names `os`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)\n" ++
-            "engine/rule/rule.zig:5: names `std.c`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)",
+        "engine/rule/rule.zig:2: names `posix`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:3: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:5: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:5: names `os`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:5: names `std.c`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)",
         try reportOf(a, "engine/rule/rule.zig", text),
     );
     // The same text in the tree's own file of engine/tree is a hit too: only the files of `disk_files` are exempt.
@@ -345,6 +352,8 @@ test "the disk rule leaves tests, the files of disk_files and files that are not
     const text = "const f = std.fs.cwd(); const p = std.posix; const c = std.c;\n";
     for ([_][]const u8{
         "engine/README.md",
+        "engine/audit_actions/main/audit_actions_main.zig",
+        "engine/audit_actions/program.zig",
         "engine/sandbox/fixture/escape.zig",
         "engine/sandbox/os.zig",
         "engine/sandbox/os.zig.bak",
@@ -360,9 +369,16 @@ test "the disk rule leaves tests, the files of disk_files and files that are not
     try t.expect(!diskRuled("engine/tree/dir_tree.zig"));
     try t.expect(!diskRuled("engine/sandbox/os.zig"));
     try t.expect(!diskRuled("engine/sandbox/fixture/escape.zig"));
-    // The exemption is three exact paths: the other files of the sandbox, a new file beside the seam or the fixture, a name that only
-    // contains the seam's, a path below it, and the fixture's name in another directory are all still ruled.
+    try t.expect(!diskRuled("engine/audit_actions/program.zig"));
+    try t.expect(!diskRuled("engine/audit_actions/main/audit_actions_main.zig"));
+    // The exemption is of exact paths: the other files of the sandbox and of audit_actions, a new file beside the seam, the fixture or the
+    // program, a name that only contains the seam's, a path below it, and the fixture's or the program's name in another directory are all
+    // still ruled.
     for ([_][]const u8{
+        "engine/audit_actions/command.zig",
+        "engine/audit_actions/main/other.zig",
+        "engine/audit_actions/program.zig/x.zig",
+        "engine/check_corpus/program.zig",
         "engine/sandbox/fixture/other.zig",
         "engine/sandbox/linux.zig",
         "engine/sandbox/os.zig/x.zig",
@@ -376,11 +392,11 @@ test "the disk rule leaves tests, the files of disk_files and files that are not
     try t.expectEqualStrings("", try reportOf(a, "engine/key/key.zig", "x.fsync(); t.os_version; std.crypto; std.cx; my_std.c2; .fs_x; posix; fs.x\n"));
     // A name found once inside a longer name and once whole is a hit.
     try t.expectEqualStrings(
-        "engine/key/key.zig:1: names `std.c`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)",
+        "engine/key/key.zig:1: names `std.c`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)",
         try reportOf(a, "engine/key/key.zig", "std.cx std.c"),
     );
     try t.expectEqualStrings(
-        "engine/key/key.zig:1: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)",
+        "engine/key/key.zig:1: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)",
         try reportOf(a, "engine/key/key.zig", "a.fsx b.fs"),
     );
 }
@@ -464,7 +480,7 @@ test "engine names: engine/client/local.zig is read, and a service word in it is
         try reportOf(a, path, "const std = @import(\"std\");\n// each target goes to the jobscheduler\n"),
     );
     try t.expectEqualStrings(
-        "engine/client/local.zig:1: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig, engine/sandbox/os.zig and engine/sandbox/fixture/escape.zig may (engine/README.md)",
+        "engine/client/local.zig:1: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only the files of `disk_files` (ci/engine_names_check.zig) may (engine/README.md)",
         try reportOf(a, path, "const d: std.fs.Dir = undefined;\n"),
     );
     // The file as it is in the tree names none; the same text with a service word added is a finding on the added line.

@@ -1,15 +1,16 @@
 # Differences between Buck2's actions and the build engine's
 
-`buildrules audit-actions` compares the actions the build engine gives each target of a checkout with the actions Buck2's analysis gives the
-same target: for each action its category, its identifier, its command line (or the contents a `write` action writes), the outputs of
-other actions it reads, and the outputs it makes.
+The program `audit-actions` compares the actions the build engine gives each target of a checkout with the actions Buck2's analysis gives
+the same target: for each action its category, its identifier, its command line (or the contents a `write` action writes), the outputs of
+other actions it reads, and the outputs it makes. It is a program for the developers of the engine, not a command of `buildrules`: the
+module engine/audit_actions, built by `buck2 build //engine/audit_actions:audit-actions` (engine/README.md).
 
 ## The canonical form
 
 Each side is printed in one form, a JSON line per action, sorted:
 
 ```text
-buildrules audit-actions [--repo DIR] [--platform LABEL] TARGET...
+audit-actions [--repo DIR] [--platform LABEL] TARGET...
 ```
 
 ```text
@@ -29,10 +30,10 @@ buildrules audit-actions [--repo DIR] [--platform LABEL] TARGET...
 ## Buck2's side
 
 Buck2's `aquery` command prints an action's attributes, its command line among them, but neither its outputs nor its inputs. The BXL script
-that `buildrules audit-actions --bxl` prints reads all of them through `ctx.aquery()` and prints them as a listing:
+that `audit-actions --bxl` prints reads all of them through `ctx.aquery()` and prints them as a listing:
 
 ```text
-buildrules audit-actions --bxl [--sample FILE] > ci/audit_actions.bxl
+audit-actions --bxl [--sample FILE] > ci/audit_actions.bxl
 buck2 bxl //ci:audit_actions.bxl:main > listing.txt
 ```
 
@@ -42,8 +43,8 @@ for its default target platform, and leaves out a target incompatible with it.
 ## The comparison
 
 ```text
-buildrules audit-actions --against listing.txt --listed docs/action-differences.md [--sample FILE [--kinds FILE]]
-                         [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--summary FILE [--name NAME]]
+audit-actions --against listing.txt --listed docs/action-differences.md [--sample FILE [--kinds FILE]]
+              [--config SECTION.KEY=VALUE]... [--cell-dir CELL=DIR]... [--summary FILE [--name NAME]]
 ```
 
 For each target of the listing the engine analyses the target for the platform of Buck2's configured label, and the two sides are paired
@@ -73,7 +74,7 @@ targets, and the daily run every target) is passed over, and so is a row of the 
 
 ## What runs it
 
-On each pull request, the `cli_checks` job of ci.yml runs the comparison over engine/audit_actions/action_sample.txt, one target (at least) of each rule kind
+On each pull request, the `cli_checks` job of ci.yml builds the program and runs the comparison over engine/audit_actions/action_sample.txt, one target (at least) of each rule kind
 of the cell `buildrules`, with `--kinds` over Buck2's targets of the checkout. A line of the sample is a label, then, for a target that is
 not for its default target platform, the platform to configure it for (a kind whose every target needs a level of the x86-64 ISA above
 the default one). Every day, and when it is started by hand, the job `nodes` of compare-nodes.yml runs it over every target of the

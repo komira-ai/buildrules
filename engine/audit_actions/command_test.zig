@@ -11,7 +11,7 @@ const t = std.testing;
 
 const Run = struct { code: u8, out: []const u8, err: []const u8, summary: []const u8 };
 
-/// `audit-actions ARGV` over `repo`, each file a flag names read from `files` by its name (as the command line reads it from disk), and
+/// `audit-actions ARGV` over `repo`, each file a flag names read from `files` by its name (as the program, program.zig, reads it from disk), and
 /// the summary, when `--summary` is given, written to an allocating writer.
 fn runArgs(a: Allocator, gpa: Allocator, repo: tree.Tree, argv: []const []const u8, files: []const [2][]const u8) !Run {
     var out: std.Io.Writer.Allocating = .init(a);
@@ -73,7 +73,7 @@ fn runFixed(a: Allocator, b: *Buffers, repo: tree.Tree, cells: []const command.C
 
 /// A run the command refuses before it analyses a target: its checkout (the kit's; with `rules`, the kit's files under that RULES.toml,
 /// or, without `files`, that RULES.toml alone, none when it is empty), the external cell `ext` as a `--cell-dir` tree when `cell`, the
-/// arguments and the files they name; and what the error stream holds after `buildrules: audit-actions: `, its whole line (then the usage,
+/// arguments and the files they name; and what the error stream holds after `audit-actions: `, its whole line (then the usage,
 /// when `usage`) or, with `prefix`, its start, and the exit code.
 const Refusal = struct {
     rules: ?[]const u8 = null,
@@ -100,7 +100,7 @@ fn refuses(c: Refusal, a: Allocator, _: bool) !void {
     var ext = try tree.MemTree.init(a);
     const one = [_]command.CellTree{.{ .cell = "ext", .tree = ext.tree() }};
     const r = try runFixed(a, &b, repo, if (c.cell) &one else &.{}, c.argv, c.named);
-    const want = try std.mem.concat(a, u8, &.{ "buildrules: audit-actions: ", c.err, if (c.prefix) "" else "\n", if (c.usage) command.usage_text else "" });
+    const want = try std.mem.concat(a, u8, &.{ "audit-actions: ", c.err, if (c.prefix) "" else "\n", if (c.usage) command.usage_text else "" });
     try t.expectEqualStrings("", r.out);
     if (c.prefix) try t.expect(std.mem.startsWith(u8, r.err, want)) else try t.expectEqualStrings(want, r.err);
     try t.expectEqual(if (c.usage) command.exit_usage else command.exit_fail, r.code);
@@ -142,8 +142,8 @@ test "audit_actions command: a TARGET whose analysis fails gives its error's fir
     const a = arena.allocator();
     const r = try runKit(a, null, &.{ "root//pkg:f", "root//pkg:h", "root//pkg:nope" }, &.{});
     try t.expectEqualStrings(h_line, r.out);
-    try t.expect(std.mem.startsWith(u8, r.err, "buildrules: audit-actions: root//pkg:f: root//pkg:f (root//cfg:linux#"));
-    try t.expect(std.mem.indexOf(u8, r.err, "\nbuildrules: audit-actions: root//pkg:nope: Unknown target `nope` from package `root//pkg`.\n") != null);
+    try t.expect(std.mem.startsWith(u8, r.err, "audit-actions: root//pkg:f: root//pkg:f (root//cfg:linux#"));
+    try t.expect(std.mem.indexOf(u8, r.err, "\naudit-actions: root//pkg:nope: Unknown target `nope` from package `root//pkg`.\n") != null);
     try t.expectEqual(@as(usize, 2), std.mem.count(u8, r.err, "\n"));
     try t.expectEqual(command.exit_fail, r.code);
 }
@@ -179,7 +179,7 @@ test "audit_actions command: out of memory in the command's own arena is said on
     var err: std.Io.Writer.Allocating = .init(a);
     const args = (try command.parse(a, &.{ "--bxl", "--sample", "s.txt" })).args;
     const code = command.run(.{ .gpa = failing.allocator(), .out = &out.writer, .err = &err.writer, .args = args, .repo = try kit.checkout(a, null), .sample = .{ .name = "s.txt", .text = sample_text } });
-    try t.expectEqualStrings("buildrules: audit-actions: out of memory\n", err.written());
+    try t.expectEqualStrings("audit-actions: out of memory\n", err.written());
     try t.expectEqualStrings("", out.written());
     try t.expectEqual(command.exit_fail, code);
 }
@@ -498,7 +498,7 @@ test "audit_actions command: --bxl prints the script over the sample's targets, 
     const every = try runKit(a, null, &.{"--bxl"}, &.{});
     try t.expect(std.mem.indexOf(u8, every.out, "TARGETS = [\n    (\"//...\", None),\n]\n") != null);
     const refused = try runKit(a, null, &.{ "--bxl", "--sample", "s.txt" }, &.{.{ "s.txt", "x\n" }});
-    try t.expectEqualStrings("buildrules: audit-actions: s.txt:1: a line of the sample is a label `cell//pkg:name`, then the label of a target platform or nothing, not `x`\n", refused.err);
+    try t.expectEqualStrings("audit-actions: s.txt:1: a line of the sample is a label `cell//pkg:name`, then the label of a target platform or nothing, not `x`\n", refused.err);
 }
 
 test "audit_actions command: each usage error names what is wrong, then the usage, exit 2" {

@@ -1,4 +1,4 @@
-//! The canonical form of a target's actions, the one `buildrules audit-actions` prints and compares: Buck2's listing of a target (engine/aquery's
+//! The canonical form of a target's actions, the one `audit-actions` prints and compares: Buck2's listing of a target (engine/aquery's
 //! listing.zig, as the script of bxl.zig writes it) and the engine's action records of the same target, each made into the same shape.
 //!
 //! An action is one line, a JSON object with its fields in this order:

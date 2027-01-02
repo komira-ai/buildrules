@@ -20,8 +20,8 @@ export_file(
     ],
 )
 
-# The differences between Buck2's actions and the engine's that are listed with a reason: `buildrules audit-actions --listed` reads it, and
-# engine/audit_actions's tests read it as the command does.
+# The differences between Buck2's actions and the engine's that are listed with a reason: the program `audit-actions --listed` reads it,
+# and engine/audit_actions's tests read it as the program does.
 export_file(
     name = "action-differences.md",
     src = "docs/action-differences.md",

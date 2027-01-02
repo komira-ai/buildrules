@@ -4,7 +4,7 @@
 # whose prelude.bzl every build file gets, as buck2 gives it; and the configuration key that chooses the form of cargo_package
 # (rules/rust/derived.bzl). The target platform and the execution platform are .buckconfig's for the root cell
 # (`target_platform_detector_spec`, and the first platform of `buildrules//platforms/exec:exec`, rules/platforms.bzl), so that
-# `buildrules audit-actions` configures a target as buck2 does (docs/action-differences.md).
+# the program `audit-actions` (engine/audit_actions) configures a target as buck2 does (docs/action-differences.md).
 
 execution_platforms = ["linux_x86_64"]
 globals = "prelude//prelude.bzl"

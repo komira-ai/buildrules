@@ -15,15 +15,16 @@
 //!  - a step that is not one command, or a `${{ }}` expression inside a `run:` (an input a caller gives would be code; every value reaches a script through
 //!    `env:`);
 //!  - a buck2 that is not the release pinned in tools/buck2, one not written over a `./buck2` the caller's checkout holds, a buck2 command outside local mode,
-//!    or a build other than the one of the command line;
+//!    or a build other than the command line's and, in this repository, the program's that compares the actions;
 //!  - the command line from anywhere else: built from this checkout exactly when no version is given, and, exactly when one is, downloaded from this
 //!    repository's release of that version, refused unless its sha256 is the one the caller gives, and unpacked;
 //!  - a prelude other than the one Buck2 bundles: the archive downloaded and checked is the one engine/rules_toml/BUCK pins (url and sha256), of the commit
 //!    RULES.toml pins for the cell `prelude`, and its `prelude/` is the `--cell-dir` of the comparison;
 //!  - the comparison changed: Buck2's query of `//...` in local mode, then `check-corpus` against it with the repository's page of listed differences, the
 //!    summary to the check's page naming the repository, and buck2 stopped whatever happened;
-//!  - the comparison of the actions changed or moved: after the nodes, in this repository only and whatever the nodes' comparison ended with, the BXL script
-//!    over `//...` printed, Buck2's actions in local mode, and `audit-actions` against them with docs/action-differences.md, its summary on the check's page.
+//!  - the comparison of the actions changed or moved: after the nodes, in this repository only and whatever the nodes' comparison ended with, the program
+//!    `audit-actions` built (engine/audit_actions) and made executable, the BXL script over `//...` it prints, Buck2's actions in local mode, and the program
+//!    against them with docs/action-differences.md, its summary on the check's page.
 const std = @import("std");
 const wc = @import("workflow_check.zig");
 const rc = @import("release_check.zig");
@@ -72,7 +73,9 @@ const kill = "        if: always()\n        run: ./buck2 kill\n";
 
 /// The comparison of the actions: in this repository only (no version given), whatever the comparison of the nodes ended with.
 const actions_if = "        if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n";
-const actions_bxl = actions_if ++ "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --bxl > ci/audit_actions.bxl'\n";
+const actions_build = actions_if ++ "        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-audit-actions //engine/audit_actions:audit-actions\n";
+const actions_chmod = actions_if ++ "        run: chmod +x ci-audit-actions\n";
+const actions_bxl = actions_if ++ "        run: ./ci-audit-actions --bxl > ci/audit_actions.bxl\n";
 const actions_buck2 = actions_if ++ "        run: ./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions.bxl:main > \"$RUNNER_TEMP/actions.txt\"\n";
 
 fn has(hay: []const u8, needle: []const u8) bool {
@@ -191,10 +194,11 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8, archiv
         if (!has(wf, e)) try add(a, &f, "{s}: the job does not set `{s}`", .{ file, std.mem.trim(u8, e, " \n") });
     }
 
-    // buck2: the pinned release, over any `./buck2` of the checkout, in local mode; the one build is the command line's.
+    // buck2: the pinned release, over any `./buck2` of the checkout, in local mode; the two builds are the command line's and the program's
+    // that compares the actions (each held to its place and condition by `order` below).
     try wc.buck2Install(a, &f, wf, dotslash);
     if (!has(wf, decompress)) try add(a, &f, "{s}: buck2 is not decompressed over the checkout's `./buck2` (`{s}`)", .{ file, std.mem.trim(u8, decompress, " \n") });
-    if ((try wc.localMode(a, &f, wf)) != 1) try add(a, &f, "{s}: a `./buck2 build` other than the one of the command line", .{file});
+    if ((try wc.localMode(a, &f, wf)) != 2) try add(a, &f, "{s}: a `./buck2 build` other than the one of the command line and the one of the program that compares the actions", .{file});
 
     // The command line: this checkout's when no version is given, else the release's, checked and unpacked. Each step of a way holds its condition.
     var own: usize = 0;
@@ -225,11 +229,11 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8, archiv
         try std.fmt.allocPrint(a, "        run: tar --extract --gzip --file \"$RUNNER_TEMP/buck2-source.tar.gz\" --directory \"$RUNNER_TEMP\" {s}\n", .{prelude}),
     };
     // actions_if is not a format string: its `${{` and `}}` would print as single braces.
-    const actions_compare = try std.mem.concat(a, u8, &.{ actions_if, try std.fmt.allocPrint(a, "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo . --against \"$RUNNER_TEMP/actions.txt\" --listed docs/action-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"'\n", .{prelude}) });
+    const actions_compare = try std.mem.concat(a, u8, &.{ actions_if, try std.fmt.allocPrint(a, "        run: ./ci-audit-actions --repo . --against \"$RUNNER_TEMP/actions.txt\" --listed docs/action-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"\n", .{prelude}) });
     const compare = try std.fmt.allocPrint(a, "        run: '\"$RUNNER_TEMP/buildrules\" check-corpus --repo . --against \"$RUNNER_TEMP/nodes.json\" --listed docs/corpus-differences.md --config buildrules_re.mode=local --cell-dir prelude=\"$RUNNER_TEMP/{s}\" --summary \"$GITHUB_STEP_SUMMARY\" --name \"$REPOSITORY\"'\n", .{prelude});
 
     // The steps in their order: buck2, the command line (this checkout's, then the release's), the prelude, the query, the comparison, the actions, buck2 stopped.
-    const order = [_][]const u8{ decompress, own_if, build_cli, release_if ++ release_steps[0], release_if ++ release_steps[1], release_if ++ release_steps[2], chmod_cli, prelude_steps[0], prelude_steps[1], prelude_steps[2], query, compare, actions_bxl, actions_buck2, actions_compare, kill };
+    const order = [_][]const u8{ decompress, own_if, build_cli, release_if ++ release_steps[0], release_if ++ release_steps[1], release_if ++ release_steps[2], chmod_cli, prelude_steps[0], prelude_steps[1], prelude_steps[2], query, compare, actions_build, actions_chmod, actions_bxl, actions_buck2, actions_compare, kill };
     var at: usize = 0;
     for (order) |m| {
         const i = std.mem.indexOfPos(u8, wf, at, m) orelse {
@@ -239,8 +243,8 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8, archiv
         at = i + m.len;
     }
     if (std.mem.count(u8, wf, " check-corpus ") != 1) try add(a, &f, "{s}: the comparison does not run exactly once", .{file});
-    if (std.mem.count(u8, wf, " audit-actions ") != 2) try add(a, &f, "{s}: the comparison of the actions does not print its script and compare exactly once each", .{file});
-    if (std.mem.count(u8, wf, actions_if) != 3) try add(a, &f, "{s}: a step other than the three of the comparison of the actions runs under its condition, or one of them under another", .{file});
+    if (std.mem.count(u8, wf, "./ci-audit-actions ") != 2) try add(a, &f, "{s}: the comparison of the actions does not print its script and compare exactly once each", .{file});
+    if (std.mem.count(u8, wf, actions_if) != 5) try add(a, &f, "{s}: a step other than the five of the comparison of the actions runs under its condition, or one of them under another", .{file});
     return f;
 }
 
@@ -437,13 +441,17 @@ test "the comparison of the actions changed, moved, run twice, run in a caller's
     defer ar.deinit();
     const a = ar.allocator();
     const r = try real(a);
-    const compare_run = "audit-actions --repo . --against";
+    const compare_run = "./ci-audit-actions --repo . --against";
     // without the page, the summary or the name, with another prelude, or the engine in another mode than Buck2's analysis
-    try expectDefect(a, r, " --listed docs/action-differences.md", "", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo .");
-    try expectDefect(a, r, "--listed docs/action-differences.md --config buildrules_re.mode=local", "--listed docs/action-differences.md", "audit-actions --repo .");
-    try expectDefect(a, r, compare_run, "audit-actions --repo x --against", "audit-actions --repo .");
+    try expectDefect(a, r, " --listed docs/action-differences.md", "", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./ci-audit-actions --repo .");
+    try expectDefect(a, r, "--listed docs/action-differences.md --config buildrules_re.mode=local", "--listed docs/action-differences.md", "./ci-audit-actions --repo .");
+    try expectDefect(a, r, compare_run, "./ci-audit-actions --repo x --against", "./ci-audit-actions --repo .");
     // Buck2's side over part of the checkout, or outside local mode
-    try expectDefect(a, r, "audit-actions --bxl >", "audit-actions --bxl --sample engine/audit_actions/action_sample.txt >", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --bxl");
+    try expectDefect(a, r, "./ci-audit-actions --bxl >", "./ci-audit-actions --bxl --sample engine/audit_actions/action_sample.txt >", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./ci-audit-actions --bxl");
+    // the program not built, built from another target, or not made executable before it runs
+    try expectDefect(a, r, actions_build, "", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-audit-actions");
+    try expectDefect(a, r, "--out ci-audit-actions //engine/audit_actions:audit-actions", "--out ci-audit-actions //cli:buildrules_linux_x86_64", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-audit-actions");
+    try expectDefect(a, r, actions_chmod, "", "no `if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: chmod +x ci-audit-actions");
     try expectDefect(a, r, "./buck2 bxl -c buildrules_re.mode=local //ci:audit_actions", "./buck2 bxl //ci:audit_actions", "does not pass `-c buildrules_re.mode=local`");
     // under the condition of this checkout's command line (skipped when the nodes' comparison fails), or in a caller's repository too
     try expectDefect(a, r, "        if: ${{ !cancelled() && inputs.buildrules-version == '' }}\n        run: ./buck2 bxl", own_if ++ "        run: ./buck2 bxl", "is not a part of the build of the command line");
@@ -451,7 +459,7 @@ test "the comparison of the actions changed, moved, run twice, run in a caller's
     // the condition on another step
     try expectDefect(a, r, "      - name: Stop buck2\n", "      - name: Stop buck2\n" ++ actions_if, "runs under its condition, or one of them under another");
     // twice, or after buck2 is stopped
-    try expectDefect(a, r, kill, "        run: '\"$RUNNER_TEMP/buildrules\" audit-actions --repo .'\n" ++ kill, "does not print its script and compare exactly once each");
+    try expectDefect(a, r, kill, "        run: ./ci-audit-actions --repo .\n" ++ kill, "does not print its script and compare exactly once each");
     const s_at = std.mem.indexOf(u8, r.wf, "      # The actions of every target").?;
     const k_at = std.mem.indexOf(u8, r.wf, "      - name: Stop buck2\n").?;
     const e_at = std.mem.indexOf(u8, r.wf[k_at..], "./buck2 kill\n").? + k_at + "./buck2 kill\n".len;

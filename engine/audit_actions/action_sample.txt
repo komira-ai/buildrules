@@ -1,4 +1,4 @@
-# The sample of `buildrules audit-actions` on a pull request (docs/action-differences.md): at least one target of each rule kind of the
+# The sample of `audit-actions` on a pull request (docs/action-differences.md): at least one target of each rule kind of the
 # cell buildrules, whose actions the build engine gives are compared with Buck2's for the target. A line is a label, then, for a target that
 # is not for the default target platform, the platform to configure it for. `--kinds` fails the run when a rule kind of the checkout has
 # no target here, and Buck2's listing must hold each target here: one of a new kind is added by hand, in sorted order.

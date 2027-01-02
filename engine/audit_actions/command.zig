@@ -1,6 +1,6 @@
-//! `buildrules audit-actions`: the actions the engine gives targets of a checkout, in the canonical form (canonical.zig), and their comparison
-//! with Buck2's for the same targets (compare.zig). The command line opens what the arguments name (`parse` reads them); `run` is handed what
-//! it opened. Three forms:
+//! `audit-actions`: the actions the engine gives targets of a checkout, in the canonical form (canonical.zig), and their comparison with
+//! Buck2's for the same targets (compare.zig). The program (program.zig) opens what the arguments name (`parse` reads them); `run` is
+//! handed what it opened. Three forms:
 //!
 //! - `audit-actions [--repo DIR] [--cell-dir CELL=DIR]... [--config SECTION.KEY=VALUE]... [--platform LABEL] TARGET...`: each TARGET analysed,
 //!   configured for `--platform`, else for the platform Buck2 gives it (its `default_target_platform`, else RULES.toml's platform
@@ -64,10 +64,10 @@ pub const exit_fail: u8 = 1;
 pub const exit_usage: u8 = 2;
 
 pub const usage_text =
-    \\usage: buildrules audit-actions [--repo DIR] [--cell-dir CELL=DIR]... [--config SECTION.KEY=VALUE]... [--platform LABEL] TARGET...
-    \\       buildrules audit-actions --bxl [--sample FILE]
-    \\       buildrules audit-actions [--repo DIR] [--cell-dir CELL=DIR]... [--config SECTION.KEY=VALUE]... --against FILE [--listed FILE]
-    \\                                [--sample FILE [--kinds FILE]] [--summary FILE [--name NAME]]
+    \\usage: audit-actions [--repo DIR] [--cell-dir CELL=DIR]... [--config SECTION.KEY=VALUE]... [--platform LABEL] TARGET...
+    \\       audit-actions --bxl [--sample FILE]
+    \\       audit-actions [--repo DIR] [--cell-dir CELL=DIR]... [--config SECTION.KEY=VALUE]... --against FILE [--listed FILE]
+    \\                     [--sample FILE [--kinds FILE]] [--summary FILE [--name NAME]]
     \\
     \\Prints the actions the build engine gives each TARGET of the checkout DIR (RULES.toml at its root; the working
     \\directory by default), one line each: its category, identifier, command line, inputs and outputs, output paths
@@ -210,7 +210,7 @@ pub const Io = struct {
     kinds: ?File = null,
     /// `--summary` and `--name`; null: no summary.
     summary: ?Summary = null,
-    /// The machine `host_info()` describes: the command line's own.
+    /// The machine `host_info()` describes: the program's own.
     machine: rule.load_natives.Machine = .{},
 };
 
@@ -564,9 +564,9 @@ fn line(w: *Writer, comptime fmt: []const u8, args: anytype) void {
     w.print(fmt, args) catch return;
 }
 
-/// `buildrules: audit-actions: ` and `parts`, a line on `err`.
+/// `audit-actions: ` and `parts`, a line on `err`.
 pub fn say(err: *Writer, parts: []const []const u8) void {
-    line(err, "buildrules: audit-actions: ", .{});
+    line(err, "audit-actions: ", .{});
     for (parts) |x| line(err, "{s}", .{x});
     line(err, "\n", .{});
     err.flush() catch {};
