@@ -75,6 +75,12 @@ pages = ["docs/corpus-differences.md"]
 name = "Action differences"
 pages = ["docs/action-differences.md"]
 
+# The differences between the graph tables Buck2's graph gives and the build engine's for the same checkout that are listed with their cause;
+# `buildrules graph diff --listed` reads the table.
+[[section]]
+name = "Graph differences"
+pages = ["docs/graph-differences.md"]
+
 # The two build systems side by side: the workflow that compares the engine's target nodes with Buck2's in each repository, and the table
 # of the repositories, edited by hand.
 [[section]]

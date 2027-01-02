@@ -1,6 +1,7 @@
-//! `evaluate` (evaluate.zig) over kit_test.zig's checkout: the packages it reads (BUCK files of the root cell, not ignored, in no other
-//! cell), their targets as uquery prints them, the attributes declared as sets, Buck2's configuration, a package that fails with Buck2's
-//! message for an attribute of the wrong type, a package's memory freed before the next, and a tree that cannot be listed.
+//! `evaluate` and `packages` (evaluate.zig) over kit_test.zig's checkout: the packages it reads (BUCK files of the root cell, not ignored, in
+//! no other cell, in the order of their paths), their targets as uquery prints them, the attributes declared as sets, Buck2's configuration,
+//! a package that fails with Buck2's message for an attribute of the wrong type, a package's memory freed before the next, and a tree that
+//! cannot be listed.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -47,6 +48,32 @@ test "check_corpus evaluate: the BUCK packages of the root cell are evaluated, n
     try t.expectEqualStrings("\"x\"", try attribute(a, got.json, "root//:a", "out"));
     try t.expectEqualStrings("[\"2\",\"1\"]", try attribute(a, got.json, "root//:a", "srcs"));
     try t.expectEqualStrings("[\"b\",\"a\"]", try attribute(a, got.json, "root//:a", "names"));
+}
+
+test "check_corpus evaluate: packages lists the directories of the root cell that hold a BUCK file, in the order of their paths, and refuses a tree it cannot list" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    // `zed` and `aaa` are written in the reverse of the order they are listed in; `lib/BUCK` is another cell's, `skip/BUCK` is ignored and
+    // `pkg/RULES` is not a BUCK file.
+    try f.init(a, &(kit.files ++ [_][2][]const u8{
+        .{ "zed/BUCK", "" },
+        .{ "aaa/BUCK", "" },
+    }));
+    var why: []const u8 = "";
+    const o: evaluate.Options = .{ .gpa = t.allocator, .rules = f.rules, .resolver = f.resolver, .repository = f.repo.tree(), .external = &f.mounts };
+    const got = try evaluate.packages(a, o, &why);
+    try t.expectEqual(@as(usize, 4), got.len);
+    for ([_][]const u8{ "", "aaa", "pkg", "zed" }, got) |path, cp| {
+        try t.expectEqualStrings("root", cp.cell);
+        try t.expectEqualStrings(path, cp.path);
+    }
+    var broken: kit.ListFails = .{ .inner = f.repo.tree() };
+    var refused = o;
+    refused.repository = broken.asTree();
+    try t.expectError(error.Refused, evaluate.packages(a, refused, &why));
+    try t.expectEqualStrings("cannot list ``: the directory cannot be listed", why);
 }
 
 test "check_corpus evaluate: an attribute declared with attrs.set is recorded as a set for each target of the rule, and no other attribute" {

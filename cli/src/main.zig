@@ -12,6 +12,7 @@ const check_corpus_cmd = @import("check_corpus_cmd.zig");
 const check_load_cmd = @import("check_load_cmd.zig");
 const convert = @import("convert");
 const convert_config = @import("convert_config");
+const graph_build_cmd = @import("graph_build_cmd.zig");
 const graph_cmd = @import("buck2_graph").cmd;
 const query_command = @import("query").command;
 const ctxm = @import("ctx.zig");
@@ -58,6 +59,9 @@ pub const usage_text =
     \\          on standard output, with what did not map listed for review
     \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (attrs, targets, edges, edges_rev, files)
     \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers;
+    \\          `graph build`: the same tables made by the build engine's own evaluation of a checkout, or of the packages
+    \\          an edit touches over the stored graph of the trunk before; `graph diff`: the tables of two spaces of a store
+    \\          (the engine's and Buck2's) compared, each difference listed by a page or not;
     \\          `graph compact`: merge one level of a graph store's tables into the next (for the compaction job, not for people)
     \\  deps     TARGET and every target it depends on, from a graph store (`graph from-buck2`'s tables), or with none
     \\          from the packages of the working directory, all evaluated first (slow in a big repository)
@@ -88,6 +92,11 @@ fn isQuery(cmd: []const u8) bool {
     return false;
 }
 
+/// Whether the command line is `graph build ...`, the build engine's own producer of the graph tables (`cmd` and its arguments `rest`).
+fn isGraphBuild(cmd: []const u8, rest: []const []const u8) bool {
+    return std.mem.eql(u8, cmd, "graph") and rest.len > 0 and std.mem.eql(u8, rest[0], "build");
+}
+
 pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (argv.len == 0) return ctx.usage("{s}", .{usage_text});
     const cmd = argv[0];
@@ -98,6 +107,10 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     }
     if (std.mem.eql(u8, cmd, "--version")) {
         ctx.say("buildrules {s}", .{version});
+        return ctxm.exit_ok;
+    }
+    if (isGraphBuild(cmd, rest) and rest.len == 2 and (std.mem.eql(u8, rest[1], "--help") or std.mem.eql(u8, rest[1], "-h"))) {
+        ctx.say("{s}", .{graph_build_cmd.usage_text});
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
@@ -115,6 +128,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "check-load")) return check_load_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "convert")) return convert.run(.{ .arena = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "convert-config")) return convert_config.run(.{ .arena = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
+    if (isGraphBuild(cmd, rest)) return graph_build_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest[1..]);
     if (std.mem.eql(u8, cmd, "graph")) return graph_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (isQuery(cmd)) return query_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, cmd, rest);
     if (std.mem.eql(u8, cmd, "npm")) return npm_cmd.run(ctx, rest);

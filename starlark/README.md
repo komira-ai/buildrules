@@ -256,6 +256,9 @@ Then, as starlark-rust and Buck2 have it:
 - `load` is a statement of the top level only (`` `load` must only occur at the top of a module ``); a name it binds is unbound until it
   runs; a name loaded twice, or loaded and assigned, is bound by the later statement, as upstream lets it be;
 - the limits of the session count every module: a step limit set before a `load` stops the loaded module's top level too.
+- the session writes down each `load` that named a module (`Session.loads`): the place of the module that holds the statement and of
+  the module it names, in the order the statements ran, a module loaded before included; a `load` that fails before it has a module, or
+  whose module fails to evaluate, writes none.
 
 `starlark run --module-dir DIR FILE` puts FILE at the top of the tree of DIR: `load("x.bzl")`, `load(":x.bzl")` and `load("//:x.bzl")`
 all read `DIR/x.bzl`, and there is no other cell. A path out of the tree (`load("../x.bzl")`) is refused as Buck2 refuses it. An error in a

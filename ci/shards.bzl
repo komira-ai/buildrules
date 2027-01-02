@@ -21,7 +21,7 @@ again: a part is as long as the tests below its modules plus their own tests and
 modules are split in three runs of the order of engine/modules.bzl (`engine_base`, `engine_analyze`, `engine_job`); aquery, whose tests and
 coverage are the longest of a module that nothing imports, is a part alone (`engine_aquery`); `client` imports nearly every module, so it is
 a part alone with the farm runner, the one package outside engine/ that imports it (`engine_client`); and the row `engine` holds the rest of
-engine/ (its root package, testdata, and graph_use, which imports nothing) and the runs of Buck2's test data, none of which waits for the
+engine/ (its root package, testdata, and graph_use, which no module of engine/ imports) and the runs of Buck2's test data, none of which waits for the
 tests of `client`. A label is in the first row that names its directory or one above it, so the modules' rows come before `engine`
 (`shards_problems` refuses a row below an earlier row's directory); a module added to engine/ is in `engine` until a row above names it.
 """

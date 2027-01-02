@@ -55,10 +55,10 @@ pub const Evaluated = struct {
 
 pub const Error = error{ OutOfMemory, Refused };
 
-/// The packages of `o.repository`'s root cell, evaluated and printed; a tree that cannot be walked is refused, `why` saying where.
-/// What is returned is allocated from `a`. Each package is evaluated in an arena of its own over `o.gpa`, its session too, and both are freed
-/// once its targets are printed: every package loads Buck2's prelude afresh, and a checkout's packages held at once do not fit in memory.
-pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
+/// The packages of `o.repository`'s root cell, in the order of their paths: the directories that hold a build file named as
+/// `o.rules.build_file_name` says, that RULES.toml does not ignore and that no other cell holds. A tree that cannot be walked is refused,
+/// `why` saying where. What is returned is allocated from `a`.
+pub fn packages(a: Allocator, o: Options, why: *[]const u8) Error![]const labels.CellPath {
     var walked: std.ArrayList([]const u8) = .empty;
     var tf: tree.Failure = .{};
     cquery.command.walk(a, o.repository, o.resolver, @tagName(o.rules.build_file_name), "", &walked, &tf) catch |e| switch (e) {
@@ -71,6 +71,15 @@ pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
     const under = try o.resolver.packagesUnder(a, .{ .cell = o.resolver.root, .path = "" }, walked.items);
     const dirs = try a.dupe(labels.CellPath, under);
     std.mem.sort(labels.CellPath, dirs, {}, pathLess);
+    return dirs;
+}
+
+/// The packages of `o.repository`'s root cell (`packages`), evaluated and printed; a tree that cannot be walked is refused, `why` saying
+/// where. What is returned is allocated from `a`. Each package is evaluated in an arena of its own over `o.gpa`, its session too, and both
+/// are freed once its targets are printed: every package loads Buck2's prelude afresh, and a checkout's packages held at once do not fit in
+/// memory.
+pub fn evaluate(a: Allocator, o: Options, why: *[]const u8) Error!Evaluated {
+    const dirs = try packages(a, o, why);
 
     const globals = try natives(a);
     var targets: std.json.ObjectMap = .init(a);

@@ -135,19 +135,20 @@ def _table_problems():
     )
     return problems
 
-# The two files of an engine-only pull request (engine/graph_use, the one module the command line does not reach: every other module is
-# imported by the command line or by a module it imports, so a change to one also builds the command line, as the engine/query case below
-# holds; a case names real files, so a rename of one renames it here too). It builds the targets of engine/graph_use, the tree of engine,
-# and checks of the whole tree that read engine's files (in ci/ and tools/scrub/): nothing of the command line, of the other modules, no
-# group and not //ci:all. A new check of the tree that reads engine's files joins the answer without a change here.
-_ENGINE_CHANGE = ["engine/graph_use/graph_use.zig", "engine/graph_use/graph_use_test.zig"]
-_ENGINE_PACKAGES = ["ci", "engine", "engine/graph_use", "tools/scrub"]
+# The two files of an engine-only pull request (engine/testdata, the harness of Buck2's test data: a package of engine/ the command line does
+# not reach, for every module is imported by the command line or by a module it imports, so a change to one also builds the command line, as
+# the engine/query case below holds; a case names real files, so a rename of one renames it here too). It builds the targets of
+# engine/testdata, the program and the runs of tools/buck2_cases that read them, the tree of engine, and checks of the whole tree that read
+# engine's files (in ci/ and tools/scrub/): nothing of the command line, of the modules, no group and not //ci:all. A new check of the tree
+# that reads engine's files joins the answer without a change here.
+_ENGINE_CHANGE = ["engine/testdata/buckconfig.zig", "engine/testdata/buckconfig_test.zig"]
+_ENGINE_PACKAGES = ["ci", "engine", "engine/testdata", "tools/buck2_cases", "tools/scrub"]
 _ENGINE_MUST = [
     "buildrules//ci:engine_names_check",
     "buildrules//ci:no_shell",
-    "buildrules//engine/graph_use:coverage_floor",
-    "buildrules//engine/graph_use:tests",
-    "buildrules//engine/graph_use:unit",
+    "buildrules//engine/testdata:all_unit",
+    "buildrules//engine/testdata:buckconfig_unit",
+    "buildrules//engine/testdata:coverage_floor",
     "buildrules//engine:tree",
     "buildrules//tools/scrub:scrub",
 ]
@@ -179,7 +180,7 @@ _SHARED = [
 def _real_problems(ctx):
     problems = []
     engine = pr_targets(ctx, "pull_request", _ENGINE_CHANGE)
-    name = "a pull request that touches only engine/graph_use builds engine/graph_use's targets and the checks that read engine's files"
+    name = "a pull request that touches only engine/testdata builds engine/testdata's targets, the runs that read them and the checks that read engine's files"
     for label in engine.labels:
         if not label.startswith("buildrules//") or _package(label) not in _ENGINE_PACKAGES:
             problems.append("{}: {} is built, outside {} ({})".format(name, label, ", ".join(_ENGINE_PACKAGES), engine.why))
@@ -234,12 +235,13 @@ def _real_problems(ctx):
     for want in [
         "buildrules//cli:buildrules",
         "buildrules//engine/client:unit",
+        "buildrules//engine/graph_use:unit",
         "buildrules//engine/query:unit",
         "buildrules//farmrunner:unit",
     ]:
         if want not in query.labels:
             problems.append("a change to engine/query reaches the modules, the command line and the farm runner's library that import it: {} is not built ({})".format(want, query.why))
-    for gone in [AGGREGATE, "buildrules//engine/graph_use:unit", "buildrules//engine/tree:unit", "buildrules//engine:tests"]:
+    for gone in [AGGREGATE, "buildrules//engine/tree:unit", "buildrules//engine:tests"]:
         if gone in query.labels:
             problems.append("a change to engine/query builds {}, which it cannot affect or which is a group ({})".format(gone, query.why))
 

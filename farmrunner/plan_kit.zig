@@ -178,7 +178,8 @@ fn populate(store: gs.ObjectStore, shape: Shape) !gs.Digest {
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const g = try query.write_graph.rows(t.allocator, a, &packages, &resolver, .unknown);
+    var g = try query.write_graph.rows(t.allocator, a, &packages, &resolver, .unknown);
+    defer g.deinit();
     var refs: std.ArrayList(gs.manifest.TableRef) = .empty;
     var schema: std.ArrayList(gs.manifest.SchemaEntry) = .empty;
     for (gt.names, g.rows, gt.schema) |name, rows, entry| {

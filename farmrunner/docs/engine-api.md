@@ -108,5 +108,5 @@ target's final key after its analysis.
 
 ## Not exported yet
 
-- **The evaluated RULES files of an edit.** engine/graph_use holds only the name of that summary today; nothing is exported for it.
+- **The evaluated RULES files of an edit.** No summary of the RULES files an edit makes the engine evaluate again is exported.
 - **Stores other than a directory.** A graph is read from a directory store; graphstore's HTTP store is not offered here.

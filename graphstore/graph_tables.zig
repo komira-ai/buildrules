@@ -38,6 +38,10 @@ pub const edge_dep: u8 = 1;
 /// producer that records the loads of its build files lists `loads` in its manifest's schema, and Buck2's uquery output records none.
 pub const edge_load: u8 = 2;
 
+/// Table `loads`: its name and the version a producer that records loads lists it at in its manifest's schema.
+pub const loads_name = "loads";
+pub const loads_version: u32 = 1;
+
 pub const edge_key_len = 17;
 pub const edge_prefix_len = 9;
 

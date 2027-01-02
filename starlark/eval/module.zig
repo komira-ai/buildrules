@@ -17,7 +17,11 @@
 //! - a name starting with `_` is refused (`Cannot import private symbol`); a name the module binds only by `load` is not exported unless
 //!   the dialect re-exports loads (`Module symbol ... is not exported`); a name the module does not define is not found, with the
 //!   closest name it exports;
-//! - a name may be loaded twice, or loaded and assigned: the later binding wins, as upstream lets it.
+//! - a name may be loaded twice, or loaded and assigned: the later binding wins, as upstream lets it;
+//! - each `load` that names a module the session has or reads is written down as an edge (`Session.loads`): the module that holds the
+//!   statement and the module it names, in the order the statements ran, a module that was loaded before included. A load that fails
+//!   before it has a module (the spec is refused, the file is not found, the load is too deep, or it is a cycle) or whose module's
+//!   evaluation fails leaves no edge, and no edge of the nested loads that module made.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -134,7 +138,12 @@ pub const Session = struct {
     modules: std.StringHashMapUnmanaged(?*Module) = .empty,
     /// The places of the modules whose evaluation runs: the file `run` evaluates first, then each module the one before it loads.
     stack: std.ArrayList([]const u8) = .empty,
+    /// The `load` statements that ran, in the order they ran (the module comment), allocated from the session's own arena.
+    loads: std.ArrayList(Load) = .empty,
     ev: Eval = undefined,
+
+    /// One `load` statement: the place (`cell//path`, as `modules` has it) of the module that holds it, and of the module it names.
+    pub const Load = struct { from: []const u8, to: []const u8 };
 
     /// A session over `backing`; `deinit` frees everything it allocated.
     pub fn init(s: *Session, backing: Allocator, options: Options) void {
@@ -282,14 +291,32 @@ pub const Session = struct {
             .refused => |message| return ev.fail("{}", &.{.{ .s = message }}),
         };
         const key = try std.fmt.allocPrint(own, "{f}", .{at});
-        if (s.modules.get(key)) |found| return found orelse s.cycle(key);
+        if (s.modules.get(key)) |found| {
+            const m = found orelse return s.cycle(key);
+            try s.record(key);
+            return m;
+        }
         if (s.stack.items.len > s.options.limits.max_depth) return ev.fail("load: more than {} nested loads", &.{.{ .u = s.options.limits.max_depth }});
         const file = try loader.read(loader.ctx, own, at) orelse return ev.fail("cannot load {}: file {} not found", &.{ .{ .s = spec }, .{ .s = key } });
         // The host's place of the file, when it names it otherwise: the module of that place, if the session has it.
         const place = file.at orelse at;
         const place_key = if (file.at == null) key else try std.fmt.allocPrint(own, "{f}", .{place});
-        if (file.at != null) if (s.modules.get(place_key)) |found| return found orelse s.cycle(place_key);
+        if (file.at != null) if (s.modules.get(place_key)) |found| {
+            const m = found orelse return s.cycle(place_key);
+            try s.record(place_key);
+            return m;
+        };
+        // The edge is written before the module runs, so that it comes before the edges of the loads the module makes; a module that
+        // fails to evaluate takes it, and those, back.
+        const kept = s.loads.items.len;
+        try s.record(place_key);
+        errdefer s.loads.shrinkRetainingCapacity(kept);
         return s.enter(.{ .path = place_key, .text = file.text, .file_type = .bzl, .at = place, .predeclared = file.predeclared });
+    }
+
+    /// Writes down a load of the module at `to` by the module whose evaluation runs.
+    fn record(s: *Session, to: []const u8) Allocator.Error!void {
+        try s.loads.append(s.own.allocator(), .{ .from = s.stack.items[s.stack.items.len - 1], .to = to });
     }
 
     /// The error of a load of `key` while its evaluation runs: the modules from `key` to the one that loads it, in the order each loads

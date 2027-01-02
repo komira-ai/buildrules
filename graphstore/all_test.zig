@@ -36,6 +36,9 @@ test {
     _ = @import("fixture_roundtrip_test.zig");
     _ = @import("graph_cmd_test.zig");
     _ = @import("graph_compact_cmd_test.zig");
+    _ = @import("graph_diff_command_test.zig");
+    _ = @import("graph_diff_page_test.zig");
+    _ = @import("graph_diff_test.zig");
     _ = @import("graph_failure_paths_test.zig");
     _ = @import("graph_rows_test.zig");
     _ = @import("h64_vectors_test.zig");
@@ -44,6 +47,7 @@ test {
     _ = @import("head_cache_test.zig");
     _ = @import("http_store_test.zig");
     _ = @import("key_order_test.zig");
+    _ = @import("loads_validity_write_test.zig");
     _ = @import("malformed_test.zig");
     _ = @import("manifest_compat_test.zig");
     _ = @import("manifest_digest_test.zig");
@@ -55,12 +59,14 @@ test {
     _ = @import("reader_calls_test.zig");
     _ = @import("reader_layers_test.zig");
     _ = @import("removed_target_test.zig");
+    _ = @import("rows_from_nodes_test.zig");
     _ = @import("sizes_and_seeks_test.zig");
     _ = @import("sources_test.zig");
     _ = @import("tombstone_test.zig");
     _ = @import("unknown_attribute_test.zig");
     _ = @import("unreferenced_block_test.zig");
     _ = @import("uquery_refusals_test.zig");
+    _ = @import("validity_table_rows_test.zig");
     _ = @import("verify_match_test.zig");
     _ = @import("writer_failure_paths_test.zig");
     _ = @import("writer_manifest_test.zig");
