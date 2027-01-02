@@ -18,8 +18,9 @@ in the member's package:
                what each wrote (`<name>.passed`). Each binary is started as the table form's `test_run` starts it: `check run` with the
                test unit's options and environment, under `pg_run` for a member whose row declares `postgres`, on an execution platform
                of the ISA level it was built for. One target, and no target per test binary (question 5 (a)). The one command runs the
-               binaries in turn, so when the member's row names a time limit for some of them (`test_timeouts`), its action's
-               `timeout_seconds` is the sum of those limits, at most 4294967295; with none named it has none.
+               binaries in turn, so when the member's row names a time limit for each of their targets (`test_timeouts`), its action's
+               `timeout_seconds` is the sum of those limits, at most 4294967295; with none named it has none. A row that names some of
+               them and not the others fails `:test`, naming the targets without one: the one action would cut those at the others' sum.
     :lint      clippy over every unit of the member `cargo clippy -p <member> --all-targets` checks, in `lint/`
     :typecheck the pinned rustc over the same units to metadata only, as `cargo check -p <member> --all-targets`, in `typecheck/`
     :flycheck  the runs of `:lint` as diagnostics, one `<unit>_flycheck.json` each, in `flycheck/`
@@ -274,14 +275,26 @@ def _run_test(ctx, out, names, results, postgres, timeout_seconds):
 # The most seconds an action's `timeout_seconds` holds (a u32); `buildrules sync` refuses a larger limit for one test.
 _MAX_TIMEOUT_S = 4294967295
 
-def _sum_of_limits(limits):
-    """The time limit of one action that runs tests with the limits `limits` in turn: the sum of those that are named, at most
-    _MAX_TIMEOUT_S, the most an action's `timeout_seconds` holds, or None when none is."""
+def _limit_of_all(ctx, member, targets, limits):
+    """The time limit of one action that runs, in turn, the tests of the targets `targets` of `member`, whose limits are `limits` (None:
+    not named): their sum, at most _MAX_TIMEOUT_S, the most an action's `timeout_seconds` holds, or None when none is named. Some named and
+    some not fails: the one action would cut a test without a limit at the others' sum."""
     total = None
-    for n in limits:
-        if n != None:
-            total = n if total == None else total + n
-    return None if total == None else min(total, _MAX_TIMEOUT_S)
+    unnamed = {}
+    for i in range(len(targets)):
+        if limits[i] == None:
+            unnamed[targets[i]] = True
+        else:
+            total = limits[i] if total == None else total + limits[i]
+    if total == None:
+        return None
+    if unnamed:
+        fail("{}: the derived form runs every test of {} in one action: name a limit for each in test-timeouts (unnamed: {}) or name none".format(
+            ctx.label.raw_target(),
+            member,
+            ", ".join(sorted(unnamed.keys())),
+        ))
+    return min(total, _MAX_TIMEOUT_S)
 
 def _measure(ctx, outputs, j, name, roots, made):
     """The rest of `:coverage`'s step, once its units are asked for (`made`): one `cov_run` per test of `roots` (named `<unit>_cov`, as the
@@ -492,7 +505,7 @@ def _build(ctx, artifacts, outputs):
     out = outputs.values()[0]
     if a.step == "test" and roots:
         postgres = j["packages"][name].get("postgres")
-        limit = _sum_of_limits([test_timeout(j["packages"][name], units[r]) for r in roots])
+        limit = _limit_of_all(ctx, name, [units[r]["target_name"] for r in roots], [test_timeout(j["packages"][name], units[r]) for r in roots])
         _when_built([made[r] for r in roots], lambda results: _run_test(ctx, out, [_test_name(units[r]) for r in roots], results, postgres, limit))
     else:
         _fill_dir(ctx, out, [(made[r], None) for r in roots], lambda _n, o: o.basename)
