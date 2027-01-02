@@ -62,15 +62,15 @@ without branch rows is refused one ("the coverage has no branches to hold"), as 
 ## Zig coverage
 
 Every package with Zig unit tests has a `zig_coverage(test_targets = [...], expect = [...])` and a `coverage_floor.txt` beside its BUCK file
-(`zig_cover.bzl`). For each `zig_test` named (each file of its `split`: rules/zig/zig.bzl; the whole test once with `whole = True`) it runs the same compile and the same environment again (the test's root, target, data and tools), but
-built with LLVM's code generator and block counters, run under kcov, in one action (`zig_cover`, under `zig_launch run`); `:coverage` is the text of
+(`zig_cover.bzl`). For each `zig_test` named (each file of its `split`: rules/zig/zig.bzl, in the actions of its `shards` (**Shares**, below); the whole test once with `whole = True`) it runs the same compile and the same environment again (the test's root, target, data and tools), but
+built with LLVM's code generator and block counters, run under kcov, each part or share in its own action (`zig_cover`, under `zig_launch run`); `:coverage` is the text of
 `cov_summary` over all of them: lines hit and recorded per file, then the same for branches, then the totals over `expect`, the package's own sources.
 `:coverage_floor` holds that text to the floor file (`cov_floor`), and `//ci:floors` groups every package's, so `//ci:all` builds them.
 
 | target | what |
 |---|---|
-| `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov with a time limit, writes the Cobertura report (cov_normalize) and the block report |
-| `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block; with `--shard=<k>/<n>`, the runner of a `zig_test` with `shards` too, which runs every n-th case |
+| `:zig_cover` | builds one test with `-fllvm -ffuzz` and `zig_cov_runner.zig` as its test runner, runs it under kcov with a time limit, writes the Cobertura report (cov_normalize) and the block report, or a share's counters (`--shard`, `--sweep-share`, `--out-counters`); `zig_cover merge` adds up the counters of a part's shares into its block report |
+| `zig_cov_runner.zig` | zig's own runner (every test, a fresh allocator each, a leak, a logged error or a failure fails the run), then writes one row per instrumented block; with `--shard=<k>/<n>`, the runner of a `zig_test` with `shards` too, which runs every n-th case; with `--sweep-share=<k>/<n>`, every case and the k-th of n shares of each sweep's runs (`sweepShare`) |
 | `:cov_summary` | with `--blocks`, the branch listing after the line listing; a block counts as hit when any test hit it |
 | `:cov_floor` | the floor check; a Mojo package whose branch figure is below its floor has each arm of `:coverage[missed_branches]` printed after the message (`<package>: branch not taken: ...`); also `--jest-summary` for a jest `coverage-summary.json` (`jest_cover.bzl`) |
 
@@ -81,6 +81,28 @@ runner (`rules/gate/supervise.zig`), in a process group of its own, and when the
 the test the runner last announced and did not end, every process below kcov with its state, its `TracerPid` and its wchan, indented by
 generation, and the last output of the run. Then it kills the group and exits 125. A hang under kcov ends in minutes and says where it was,
 where the executor's own limit would end it after an hour with no output. Never lower the limit to make a run pass.
+
+**Shares.** A part whose cases together take long under coverage is run in shares, in parallel, each in its own action under its own time limit,
+and the figures are those of one run of the whole part. Where the time of a run goes, measured on the build farm: kcov's breakpoints cost
+nothing that matters (each is hit once and taken away), and neither do the block counters or LLVM's code generator. A Debug test run under
+kcov takes as long as the ordinary test (`engine/aquery`'s android_test.zig: 544 s built as the ordinary test, 367 s built for coverage, 326 s under kcov;
+project_test.zig 106, 74 and 72 s). What is long is a part whose cases the ordinary test spreads over actions and the coverage ran in one:
+- The cases: the test's own `shards` for the file (`zig_test`) give the part n actions, each with the runner's `--shard=<k>/<n>` (every n-th
+  case), as they give the ordinary test. `engine/aquery`'s langs_test.zig, 12 cases and 2623 s under kcov on the farm in one action, runs in its
+  6, the longest of them two cases of 215 and 375 s.
+- The runs of a sweep (`sweep_shares`). A test kit that runs one program again for each of its allocations (`starlark/eval/testkit.zig`) makes
+  thousands of runs in one case (the sweep of `fib(15)` in `recursion_test.zig`: 5555 runs, 2232 s on the farm, longer than the limit by itself).
+  `zig_coverage(sweep_shares = {"<part>": n})` gives the part n actions, each running every case with the runner's `--sweep-share=<k>/<n>`: the kit
+  asks the runner for its share (`sweepShare`, through `@import("root")` behind `@hasDecl`, as `saturateCounters`) and makes the runs k - 1,
+  k - 1 + n, ... of each sweep, and the run that ends it.
+
+The shares of a part build one executable (the same root, filters and zig), so each block is the same row of the runner's report in each. A
+share writes, in place of the block report, the counter of every block in repository paths (`zig_cover --out-counters`, `# counters v1`), and
+`zig_cover merge` adds the shares up block by block (a block ran when it ran in any share; a share whose rows are not the first share's is
+refused: they did not build one executable) into the block report one run of the whole part writes. Merged as block reports instead (cov_summary,
+the most any report ran at a position), two shares that each ran another instantiation of a generic function at one position would count one of
+two. The line reports go to cov_summary as they are: a line is hit when any report hit it, which is what one run says. `zig_cover_exe_test` holds both
+kinds of share against one run of the same fixture, in lines and in blocks.
 
 **Cases that cannot run under kcov.** kcov traces the test and every process it starts, and a child starts with the breakpoints of the test's
 memory that no process has hit yet. A child that makes itself not dumpable (the init of the sandbox does: `prctl(PR_SET_DUMPABLE, 0)` in

@@ -164,13 +164,40 @@ fn betweenRuns() void {
 }
 
 /// Runs `src` with its first allocation refused, then its second, and on until a run makes all of them. A run stops with out of memory,
-/// or ends as `full` did.
+/// or ends as `full` did. Under the coverage runner given `--sweep-share` (rules/coverage/tools/zig_cov_runner.zig, `sweepShare`), only its
+/// share of the runs (`sweepShare`).
 pub fn sweep(a: Allocator, src: []const u8, o: Options, full: Ran) !void {
-    var k: usize = 0;
-    while (true) : (k += 1) {
+    _ = try sweepShare(a, src, o, full, runnerShare());
+}
+
+/// The share of a sweep's runs this program makes: the coverage runner's, asked through `@import("root")` behind `@hasDecl`; every run under
+/// zig's own runner, which has no such function.
+fn runnerShare() Share {
+    const root = @import("root");
+    if (@hasDecl(root, "sweepShare")) {
+        const s = root.sweepShare();
+        return .{ .first = s.k - 1, .stride = s.n };
+    }
+    return .{};
+}
+
+/// The runs of a sweep one program makes: those at `first`, `first + stride`, `first + 2 * stride` ... (the k-th of n shares is `first` k - 1 and
+/// `stride` n). `stride` is 1 or more.
+pub const Share = struct { first: usize = 0, stride: usize = 1 };
+
+/// `sweep`, making the runs of `share` alone, and how many it made. A run with fewer allocations refused than the program makes is stopped
+/// (or recovers and ends as `full` did); the first run of the share that is refused none ends it. The runs are the same whatever the share,
+/// since a run is the program's own up to its refusal, so the shares 1/n ... n/n together make every run of the whole sweep once, and each
+/// makes one run past it (the run that ends it, which refuses nothing and is the program's own run again).
+pub fn sweepShare(a: Allocator, src: []const u8, o: Options, full: Ran, share: Share) !usize {
+    std.debug.assert(share.stride != 0);
+    var k: usize = share.first;
+    var runs: usize = 0;
+    while (true) : (k += share.stride) {
         var failing = o;
         failing.fail_after = k;
         const r = try runOnce(a, src, failing);
+        runs += 1;
         if (r.induced and is(r.err, error.OutOfMemory)) {
             try t.expectEqualStrings("error: out of memory\n", r.rendered);
             continue;
@@ -180,7 +207,7 @@ pub fn sweep(a: Allocator, src: []const u8, o: Options, full: Ran) !void {
         try t.expectEqual(full.err, r.err);
         try t.expectEqualStrings(full.rendered, r.rendered);
         try t.expectEqualStrings(full.out, r.out);
-        if (!r.induced) return;
+        if (!r.induced) return runs;
     }
 }
 

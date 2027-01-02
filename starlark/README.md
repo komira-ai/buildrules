@@ -382,6 +382,7 @@ table are in `tests/README.md`. One test program per scenario, each asserting ex
 | `//starlark/eval:str_methods_unit` | every method of strings, with its parameters, its bounds and its errors |
 | `//starlark/eval:strings_unit` | `%` formatting, f-strings and `str.format`, with their errors |
 | `//starlark/eval:structs_unit` | structs: equality and hashing whatever the order of fields, ordering, `repr` of a struct inside itself, a missing field with its suggestion |
+| `//starlark/eval:sweep_unit` | the sweep of the test kit in shares (the coverage runner's `--sweep-share`): together they make every run of the whole sweep, each a bounded part |
 | `//starlark/eval:unpack_unit` | `too few values to unpack`, `too many values to unpack`, `got int in sequence assignment` |
 | `//starlark/eval:writers_unit` | `repr` and `str` of every kind of value, every kind of type, an error message and a rendered error, each in a writer too short for it |
 

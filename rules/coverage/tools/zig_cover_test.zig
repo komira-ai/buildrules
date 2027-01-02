@@ -55,6 +55,9 @@ test "parse: every refusal names its option" {
         try t.expectError(error.Usage, Z.parse(a, without, &d));
         if (std.mem.eql(u8, BASE[i], "--limit-s")) {
             try t.expectEqualStrings("--limit-s is required: a run under kcov that hangs must end, and say where", d);
+        } else if (std.mem.eql(u8, BASE[i], "--out-blocks")) {
+            // The report, or in its place the counters of a share.
+            try t.expectEqualStrings("give one of --out-blocks and --out-counters: the report, or the counters of a share", d);
         } else {
             try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s} is required", .{BASE[i]}), d);
         }
@@ -114,8 +117,15 @@ test "parse: --no-blocks takes no value, and neither --runner nor --out-blocks" 
     try t.expectError(error.Usage, Z.parse(a, &plain, &d));
     try t.expectEqualStrings("--runner is required", d);
     try t.expectError(error.Usage, Z.parse(a, &plain ++ [_][]const u8{ "--no-blocks", "--runner", "r.zig" }, &d));
-    try t.expectEqualStrings("--no-blocks takes neither --runner nor --out-blocks", d);
+    try t.expectEqualStrings("--no-blocks takes neither --runner nor --out-blocks nor --out-counters", d);
     try t.expectError(error.Usage, Z.parse(a, &plain ++ [_][]const u8{ "--no-blocks", "--out-blocks", "b" }, &d));
+    try t.expectEqualStrings("--no-blocks takes neither --runner nor --out-blocks nor --out-counters", d);
+    try t.expectError(error.Usage, Z.parse(a, &plain ++ [_][]const u8{ "--no-blocks", "--out-counters", "c" }, &d));
+    try t.expectEqualStrings("--no-blocks takes neither --runner nor --out-blocks nor --out-counters", d);
+    try t.expectError(error.Usage, Z.parse(a, &plain ++ [_][]const u8{ "--no-blocks", "--shard", "1/2" }, &d));
+    try t.expectEqualStrings("--no-blocks takes neither --shard nor --sweep-share: zig's own test runner runs every case", d);
+    try t.expectError(error.Usage, Z.parse(a, &plain ++ [_][]const u8{ "--no-blocks", "--sweep-share", "2/2" }, &d));
+    try t.expectEqualStrings("--no-blocks takes neither --shard nor --sweep-share: zig's own test runner runs every case", d);
     // A plain build: no LLVM flag, no counters, zig's own test runner.
     const v = try Z.zigArgv(a, r, "/w/test");
     const want = [_][]const u8{ "/z/zig", "test", "--test-no-exec", "-target", "x86_64-linux-musl", "-femit-bin=/w/test", "a_test.zig" };
@@ -301,4 +311,252 @@ test "blocks: a malformed report is refused" {
     }) |raw| {
         try t.expectError(error.BadRow, Z.blocks(a, raw, "/w", &.{"pkg/a.zig"}));
     }
+}
+
+/// BASE with its `--out-blocks` replaced by `--out-counters`, and `extra` after it.
+fn shareWith(a: std.mem.Allocator, extra: []const []const u8, diag: *[]const u8) !Z.Args {
+    var argv = std.ArrayList([]const u8).empty;
+    var i: usize = 0;
+    while (i < BASE.len) : (i += 2) {
+        if (std.mem.eql(u8, BASE[i], "--out-blocks")) {
+            try argv.appendSlice(a, &.{ "--out-counters", "o.counters" });
+        } else try argv.appendSlice(a, BASE[i .. i + 2]);
+    }
+    try argv.appendSlice(a, extra);
+    return Z.parse(a, argv.items, diag);
+}
+
+test "parseShare: k/n with 1 <= k <= n is read; any other text is not" {
+    try t.expectEqual(@as(usize, 2), Z.parseShare("2/7").?.k);
+    try t.expectEqual(@as(usize, 7), Z.parseShare("2/7").?.n);
+    try t.expectEqual(@as(usize, 1), Z.parseShare("1/1").?.n);
+    for ([_][]const u8{ "", "2", "/", "2/", "/7", "0/7", "8/7", "0/0", "-1/7", "2/7/9", "a/b" }) |text| try t.expect(Z.parseShare(text) == null);
+}
+
+test "--shard and --sweep-share: a share is given to the runner after the skips, and writes the counters of its blocks in place of the report" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: []const u8 = "";
+    const s = try shareWith(a, &.{ "--skip", "a_test.test.one", "--shard", "2/3" }, &d);
+    try t.expectEqualStrings("2/3", s.shard);
+    try t.expectEqualStrings("o.counters", s.out_counters);
+    try t.expectEqualStrings("", s.out_blocks);
+    const v = try Z.runnerArgs(a, s, "/w/b");
+    const want = [_][]const u8{ "--cov-out=/w/b", "--skip=a_test.test.one", "--shard=2/3" };
+    try t.expectEqual(want.len, v.len);
+    for (want, v) |w, g| try t.expectEqualStrings(w, g);
+    const w2 = try Z.runnerArgs(a, try shareWith(a, &.{ "--sweep-share", "4/4" }, &d), "/w/b");
+    try t.expectEqual(@as(usize, 2), w2.len);
+    try t.expectEqualStrings("--sweep-share=4/4", w2[1]);
+    // The zig command line is that of the whole program: the shares build one executable.
+    const whole = try Z.zigArgv(a, try parseWith(a, &.{}, &d), "/w/test");
+    const shared = try Z.zigArgv(a, s, "/w/test");
+    try t.expectEqual(whole.len, shared.len);
+    for (whole, shared) |x, y| try t.expectEqualStrings(x, y);
+}
+
+test "--shard and --sweep-share: a share that is not k/n, two kinds of share, a share with the report or the counters without a share, and both outputs are refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: []const u8 = "";
+    for ([_][]const u8{ "--shard", "--sweep-share" }) |flag| {
+        for ([_][]const u8{ "0/2", "3/2", "x", "" }) |bad| {
+            try t.expectError(error.Usage, shareWith(a, &.{ flag, bad }, &d));
+            try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s} {s} is not <k>/<n> with 1 <= k <= n", .{ flag, bad }), d);
+        }
+        try t.expectError(error.Usage, parseWith(a, &.{ flag, "1/2" }, &d));
+        try t.expectEqualStrings("a share (--shard or --sweep-share) writes --out-counters, for merge, and only a share does: the shares' block reports would merge as different programs", d);
+    }
+    try t.expectError(error.Usage, shareWith(a, &.{ "--shard", "1/2", "--sweep-share", "1/2" }, &d));
+    try t.expectEqualStrings("--shard and --sweep-share are two ways to split one program: give one", d);
+    try t.expectError(error.Usage, shareWith(a, &.{}, &d));
+    try t.expectEqualStrings("a share (--shard or --sweep-share) writes --out-counters, for merge, and only a share does: the shares' block reports would merge as different programs", d);
+    try t.expectError(error.Usage, shareWith(a, &.{ "--shard", "1/2", "--out-blocks", "o.blocks" }, &d));
+    try t.expectEqualStrings("give one of --out-blocks and --out-counters: the report, or the counters of a share", d);
+}
+
+/// A whole run's block report: a generic function `get` of pkg/a.zig in two instantiations, whose blocks share the position 30:4, a branch of two
+/// arms at 10:5, a test function and a file outside the package.
+const whole_raw = HEAD ++
+    "/w/pkg/a.zig\t10\t5\t4\tf\n" ++
+    "/w/pkg/a.zig\t10\t5\t2\tf\n" ++
+    "/w/pkg/a.zig\t30\t4\t1\tget__anon_1\n" ++
+    "/w/pkg/a.zig\t30\t4\t3\tget__anon_2\n" ++
+    "/w/pkg/a.zig\t31\t4\t0\tget__anon_2\n" ++
+    "/w/pkg/a.zig\t40\t1\t1\ta.test.a case\n" ++
+    "/elsewhere/std.zig\t7\t7\t9\tstd.f\n" ++
+    "?\t0\t0\t1\t?\n" ++
+    "/w/pkg/b.zig\t1\t1\t0\tg\n";
+
+/// The same executable's rows in two shares: each ran a part of what the whole run ran (the first the arm at 10:5 and one instantiation, the second
+/// the other arm and the other instantiation), in a tree at another path.
+const share_one = HEAD ++
+    "/one/pkg/a.zig\t10\t5\t4\tf\n" ++
+    "/one/pkg/a.zig\t10\t5\t0\tf\n" ++
+    "/one/pkg/a.zig\t30\t4\t1\tget__anon_1\n" ++
+    "/one/pkg/a.zig\t30\t4\t0\tget__anon_2\n" ++
+    "/one/pkg/a.zig\t31\t4\t0\tget__anon_2\n" ++
+    "/one/pkg/a.zig\t40\t1\t1\ta.test.a case\n" ++
+    "/elsewhere/std.zig\t7\t7\t9\tstd.f\n" ++
+    "?\t0\t0\t1\t?\n" ++
+    "/one/pkg/b.zig\t1\t1\t0\tg\n";
+const share_two = HEAD ++
+    "/two/pkg/a.zig\t10\t5\t1\tf\n" ++
+    "/two/pkg/a.zig\t10\t5\t2\tf\n" ++
+    "/two/pkg/a.zig\t30\t4\t0\tget__anon_1\n" ++
+    "/two/pkg/a.zig\t30\t4\t3\tget__anon_2\n" ++
+    "/two/pkg/a.zig\t31\t4\t0\tget__anon_2\n" ++
+    "/two/pkg/a.zig\t40\t1\t0\ta.test.a case\n" ++
+    "/elsewhere/std.zig\t7\t7\t0\tstd.f\n" ++
+    "?\t0\t0\t0\t?\n" ++
+    "/two/pkg/b.zig\t1\t1\t0\tg\n";
+
+const INCLUDES = [_][]const u8{ "pkg/a.zig", "pkg/b.zig" };
+
+test "counters: the runner's rows in repository paths, ? outside the tree, in the runner's order, after their number; a malformed report is refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("# counters v1 9\n" ++
+        "pkg/a.zig\t10\t5\t4\tf\npkg/a.zig\t10\t5\t0\tf\npkg/a.zig\t30\t4\t1\tget__anon_1\npkg/a.zig\t30\t4\t0\tget__anon_2\n" ++
+        "pkg/a.zig\t31\t4\t0\tget__anon_2\npkg/a.zig\t40\t1\t1\ta.test.a case\n?\t7\t7\t9\tstd.f\n?\t0\t0\t1\t?\npkg/b.zig\t1\t1\t0\tg\n", try Z.counters(a, share_one, "/one"));
+    try t.expectEqualStrings("# counters v1 0\n", try Z.counters(a, HEAD, "/one"));
+    try t.expectError(error.BadRow, Z.counters(a, "/one/pkg/a.zig\t1\t1\t1\tf\n", "/one"));
+    try t.expectError(error.BadRow, Z.counters(a, HEAD ++ "/one/pkg/a.zig\t1\t1\t1\n", "/one"));
+}
+
+test "merge: the shares of one program count what one run of it counts, block by block, where the reports merged by position would lose an instantiation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const whole = try Z.render(a, try Z.blocks(a, whole_raw, "/w", &INCLUDES));
+    var differ: Z.Differ = .{};
+    const rows = try Z.merge(a, &.{ try Z.counters(a, share_one, "/one"), try Z.counters(a, share_two, "/two") }, &differ);
+    try t.expectEqualStrings(whole, try Z.render(a, try Z.count(a, rows, &INCLUDES)));
+    // Both arms at 10:5 and both instantiations at 30:4 ran; 31:4 and pkg/b.zig did not.
+    try t.expectEqualStrings("# blocks v3\n" ++
+        "pkg/a.zig\t10\t5\t0\t1\t1\npkg/a.zig\t10\t5\t1\t1\t1\n" ++
+        "pkg/a.zig\t30\t4\t0\t2\t2\n" ++
+        "pkg/a.zig\t31\t4\t0\t0\t1\n" ++
+        "pkg/b.zig\t1\t1\t0\t0\t1\n", whole);
+    // Each share's own report counts one instantiation of two at 30:4: the most any report ran, which is all a merge of reports has.
+    for ([_][]const u8{ share_one, share_two }, [_][]const u8{ "/one", "/two" }) |raw, cwd| {
+        const own = try Z.render(a, try Z.blocks(a, raw, cwd, &INCLUDES));
+        try t.expect(std.mem.indexOf(u8, own, "pkg/a.zig\t30\t4\t0\t1\t2\n") != null);
+    }
+    // The count of a block is the most a share counted; three shares merge as two do.
+    const three = try Z.merge(a, &.{ try Z.counters(a, share_two, "/two"), try Z.counters(a, share_one, "/one"), try Z.counters(a, HEAD ++
+        "/3/pkg/a.zig\t10\t5\t0\tf\n/3/pkg/a.zig\t10\t5\t0\tf\n/3/pkg/a.zig\t30\t4\t0\tget__anon_1\n/3/pkg/a.zig\t30\t4\t0\tget__anon_2\n" ++
+        "/3/pkg/a.zig\t31\t4\t0\tget__anon_2\n/3/pkg/a.zig\t40\t1\t0\ta.test.a case\n/elsewhere/std.zig\t7\t7\t0\tstd.f\n?\t0\t0\t0\t?\n/3/pkg/b.zig\t1\t1\t0\tg\n", "/3") }, &differ);
+    try t.expectEqual(@as(u8, 4), three[0].hits);
+    try t.expectEqual(@as(u8, 9), three[6].hits);
+    try t.expectEqualStrings(whole, try Z.render(a, try Z.count(a, three, &INCLUDES)));
+}
+
+test "merge: shares that list other blocks, another number of them, or a file that is not a counters file are refused, and where is said" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one = try Z.counters(a, share_one, "/one");
+    var differ: Z.Differ = .{};
+    // Another number of rows: the third share.
+    try t.expectError(error.RowsDiffer, Z.merge(a, &.{ one, one, "# counters v1 1\npkg/a.zig\t10\t5\t4\tf\n" }, &differ));
+    try t.expectEqual(Z.Differ{ .share = 2, .row = 0 }, differ);
+    // Another row, in each field that names a block.
+    for ([_][]const u8{ "pkg/c.zig\t30\t4\t1\tget__anon_1\n", "pkg/a.zig\t29\t4\t1\tget__anon_1\n", "pkg/a.zig\t30\t5\t1\tget__anon_1\n", "pkg/a.zig\t30\t4\t1\tget__anon_3\n" }) |row| {
+        const other = try std.mem.replaceOwned(u8, a, one, "pkg/a.zig\t30\t4\t1\tget__anon_1\n", row);
+        try t.expectError(error.RowsDiffer, Z.merge(a, &.{ one, other }, &differ));
+        try t.expectEqual(Z.Differ{ .share = 1, .row = 3 }, differ);
+    }
+    // Not a counters file: the runner's report, a count that is not the rows', no header, a malformed row.
+    for ([_][]const u8{ share_one, "# counters v1 2\npkg/a.zig\t1\t1\t1\tf\n", "# counters v1 x\n", "", "# counters v1 1\npkg/a.zig\t1\t1\n" }) |bad| {
+        try t.expectError(error.BadRow, Z.merge(a, &.{ one, bad }, &differ));
+        try t.expectError(error.BadRow, Z.merge(a, &.{ bad, one }, &differ));
+    }
+    try t.expectError(error.NoShares, Z.merge(a, &.{}, &differ));
+}
+
+test "count: rows with no block of an included file are refused, not read as 0 of 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectError(error.NoBlocks, Z.count(a, &.{}, &INCLUDES));
+    try t.expectError(error.NoBlocks, Z.count(a, &.{.{ .file = "?", .line = 1, .column = 1, .hits = 1, .function = "f" }}, &INCLUDES));
+    try t.expectError(error.NoBlocks, Z.count(a, &.{.{ .file = "pkg/a.zig", .line = 1, .column = 1, .hits = 1, .function = "a.test.x" }}, &INCLUDES));
+}
+
+test "parseMerge: the report, the included files and two shares or more; each refusal says what is missing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: []const u8 = "";
+    const m = try Z.parseMerge(a, &.{ "--out-blocks", "o.blocks", "s1.counters", "--include", "pkg/a.zig", "s2.counters", "--include", "pkg/b.zig" }, &d);
+    try t.expectEqualStrings("o.blocks", m.out_blocks);
+    try t.expectEqual(@as(usize, 2), m.includes.len);
+    try t.expectEqualStrings("pkg/b.zig", m.includes[1]);
+    try t.expectEqual(@as(usize, 2), m.shares.len);
+    try t.expectEqualStrings("s2.counters", m.shares[1]);
+    const cases = [_]struct { argv: []const []const u8, says: []const u8 }{
+        .{ .argv = &.{ "--include", "pkg/a.zig", "s1", "s2" }, .says = "merge: --out-blocks is required" },
+        .{ .argv = &.{ "--out-blocks", "o", "s1", "s2" }, .says = "merge: at least one --include is required: nothing else is measured" },
+        .{ .argv = &.{ "--out-blocks", "o", "--include", "pkg/a.zig", "s1" }, .says = "merge: give the counters files of two shares or more" },
+        .{ .argv = &.{ "--out-blocks", "o", "--bogus", "x", "s1", "s2" }, .says = "merge: unknown option --bogus" },
+        .{ .argv = &.{ "s1", "s2", "--out-blocks" }, .says = "--out-blocks needs a value" },
+    };
+    for (cases) |c| {
+        try t.expectError(error.Usage, Z.parseMerge(a, c.argv, &d));
+        try t.expectEqualStrings(c.says, d);
+    }
+}
+
+test "runMerge: the report of the shares is written; a file that cannot be read or written, shares of other programs and shares with no included block are refused with their reason" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "one.counters", .data = try Z.counters(a, share_one, "/one") });
+    try tmp.dir.writeFile(.{ .sub_path = "two.counters", .data = try Z.counters(a, share_two, "/two") });
+    try tmp.dir.writeFile(.{ .sub_path = "short.counters", .data = "# counters v1 1\npkg/a.zig\t10\t5\t4\tf\n" });
+    try tmp.dir.writeFile(.{ .sub_path = "moved.counters", .data = try std.mem.replaceOwned(u8, a, try Z.counters(a, share_two, "/two"), "pkg/a.zig\t31\t4", "pkg/a.zig\t32\t4") });
+    try tmp.dir.writeFile(.{ .sub_path = "report.raw", .data = share_one });
+    var d: []const u8 = "";
+    var status: u8 = 0;
+    try t.expect(try Z.runMerge(a, tmp.dir, &.{ "--out-blocks", "o.blocks", "--include", "pkg/a.zig", "--include", "pkg/b.zig", "one.counters", "two.counters" }, &d, &status));
+    const written = try tmp.dir.readFileAlloc(a, "o.blocks", 1 << 20);
+    try t.expectEqualStrings(try Z.render(a, try Z.blocks(a, whole_raw, "/w", &INCLUDES)), written);
+
+    const cases = [_]struct { argv: []const []const u8, status: u8, says: []const u8 }{
+        .{ .argv = &.{ "--include", "pkg/a.zig", "one.counters", "two.counters" }, .status = 2, .says = "merge: --out-blocks is required" },
+        .{ .argv = &.{ "--out-blocks", "o", "--include", "pkg/a.zig", "one.counters", "none.counters" }, .status = 1, .says = "merge: cannot read none.counters: FileNotFound" },
+        .{ .argv = &.{ "--out-blocks", "o", "--include", "pkg/a.zig", "one.counters", "short.counters" }, .status = 1, .says = "merge: short.counters lists another number of blocks than one.counters: the shares did not build one executable" },
+        .{ .argv = &.{ "--out-blocks", "o", "--include", "pkg/a.zig", "two.counters", "moved.counters" }, .status = 1, .says = "merge: row 5 of moved.counters is not row 5 of two.counters: the shares did not build one executable" },
+        .{ .argv = &.{ "--out-blocks", "o", "--include", "pkg/a.zig", "one.counters", "report.raw" }, .status = 1, .says = "merge: a file given is not a share's counters file (zig_cover --out-counters)" },
+        .{ .argv = &.{ "--out-blocks", "o", "--include", "pkg/zzz.zig", "one.counters", "two.counters" }, .status = 1, .says = "merge: no block of an included file was recorded by the shares" },
+        .{ .argv = &.{ "--out-blocks", "no/such/dir/o", "--include", "pkg/a.zig", "one.counters", "two.counters" }, .status = 1, .says = "merge: cannot write no/such/dir/o: FileNotFound" },
+    };
+    for (cases) |c| {
+        try t.expect(!try Z.runMerge(a, tmp.dir, c.argv, &d, &status));
+        try t.expectEqual(c.status, status);
+        try t.expectEqualStrings(c.says, d);
+    }
+}
+
+test "outputOf: a share writes its counters, a whole run its block report; rows that are not the runner's, or no included block, are refused with their reason" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: []const u8 = "";
+    const whole = try parseWith(a, &.{ "--include", "pkg/b.zig" }, &d);
+    try t.expectEqualStrings(try Z.render(a, try Z.blocks(a, whole_raw, "/w", &INCLUDES)), (try Z.outputOf(a, whole, whole_raw, "/w", &d)).?);
+    const share = try shareWith(a, &.{ "--shard", "1/2" }, &d);
+    try t.expectEqualStrings(try Z.counters(a, share_one, "/one"), (try Z.outputOf(a, share, share_one, "/one", &d)).?);
+    for ([_]Z.Args{ whole, share }) |r| {
+        try t.expect((try Z.outputOf(a, r, "no header\n", "/w", &d)) == null);
+        try t.expectEqualStrings("the runner's block report is not one", d);
+    }
+    try t.expect((try Z.outputOf(a, whole, HEAD, "/w", &d)) == null);
+    try t.expectEqualStrings("no block of an included file was recorded: the executable was not built with block counters, or its debug information does not name the sources under /w", d);
 }

@@ -1,4 +1,4 @@
-//! The pure parts of zig_cov_runner.zig: the shares `--shard` makes of a list of cases, and where a block's counter increment ends, in machine code a zig 0.15 Debug build with `-ffuzz` wrote
+//! The pure parts of zig_cov_runner.zig: the shares `--shard` makes of a list of cases (and `--sweep-share` of a sweep's runs), and where a block's counter increment ends, in machine code a zig 0.15 Debug build with `-ffuzz` wrote
 //! (x86_64; the bytes are copied from such a build, with the addresses they had there).
 
 const std = @import("std");
@@ -104,6 +104,12 @@ test "--shard: k/n is read, and a text that is not one, a share of 0 and a share
     for ([_][]const u8{ "", "2", "/", "2/", "/7", "0/7", "8/7", "0/0", "-1/7", "2/7/9", "a/b" }) |text| {
         try std.testing.expectEqual(@as(?runner.Shard, null), runner.parseShard(text));
     }
+}
+
+test "sweepShare: every run of a sweep when --sweep-share is not given" {
+    try std.testing.expectEqual(runner.Shard{ .k = 1, .n = 1 }, runner.sweepShare());
+    // The share of the whole sweep holds every run.
+    for (0..20) |index| try std.testing.expect(runner.sweepShare().holds(index));
 }
 
 test "skipIndex: only a case of exactly the listed name is left out, the first entry that names it; a prefix, a longer name or no list leaves it in" {

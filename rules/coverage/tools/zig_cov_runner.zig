@@ -17,6 +17,12 @@
 //! exactly one share. A share that holds no case fails the run. `zig_test` runs a file of its `shards` so (rules/zig/zig.bzl), in a build
 //! without the instrumentation, where the runner is zig's own and this flag.
 //!
+//! `--sweep-share=<k>/<n>` runs every case, but a case that repeats one program over a sweep (a run with its first allocation refused, then its
+//! second, and on: starlark/eval/testkit.zig) runs only the k-th of n shares of the sweep's runs: the runs at k - 1, k - 1 + n, k - 1 + 2n ... It asks
+//! through `@import("root")` behind `@hasDecl` (`sweepShare`; zig's own runner has none, and then the case runs every run). Each run of the sweep is in
+//! exactly one share, and each share also makes the run that ends its sweep, so the n shares together run what one run of the program runs: the coverage
+//! rule spreads a program whose sweeps are long over n actions so (zig_cover.bzl, `sweep_shares`) and merges their counters (zig_cover.zig `merge`).
+//!
 //! `--skip=<name>` (any number) does not run the case of that exact name: it is a case the coverage rule lists as one that cannot run under kcov
 //! (zig_cover.bzl, `not_under_kcov`, which says why). The runner prints `NOT UNDER KCOV` for it where a case's verdict goes, counts it apart from the
 //! cases that passed or were skipped, and fails the run (exit 2) when a `--skip` names no case of the program, so an entry cannot outlive its case
@@ -93,12 +99,12 @@ export fn __sanitizer_cov_pcs_init(start: usize, end: usize) void {
     _ = .{ start, end };
 }
 
-/// The k-th of n shares of the cases (`--shard=<k>/<n>`, k from 1).
+/// The k-th of n shares of the cases (`--shard=<k>/<n>`, k from 1), or of the runs of a sweep (`--sweep-share=<k>/<n>`).
 pub const Shard = struct {
     k: usize,
     n: usize,
 
-    /// Whether the case at `index` of the build's list is in this share.
+    /// Whether the case (or the run of a sweep) at `index` of the build's list is in this share.
     pub fn holds(s: Shard, index: usize) bool {
         @disableInstrumentation();
         return index % s.n == s.k - 1;
@@ -116,6 +122,16 @@ pub fn skipIndex(skips: []const []const u8, name: []const u8) ?usize {
 
 /// The most `--skip` options a run takes.
 pub const max_skips = 256;
+
+/// The share of a sweep's runs this run makes (`--sweep-share`, every run when not given).
+var sweep_share: Shard = .{ .k = 1, .n = 1 };
+
+/// What a test kit that sweeps asks, through `@import("root")` behind `@hasDecl`: the share of its sweep's runs to make, the runs at `k - 1`,
+/// `k - 1 + n`, ... (`Shard.holds`). `.{ .k = 1, .n = 1 }`, every run, unless `--sweep-share` was given.
+pub fn sweepShare() Shard {
+    @disableInstrumentation();
+    return sweep_share;
+}
 
 /// `<k>/<n>`, two decimal numbers with 1 <= k <= n; null for any other text.
 pub fn parseShard(text: []const u8) ?Shard {
@@ -146,6 +162,11 @@ pub fn main() void {
             }
             skip_buf[n_skips] = a["--skip=".len..];
             n_skips += 1;
+        } else if (std.mem.startsWith(u8, a, "--sweep-share=")) {
+            sweep_share = parseShard(a["--sweep-share=".len..]) orelse {
+                std.debug.print("zig_cov_runner: {s} is not --sweep-share=<k>/<n> with 1 <= k <= n\n", .{a});
+                std.process.exit(2);
+            };
         } else if (std.mem.startsWith(u8, a, "--shard=")) {
             shard = parseShard(a["--shard=".len..]) orelse {
                 std.debug.print("zig_cov_runner: {s} is not --shard=<k>/<n> with 1 <= k <= n\n", .{a});

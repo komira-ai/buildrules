@@ -12,7 +12,7 @@ directory name) it declares:
 - `:tests`, the same result as a `buck2 test` target: `./buck2 test buildrules//engine/m/...` builds `:unit` and passes when it passed.
   Its analysis refuses a test file of the directory whose cases `:unit` does not run (checks.bzl).
 - `:coverage` and `:coverage_floor` (rules/coverage/zig_cover.bzl): the module's line and branch coverage, held to `coverage_floor.txt`: each test
-  file run again on its own (`coverage_whole`: all in one program), their reports added up.
+  file run again on its own, in as many actions as its `shards` give it (`coverage_whole`: all in one program), their reports added up.
 - `:scrub_files` (tools/scrub/defs.bzl): the package's files, for the scrub, the no-shell lint and `//engine:tree`.
 
 `engine_tree` folds the files of every engine package into one directory, laid out as engine/ is, for the checks of ci/BUCK that read the
