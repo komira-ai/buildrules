@@ -760,3 +760,69 @@ test "hang limit and time limit: the shorter runs, and a tie is the time limit's
     try std.testing.expect(contains(c.err, "TEST TIME LIMIT: killed //x:y after 2 s"));
     try std.testing.expect(!contains(c.err, "hang limit"));
 }
+
+// `Spec.on_limit`, the caller's look at the processes a limit found. Defect caught: the hook runs after the kill (the caller then reads only dead
+// processes), or not at all, or more than once, or is given another pid than C's; or a run that ends within its limit calls it.
+const OnLimitSeen = struct {
+    calls: u32 = 0,
+    fn call(ctx: *anyopaque, c: sys.pid_t) void {
+        const self: *OnLimitSeen = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
+        var buf: [64]u8 = undefined;
+        sys.writeAll(2, std.fmt.bufPrint(&buf, "on_limit: {d}\n", .{c}) catch "on_limit: ?\n");
+    }
+};
+
+/// Runs `argv` under `supervise.run` with a group limit of 1 s, the manual clock `clock` and `on_limit`, in a forked process whose stderr is `err`; that process
+/// writes `pid <C> calls <n> hit <0|1>` to `err` after the run and exits with the run's status.
+fn runOnLimit(e: *Env, argv: []const []const u8, clock: []const u64, err: []const u8) !u8 {
+    const h = try posix.fork();
+    if (h == 0) {
+        const fd = posix.open(err, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) catch posix.exit(250);
+        posix.dup2(fd, 2) catch posix.exit(250);
+        kit.useClock(clock, 0);
+        supervise.plat.kill = kit.loggingKill;
+        const z = e.a.allocSentinel(?[*:0]const u8, argv.len, null) catch posix.exit(250);
+        for (argv, 0..) |x, i| z[i] = (e.a.dupeZ(u8, x) catch posix.exit(250)).ptr;
+        const envp = e.a.allocSentinel(?[*:0]const u8, 0, null) catch posix.exit(250);
+        var seen = OnLimitSeen{};
+        const path = e.a.dupeZ(u8, e.bb) catch posix.exit(250);
+        const o = supervise.run(e.a, .{
+            .path = path.ptr,
+            .argv = z.ptr,
+            .envp = envp.ptr,
+            .stdout_fd = 1,
+            .stderr_fd = 2,
+            .limit = .{ .group_ms = 1000 },
+            .on_limit = .{ .ctx = &seen, .call = OnLimitSeen.call },
+        }) catch posix.exit(249);
+        var buf: [96]u8 = undefined;
+        sys.writeAll(2, std.fmt.bufPrint(&buf, "pid {d} calls {d} hit {d}\n", .{ o.pid, seen.calls, @intFromBool(o.limit_hit) }) catch "");
+        posix.exit(o.status);
+    }
+    return sys.waitpid(h, false) orelse error.NoStatus;
+}
+
+test "on_limit: called once with C's pid when the limit passes, before the group is killed; a run within its limit never calls it" {
+    const e = try Env.init();
+    defer e.deinit();
+    const err = try e.pidFile("on_limit.err");
+    // busybox sleep never ends by itself here; the manual clock passes the 1 s limit at its second reading.
+    _ = try runOnLimit(e, &.{ "sleep", "100000" }, &c1_short_clock, err);
+    const text = try kit.readFile(e.a, err);
+    const tail = std.mem.lastIndexOf(u8, text, "pid ") orelse return error.NoSummary;
+    var it = std.mem.tokenizeScalar(u8, text[tail..], ' ');
+    _ = it.next();
+    const pid = try std.fmt.parseInt(i32, it.next().?, 10);
+    try std.testing.expectEqualStrings(try std.fmt.allocPrint(e.a, "pid {d} calls 1 hit 1\n", .{pid}), text[tail..]);
+    const hook = try std.fmt.allocPrint(e.a, "on_limit: {d}\n", .{pid});
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, hook));
+    try std.testing.expect(before(text, hook, try kit.killLine(e.a, posix.SIG.KILL, true, 1000)));
+
+    // The clock never reaches the limit: C (busybox false) exits 1 by itself, and the hook is not called.
+    const st = try runOnLimit(e, &.{"false"}, &.{0}, err);
+    try std.testing.expectEqual(@as(u8, 1), st);
+    const quiet = try kit.readFile(e.a, err);
+    try std.testing.expect(!contains(quiet, "on_limit:"));
+    try std.testing.expect(std.mem.endsWith(u8, quiet, " calls 0 hit 0\n"));
+}

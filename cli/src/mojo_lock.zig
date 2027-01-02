@@ -47,7 +47,8 @@ pub const Lock = struct {
     unavailable: []const Unavailable = &.{},
 };
 
-/// A subdir mopm cannot plan from the lock, and why, in mopm's words (one line: `<package> is not in mopm.lock for <subdir>`).
+/// A subdir mopm cannot plan from the lock, and why, in mopm's words (one line: `<package> is not in mopm.lock for <subdir>`, or `<package> needs
+/// <dependency>, which mopm.lock does not lock for <subdir>`).
 pub const Unavailable = struct { subdir: []const u8, why: []const u8 };
 
 const unavailable_open = "\nUNAVAILABLE = {\n";

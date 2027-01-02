@@ -1,0 +1,2 @@
+# The coverage of ci/runner_limits.zig (//ci:runner_limits_coverage), lines only: zig 0.12 has no block counters.
+lines 100.00

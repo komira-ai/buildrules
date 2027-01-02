@@ -35,6 +35,7 @@ ci/               the CI matrix (`buck2 build //ci:matrix`): examples on the def
                   `//ci:mojo`: the Mojo examples; ci/negative known defects; `//ci:no_shell`: the lint that keeps shells and busybox out of the rules (ci/no_shell_allow.tsv lists what is left)
 AGENTS.md         the rules every change is written and reviewed against; CLAUDE.md imports it, `//ci:agents_check` holds its shared core to ci/shared_core.md
 docs/             docs/why.md (the argument and the design) and docs/how.md (the manual);
+                  docs/getting-started.md (RULES.toml, a RULES file, build, run and test with no farm) and the pages it links;
                   docs/contract.md, docs/pins.md, docs/cxx_defects.md; docs/docs.toml lists them and this page for the documentation site,
                   `buck2 build //:docs`: every block classified, the blocks that run run, then the site written (the docs tools of tools/docs, built here)
 infra/            the hosting stack of the buildrules.dev site (CDK), whose steps a person runs

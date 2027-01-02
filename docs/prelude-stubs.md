@@ -14,6 +14,7 @@ of the code, and no other` (engine/check_load/stubs_test.zig) fails when the two
 
 | stub | what Buck2 does | the work that implements it |
 |---|---|---|
-| `TransitionInfo` | the provider a target gives to define a transition, which `attrs.transition_dep(cfg = "<label>")` reads | transitions defined by a target |
+
+The engine has no stub now: it implements every native of Buck2 that the prelude names. The table stays, empty, for the next one.
 
 The prelude reads each of these only in a function that a rule or a macro calls, never when a file loads.

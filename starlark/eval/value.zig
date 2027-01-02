@@ -465,10 +465,16 @@ fn enumTypeEql(x: *const EnumType, y: *const EnumType) bool {
     return x == y or (x.frozen and y.frozen and x.id == y.id);
 }
 
-/// Whether the host value `x` and `b` are of one kind that has keys, with one key.
+/// Whether the host value `x` and `b` are of one kind that has keys, with one key. Two kinds of one name are one kind here: two hosts
+/// each make values of a type Buck2 has once (engine/config's `TargetLabel`, which a transition's `platform` holds, and
+/// engine/analysis's, which a rule's providers hold), and a value of one finds the other's in a dict. Kinds that share a name so
+/// promise one key space: the same value has the same key text in each (`hashOf` hashes a host value by its key alone, so equal
+/// values hash alike).
 fn hostKeyEql(x: Host, b: Value) bool {
     const k = x.kind.key orelse return false;
-    return b == .host and b.host.kind == x.kind and std.mem.eql(u8, k(x.ptr), k(b.host.ptr));
+    if (b != .host) return false;
+    const j = if (b.host.kind == x.kind) k else if (std.mem.eql(u8, b.host.kind.name, x.kind.name)) b.host.kind.key orelse return false else return false;
+    return std.mem.eql(u8, k(x.ptr), j(b.host.ptr));
 }
 
 fn sliceKeyEql(x: []const Value, y: []const Value) bool {
@@ -500,7 +506,7 @@ fn scalarEql(a: Value, b: Value) ?bool {
         .range => |x| b == .range and rangeEql(x.*, b.range.*),
         .type => |x| b == .type and b.type == x,
         // A host value is equal to itself; to another, when its kind's `equals` says so (`equalsAt`), or, with no `equals`, when the two
-        // are of one kind and have one key.
+        // are of one kind (or of two of one name) and have one key.
         .host => |x| if (b == .host and b.host.kind == x.kind and b.host.ptr == x.ptr) true else if (x.kind.equals != null) null else hostKeyEql(x, b),
         .record_type => |x| b == .record_type and b.record_type == x,
         .field => |x| b == .field and b.field == x,

@@ -38,8 +38,19 @@
 //! configuration its split transition gives, its value a dict of each key to the dependency built for it. A split transition where one
 //! that is not split is taken (a rule's `cfg`, an `attrs.transition_dep`) is refused, ``Transition object is declared split, but
 //! transition to one is needed in this context``, and the other way round ``Transition object is declared non-split, but split
-//! transition is needed in this context``, Buck2's words. A `transition_dep` whose `cfg` is a label keeps its value: the transition is the `TransitionInfo` of that target,
-//! which an analysis gives, and the engine runs none.
+//! transition is needed in this context``, Buck2's words.
+//!
+//! **A transition a target defines** (Buck2's `TransitionId::Target`) is the `TransitionInfo` the target's analysis gives (of its
+//! sub-target, when the label names one): the transition of an `attrs.transition_dep` whose `cfg` is that target's label, or of one
+//! that names none whose value is the pair `(dep, <label>)`; and a rule's incoming transition when the rule has
+//! `supports_incoming_transition = True` and the target's `incoming_transition` names one. engine/config runs no analysis: the host
+//! that does gives it (`Targets.transition_targets`, `TransitionTargets`), from the target configured for `<unbound>` (Buck2 analyses a
+//! transition target in no configuration), once per graph for each label. The transition takes no `refs` and is not split
+//! (transition.zig applies it as any other). A target whose analysis gives no `TransitionInfo` is refused, ``Expected `<label>` to be
+//! a transition target, but it had no `TransitionInfo` provider.``, Buck2's words; one incompatible with `<unbound>` is refused with its
+//! reason. With no host that analyses (`transition_targets` null: a job's graph, whose dependencies' providers come from the store, and
+//! the queries), a `transition_dep` keeps its value, which an analysis refuses by name, and a target whose `incoming_transition` names
+//! one is refused, ``The transition `<label>` is the `TransitionInfo` of that target's analysis, which this command does not run``.
 //!
 //! **Configured dependencies.** The dependency of an `attrs.configured_dep` value `(dep, platform)` is built for the configuration of
 //! the platform it names, read as a platform of `--target-platforms` is (platform.zig's `configurationOf`: a target that gives no
@@ -212,9 +223,21 @@ pub const Outcome = union(enum) {
 /// How a command asked for a target (the file comment says what each does with an incompatible target).
 pub const Asked = enum { named, pattern };
 
+/// What gives the transition a target defines (the file comment): the host that analyses. `get` gives the transition the
+/// `TransitionInfo` of `node` gives, `node` the target configured for `<unbound>`, the providers of its sub-target `sub` read (none:
+/// the target's own); null when they hold none. A refusal says why in the graph's message.
+pub const TransitionTargets = struct {
+    ctx: *anyopaque,
+    get: *const fn (ctx: *anyopaque, node: *const Node, sub: []const []const u8) Error!?*const attrs.transition.Transition,
+};
+
 /// The targets of one graph configured so far, each once per key.
 pub const Targets = struct {
     g: *Graph,
+    /// What gives the transitions targets define; null: nothing here analyses (the file comment).
+    transition_targets: ?TransitionTargets = null,
+    /// The transition each target defines, by the text of its label, once it gave one.
+    defined: std.StringHashMapUnmanaged(*const attrs.transition.Transition) = .empty,
     done: std.StringHashMapUnmanaged(Outcome) = .empty,
     /// The keys of the targets being configured, outermost first: one met again is a cycle.
     stack: std.ArrayList([]const u8) = .empty,
@@ -255,9 +278,40 @@ pub const Targets = struct {
         // Each caller has read the node already (`requested` was given it, `Found.collect` and `rewrite` read each dependency's):
         // its package is held and has the target.
         const n = ts.g.node(bare) catch unreachable;
-        const o = if (n.rule.cfg) |tr| try ts.incoming(n, tr, cfg) else try ts.compute(n, cfg, exec);
+        const tr = n.rule.cfg orelse try ts.incomingDefined(n);
+        const o = if (tr) |x| try ts.incoming(n, x, cfg) else try ts.compute(n, cfg, exec);
         try ts.done.put(a, key, o);
         return o;
+    }
+
+    /// The incoming transition of `n` that a target defines: the one its `incoming_transition` names when its rule has
+    /// `supports_incoming_transition = True`; null for none.
+    fn incomingDefined(ts: *Targets, n: *const rule.Node) Error!?*const attrs.transition.Transition {
+        if (!n.rule.supports_incoming_transition) return null;
+        const l = switch (n.get(rule.spec.incoming_transition.name).?) {
+            .label => |x| x.label,
+            else => return null,
+        };
+        if (ts.transition_targets == null) return ts.g.refuse("The transition `{s}` is the `TransitionInfo` of that target's analysis, which this command does not run", &.{try l.text(ts.g.a)});
+        return try ts.definedBy(l);
+    }
+
+    /// The transition the target `l` defines (the file comment), once per graph for each label; `transition_targets` is set.
+    fn definedBy(ts: *Targets, l: labels.Label) Error!*const attrs.transition.Transition {
+        const g = ts.g;
+        const a = g.a;
+        const key = try l.text(a);
+        if (ts.defined.get(key)) |tr| return tr;
+        const source = ts.transition_targets.?;
+        _ = try g.node(.{ .cell = l.cell, .package = l.package, .name = l.name });
+        const node = switch (try ts.configure(l, &unbound, null)) {
+            .node => |x| x,
+            .incompatible => |r| return g.refuse("{s}", &.{try r.text(a)}),
+        };
+        const tr = (try source.get(source.ctx, node, l.sub)) orelse
+            return g.refuse("Expected `{s}` to be a transition target, but it had no `TransitionInfo` provider.", &.{key});
+        try ts.defined.put(a, key, tr);
+        return tr;
     }
 
     fn cycle(ts: *Targets, from: usize) Error {
@@ -438,14 +492,19 @@ pub const Targets = struct {
         return null;
     }
 
-    /// The value `d` of an `attrs.transition_dep` or an `attrs.split_transition_dep` of the target `owner`, configured for `cfg`: when
-    /// the attribute names a transition object, the dependency configured for the configuration the transition gives (each, split:
-    /// a dict of each key to its dependency), each added to `deps` once; else `d` as it is (a transition a target gives through
-    /// `TransitionInfo` comes from an analysis, which the engine does not run).
+    /// The value `d` of an `attrs.transition_dep` or an `attrs.split_transition_dep` of the target `owner`, configured for `cfg`: the
+    /// dependency configured for the configuration its transition gives (each, split: a dict of each key to its dependency), each added
+    /// to `deps` once. Its transition is the object the attribute names, else the one the target its `cfg` or its value names defines
+    /// (the file comment); with no host that analyses, `d` as it is.
     fn transitioned(ts: *Targets, d: *const attrs.node_value.TransitionDep, owner: *const resolve.Configured, cfg: *const data.Configuration, deps: *Deps) Error!Rewritten {
         const g = ts.g;
         const a = g.a;
-        const tr = d.object orelse return .{ .value = .{ .transition_dep = d } };
+        const tr = d.object orelse blk: {
+            // A value of an attribute that names no transition is a pair, whose second label names one.
+            const l = d.cfg orelse d.transition.?.label;
+            if (ts.transition_targets == null) return .{ .value = .{ .transition_dep = d } };
+            break :blk try ts.definedBy(l);
+        };
         const applied = try transition.apply(g, tr, cfg, try valuesFor(a, owner.*, tr));
         if (!d.split) {
             const to = try one(g, applied);
@@ -617,6 +676,9 @@ pub const Targets = struct {
         }
     }
 };
+
+/// The configuration a transition target is analysed in (Buck2's `get_configuration_analysis_result`).
+const unbound: data.Configuration = .{ .builtin = .unbound };
 
 /// Buck2's refusals of a split transition where one that is not split is needed, and the other way round (`TransitionAppliedError`).
 const split_where_single = "Transition object is declared split, but transition to one is needed in this context";

@@ -29,5 +29,6 @@ test {
     _ = @import("subtarget_test.zig");
     _ = @import("tag_test.zig");
     _ = @import("test_info_test.zig");
+    _ = @import("transition_info_test.zig");
     _ = @import("writers_test.zig");
 }

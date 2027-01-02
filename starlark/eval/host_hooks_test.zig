@@ -122,6 +122,23 @@ fn tagKey(ptr: *const anyopaque) []const u8 {
 
 const tag_kind: eval.value.HostKind = .{ .name = "Tag", .repr = writeTag, .key = tagKey };
 
+/// A second kind named `Tag`, as a second host makes values of a type the first has too; and a kind of another name with the same keys,
+/// and one named `Tag` with no key.
+const other_tag_kind: eval.value.HostKind = .{ .name = "Tag", .repr = writeTag, .key = tagKey };
+const label_kind: eval.value.HostKind = .{ .name = "Label", .repr = writeTag, .key = tagKey };
+const keyless_tag_kind: eval.value.HostKind = .{ .name = "Tag", .repr = writeTag };
+
+fn tagOf(comptime k: *const eval.value.HostKind) fn (*Eval, ?Value, eval.value.Args) Error!Value {
+    return struct {
+        fn call(ev: *Eval, _: ?Value, args: eval.value.Args) Error!Value {
+            try args.count(ev, "tag", 1, 1);
+            const g = try ev.arena.create(Tag);
+            g.* = .{ .text = args.positional[0].string };
+            return .{ .host = .{ .kind = k, .ptr = g } };
+        }
+    }.call;
+}
+
 fn tagFn(ev: *Eval, _: ?Value, args: eval.value.Args) Error!Value {
     try args.count(ev, "tag", 1, 1);
     const g = try ev.arena.create(Tag);
@@ -131,10 +148,13 @@ fn tagFn(ev: *Eval, _: ?Value, args: eval.value.Args) Error!Value {
 
 const b_point: eval.value.Builtin = .{ .name = "point", .call = pointFn };
 const b_tag: eval.value.Builtin = .{ .name = "tag", .call = tagFn };
+const b_other_tag: eval.value.Builtin = .{ .name = "other_tag", .call = tagOf(&other_tag_kind) };
+const b_label: eval.value.Builtin = .{ .name = "label", .call = tagOf(&label_kind) };
+const b_keyless_tag: eval.value.Builtin = .{ .name = "keyless_tag", .call = tagOf(&keyless_tag_kind) };
 
 const extra: eval.resolve.Predeclared = .{
-    .names = &.{ "bare", "bare2", "point", "tag" },
-    .values = &.{ .{ .host = .{ .kind = &bare_kind, .ptr = &bare_one } }, .{ .host = .{ .kind = &bare_kind, .ptr = &bare_two } }, .{ .builtin = &b_point }, .{ .builtin = &b_tag } },
+    .names = &.{ "bare", "bare2", "keyless_tag", "label", "other_tag", "point", "tag" },
+    .values = &.{ .{ .host = .{ .kind = &bare_kind, .ptr = &bare_one } }, .{ .host = .{ .kind = &bare_kind, .ptr = &bare_two } }, .{ .builtin = &b_keyless_tag }, .{ .builtin = &b_label }, .{ .builtin = &b_other_tag }, .{ .builtin = &b_point }, .{ .builtin = &b_tag } },
 };
 
 fn runs(src: []const u8) !void {
@@ -239,6 +259,31 @@ test "a host kind's key makes its values keys of a dict and members of a set, on
         \\assert_eq(tag("b") in {tag("a"): 1}, False)
     );
     try refused("{bare: 1}", "Value of type `Bare` is not hashable");
+}
+
+test "two host kinds of one name are one kind for keys: a value of one finds, replaces and pops the other's in a dict, and equals it" {
+    try runs(
+        \\assert_eq(tag("a") == other_tag("a"), True)
+        \\assert_eq(other_tag("a") == tag("a"), True)
+        \\assert_eq(tag("a") == other_tag("b"), False)
+        \\d = {tag("a"): 1, tag("b"): 2}
+        \\assert_eq(d[other_tag("a")], 1)
+        \\assert_eq(d.pop(other_tag("b")), 2)
+        \\d[other_tag("a")] = 3
+        \\assert_eq(len(d), 1)
+        \\assert_eq(d[tag("a")], 3)
+        \\assert_eq(len(d | {other_tag("a"): 4}), 1)
+    );
+}
+
+test "host kinds of two names are two kinds for keys, as is a kind of one name with no key" {
+    try runs(
+        \\assert_eq(tag("a") == label("a"), False)
+        \\assert_eq(label("a") in {tag("a"): 1}, False)
+        \\assert_eq(tag("a") == keyless_tag("a"), False)
+        \\assert_eq(keyless_tag("a") in [tag("a")], False)
+        \\assert_eq(tag("a") in [keyless_tag("a")], False)
+    );
 }
 
 test "json.encode writes the value a host kind gives in the place of its value" {

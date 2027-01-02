@@ -45,21 +45,30 @@ pub fn probeWorkspaceRoot(ctx: *Ctx, mopm: []const u8, cache: *std.StringHashMap
 const exit_refused: u8 = 4;
 
 /// mopm's reason when it refuses the graph of `subdir` because a dependency is not in mopm.lock for that subdir: the line of its standard error that
-/// is `[error: ]<package> is not in mopm.lock for <subdir>`, without mopm's `error: `. Null for any other text: another refusal, another subdir.
+/// is `[error: ]<package> is not in mopm.lock for <subdir>` (a package of the graph), or `[error: ]<package> needs <dependency>, which mopm.lock does not
+/// lock for <subdir>` (a dependency of a path dependency), without mopm's `error: `. mopm exits 4 for both, as for every other refusal of the graph, so the
+/// words tell them apart. Null for any other text: another refusal, another subdir.
 pub fn notInLock(stderr: []const u8, subdir: []const u8) ?[]const u8 {
-    const middle = " is not in mopm.lock for ";
     var lines = std.mem.splitScalar(u8, stderr, '\n');
     while (lines.next()) |raw| {
         var line = std.mem.trim(u8, raw, " \t\r");
         if (std.mem.startsWith(u8, line, "error: ")) line = line["error: ".len..];
         if (!std.mem.endsWith(u8, line, subdir)) continue;
         const before = line[0 .. line.len - subdir.len];
-        if (!std.mem.endsWith(u8, before, middle)) continue;
-        const package = before[0 .. before.len - middle.len];
-        if (package.len == 0 or std.mem.indexOfAny(u8, package, " \t") != null) continue;
-        return line;
+        if (std.mem.endsWith(u8, before, " is not in mopm.lock for ")) {
+            if (oneWord(before[0 .. before.len - " is not in mopm.lock for ".len])) return line;
+        } else if (std.mem.endsWith(u8, before, ", which mopm.lock does not lock for ")) {
+            const needs = before[0 .. before.len - ", which mopm.lock does not lock for ".len];
+            const at = std.mem.indexOf(u8, needs, " needs ") orelse continue;
+            if (oneWord(needs[0..at]) and oneWord(needs[at + " needs ".len ..])) return line;
+        }
     }
     return null;
+}
+
+/// Whether `name` is a package name as mopm writes it in a refusal: not empty, no space or tab.
+fn oneWord(name: []const u8) bool {
+    return name.len > 0 and std.mem.indexOfAny(u8, name, " \t") == null;
 }
 
 /// `reason` as one line of printable ASCII for the table: every byte below a space, DEL and every byte above it becomes `?` (a table Buck2 cannot read as
@@ -84,7 +93,7 @@ fn passOn(ctx: *Ctx, stderr: []const u8, skip: ?[]const u8) void {
 
 /// `mopm plan --unit-graph --locked --mojo <mojo>` in `sub` (the package), with `--workspace-root` when `rooted` and `--subdir <subdir>` for a subdir other
 /// than linux-64: its graph text, or null after reporting why (and adding to `code`). `''' ` in the text is refused for the first graph by the caller.
-/// With `refused` (given for a subdir other than linux-64), mopm's refusal of the subdir because a dependency is not in mopm.lock for it (exit 4, `notInLock`)
+/// With `refused` (given for a subdir other than linux-64), mopm's refusal of the subdir because a dependency is not in mopm.lock for it (exit 4, either wording of `notInLock`)
 /// is no failure: the answer is null, nothing is reported and `refused` holds mopm's reason. mopm's standard error is captured and passed on to ours, line by
 /// line and before any failure that follows it, but for the line of the refusal sync records.
 pub fn planOne(ctx: *Ctx, sub: *Ctx, pkg: []const u8, mopm: []const u8, mojo: []const u8, rooted: bool, subdir: ?[]const u8, refused: ?*?[]const u8, code: *u8) !?[]const u8 {

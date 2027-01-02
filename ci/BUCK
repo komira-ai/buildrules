@@ -869,6 +869,34 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
+# The runner a shard of the public CI builds on (ci/runner_limits.zig): before the build, `plan` prints its CPUs, memory, swap and disk and writes
+# buck2's local job count (what the usable memory holds at the figure per job the workflow passes, at most one per CPU) to an argument file the build reads;
+# after it, `report` prints the peak memory and swap of the job's cgroup, its out-of-memory events and the disk left, `unknown` for what it cannot read. The library's rules are tested
+# on text (`:runner_limits_unit`, and under kcov `:runner_limits_coverage`); the executable reads the machine.
+zig_test(
+    name = "runner_limits_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "runner_limits.zig",
+)
+
+zig_exe(
+    name = "runner_limits",
+    exec_compatible_with = LINUX_X86_64,
+    src = "runner_limits_main.zig",
+    imports = ["runner_limits.zig"],
+    unit_tests = [":runner_limits_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# The coverage of ci/runner_limits.zig, and its floor (runner_limits_coverage_floor.txt). Zig 0.12, as the other checks here: lines only.
+zig_coverage(
+    name = "runner_limits_coverage",
+    blocks = False,
+    floor = "runner_limits_coverage_floor.txt",
+    test_targets = [":runner_limits_unit"],
+    expect = ["ci/runner_limits.zig"],
+)
+
 # The release workflow (.github/workflows/release.yml, RELEASING.md): actionlint accepts it (above), and ci/release_check.zig holds it to its write
 # scopes and their exact conditions, the order publish <- verify <- archive <- tag <- gamma <- beta <- gate with the black-box tests (blackbox) before the archive, pinned
 # actions and local mode. It reuses the rules of workflow_check.zig and injects a defect for each of its own.
@@ -1523,6 +1551,7 @@ group(name = "floors", deps = [
     "//cli/convert_config:coverage_floor",
     "//ci:coverage_floor",
     "//ci:engine_coverage_floor",
+    "//ci:runner_limits_coverage_floor",
     "//engine/actions:coverage_floor",
     "//engine/analysis:coverage_floor",
     "//engine/analyze:coverage_floor",
@@ -1727,6 +1756,8 @@ group(name = "all", deps = [
     ":workflow",
     ":cpu_check",
     ":cpu_check_unit",
+    ":runner_limits",
+    ":runner_limits_unit",
     ":mojo_tables",
     ":lock_hashes",
     ":no_typescript_site_files_remain",
