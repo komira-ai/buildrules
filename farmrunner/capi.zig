@@ -1,8 +1,9 @@
 //! The C ABI of the farm runner, of the input tree encoder and of the affected targets of an edit (README.md; the declarations are
 //! farmrunner.h; the version and every symbol are docs/engine-api.md): a program in another language builds the targets of a repository on
-//! the farm and reads how many jobs were found, ran and failed (run.zig), makes the input tree of a job (engine/store's input_tree.zig), and
-//! reads from a stored build graph which targets an edit affects, in waves (plan.zig), and the predicted key of a target (keys.zig). Built as the shared library `//farmrunner:libfarmrunner`, by the rules of
-//! graphstore's C ABI (graphstore/docs/capi.md):
+//! the farm and reads how many jobs were found, ran and failed (run.zig), makes the input tree of a job (engine/store's input_tree.zig),
+//! reads from a stored build graph which targets an edit affects, in waves (plan.zig), and the predicted key of a target (keys.zig), and
+//! writes the graph of a checkout as a delta on a stored graph, an overlay (plan.zig, engine/graph_use/overlay.zig). Built as the shared
+//! library `//farmrunner:libfarmrunner`, by the rules of graphstore's C ABI (graphstore/docs/capi.md):
 //!
 //! - Objects are named by handles (graphstore/handles.zig), 64-bit numbers, never by pointers: a closed or wrong handle is
 //!   `FR_E_INVALID_HANDLE`.
@@ -352,6 +353,24 @@ pub const Api = struct {
         return .ok;
     }
 
+    /// The paths of `fr_graph_overlay`: `count` paths, each `paths[i]` of `path_lens[i]` bytes.
+    pub const Paths = struct { count: usize, paths: ?[*]const ?[*]const u8, path_lens: ?[*]const usize };
+
+    pub fn graphOverlay(a: *Api, handle: u64, repo: ?[*]const u8, repo_len: usize, edited: Paths, digest: ?*[32]u8) i32 {
+        return status(a.makeOverlay(handle, repo, repo_len, edited, digest));
+    }
+
+    fn makeOverlay(a: *Api, handle: u64, repo: ?[*]const u8, repo_len: usize, edited: Paths, digest: ?*[32]u8) anyerror!Code {
+        const o = try out([32]u8, digest);
+        const dir = try bytes(repo, repo_len);
+        if (dir.len == 0) return error.BadArgument;
+        const g = try a.graphOf(handle);
+        const list = try pathsOf(a.gpa, edited);
+        defer a.gpa.free(list);
+        o.* = try g.overlay(dir, list);
+        return .ok;
+    }
+
     pub fn graphPredictedKey(a: *Api, handle: u64, target: ?[*]const u8, target_len: usize, digest: ?*[32]u8) i32 {
         return status(a.predictedKey(handle, target, target_len, digest));
     }
@@ -518,6 +537,16 @@ fn editsOf(gpa: Allocator, e: Api.Edits) anyerror![]plan.Edit {
     return list;
 }
 
+fn pathsOf(gpa: Allocator, e: Api.Paths) anyerror![]const []const u8 {
+    if (e.count == 0) return gpa.alloc([]const u8, 0);
+    const paths = e.paths orelse return error.BadArgument;
+    const lens = e.path_lens orelse return error.BadArgument;
+    const list = try gpa.alloc([]const u8, e.count);
+    errdefer gpa.free(list);
+    for (list, 0..) |*x, i| x.* = try bytes(paths[i], lens[i]);
+    return list;
+}
+
 /// The allocator of the shared library: libc's (the library links it). A test program has no libc.
 const process_gpa = if (builtin.link_libc) std.heap.c_allocator else std.heap.page_allocator;
 
@@ -588,6 +617,10 @@ pub export fn fr_graph_open_digest(abi: u32, store: ?[*]const u8, store_len: usi
 
 pub export fn fr_affected(handle: u64, count: usize, paths: ?[*]const ?[*]const u8, path_lens: ?[*]const usize, present: ?[*]const u8, needed_for: ?[*]const u8, needed_for_len: usize, result: ?*u64) i32 {
     return global.affected(handle, .{ .count = count, .paths = paths, .path_lens = path_lens, .present = present }, needed_for, needed_for_len, result);
+}
+
+pub export fn fr_graph_overlay(handle: u64, repo: ?[*]const u8, repo_len: usize, count: usize, paths: ?[*]const ?[*]const u8, path_lens: ?[*]const usize, digest: ?*[32]u8) i32 {
+    return global.graphOverlay(handle, repo, repo_len, .{ .count = count, .paths = paths, .path_lens = path_lens }, digest);
 }
 
 pub export fn fr_graph_predicted_key(handle: u64, target: ?[*]const u8, target_len: usize, key: ?*[32]u8) i32 {

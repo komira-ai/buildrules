@@ -11,10 +11,13 @@
 //! holds no key, and the key of a target of a plan is asked of the graph the plan was read from, by the label the plan gives.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const gs = @import("buck2_graph").graph;
 const labels = @import("labels");
 const query = @import("query");
+const graph_use = @import("graph_use");
+const tree = @import("tree");
 const predicted = @import("keys.zig");
 const affected = query.affected;
 
@@ -33,6 +36,8 @@ pub const Graph = struct {
     aliases: [1]labels.cells.Alias,
     resolver: labels.Resolver,
     stored: query.Stored,
+    /// The space the graph is of: where an overlay of it is written.
+    space: []const u8,
     /// The predicted keys made so far.
     keys: predicted.Keys,
     /// Why the last `plan` or `predictedKey` failed; empty after one that answered. In `message_arena`.
@@ -56,6 +61,7 @@ pub const Graph = struct {
             .aliases = undefined,
             .resolver = undefined,
             .stored = undefined,
+            .space = undefined,
             .keys = .init(gpa),
             .message_arena = .init(gpa),
         };
@@ -65,6 +71,7 @@ pub const Graph = struct {
         @memcpy(names[0..cell.len], cell);
         @memcpy(names[cell.len..], space);
         const name = names[0..cell.len];
+        g.space = names[cell.len..];
         g.cells = .{.{ .name = name, .path = "" }};
         g.aliases = .{.{ .name = name, .cell = name }};
         g.resolver = .{ .root = name, .cells = &g.cells, .aliases = &g.aliases, .ignore = .{} };
@@ -134,11 +141,62 @@ pub const Graph = struct {
         };
     }
 
+    /// The graph of the checkout in the directory `repo` (RULES.toml at its root) as a delta on this graph, for the paths `edited` since
+    /// this graph's tree (engine/graph_use/overlay.zig, docs/graph-delta.md): only the packages the edits touch are evaluated, in this
+    /// process, and the delta's tables and the overlay manifest are written to this graph's store and space, no head moved. Answers the
+    /// manifest's digest. Failures: `BadTree`, a directory that cannot be opened or RULES.toml that cannot be read or is refused;
+    /// `GraphRefused`, an overlay refused (a graph `graph build` did not write, an edit of RULES.toml, an edited path that is no path, a
+    /// read of the graph or of the checkout that failed, a row that does not decode, a write that failed). Each sets `message` to why.
+    pub fn overlay(g: *Graph, repo: []const u8, edited: []const []const u8) anyerror!gs.Digest {
+        _ = g.message_arena.reset(.retain_capacity);
+        g.message = "";
+        var scratch = std.heap.ArenaAllocator.init(g.gpa);
+        defer scratch.deinit();
+        const s = scratch.allocator();
+        var dir = std.fs.cwd().openDir(repo, .{ .iterate = true }) catch |e| return g.refuse(error.BadTree, "", &.{ "cannot open the directory ", repo, ": ", @errorName(e) });
+        defer dir.close();
+        var files = tree.DirTree.init(dir);
+        var why: []const u8 = "";
+        const o = graph_use.checkout.open(s, .{ .gpa = g.gpa, .repo = files.tree(), .machine = native }, &why) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.Refused => return g.refuse(error.BadTree, "", &.{why}),
+        };
+        const made = graph_use.overlay.overlay(s, .{ .produce = o }, &g.stored.reader, g.objects.store(), g.space, edited, &why) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.Refused => return g.refuse(error.GraphRefused, "", &.{why}),
+        };
+        return made.digest;
+    }
+
     /// Fails with `e`, `message` the `parts` joined by `sep`.
     fn refuse(g: *Graph, e: anyerror, sep: []const u8, parts: []const []const u8) anyerror {
         g.message = try std.mem.join(g.message_arena.allocator(), sep, parts);
         return e;
     }
+};
+
+/// The machine this library was built for, as `host_info()` describes it to the packages an overlay evaluates (the command line's is
+/// cli/src/check_load_cmd.zig's `this_machine`).
+const native: @FieldType(graph_use.checkout.Inputs, "machine") = .{
+    .system = switch (builtin.os.tag) {
+        .linux => .linux,
+        .macos => .macos,
+        .windows => .windows,
+        .freebsd => .freebsd,
+        else => .unknown,
+    },
+    .arch = switch (builtin.cpu.arch) {
+        .x86_64 => .x86_64,
+        .aarch64 => .aarch64,
+        .arm => .arm,
+        .riscv64 => .riscv64,
+        .x86 => .i386,
+        .mips => .mips,
+        .mips64 => .mips64,
+        .powerpc => .powerpc,
+        .powerpc64 => .ppc64,
+        else => .unknown,
+    },
 };
 
 /// One target of a plan.

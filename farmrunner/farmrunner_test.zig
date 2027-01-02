@@ -3,6 +3,7 @@ test {
     _ = @import("abi_test.zig");
     _ = @import("graph_key_equals_gather_test.zig");
     _ = @import("key_test.zig");
+    _ = @import("overlay_test.zig");
     _ = @import("plan_test.zig");
     _ = @import("run_test.zig");
     _ = @import("tree_test.zig");

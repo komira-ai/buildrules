@@ -174,8 +174,9 @@ pub fn full(a: Allocator, o: Options, why: *[]const u8) Error!Produced {
     return parts.finish(a, o.gpa, reader.paths(), &problem, rows, why);
 }
 
-/// The package `cp` evaluated in an arena over `o.gpa`, freed before it returns, and its rows allocated from `a`.
-pub fn evaluate(a: Allocator, o: Options, globals: rule.package.Natives, cp: labels.CellPath) Error!Evaluation {
+/// The package `cp` evaluated in an arena over `o.gpa`, freed before it returns, and its rows allocated from `a`. A package that fails to
+/// evaluate is an evaluation too (`Evaluation.failed`): only memory can run out.
+pub fn evaluate(a: Allocator, o: Options, globals: rule.package.Natives, cp: labels.CellPath) Allocator.Error!Evaluation {
     var arena = std.heap.ArenaAllocator.init(o.gpa);
     defer arena.deinit();
     return evaluateIn(arena.allocator(), a, o, globals, cp);
@@ -183,7 +184,7 @@ pub fn evaluate(a: Allocator, o: Options, globals: rule.package.Natives, cp: lab
 
 /// `evaluate` with the session and whatever the evaluation makes allocated from `pa`: `evaluate` gives it an arena, and a test gives it an
 /// allocator that refuses.
-pub fn evaluateIn(pa: Allocator, a: Allocator, o: Options, globals: rule.package.Natives, cp: labels.CellPath) Error!Evaluation {
+pub fn evaluateIn(pa: Allocator, a: Allocator, o: Options, globals: rule.package.Natives, cp: labels.CellPath) Allocator.Error!Evaluation {
     var g = config.Graph.init(pa, .{
         .gpa = o.gpa,
         .rules = o.rules,

@@ -6,7 +6,7 @@ same symbols, one a line; it is kept by hand and reviewed with each change of th
 
 ## The version
 
-The library's version is a semantic version, `MAJOR.MINOR.PATCH`. It is **1.2.0**.
+The library's version is a semantic version, `MAJOR.MINOR.PATCH`. It is **1.3.0**.
 
 - **MAJOR** is the ABI version: `FARMRUNNER_ABI_VERSION` in the header, `fr_abi_version()` in the library, the number every open takes
   and checks. It moves on a breaking change, one a program built against the header before would misread: a function removed or renamed,
@@ -21,7 +21,8 @@ Version 1.0.0 was the farm runner and the input tree encoder. 1.1.0 adds the aff
 `fr_graph_open_trunk`, `fr_graph_open_digest`, `fr_affected` and the `fr_plan_` accessors; the codes `FR_E_INDEX_OUT_OF_RANGE` (16),
 `FR_E_NO_GRAPH` (50), `FR_E_UNKNOWN_TRUNK` (51), `FR_E_GRAPH_REFUSED` (52) and `FR_E_UNKNOWN_TARGET` (53); and `FR_RULE_FILES_LOADS` (1)
 and `FR_RULE_FILES_UNRECORDED` (2). 1.2.0 adds the predicted key of a target: `fr_graph_predicted_key` and the code
-`FR_E_NO_CONFIGURED_NODE` (54).
+`FR_E_NO_CONFIGURED_NODE` (54). 1.3.0 adds the graph of a checkout as a delta on a stored graph: `fr_graph_overlay`, which takes no new
+code.
 
 ## How the list is held to the library
 
@@ -47,6 +48,7 @@ the caller frees nothing the library returns, and closes each handle it opened, 
 | `fr_graph_open_digest` | opens a reader of a stored build graph at the manifest with a digest |
 | `fr_graph_open_head` | opens a reader of a stored build graph at the manifest its head names |
 | `fr_graph_open_trunk` | opens a reader of a stored build graph at the manifest of one trunk |
+| `fr_graph_overlay` | writes the graph of a checkout as a delta on a graph, and gives the digest of its manifest |
 | `fr_graph_predicted_key` | the predicted key of a target of a graph, made from its table `configured` |
 | `fr_last_error` | the name of the error behind the last failing call on this thread |
 | `fr_message` | what the last call on a run, a tree or a graph has to say |
@@ -105,6 +107,26 @@ made, so a second call for a target, or for one that shares dependencies, reads 
 
 A predicted key is not the name of a stored result: it says which targets an edit reaches and in which order, and a build makes each
 target's final key after its analysis.
+
+## The overlay of a checkout
+
+`fr_graph_overlay` writes the graph of a checkout, whose edited paths since the graph's tree the caller lists, as a delta on the graph
+(docs/graph-delta.md in this repository): the packages whose build file is edited, and those whose table `validity` row says an edited
+path may change them, are evaluated again, in the calling process; the rows that differ from the graph's, and a tombstone for each row
+the checkout no longer has, are written as delta tables of the graph's store and space, with a manifest listing them before the graph's
+own tables. The head does not move. The digest it gives opens, with `fr_graph_open_digest`, a graph whose answers are those of the
+checkout: `fr_affected` of it gives the waves of the checkout.
+
+- `repo` is a directory with RULES.toml at its root, read as the checkout; the edited paths are from its root, and a directory made or
+  removed lists the paths in it too. A path not listed is read from the graph, not from `repo`.
+- `FR_E_BAD_TREE`: `repo` cannot be opened, or its RULES.toml cannot be read or is refused. `FR_E_GRAPH_REFUSED`: the graph was not
+  written by `buildrules graph build` (it lacks one of the tables the overlay diffs); RULES.toml is edited (every package changes: the
+  graph is made again in full); an edited path is no path; a read of the graph or of the checkout failed; a row does not decode; a write
+  failed.
+- An overlay that differs from the graph lists no table `configured`: `fr_graph_predicted_key` of its graph gives
+  `FR_E_NO_CONFIGURED_NODE`. When no row differs (no edit, or edits that change no row), the digest is the graph's own manifest and
+  nothing is written.
+- On every failure `digest` is left as it was and `fr_message` of the graph says why.
 
 ## Not exported yet
 

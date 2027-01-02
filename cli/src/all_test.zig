@@ -37,6 +37,7 @@ test {
     _ = @import("graph_test.zig");
     _ = @import("growth_test.zig");
     _ = @import("init_test.zig");
+    _ = @import("job_analyze_cmd_test.zig");
     _ = @import("job_build_fetch_test.zig");
     _ = @import("job_build_more_test.zig");
     _ = @import("job_build_test.zig");

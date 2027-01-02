@@ -17,6 +17,7 @@ const graph_cmd = @import("buck2_graph").cmd;
 const query_command = @import("query").command;
 const ctxm = @import("ctx.zig");
 const init = @import("init.zig");
+const job_analyze_cmd = @import("job_analyze_cmd.zig");
 const job_build = @import("job_build.zig");
 const local_host = @import("local_host.zig");
 const log_cmd = @import("log_cmd.zig");
@@ -72,6 +73,8 @@ pub const usage_text =
     \\  affected  the targets an edit of paths affects, in dependency waves with their tests, from a graph store or
     \\          the working directory
     \\  mojo    `mojo sync` / `mojo check`: mopm's unit graph of each Mojo package to buildrules.mojo.lock.bzl, and the offline gate
+    \\  job-analyze  evaluate one package at a tree and write its analysis, for the graph of the tree as a delta on a
+    \\          stored trunk graph (for a runner, not for people)
     \\  job-build  build one target at a tree into a store, or find its result there (for a runner, not for people)
     \\  log      the events of a request from a store, its summary line `Jobs: N (cached: N, ran: N, failed: N)`,
     \\          and with --build-report its build report
@@ -114,7 +117,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
-        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "check-corpus")) check_corpus_cmd.usage_text else if (std.mem.eql(u8, cmd, "check-load")) check_load_cmd.usage_text else if (std.mem.eql(u8, cmd, "convert")) convert.usage_text else if (std.mem.eql(u8, cmd, "convert-config")) convert_config.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (std.mem.eql(u8, cmd, "log")) log_cmd.usage_text else if (isQuery(cmd)) query_command.usage_text else if (build_cmd.verbOf(cmd)) |v| build_cmd.usageText(v) else null;
+        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "check-corpus")) check_corpus_cmd.usage_text else if (std.mem.eql(u8, cmd, "check-load")) check_load_cmd.usage_text else if (std.mem.eql(u8, cmd, "convert")) convert.usage_text else if (std.mem.eql(u8, cmd, "convert-config")) convert_config.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-analyze")) job_analyze_cmd.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (std.mem.eql(u8, cmd, "log")) log_cmd.usage_text else if (isQuery(cmd)) query_command.usage_text else if (build_cmd.verbOf(cmd)) |v| build_cmd.usageText(v) else null;
         if (text) |t| {
             ctx.say("{s}", .{t});
             return ctxm.exit_ok;
@@ -135,6 +138,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "mojo")) return mojo_cmd.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "autopin")) return autopin.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "rust-project")) return rust_project.run(ctx, rest);
+    if (std.mem.eql(u8, cmd, "job-analyze")) return job_analyze_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
     if (std.mem.eql(u8, cmd, "job-build")) return job_build.run(ctx, rest, version);
     if (std.mem.eql(u8, cmd, "log")) return log_cmd.run(ctx, rest);
     if (build_cmd.verbOf(cmd)) |verb| return buildVerb(ctx, verb, rest);

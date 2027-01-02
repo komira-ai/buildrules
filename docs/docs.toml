@@ -75,6 +75,12 @@ pages = ["docs/corpus-differences.md"]
 name = "Graph differences"
 pages = ["docs/graph-differences.md"]
 
+# The graph of a tree made as a delta on a stored trunk graph, only the packages the edits touch evaluated: which packages, the rows, the
+# overlay manifest, and the bytes of one package's analysis, which `buildrules job-analyze` writes.
+[[section]]
+name = "Graph delta"
+pages = ["docs/graph-delta.md"]
+
 # The two build systems side by side: the workflow that compares the engine's target nodes with Buck2's in each repository, and the table
 # of the repositories, edited by hand.
 [[section]]
