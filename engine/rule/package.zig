@@ -1,7 +1,7 @@
 //! `evalPackage`: one package evaluated (Buck2's `eval_package` of app/buck2_interpreter_for_build at the commit attrs.zig names). Its
 //! build file is read from the repository's tree, run in a session of the interpreter, and frozen; each rule call in it makes one target
 //! node, its attribute values coerced to the rule's attribute types. The result is the package (`Package`): its nodes in the order they
-//! were declared, the files its evaluation loaded, and its validity set.
+//! were declared, the files its evaluation loaded, the edges of its load graph (`Package.loads`), and its validity set.
 //!
 //! Before the build file runs, the package files of the package's directory and of the directories above it are evaluated in the same
 //! session (package_file.zig, `chain`): they give the package its super package, the `visibility` and `within_view` of a target that
@@ -119,6 +119,9 @@ pub const Node = struct {
     }
 };
 
+/// A `load` edge: the file that holds the load and the file it names, each `cell//path`.
+pub const Load = struct { loader: []const u8, loaded: []const u8 };
+
 /// An evaluated package. It owns the session its rules were made in: `deinit` frees it, and with it the rules its nodes point at.
 pub const Package = struct {
     path: labels.CellPath,
@@ -128,6 +131,10 @@ pub const Package = struct {
     nodes: []const Node,
     /// Each file a `load` (or RULES.toml's `globals`) read, `cell//path`, in the order they were first read.
     loaded_files: []const []const u8,
+    /// Each edge of the load graph the evaluation made, in the order they were made, each pair once: the build file's load of RULES.toml's
+    /// `globals` file first, when RULES.toml has one and the build file ran, then every `load` the session ran (those of the package
+    /// files, of the build file and of each `.bzl` file).
+    loads: []const Load,
     /// Each package file evaluated for the package, `cell//path`, from the cell's root down.
     package_files: []const []const u8,
     /// The super package its package files made (package_file.zig); its values live in the session.
@@ -214,7 +221,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         error.TreeFailed => return refuse(a, failure, try std.fmt.allocPrint(a, "cannot read the build file `{s}`: {s}", .{ h.build_file, tf.message })),
     };
     h.super = try package_file.chain(h, failure);
-    if (o.package_files_only) return result(h);
+    if (o.package_files_only) return try result(h);
     var predeclared = h.base;
     if (o.rules.globals) |g| {
         const cp = try globalsFile(a, o.resolver, g, failure);
@@ -236,7 +243,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         }
     }
     for (h.transitions.items) |tr| if (tr.name == null) return refuse(a, failure, attrs.transition.unassigned);
-    return result(h);
+    return try result(h);
 }
 
 /// RULES.toml's `globals` as a file of a cell: `cell//path` names a cell (a name or alias the root cell knows) and a path in it, any other
@@ -319,20 +326,45 @@ pub fn begin(a: Allocator, o: Options, failure: *Failure) EvalError!*Host {
     return h;
 }
 
-/// The package `h` evaluated.
-fn result(h: *Host) Package {
+/// The package `h` evaluated; its `loads` are allocated from the package's arena.
+fn result(h: *Host) Allocator.Error!Package {
     h.package_config_reads = h.config_reads.items.len;
+    var loads: std.ArrayList(Load) = .empty;
+    var seen: std.HashMapUnmanaged(Load, void, LoadContext, std.hash_map.default_max_load_percentage) = .empty;
+    if (h.globals) |m| try addLoad(h.a, &loads, &seen, .{ .loader = h.build_file, .loaded = m.path });
+    for (h.session.loads.items) |l| try addLoad(h.a, &loads, &seen, .{ .loader = l.from, .loaded = l.to });
     return .{
         .path = h.package,
         .build_file = h.build_file,
         .nodes = h.nodes.items,
         .loaded_files = h.loaded.items,
+        .loads = loads.items,
         .package_files = h.package_files.items,
         .super = h.super,
         .oncall = h.oncall,
         .validity = h.recording.records.items,
         .session = h.session,
     };
+}
+
+const LoadContext = struct {
+    pub fn hash(_: LoadContext, l: Load) u64 {
+        var h = std.hash.Wyhash.init(0);
+        h.update(l.loader);
+        h.update("\x00");
+        h.update(l.loaded);
+        return h.final();
+    }
+
+    pub fn eql(_: LoadContext, x: Load, y: Load) bool {
+        return std.mem.eql(u8, x.loader, y.loader) and std.mem.eql(u8, x.loaded, y.loaded);
+    }
+};
+
+/// Appends `l` to `loads` unless `seen` has the pair.
+fn addLoad(a: Allocator, loads: *std.ArrayList(Load), seen: *std.HashMapUnmanaged(Load, void, LoadContext, std.hash_map.default_max_load_percentage), l: Load) Allocator.Error!void {
+    if ((try seen.getOrPut(a, l)).found_existing) return;
+    try loads.append(a, l);
 }
 
 pub fn refuse(a: Allocator, failure: *Failure, message: []const u8) EvalError {

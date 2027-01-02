@@ -102,9 +102,9 @@ pub const MemStore = struct {
 /// What `write_graph.rows` stores of a node.
 pub const Kinds = wg.Kinds;
 
-/// `write_graph.rows`, its graph's arena in the testing allocator.
+/// `write_graph.rows`, its graph's arena in `a` (an arena, which frees it).
 pub fn rows(a: Allocator, packages: []const query.memory.Package, resolver: *const labels.Resolver, kinds: Kinds) !fb.Graph {
-    return wg.rows(t.allocator, a, packages, resolver, kinds);
+    return wg.rows(a, a, packages, resolver, kinds);
 }
 
 /// `write_graph.write` with the testing allocator, kinds kept.

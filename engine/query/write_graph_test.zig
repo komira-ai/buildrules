@@ -1,12 +1,17 @@
 //! `MemoryStore` (write_graph.zig), the object store held in memory that a graph is written to and read back from: each of the four
-//! operations and each refusal; and `write` with each of its allocations refused. What `write` writes is held by stored_graph_test.zig (a
-//! `Stored` view answering as a `Memory` one).
+//! operations and each refusal; `nodeOf` and `packageOf`, the rows of one node and one package; the `files` rows `rows` makes; and `rows` and
+//! `write` with each of their allocations refused. What `write` writes is held by stored_graph_test.zig (a `Stored` view answering as a
+//! `Memory` one).
 
 const std = @import("std");
 const bg = @import("buck2_graph");
+const query = @import("query.zig");
 const wg = @import("write_graph.zig");
 const fx = @import("fixture_kit_test.zig");
 const gs = bg.graph;
+const gt = bg.tables;
+const at = bg.attrs;
+const h64 = gs.table.keys.h64;
 const t = std.testing;
 
 test "MemoryStore: a create-only put refuses a key that holds an object, a read gives back what was put" {
@@ -102,7 +107,7 @@ test "write_graph: each allocation of the rows refused in turn is OutOfMemory, t
             var backing = std.heap.ArenaAllocator.init(t.allocator);
             defer backing.deinit();
             var failing = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = i });
-            if (wg.rows(backing.allocator(), failing.allocator(), &fx.packages, &fx.resolver, kinds)) |g| {
+            if (wg.rows(failing.allocator(), failing.allocator(), &fx.packages, &fx.resolver, kinds)) |g| {
                 try t.expect(!failing.has_induced_failure);
                 try t.expect(g.rows[0].len > 0);
                 break;
@@ -113,4 +118,126 @@ test "write_graph: each allocation of the rows refused in turn is OutOfMemory, t
         }
         try t.expect(i > 0);
     }
+}
+
+test "nodeOf: a node is its targets row and its attrs node row, an input of a cell the resolver does not know only in the node row" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const n = try wg.nodeOf(a, fx.odd[0], &fx.resolver, .unknown);
+    try t.expectEqualStrings("root//odd:odd", n.target.label);
+    try t.expectEqualStrings("odd_rule", n.target.kind);
+    try t.expectEqualDeep(@as([]const []const u8, &.{"root//odd:gone"}), n.target.deps);
+    try t.expectEqual(0, n.target.srcs.len);
+    const node = try at.decodeNode(a, n.attrs);
+    try t.expectEqualStrings("TARGETS", node.buildfile);
+    try t.expectEqualDeep(@as([]const []const u8, &.{"gone//x"}), node.inputs);
+    try t.expect(node.kinds == null);
+
+    const lib = try wg.nodeOf(a, fx.lib[2], &fx.resolver, .kept);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "lib/c.c", "lib/b.c" }), lib.target.srcs);
+    const expected = try at.encodeNode(a, .{
+        .label = "root//lib:c",
+        .buildfile = "BUCK",
+        .kinds = .{ .target = &.{}, .exec = &.{}, .toolchain = &.{} },
+        .inputs = &.{ "root//lib/c.c", "root//lib/b.c" },
+    });
+    try t.expectEqualStrings(expected, lib.attrs);
+}
+
+test "nodeOf: the dependencies are as the node lists them, and the kinds of the dependencies are kept or left unknown" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const kept = try wg.nodeOf(a, fx.lib[0], &fx.resolver, .kept);
+    const unknown = try wg.nodeOf(a, fx.lib[0], &fx.resolver, .unknown);
+    try t.expectEqualDeep(@as([]const []const u8, &.{"root//lib:c"}), kept.target.deps);
+    const k = (try at.decodeNode(a, kept.attrs)).kinds.?;
+    try t.expectEqual(0, k.target.len);
+    try t.expectEqualDeep(@as([]const []const u8, &.{"root//lib:c"}), k.exec);
+    try t.expectEqualDeep(@as([]const []const u8, &.{"root//lib:b"}), k.toolchain);
+    try t.expect((try at.decodeNode(a, unknown.attrs)).kinds == null);
+}
+
+test "packageOf: the package row names the directory and its targets in the order the build file declares them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const p = try wg.packageOf(a, fx.packages[1]);
+    try t.expectEqualStrings("root//app", p.package);
+    try t.expectEqualStrings(try at.encodePackage(a, .{ .cell = "root", .path = "app", .names = &.{ "bin", "test" } }), p.value);
+    const other = try wg.packageOf(a, fx.packages[6]);
+    try t.expectEqualStrings("other//pkg", other.package);
+    const empty = try wg.packageOf(a, fx.packages[4]);
+    try t.expectEqualStrings(try at.encodePackage(a, .{ .cell = "root", .path = "empty" }), empty.value);
+}
+
+test "packageOf and nodeOf: each allocation refused in turn is OutOfMemory" {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var backing = std.heap.ArenaAllocator.init(t.allocator);
+        defer backing.deinit();
+        var failing = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = i });
+        const a = failing.allocator();
+        const refused = blk: {
+            _ = wg.packageOf(a, fx.packages[1]) catch |e| break :blk try expectRefused(e, &failing);
+            for (fx.app) |n| _ = wg.nodeOf(a, n, &fx.resolver, .kept) catch |e| break :blk try expectRefused(e, &failing);
+            _ = wg.nodeOf(a, fx.odd[0], &fx.resolver, .unknown) catch |e| break :blk try expectRefused(e, &failing);
+            break :blk false;
+        };
+        if (!refused) {
+            try t.expect(!failing.has_induced_failure);
+            break;
+        }
+    }
+    try t.expect(i > 0);
+}
+
+fn expectRefused(e: anyerror, failing: *std.testing.FailingAllocator) !bool {
+    try t.expectEqual(error.OutOfMemory, e);
+    try t.expect(failing.has_induced_failure);
+    return true;
+}
+
+test "rows: a source below a directory a target names has that target among its owners, and a file has no digest" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const nodes = [_]query.graph.Node{
+        .{ .label = fx.label("d", "dir"), .rule_type = "filegroup", .buildfile = "BUCK", .inputs = &.{.{ .cell = "root", .path = "d/src" }} },
+        .{ .label = fx.label("d", "file"), .rule_type = "filegroup", .buildfile = "BUCK", .inputs = &.{.{ .cell = "root", .path = "d/src/x.c" }} },
+    };
+    const packages = [_]query.memory.Package{.{ .dir = .{ .cell = "root", .path = "d" }, .nodes = &nodes }};
+    var g = try wg.rows(t.allocator, a, &packages, &fx.resolver, .kept);
+    defer g.deinit();
+    try t.expectEqual(2, g.of(.files).len);
+    const file = try gt.decodeFile(a, rowOf(g.of(.files), &h64("d/src/x.c")));
+    try t.expectEqualStrings("d/src/x.c", file.path);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "root//d:dir", "root//d:file" }), file.owners);
+    try t.expectEqual(gt.FileState.file, file.state);
+    try t.expectEqualSlices(u8, &@as([32]u8, @splat(0)), &file.sha256);
+    const dir = try gt.decodeFile(a, rowOf(g.of(.files), &h64("d/src")));
+    try t.expectEqualDeep(@as([]const []const u8, &.{"root//d:dir"}), dir.owners);
+}
+
+test "rows: the rows of a package are its nodes' rows and its package row, the same the functions give" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var g = try wg.rows(t.allocator, a, &fx.packages, &fx.resolver, .kept);
+    defer g.deinit();
+    for (fx.packages) |p| {
+        const pkg = try wg.packageOf(a, p);
+        const key = at.key(at.package_row, h64(pkg.package));
+        try t.expectEqualStrings(pkg.value, rowOf(g.of(.attrs), &key));
+        for (p.nodes) |n| {
+            const node = try wg.nodeOf(a, n, &fx.resolver, .kept);
+            try t.expectEqualStrings(node.attrs, rowOf(g.of(.attrs), &at.key(at.node_row, h64(node.target.label))));
+        }
+    }
+}
+
+fn rowOf(entries: []const gs.table.Entry, key: []const u8) []const u8 {
+    for (entries) |e| if (std.mem.eql(u8, e.key, key)) return e.value;
+    unreachable;
 }

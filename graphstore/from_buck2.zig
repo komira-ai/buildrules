@@ -1,22 +1,27 @@
-//! The first producer of the build graph tables (docs/build-graph-tables.md): Buck2's graph of one commit, read from the output of
-//! `buck2 uquery '//...' --output-all-attributes --json`, written as the five tables of graph_tables.zig, a manifest and the head.
+//! The producers of the build graph tables (docs/build-graph-tables.md): the rows of the five tables of graph_tables.zig, sorted by key, and
+//! their write as a manifest and the head.
 //!
-//! `build` turns the uquery output into the rows of the five tables, sorted by key: one `targets` row per target of the graph's cell, one
-//! `edges` and one `edges_rev` row per entry of a target's `buck.deps`, one `files` row per source file a target names (its digest read
-//! from the checkout), and in `attrs` one node row per target and one package row per package (attrs_table.zig). It refuses two different
-//! labels, paths or packages with one h64 (`error.HashCollision`): a key names one thing.
+//! `rows` is the one builder of the rows; every producer gives it what it knows and it makes each table. A producer gives the targets (each
+//! with its `targets` fields and the value of its `attrs` node row), the package rows of `attrs`, the state of each path a target names
+//! (`Paths`) and, when it records them, the `loads` edges, the rows of `validity` and the rows of `configured`. It makes one `targets` row per
+//! target, one `edges` and one `edges_rev` row per entry of a target's deps, one `files` row per source file a target names, the `attrs` rows
+//! and, from the loads and the rows given, `loads`, `validity` and `configured`. It refuses two different labels, paths, packages or loaded
+//! files with one h64 (`error.HashCollision`): a key names one thing.
 //!
-//! What a node row holds that the uquery output does not order or does not give: the rule's attributes are sorted by name and the keys of a
-//! dict or a select by their bytes (a JSON object's members have no order); a package's targets are sorted by name; the kinds of the
-//! dependencies are not known (Buck2's output names `buck.deps` alone), so the row has none; a number that is not an integer (no Buck2
-//! attribute holds one) is kept as its text; with no `buck.package` string the build file is `BUCK`. A list keeps its order.
+//! `build` is the first producer: it reads Buck2's graph of one commit, the output of `buck2 uquery '//...' --output-all-attributes --json`,
+//! gives `rows` one target per target of the graph's cell with its files' digests read from the checkout, and records no loads, no validity and
+//! no configured target. What a node row holds that the uquery output does not order or does not give: the rule's attributes are sorted by name
+//! and the keys of a dict or a select by their bytes (a JSON object's members have no order); a package's targets are sorted by name; the
+//! kinds of the dependencies are not known (Buck2's output names `buck.deps` alone), so the row has none; a number that is not an integer (no
+//! Buck2 attribute holds one) is kept as its text; with no `buck.package` string the build file is `BUCK`. A list keeps its order. The other
+//! producer, `buildrules graph build`, is engine/graph_use's.
 //!
 //! `writeBase` writes the rows as one base set (a table per name) for trunk N; `writeDelta` reads the graph of a base manifest and writes only
 //! the rows that changed, with a tombstone for each row that is gone, as a delta on it for a later trunk. Both write the manifest and move the
 //! head. The same input gives the same bytes: rows are sorted, and nothing depends on time or on the order of a hash map.
 //!
-//! A graph may also carry the rows of table `configured` (configured_table.zig), which this producer never makes: a producer that configures
-//! its targets sets them, and both writes then list `configured` at version 1 in the schema.
+//! A graph may also carry the rows of the optional tables `configured` (configured_table.zig), `loads` and `validity` (validity_table.zig): a
+//! table is listed at version 1 in the schema of each write of a graph that carries it, with rows or without.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -29,6 +34,7 @@ const R = @import("reader.zig");
 const gt = @import("graph_tables.zig");
 const at = @import("attrs_table.zig");
 const ct = @import("configured_table.zig");
+const vt = @import("validity_table.zig");
 const Bulk = @import("bulk.zig").Bulk;
 
 pub const Options = struct {
@@ -41,10 +47,11 @@ pub const Options = struct {
 
 /// What the producer refuses, by name. `BadUquery`: the input is not JSON, not an object of targets, or a target's attributes are not an
 /// object or its `buck.deps` holds something other than strings. `BadLabel`: a label without `//` or `:`. `MissingAttribute`: a target with no
-/// `buck.type` string or no `buck.deps` list. `HashCollision`: two labels, or two paths, with one h64. `TrunkOrder`: a delta whose trunk is not
-/// the one after its base's (the head moves one trunk at a time). `BaseSchema`: a base manifest that does not list `targets`, `edges`,
-/// `edges_rev` and `files` at version 1, or lists `attrs` at another version (a base written before `attrs` was added does not list it).
-pub const Error = error{ BadUquery, BadLabel, MissingAttribute, HashCollision, TrunkOrder, BaseSchema };
+/// `buck.type` string or no `buck.deps` list. `HashCollision`: two labels, paths, packages or loaded files with one h64. `DuplicateRow`: one
+/// package given two `validity` rows. `TrunkOrder`: a delta whose trunk is not the one after its base's (the head moves one trunk at a time).
+/// `BaseSchema`: a base manifest that does not list `targets`, `edges`, `edges_rev` and `files` at version 1, or lists `attrs`, `configured`,
+/// `loads` or `validity` at another version (a base written before `attrs` was added does not list it).
+pub const Error = error{ BadUquery, BadLabel, MissingAttribute, HashCollision, DuplicateRow, TrunkOrder, BaseSchema };
 
 /// What a refusal names (a label, an attribute, the two names of a collision), for the message.
 pub const Problem = struct {
@@ -259,12 +266,15 @@ const Names = struct {
     }
 };
 
-/// The rows of the five tables, sorted by key, in the arena; and, from a producer that configures its targets, the rows of table
-/// `configured`, sorted by key (null: the graph records no configured target, and table `configured` is not listed).
+/// The rows of the five tables, sorted by key, in the arena; and the rows of each optional table, sorted by key, which a producer that records
+/// it sets (null: the graph does not record it, and the table is not listed in the schema): `configured`, from a producer that configures
+/// its targets, `loads` and `validity`.
 pub const Graph = struct {
     arena: Bulk,
     rows: [names_len][]table.Entry,
     configured: ?[]const table.Entry = null,
+    loads: ?[]const table.Entry = null,
+    validity: ?[]const table.Entry = null,
 
     const names_len = gt.names.len;
 
@@ -301,8 +311,26 @@ fn lessEntry(_: void, x: table.Entry, y: table.Entry) bool {
     return std.mem.lessThan(u8, x.key, y.key);
 }
 
+/// The state and digest of a path of the checkout.
+pub const PathState = struct { state: gt.FileState, sha256: [32]u8 };
+
+/// Where a producer reads the state of a named path: a checkout, a tree, or nothing.
+pub const Paths = struct {
+    ctx: *anyopaque,
+    state: *const fn (ctx: *anyopaque, gpa: Allocator, path: []const u8) anyerror!PathState,
+};
+
+var unread_anchor: u8 = 0;
+
+fn unreadState(_: *anyopaque, _: Allocator, _: []const u8) anyerror!PathState {
+    return .{ .state = .file, .sha256 = @splat(0) };
+}
+
+/// Every path a file with no digest (32 zero bytes): the graph of no checkout (engine/query's graphs in memory).
+pub const unread: Paths = .{ .ctx = &unread_anchor, .state = unreadState };
+
 /// The state and digest of `path` in the checkout `repo` (graph_tables.zig `FileState`). The file is read whole, with `gpa`, and freed.
-pub fn hashPath(gpa: Allocator, repo: std.fs.Dir, path: []const u8) !struct { state: gt.FileState, sha256: [32]u8 } {
+pub fn hashPath(gpa: Allocator, repo: std.fs.Dir, path: []const u8) !PathState {
     const none: [32]u8 = @splat(0);
     const data = repo.readFileAlloc(gpa, path, std.math.maxInt(usize)) catch |e| switch (e) {
         error.FileNotFound, error.NotDir => return .{ .state = .absent, .sha256 = none },
@@ -315,12 +343,138 @@ pub fn hashPath(gpa: Allocator, repo: std.fs.Dir, path: []const u8) !struct { st
     return .{ .state = .file, .sha256 = d };
 }
 
-/// The rows of the graph of `opts.cell` in `json` (the uquery output), the files' digests read from the checkout `repo`. On a refusal,
-/// `problem` (when given) says what was refused.
-pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, problem: ?*Problem) anyerror!Graph {
+fn dirState(ctx: *anyopaque, gpa: Allocator, path: []const u8) anyerror!PathState {
+    const repo: *const std.fs.Dir = @ptrCast(@alignCast(ctx));
+    return hashPath(gpa, repo.*, path);
+}
+
+/// A target: its `targets` row (its deps and srcs in any order, repeats allowed: `rows` sorts them, each once) and the value of its node row
+/// in `attrs` (attrs_table.zig `encodeNode`).
+pub const Node = struct { target: gt.Target, attrs: []const u8 };
+
+/// A package row of `attrs`: the package (`cell//dir`) and its value (attrs_table.zig `encodePackage`).
+pub const Package = struct { package: []const u8, value: []const u8 };
+
+/// A package's validity row: the package (`cell//dir`) and its value (validity_table.zig `encodePackage`).
+pub const Validity = struct { package: []const u8, value: []const u8 };
+
+pub const Load = vt.Load;
+
+/// What `rows` makes the tables of.
+pub const Input = struct {
+    nodes: []const Node = &.{},
+    packages: []const Package = &.{},
+    paths: Paths = unread,
+    /// null: the graph records no loads, and `loads` is not listed. Each edge once in the table, whatever the repeats here.
+    loads: ?[]const Load = null,
+    /// null: `validity` is not listed.
+    validity: ?[]const Validity = null,
+    /// Rows of table `configured`, in any order (sorted here); null: not listed.
+    configured: ?[]const table.Entry = null,
+    hash: gt.HashFn = keys.h64,
+};
+
+fn sortEntries(items: []table.Entry) []table.Entry {
+    std.mem.sort(table.Entry, items, {}, lessEntry);
+    return items;
+}
+
+/// `items`, sorted, each key once (a key twice names one value: names with one h64 are refused before).
+fn sortedOnce(items: []table.Entry) []table.Entry {
+    _ = sortEntries(items);
+    var n: usize = 0;
+    for (items) |e| {
+        if (n > 0 and std.mem.eql(u8, items[n - 1].key, e.key)) continue;
+        items[n] = e;
+        n += 1;
+    }
+    return items[0..n];
+}
+
+/// The rows of every table of `in`, sorted by key, each byte copied into the graph's own arena (nothing of `in` is kept). The `files` rows hold
+/// the state `in.paths` gives each source path some target names, read with `gpa`. On a refusal, `problem` (when given) says what was refused:
+/// two names with one h64 (`error.HashCollision`), or a package with two `validity` rows (`error.DuplicateRow`).
+pub fn rows(gpa: Allocator, in: Input, problem: ?*Problem) anyerror!Graph {
     var arena = Bulk.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
+
+    var out: [Graph.names_len]std.ArrayList(table.Entry) = @splat(.empty);
+    // Path -> the targets that name it, in the order met (sorted below).
+    var owners: std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)) = .empty;
+    var labels: Names = .{};
+    for (in.nodes) |n| {
+        const label = n.target.label;
+        const deps = sortUnique(try a.dupe([]const u8, n.target.deps));
+        const srcs = sortUnique(try a.dupe([]const u8, n.target.srcs));
+        const t = gt.Target{ .label = label, .kind = n.target.kind, .deps = deps, .srcs = srcs };
+        const h = try labels.add(a, in.hash, label, "labels", problem);
+        try out[@intFromEnum(gt.Id.targets)].append(a, .{ .key = try a.dupe(u8, &h), .value = try gt.encodeTarget(a, t) });
+        try out[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.node_row, h)), .value = try a.dupe(u8, n.attrs) });
+        for (deps) |d| {
+            const dh = try labels.add(a, in.hash, d, "labels", problem);
+            try out[@intFromEnum(gt.Id.edges)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, h, dh)), .value = try gt.encodeEdge(a, d) });
+            try out[@intFromEnum(gt.Id.edges_rev)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, dh, h)), .value = try gt.encodeEdge(a, label) });
+        }
+        for (srcs) |p| {
+            const gop = try owners.getOrPut(a, p);
+            if (!gop.found_existing) gop.value_ptr.* = .empty;
+            try gop.value_ptr.append(a, label);
+        }
+    }
+    var dirs: Names = .{};
+    for (in.packages) |p| {
+        const h = try dirs.add(a, in.hash, p.package, "packages", problem);
+        try out[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.package_row, h)), .value = try a.dupe(u8, p.value) });
+    }
+    var paths: Names = .{};
+    for (owners.keys(), owners.values()) |p, by| {
+        const h = try paths.add(a, in.hash, p, "paths", problem);
+        const st = try in.paths.state(in.paths.ctx, gpa, p);
+        const f = gt.File{ .path = p, .owners = try pathOwners(a, &owners, p, by.items, st.state), .language = gt.language(p), .state = st.state, .sha256 = st.sha256, .symbols = 0 };
+        try out[@intFromEnum(gt.Id.files)].append(a, .{ .key = try a.dupe(u8, &h), .value = try gt.encodeFile(a, f) });
+    }
+
+    var g = Graph{ .arena = undefined, .rows = undefined };
+    if (in.loads) |ls| {
+        var files: Names = .{};
+        var found: std.ArrayList(table.Entry) = .empty;
+        for (ls) |l| {
+            const loader = try files.add(a, in.hash, l.loader, "files", problem);
+            const loaded = try files.add(a, in.hash, l.loaded, "files", problem);
+            try found.append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_load, loaded, loader)), .value = try gt.encodeEdge(a, l.loader) });
+        }
+        g.loads = sortedOnce(found.items);
+    }
+    if (in.validity) |vs| {
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        var found: std.ArrayList(table.Entry) = .empty;
+        for (vs) |v| {
+            const h = try dirs.add(a, in.hash, v.package, "packages", problem);
+            if ((try seen.getOrPut(a, v.package)).found_existing) {
+                Problem.set(problem, &.{ "the package ", v.package, " has two validity rows" });
+                return error.DuplicateRow;
+            }
+            try found.append(a, .{ .key = try a.dupe(u8, &vt.key(h)), .value = try a.dupe(u8, v.value) });
+        }
+        g.validity = sortEntries(found.items);
+    }
+    if (in.configured) |cs| {
+        const copy = try a.alloc(table.Entry, cs.len);
+        for (cs, copy) |e, *c| c.* = .{ .key = try a.dupe(u8, e.key), .value = try a.dupe(u8, e.value) };
+        g.configured = sortEntries(copy);
+    }
+    for (&out, &g.rows) |*r, *dst| dst.* = sortEntries(r.items);
+    g.arena = arena;
+    return g;
+}
+
+/// The rows of the graph of `opts.cell` in `json` (the uquery output), the files' digests read from the checkout `repo`. On a refusal,
+/// `problem` (when given) says what was refused.
+pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, problem: ?*Problem) anyerror!Graph {
+    var tmp = Bulk.init(gpa);
+    defer tmp.deinit();
+    const a = tmp.allocator();
     const root = std.json.parseFromSliceLeaky(std.json.Value, a, json, .{}) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
         Problem.set(problem, &.{ "the uquery output is not JSON (", @errorName(e), ")" });
@@ -331,12 +485,9 @@ pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, 
         return error.BadUquery;
     }
 
-    var targets: std.ArrayList(gt.Target) = .empty;
-    var nodes: std.ArrayList(at.Node) = .empty;
+    var nodes: std.ArrayList(Node) = .empty;
     // `cell//package` -> the names of its targets, in the order met (sorted below).
     var packages: std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)) = .empty;
-    // Path -> the targets that name it, in the order met (sorted below).
-    var owners: std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)) = .empty;
     for (root.object.keys(), root.object.values()) |label, attrs| {
         const l = parseLabel(label) orelse {
             Problem.set(problem, &.{ label, " is not a label" });
@@ -375,71 +526,54 @@ pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, 
         }
         const ordered = try a.dupe([]const u8, deps);
         const t = gt.Target{ .label = label, .kind = kind.string, .deps = sortUnique(deps), .srcs = sortUnique(srcs.items) };
-        try targets.append(a, t);
-        try nodes.append(a, try nodeOf(a, label, l, attrs.object, ordered, t.srcs));
+        try nodes.append(a, .{ .target = t, .attrs = try at.encodeNode(a, try nodeOf(a, label, l, attrs.object, ordered, t.srcs)) });
         const pkg = label[0 .. label.len - l.name.len - 1];
         const in = try packages.getOrPut(a, pkg);
         if (!in.found_existing) in.value_ptr.* = .empty;
         try in.value_ptr.append(a, l.name);
-        for (t.srcs) |p| {
-            const gop = try owners.getOrPut(a, p);
-            if (!gop.found_existing) gop.value_ptr.* = .empty;
-            try gop.value_ptr.append(a, label);
-        }
     }
 
-    var rows: [Graph.names_len]std.ArrayList(table.Entry) = @splat(.empty);
-    var labels: Names = .{};
-    for (targets.items, nodes.items) |t, n| {
-        const h = try labels.add(a, opts.hash, t.label, "labels", problem);
-        try rows[@intFromEnum(gt.Id.targets)].append(a, .{ .key = try a.dupe(u8, &h), .value = try gt.encodeTarget(a, t) });
-        try rows[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.node_row, h)), .value = try at.encodeNode(a, n) });
-        for (t.deps) |d| {
-            const dh = try labels.add(a, opts.hash, d, "labels", problem);
-            try rows[@intFromEnum(gt.Id.edges)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, h, dh)), .value = try gt.encodeEdge(a, d) });
-            try rows[@intFromEnum(gt.Id.edges_rev)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, dh, h)), .value = try gt.encodeEdge(a, t.label) });
-        }
-    }
-    var dirs: Names = .{};
-    for (packages.keys(), packages.values()) |pkg, *names| {
-        const h = try dirs.add(a, opts.hash, pkg, "packages", problem);
+    const pkgs = try a.alloc(Package, packages.count());
+    for (packages.keys(), packages.values(), pkgs) |pkg, *names, *out| {
         const sep = std.mem.indexOf(u8, pkg, "//").?;
         const p = at.Package{ .cell = pkg[0..sep], .path = pkg[sep + 2 ..], .names = sortUnique(names.items) };
-        try rows[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.package_row, h)), .value = try at.encodePackage(a, p) });
+        out.* = .{ .package = pkg, .value = try at.encodePackage(a, p) };
     }
-    var paths: Names = .{};
-    for (owners.keys(), owners.values()) |p, by| {
-        const h = try paths.add(a, opts.hash, p, "paths", problem);
-        const st = try hashPath(gpa, repo, p);
-        const f = gt.File{ .path = p, .owners = try pathOwners(a, &owners, p, by.items, st.state), .language = gt.language(p), .state = st.state, .sha256 = st.sha256, .symbols = 0 };
-        try rows[@intFromEnum(gt.Id.files)].append(a, .{ .key = try a.dupe(u8, &h), .value = try gt.encodeFile(a, f) });
-    }
-
-    var g = Graph{ .arena = undefined, .rows = undefined };
-    for (&rows, &g.rows) |*r, *out| {
-        std.mem.sort(table.Entry, r.items, {}, lessEntry);
-        out.* = r.items;
-    }
-    g.arena = arena;
-    return g;
+    var dir = repo;
+    return rows(gpa, .{ .nodes = nodes.items, .packages = pkgs, .paths = .{ .ctx = &dir, .state = dirState }, .hash = opts.hash }, problem);
 }
 
 /// The rows of one table written: live rows and tombstones.
 pub const Count = struct { rows: usize = 0, tombstones: usize = 0 };
 
 /// What a write made: the manifest's digest and, per table (graph_tables.zig `names` order), the rows of the table it wrote (none when it wrote
-/// no table of that name); and the rows of table `configured` it wrote.
-pub const Written = struct { digest: mf.Digest, counts: [gt.names.len]Count, configured: Count = .{} };
+/// no table of that name); and the rows of each optional table it wrote.
+pub const Written = struct { digest: mf.Digest, counts: [gt.names.len]Count, configured: Count = .{}, loads: Count = .{}, validity: Count = .{} };
 
-/// The schema of a graph: the five tables', with `configured` at version 1 among them when `configured` is set. In `a`.
-fn schemaOf(a: Allocator, configured: bool) Allocator.Error![]const mf.SchemaEntry {
-    if (!configured) return &gt.schema;
-    // Sorted by name: `configured` after `attrs`, before `edges`.
-    const out = try a.alloc(mf.SchemaEntry, gt.schema.len + 1);
-    out[0] = gt.schema[0];
-    out[1] = .{ .table = ct.name, .version = ct.version };
-    @memcpy(out[2..], gt.schema[1..]);
-    return out;
+/// An optional table: the field of `Graph` and of `Written` that hold its rows and its count, its name and the version it is listed at.
+const Optional = struct { field: [:0]const u8, name: []const u8, version: u32 };
+
+/// The optional tables, in the order they are written.
+const optionals = [_]Optional{
+    .{ .field = "configured", .name = ct.name, .version = ct.version },
+    .{ .field = "loads", .name = gt.loads_name, .version = gt.loads_version },
+    .{ .field = "validity", .name = vt.name, .version = vt.version },
+};
+
+fn lessSchema(_: void, x: mf.SchemaEntry, y: mf.SchemaEntry) bool {
+    return std.mem.lessThan(u8, x.table, y.table);
+}
+
+/// The schema of a graph: the five tables', each at version 1, and each optional table whose entry of `listed` is set, at its version. Sorted
+/// by name. In `a`.
+fn schemaOf(a: Allocator, listed: [optionals.len]bool) Allocator.Error![]const mf.SchemaEntry {
+    var out: std.ArrayList(mf.SchemaEntry) = .empty;
+    try out.appendSlice(a, &gt.schema);
+    for (optionals, listed) |o, on| {
+        if (on) try out.append(a, .{ .table = o.name, .version = o.version });
+    }
+    std.mem.sort(mf.SchemaEntry, out.items, {}, lessSchema);
+    return out.items;
 }
 
 /// The table is written into memory, whose writer fails only when an allocation does (as `WriteFailed`): that is `OutOfMemory`.
@@ -476,24 +610,28 @@ fn putTable(gpa: Allocator, a: Allocator, store: os.ObjectStore, name: []const u
 pub const base_level: u32 = 1;
 pub const delta_level: u32 = 0;
 
-/// Writes the five tables of `g` as one base set for `trunk` (a table that would be empty is not written), the manifest (no parent), and moves
-/// the head of `space` to it (head.zig `advance`).
+/// Writes the five tables of `g`, and each optional table it carries, as one base set for `trunk` (a table that would be empty is not written),
+/// the manifest (no parent), and moves the head of `space` to it (head.zig `advance`).
 pub fn writeBase(gpa: Allocator, store: os.ObjectStore, space: []const u8, trunk: u64, g: *const Graph) anyerror!Written {
     var arena = Bulk.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
     var refs: std.ArrayList(mf.TableRef) = .empty;
     var out = Written{ .digest = undefined, .counts = @splat(.{}) };
-    for (gt.names, g.rows, &out.counts) |name, rows, *c| {
-        if (rows.len == 0) continue;
-        try refs.append(a, try putTable(gpa, a, store, name, .base, base_level, rows));
-        c.rows = rows.len;
+    for (gt.names, g.rows, &out.counts) |name, entries, *c| {
+        if (entries.len == 0) continue;
+        try refs.append(a, try putTable(gpa, a, store, name, .base, base_level, entries));
+        c.rows = entries.len;
     }
-    if (g.configured) |rows| if (rows.len > 0) {
-        try refs.append(a, try putTable(gpa, a, store, ct.name, .base, base_level, rows));
-        out.configured.rows = rows.len;
-    };
-    const m = mf.Manifest{ .trunk = trunk, .tables = refs.items, .schema = try schemaOf(a, g.configured != null) };
+    var listed: [optionals.len]bool = undefined;
+    inline for (optionals, 0..) |o, i| {
+        listed[i] = @field(g, o.field) != null;
+        if (@field(g, o.field)) |entries| if (entries.len > 0) {
+            try refs.append(a, try putTable(gpa, a, store, o.name, .base, base_level, entries));
+            @field(out, o.field).rows = entries.len;
+        };
+    }
+    const m = mf.Manifest{ .trunk = trunk, .tables = refs.items, .schema = try schemaOf(a, listed) };
     out.digest = try publish(gpa, store, space, &m);
     return out;
 }
@@ -548,9 +686,9 @@ fn readAll(a: Allocator, r: *R.GraphReader, name: []const u8) anyerror![]table.E
 
 /// Writes the rows that differ between the graph of the manifest `base` and `g` as one delta per table (a table with no change gets none) for
 /// `trunk`, above the base's; the manifest lists the deltas, then every table of the base, and names the base as its parent. Moves the head
-/// of `space` to it. Table `configured` is listed when the base or `g` lists it: a base that does not has no rows of it (every row of `g`
-/// is new), and a `g` that does not has none (every row of the base gets a tombstone, so no configured target of the base is read at the
-/// new trunk). A base that lists it at a version other than 1 is `error.BaseSchema`.
+/// of `space` to it. Each optional table (`configured`, `loads`, `validity`) is listed when the base or `g` lists it: a base that does not has
+/// no rows of it (every row of `g` is new), and a `g` that does not has none (every row of the base gets a tombstone, so nothing of it is read
+/// at the new trunk). A base that lists one at a version other than 1 is `error.BaseSchema`.
 pub fn writeDelta(gpa: Allocator, store: os.ObjectStore, space: []const u8, trunk: u64, g: *const Graph, base: mf.Digest) anyerror!Written {
     var arena = Bulk.init(gpa);
     defer arena.deinit();
@@ -563,26 +701,34 @@ pub fn writeDelta(gpa: Allocator, store: os.ObjectStore, space: []const u8, trun
         if (v == null and std.mem.eql(u8, s.table, gt.optional)) continue;
         if (v != s.version) return error.BaseSchema;
     }
-    const base_configured = mf.schemaVersion(bm, ct.name);
-    if (base_configured != null and base_configured != ct.version) return error.BaseSchema;
+    var base_lists: [optionals.len]bool = undefined;
+    inline for (optionals, 0..) |o, i| {
+        const v = mf.schemaVersion(bm, o.name);
+        if (v != null and v != o.version) return error.BaseSchema;
+        base_lists[i] = v != null;
+    }
     if (trunk != bm.trunk + 1) return error.TrunkOrder;
     var refs: std.ArrayList(mf.TableRef) = .empty;
     var out = Written{ .digest = undefined, .counts = @splat(.{}) };
-    for (gt.names, g.rows, &out.counts) |name, rows, *c| {
+    for (gt.names, g.rows, &out.counts) |name, entries, *c| {
         // A base written before `attrs` was added has no rows of it: every row is new.
         const old: []const table.Entry = if (mf.schemaVersion(bm, name) == null) &.{} else try readAll(a, &r, name);
-        const changed = try diff(a, old, rows, c);
+        const changed = try diff(a, old, entries, c);
         if (changed.len == 0) continue;
         try refs.append(a, try putTable(gpa, a, store, name, .delta, delta_level, changed));
     }
-    const configured = base_configured != null or g.configured != null;
-    if (configured) {
-        const old: []const table.Entry = if (base_configured == null) &.{} else try readAll(a, &r, ct.name);
-        const changed = try diff(a, old, g.configured orelse &.{}, &out.configured);
-        if (changed.len > 0) try refs.append(a, try putTable(gpa, a, store, ct.name, .delta, delta_level, changed));
+    var listed: [optionals.len]bool = undefined;
+    inline for (optionals, 0..) |o, i| {
+        const new = @field(g, o.field);
+        listed[i] = base_lists[i] or new != null;
+        if (listed[i]) {
+            const old: []const table.Entry = if (base_lists[i]) try readAll(a, &r, o.name) else &.{};
+            const changed = try diff(a, old, new orelse &.{}, &@field(out, o.field));
+            if (changed.len > 0) try refs.append(a, try putTable(gpa, a, store, o.name, .delta, delta_level, changed));
+        }
     }
     try refs.appendSlice(a, bm.tables);
-    const m = mf.Manifest{ .trunk = trunk, .parent_trunk = bm.trunk, .parent_manifest = base, .tables = refs.items, .schema = try schemaOf(a, configured) };
+    const m = mf.Manifest{ .trunk = trunk, .parent_trunk = bm.trunk, .parent_manifest = base, .tables = refs.items, .schema = try schemaOf(a, listed) };
     out.digest = try publish(gpa, store, space, &m);
     return out;
 }

@@ -21,6 +21,13 @@ _DEPS = [
     "//graphstore:handles",
 ]
 
+# What only the tests import: the engine's producer of the graph tables and the natives of an analysed build, which the end-to-end test of the
+# predicted key (graph_key_equals_gather_test.zig) runs to make the graph and the key it compares.
+_TEST_DEPS = [
+    "//engine/analyze:analyze",
+    "//engine/graph_use:graph_use",
+]
+
 _SRCS = [
     "capi.zig",
     "keys.zig",
@@ -35,6 +42,7 @@ zig_test(
     imports = _SRCS + [
         "abi_test.zig",
         "farmrunner.h",
+        "graph_key_equals_gather_test.zig",
         "key_kit.zig",
         "key_test.zig",
         "plan_kit.zig",
@@ -45,7 +53,7 @@ zig_test(
         "testkit.zig",
         "tree_test.zig",
     ],
-    deps = _DEPS,
+    deps = _DEPS + _TEST_DEPS,
     exec_compatible_with = LINUX_X86_64,
     zig = "buildrules//rules/pins:zig_next",
 )

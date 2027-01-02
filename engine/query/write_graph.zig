@@ -5,8 +5,10 @@
 //!
 //! The rows of a node: its `targets` row (label, rule type, dependencies and source paths, sorted), one `edges` and one `edges_rev` row
 //! per dependency, its node row in `attrs` (everything a `Node` holds, the kinds of its dependencies kept or left unknown: `Kinds`), and
-//! per package a package row in `attrs` (its targets in its order); per source path, a `files` row naming its owners (no digest: the
-//! content of a file is not read here).
+//! per package a package row in `attrs` (its targets in its order); per source path, a `files` row naming its owners as Buck2's `owner()`
+//! does (the targets that name the path, and those that name a directory above it), with no digest: the content of a file is not read here.
+//! `nodeOf` and `packageOf` make the node and the package row of one node and one package for a producer that builds the
+//! graph itself (`rows` is the producer of graphs held in memory).
 
 const std = @import("std");
 const labels = @import("labels");
@@ -16,10 +18,8 @@ const memory = @import("memory.zig");
 const Allocator = std.mem.Allocator;
 const Value = graph.Value;
 const gs = bg.graph;
-const gt = bg.tables;
 const at = bg.attrs;
 const fb = bg.from_buck2;
-const h64 = gs.table.keys.h64;
 
 /// An object store held in memory, its keys and objects in an arena that outlives it (a replaced object is not freed): the four operations
 /// of graphstore's `ObjectStore`, a create-only put refusing a key that holds an object (`error.Exists`), a replace refusing a missing key
@@ -117,95 +117,69 @@ fn texts(a: Allocator, ls: []const graph.Id) Allocator.Error![]const []const u8 
     return out;
 }
 
-fn lessStr(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
-}
-
-/// `items` sorted, each once.
-fn sortUnique(a: Allocator, items: []const []const u8) Allocator.Error![]const []const u8 {
-    const out = try a.dupe([]const u8, items);
-    std.mem.sort([]const u8, out, {}, lessStr);
-    var n: usize = 0;
-    for (out) |s| {
-        if (n > 0 and std.mem.eql(u8, out[n - 1], s)) continue;
-        out[n] = s;
-        n += 1;
-    }
-    return out[0..n];
-}
-
-fn lessEntry(_: void, x: gs.table.Entry, y: gs.table.Entry) bool {
-    return std.mem.lessThan(u8, x.key, y.key);
-}
-
 /// What `write` stores of a node: everything, or the node with no kinds of dependencies (as graphstore's producer writes a node from
 /// Buck2's uquery output).
 pub const Kinds = enum { kept, unknown };
 
-/// The rows of the five tables for `packages`, allocated with `a` (an arena), sorted by key, as a producer's graph (the graph's own arena,
-/// which holds nothing, from `gpa`). `resolver` gives the path of each input from the root of the repository (an input of a cell it does not
-/// know has no `files` row).
+/// The graphstore node of `n` (a node of package memory), in `a`: its `targets` row (label, rule type, dependencies, and the project path of
+/// each input) and the value of its `attrs` node row (everything a `Node` holds, the kinds of its dependencies kept or left unknown:
+/// `Kinds`). An input of a cell `resolver` does not know is not among the srcs of the row (it stays in the node row's inputs).
+pub fn nodeOf(a: Allocator, n: graph.Node, resolver: *const labels.Resolver, kinds: Kinds) Allocator.Error!fb.Node {
+    const label = try n.label.text(a);
+    var srcs: std.ArrayList([]const u8) = .empty;
+    const inputs = try a.alloc([]const u8, n.inputs.len);
+    for (n.inputs, inputs) |i, *s| {
+        s.* = try i.text(a);
+        var lf: labels.Failure = .{};
+        const path = resolver.projectPath(a, i, &lf) catch continue;
+        try srcs.append(a, path);
+    }
+    const attrs = try a.alloc(at.Attr, n.attrs.len);
+    for (n.attrs, attrs) |x, *y| y.* = .{ .name = x.name, .value = try storedValue(a, x.value) };
+    const node: at.Node = .{
+        .label = label,
+        .buildfile = n.buildfile,
+        .deps = try texts(a, n.deps),
+        .kinds = switch (kinds) {
+            .kept => .{ .target = try texts(a, n.target_deps), .exec = try texts(a, n.exec_deps), .toolchain = try texts(a, n.toolchain_deps) },
+            .unknown => null,
+        },
+        .configuration_deps = try texts(a, n.configuration_deps),
+        .tests = try texts(a, n.tests),
+        .inputs = inputs,
+        .oncall = n.oncall,
+        .tree_modifiers = if (n.tree_modifiers) |v| try storedValue(a, v) else null,
+        .attrs = attrs,
+    };
+    return .{
+        .target = .{ .label = label, .kind = n.rule_type, .deps = node.deps, .srcs = srcs.items },
+        .attrs = try at.encodeNode(a, node),
+    };
+}
+
+/// The `attrs` package row of `p`, in `a`: its directory and its targets in the order its build file declares them.
+pub fn packageOf(a: Allocator, p: memory.Package) Allocator.Error!fb.Package {
+    const names = try a.alloc([]const u8, p.nodes.len);
+    for (p.nodes, names) |n, *name| name.* = n.label.name;
+    return .{
+        .package = try p.dir.text(a),
+        .value = try at.encodePackage(a, .{ .cell = p.dir.cell, .path = p.dir.path, .names = names }),
+    };
+}
+
+/// The rows of the five tables for `packages`, sorted by key, by graphstore's one row builder (`from_buck2.rows`): the graph's own arena, from
+/// `gpa`, holds them and the caller frees it (`deinit`); `a` (an arena) holds what is built on the way and is not kept. `resolver` gives the
+/// path of each input from the root of the repository (an input of a cell it does not know has no `files` row). No file of the checkout is
+/// read (`from_buck2.unread`): a `files` row has the state `file` and no digest, and its owners are as Buck2's `owner()` gives them, the
+/// targets that name a directory above the path among them. Two labels, packages or paths with one h64 are refused (`error.HashCollision`).
 pub fn rows(gpa: Allocator, a: Allocator, packages: []const memory.Package, resolver: *const labels.Resolver, kinds: Kinds) !fb.Graph {
-    var tables: [gt.names.len]std.ArrayList(gs.table.Entry) = @splat(.empty);
-    var owners: std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)) = .empty;
-    for (packages) |p| {
-        const names = try a.alloc([]const u8, p.nodes.len);
-        for (p.nodes, names) |n, *name| name.* = n.label.name;
-        const dir = try p.dir.text(a);
-        const package = try at.encodePackage(a, .{ .cell = p.dir.cell, .path = p.dir.path, .names = names });
-        try tables[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.package_row, h64(dir))), .value = package });
-        for (p.nodes) |n| {
-            const label = try n.label.text(a);
-            const h = h64(label);
-            var srcs: std.ArrayList([]const u8) = .empty;
-            const inputs = try a.alloc([]const u8, n.inputs.len);
-            for (n.inputs, inputs) |i, *s| {
-                s.* = try i.text(a);
-                var lf: labels.Failure = .{};
-                const path = resolver.projectPath(a, i, &lf) catch continue;
-                try srcs.append(a, path);
-                const gop = try owners.getOrPut(a, path);
-                if (!gop.found_existing) gop.value_ptr.* = .empty;
-                try gop.value_ptr.append(a, label);
-            }
-            const attrs = try a.alloc(at.Attr, n.attrs.len);
-            for (n.attrs, attrs) |x, *y| y.* = .{ .name = x.name, .value = try storedValue(a, x.value) };
-            const node: at.Node = .{
-                .label = label,
-                .buildfile = n.buildfile,
-                .deps = try texts(a, n.deps),
-                .kinds = switch (kinds) {
-                    .kept => .{ .target = try texts(a, n.target_deps), .exec = try texts(a, n.exec_deps), .toolchain = try texts(a, n.toolchain_deps) },
-                    .unknown => null,
-                },
-                .configuration_deps = try texts(a, n.configuration_deps),
-                .tests = try texts(a, n.tests),
-                .inputs = inputs,
-                .oncall = n.oncall,
-                .tree_modifiers = if (n.tree_modifiers) |v| try storedValue(a, v) else null,
-                .attrs = attrs,
-            };
-            try tables[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.node_row, h)), .value = try at.encodeNode(a, node) });
-            const deps = try sortUnique(a, node.deps);
-            const target: gt.Target = .{ .label = label, .kind = n.rule_type, .deps = deps, .srcs = try sortUnique(a, srcs.items) };
-            try tables[@intFromEnum(gt.Id.targets)].append(a, .{ .key = try a.dupe(u8, &h), .value = try gt.encodeTarget(a, target) });
-            for (deps) |d| {
-                const dh = h64(d);
-                try tables[@intFromEnum(gt.Id.edges)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, h, dh)), .value = try gt.encodeEdge(a, d) });
-                try tables[@intFromEnum(gt.Id.edges_rev)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, dh, h)), .value = try gt.encodeEdge(a, label) });
-            }
-        }
+    var nodes: std.ArrayList(fb.Node) = .empty;
+    const pkgs = try a.alloc(fb.Package, packages.len);
+    for (packages, pkgs) |p, *out| {
+        out.* = try packageOf(a, p);
+        for (p.nodes) |n| try nodes.append(a, try nodeOf(a, n, resolver, kinds));
     }
-    for (owners.keys(), owners.values()) |path, by| {
-        const f: gt.File = .{ .path = path, .owners = try sortUnique(a, by.items), .language = gt.language(path), .state = .file, .sha256 = @splat(0), .symbols = 0 };
-        try tables[@intFromEnum(gt.Id.files)].append(a, .{ .key = try a.dupe(u8, &h64(path)), .value = try gt.encodeFile(a, f) });
-    }
-    var g: fb.Graph = .{ .arena = .init(gpa), .rows = undefined };
-    for (&tables, &g.rows) |*r, *out| {
-        std.mem.sort(gs.table.Entry, r.items, {}, lessEntry);
-        out.* = r.items;
-    }
-    return g;
+    return fb.rows(gpa, .{ .nodes = nodes.items, .packages = pkgs }, null);
 }
 
 /// Writes `packages` to `store` in `space` as the base set of trunk `trunk` (`base` null) or as a delta on the manifest `base` for the trunk
@@ -214,7 +188,8 @@ pub fn rows(gpa: Allocator, a: Allocator, packages: []const memory.Package, reso
 pub fn write(gpa: Allocator, store: gs.ObjectStore, space: []const u8, packages: []const memory.Package, resolver: *const labels.Resolver, trunk: u64, base: ?gs.Digest) anyerror!gs.Digest {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const g = try rows(gpa, arena.allocator(), packages, resolver, .kept);
+    var g = try rows(gpa, arena.allocator(), packages, resolver, .kept);
+    defer g.deinit();
     const w = if (base) |b| try fb.writeDelta(gpa, store, space, trunk, &g, b) else try fb.writeBase(gpa, store, space, trunk, &g);
     return w.digest;
 }
