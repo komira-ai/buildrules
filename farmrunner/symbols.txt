@@ -7,6 +7,7 @@ fr_close
 fr_graph_open_digest
 fr_graph_open_head
 fr_graph_open_trunk
+fr_graph_overlay
 fr_graph_predicted_key
 fr_last_error
 fr_message

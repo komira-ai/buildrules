@@ -8,6 +8,7 @@ test "graph_use: the module answers to the name engine/modules.bzl lists it by" 
 }
 
 test {
+    _ = @import("analysis_test.zig");
     _ = @import("base_test.zig");
     _ = @import("calls_test.zig");
     _ = @import("command_test.zig");
@@ -17,6 +18,9 @@ test {
     _ = @import("deterministic_test.zig");
     _ = @import("edits_test.zig");
     _ = @import("failed_package_test.zig");
+    _ = @import("job_test.zig");
+    _ = @import("overlay_failures_test.zig");
+    _ = @import("overlay_test.zig");
     _ = @import("page_test.zig");
     _ = @import("paths_test.zig");
     _ = @import("produce_test.zig");

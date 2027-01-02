@@ -54,6 +54,9 @@ int32_t build(const char *root, const char *principal, const char *pattern, uint
   the graph's table `configured` and nothing else; a graph that holds no configured node of the target, as one written before configured
   targets were recorded, is `FR_E_NO_CONFIGURED_NODE`, naming it, and no key. No producer in this repository writes table `configured`
   yet, so every graph it writes gives that code. A plan holds no key: ask its graph for each target's.
+- **An overlay.** `fr_graph_overlay` takes a directory holding a checkout and the paths edited since a graph's tree, evaluates again only
+  the packages those edits touch, and writes the graph of the checkout as a delta on the graph (docs/graph-delta.md), giving the digest
+  of its manifest: `fr_graph_open_digest` opens it, and `fr_affected` of it gives the waves of the checkout. The head does not move.
 - **Handles and codes.** A run, a tree, a graph and a plan are opaque 64-bit handles; every call returns a code; a closed or wrong handle is a code, not a
   crash. `fr_message` says what a failed call was about, and which targets were not built.
 - **The version.** `fr_abi_version()` is the library's; every open refuses a caller built for another. It changes only when an existing

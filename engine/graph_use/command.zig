@@ -40,11 +40,10 @@ const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const labels = @import("labels");
 const tree = @import("tree");
-const rules_toml = @import("rules_toml");
 const rule = @import("rule");
-const check_corpus = @import("check_corpus");
 const bg = @import("buck2_graph");
 const base = @import("base.zig");
+const checkout = @import("checkout.zig");
 const delta = @import("delta.zig");
 const produce = @import("produce.zig");
 const fb = bg.from_buck2;
@@ -157,7 +156,7 @@ fn problem(a: Allocator, parts: []const []const u8) Allocator.Error!Parsed {
 }
 
 /// `SECTION.KEY=VALUE` as a setting; null when it is not of that form.
-fn setting(text: []const u8) ?rule.buck2_config.Setting {
+pub fn setting(text: []const u8) ?rule.buck2_config.Setting {
     const eq = std.mem.indexOfScalar(u8, text, '=') orelse return null;
     const dot = std.mem.indexOfScalar(u8, text[0..eq], '.') orelse return null;
     if (dot == 0 or dot + 1 == eq) return null;
@@ -165,7 +164,7 @@ fn setting(text: []const u8) ?rule.buck2_config.Setting {
 }
 
 /// `CELL=DIR`; null when it is not of that form.
-fn cellDir(text: []const u8) ?CellDir {
+pub fn cellDir(text: []const u8) ?CellDir {
     const eq = std.mem.indexOfScalar(u8, text, '=') orelse return null;
     if (eq == 0 or eq + 1 == text.len) return null;
     return .{ .cell = text[0..eq], .dir = text[eq + 1 ..] };
@@ -180,7 +179,7 @@ fn digestOf(hex: []const u8) ?gs.Digest {
 }
 
 /// The tree of an external cell, opened from `--cell-dir`.
-pub const CellTree = struct { cell: []const u8, tree: tree.Tree };
+pub const CellTree = checkout.CellTree;
 
 /// The delta's base: the manifest it is made on, and the text of the file of edited paths.
 pub const Base = struct { digest: gs.Digest, edited: []const u8 };
@@ -224,54 +223,21 @@ pub fn run(io: Io) u8 {
 
 /// `run` with every allocation of the command's own made from `a`: `run` gives it an arena, and a test gives it an allocator that refuses.
 pub fn runIn(a: Allocator, io: Io) Allocator.Error!u8 {
-    var tf: tree.Failure = .{};
-    const text = io.repo.read(a, produce.rules_file, &tf) catch |e| switch (e) {
+    var why: []const u8 = "";
+    var options = checkout.open(a, .{ .gpa = io.gpa, .repo = io.repo, .cells = io.cells, .config = io.config, .machine = io.machine }, &why) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.TreeFailed => return fail(io.err, &.{ "cannot read RULES.toml: ", tf.message }),
+        error.Refused => return fail(io.err, &.{why}),
     };
-    var refusal: rules_toml.Refusal = .{};
-    const rules = try a.create(rules_toml.Rules);
-    rules.* = rules_toml.load(a, produce.rules_file, text, &refusal) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.InvalidRules => return fail(io.err, &.{refusal.message}),
-    };
-    rules.build_file_name = check_corpus.evaluate.build_file;
-    var lf: labels.Failure = .{};
-    const resolver = try a.create(labels.Resolver);
-    resolver.* = labels.Resolver.init(a, rules, &lf) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.InvalidLabel => return fail(io.err, &.{lf.message}),
-    };
-    const mounts = try a.alloc(tree.loader.Mount, io.cells.len);
-    for (io.cells, mounts) |c, *m| {
-        const pin = for (rules.external_cells) |*x| {
-            if (std.mem.eql(u8, x.name, c.cell)) break x;
-        } else return fail(io.err, &.{ "--cell-dir names `", c.cell, "`, which is not an external cell of RULES.toml" });
-        const external = try a.create(tree.ExternalTree);
-        external.* = tree.ExternalTree.init(a, c.tree, rules, pin);
-        m.* = .{ .cell = c.cell, .tree = external.tree() };
-    }
-    var configure: ?produce.Configure = null;
     if (io.configure) |c| {
+        var lf: labels.Failure = .{};
         var platform: ?labels.Label = null;
-        if (c.platform) |p| platform = resolver.label(a, p, .absolute, .{ .cell = resolver.root }, &lf) catch |e| switch (e) {
+        if (c.platform) |p| platform = options.resolver.label(a, p, .absolute, .{ .cell = options.resolver.root }, &lf) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.InvalidLabel => return fail(io.err, &.{ "--target-platform: ", lf.message }),
         };
-        configure = .{ .platform = platform, .engine = c.engine };
+        options.configure = .{ .platform = platform, .engine = c.engine };
     }
-    const options: produce.Options = .{
-        .gpa = io.gpa,
-        .rules = rules,
-        .resolver = resolver,
-        .repository = io.repo,
-        .external = mounts,
-        .machine = io.machine,
-        .buck2_config = io.config,
-        .configure = configure,
-    };
 
-    var why: []const u8 = "";
     var made: produce.Produced = undefined;
     if (io.base) |b| {
         const edited = try editedPaths(a, b.edited, &why) orelse return fail(io.err, &.{ "the list of edited paths: ", why });
@@ -311,7 +277,7 @@ pub fn runIn(a: Allocator, io: Io) Allocator.Error!u8 {
 
 /// The paths `text` lists, one per line (a line's carriage return is not part of the path, an empty line is no path); null when one is not a
 /// path of the tree, `why` saying which.
-fn editedPaths(a: Allocator, text: []const u8, why: *[]const u8) Allocator.Error!?[]const []const u8 {
+pub fn editedPaths(a: Allocator, text: []const u8, why: *[]const u8) Allocator.Error!?[]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {

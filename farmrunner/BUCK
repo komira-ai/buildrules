@@ -1,5 +1,6 @@
 # The build engine's library behind a C ABI (README.md, docs/engine-api.md): the farm runner, the input tree encoder, and the affected
-# targets of an edit and the predicted key of a target read from a stored graph; the shared library a program in another language loads.
+# targets of an edit and the predicted key of a target read from a stored graph, and the graph of a checkout written as a delta on a stored
+# graph (the engine's `graph_use` module); the shared library a program in another language loads.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_shared_library", "zig_test")
@@ -9,6 +10,7 @@ _DEPS = [
     "//engine/client:client",
     "//engine/config:config",
     "//engine/cquery:cquery",
+    "//engine/graph_use:graph_use",
     "//engine/job:job",
     "//engine/key:key",
     "//engine/labels:labels",
@@ -21,11 +23,10 @@ _DEPS = [
     "//graphstore:handles",
 ]
 
-# What only the tests import: the engine's producer of the graph tables and the natives of an analysed build, which the end-to-end test of the
-# predicted key (graph_key_equals_gather_test.zig) runs to make the graph and the key it compares.
+# What only the tests import: the natives of an analysed build, which the end-to-end test of the predicted key
+# (graph_key_equals_gather_test.zig) runs to make the key it compares.
 _TEST_DEPS = [
     "//engine/analyze:analyze",
-    "//engine/graph_use:graph_use",
 ]
 
 _SRCS = [
@@ -45,6 +46,7 @@ zig_test(
         "graph_key_equals_gather_test.zig",
         "key_kit.zig",
         "key_test.zig",
+        "overlay_test.zig",
         "plan_kit.zig",
         "plan_test.zig",
         "run_test.zig",

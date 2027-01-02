@@ -126,6 +126,7 @@ _TESTS = [
     "graph_build_cmd",
     "growth",
     "init",
+    "job_analyze_cmd",
     "job_build",
     "job_build_fetch",
     "job_build_more",

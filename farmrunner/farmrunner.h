@@ -5,7 +5,8 @@
  * farm and reads how many jobs were found in the store, ran and failed (fr_run_*). It makes the input tree of a job: the bytes of the
  * list of the paths of a captured tree and of files beside them (fr_tree_*). And it opens a stored build graph and reads which targets an
  * edit of a set of paths affects, in the order a build takes them (fr_graph_*, fr_affected, fr_plan_*), and the predicted key of each of its
- * targets (fr_graph_predicted_key). farmrunner/README.md is the guide; farmrunner/docs/engine-api.md gives the version and the meaning of
+ * targets (fr_graph_predicted_key); and it writes the graph of a checkout as a delta on a stored graph (fr_graph_overlay).
+ * farmrunner/README.md is the guide; farmrunner/docs/engine-api.md gives the version and the meaning of
  * every symbol, and farmrunner/symbols.txt lists them.
  *
  * The rules every function keeps:
@@ -243,8 +244,22 @@ int32_t fr_plan_note(fr_plan plan, size_t index, const uint8_t **text, size_t *t
    or records no configured target; FR_E_GRAPH_REFUSED: the graph cannot answer. fr_message of the graph says why. */
 int32_t fr_graph_predicted_key(fr_graph graph, const uint8_t *target, size_t target_len, uint8_t key[FR_DIGEST_LEN]);
 
-/* What the last fr_run_begin or fr_run_build of a run, or fr_tree_encode of a tree, or fr_affected or fr_graph_predicted_key of a graph, has
-   to say (a view the handle owns): why it failed, or a line for each target that was not built; empty when there is nothing. */
+/* The graph of the checkout in the directory repo (repo_len bytes, above 0; RULES.toml at its root) as a delta on graph, an overlay
+   (docs/graph-delta.md): edit i of edit_count is the path paths[i] of path_lens[i] bytes, from the root of the repository, edited since the
+   graph's tree (a directory made or removed lists the paths in it too). Only the packages the edits touch are evaluated, in the calling
+   process; the delta's tables and the overlay manifest are written to the graph's store and space, and no head moves. *digest is the
+   manifest's digest, which fr_graph_open_digest opens; fr_affected on that graph gives the affected targets at the checkout. When no row
+   differs from graph's, *digest is graph's own manifest and nothing is written; any other overlay lists no table `configured`, and
+   fr_graph_predicted_key of its graph gives FR_E_NO_CONFIGURED_NODE. Every array and text is read during the call only. FR_E_BAD_TREE:
+   repo cannot be opened, or its RULES.toml cannot be read or is refused; FR_E_GRAPH_REFUSED: the overlay is refused (graph was not written
+   by `buildrules graph build`, an edit of RULES.toml, an edited path that is no path, a read of the graph or of the checkout that failed,
+   a row that does not decode, a write that failed). fr_message of graph says why. */
+int32_t fr_graph_overlay(fr_graph graph, const uint8_t *repo, size_t repo_len, size_t edit_count, const uint8_t *const *paths,
+                         const size_t *path_lens, uint8_t digest[FR_DIGEST_LEN]);
+
+/* What the last fr_run_begin or fr_run_build of a run, or fr_tree_encode of a tree, or fr_affected, fr_graph_predicted_key or
+   fr_graph_overlay of a graph, has to say (a view the handle owns): why it failed, or a line for each target that was not built; empty
+   when there is nothing. */
 int32_t fr_message(uint64_t handle, const uint8_t **text, size_t *text_len);
 
 /* Closes any handle and frees what it holds: the one free function of the library. Closing a run ends its request's log: a failure from 10

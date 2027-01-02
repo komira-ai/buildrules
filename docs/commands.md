@@ -119,5 +119,6 @@ use each of them.
 
 ## Commands for runners and CI
 
-People do not usually run these: `job-build` builds one target at a tree into a store for a runner, `graph` writes and checks the build
+People do not usually run these: `job-analyze` evaluates one package at a tree for the graph of the tree as a delta on a stored graph
+([Graph delta](graph-delta.md)), `job-build` builds one target at a tree into a store for a runner, `graph` writes and checks the build
 graph tables of a store, and `autopin` writes the pin tables of a Dependabot pull request.
